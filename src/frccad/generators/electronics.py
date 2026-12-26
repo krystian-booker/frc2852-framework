@@ -84,6 +84,7 @@ LEAST_PLASTIC = 3.0  # mm of post between a device and its nut
 TIP_ROOM = 0.5  # mm between the tip of a device's screw and whatever the tray stands on
 TIE = (6.0, 2.5)  # mm: slot for the common 4.8 mm cable tie
 TIE_HOLE = inch(0.25)  # the same tie through a plate, where the shop drills a round hole
+HOLES_APART = 1.5  # mm of plate between two holes, the least that manufacturing.hole-edge accepts
 LIP = (3.0, 6.0)  # mm: thickness and height
 LIP_GAP = 0.3  # mm between a lip and the device
 PASSES_ON = {
@@ -145,6 +146,12 @@ class Seat:
         """Where a plate is drilled for the cable ties: beside the device, close enough to pull it down."""
         frame, y = Frame.at(self.x, self.y).turned(self.turn), (self.size[1] + TIE_HOLE) / 2
         return [(p[0], p[1]) for p in (frame.point((x, side * y, 0)) for x in self.ties for side in (-1, 1))]
+
+    def drilled(self) -> list[tuple[tuple[float, float], float]]:
+        """The middle and the width of each hole that a plate gets for this device."""
+        frame = Frame.at(self.x, self.y).turned(self.turn)
+        screws = [frame.point((x, y, 0)) for x, y in self.holes]
+        return [(p, TIE_HOLE) for p in self.tie_holes()] + [((p[0], p[1]), self.hole) for p in screws]
 
 
 _CORNERS = ((-1, -1), (1, -1), (1, 1), (-1, 1))
@@ -783,8 +790,9 @@ def _refuse_clashes(
 
 
 def _refuse_off_plate(seats: Sequence[Seat], plate: Plate) -> None:
-    """A tie needs a hole on each side of its device, with plate all round the hole."""
+    """A tie needs a hole on each side of its device, with enough plate round the hole."""
     ring = list(zip(plate.outline, [*plate.outline[1:], plate.outline[0]], strict=True))
+    edge = TIE_HOLE * (2.0 if "polycarb" in plate.material.lower() else 1.5)
 
     def off(shape: Sequence[tuple[float, float]]) -> bool:
         x, y = (sum(v) / len(shape) for v in zip(*shape, strict=True))
@@ -803,17 +811,27 @@ def _refuse_off_plate(seats: Sequence[Seat], plate: Plate) -> None:
                 f"{one.name} hangs over the edge of the plate. Move it, or make the plate larger"
             )
         for x, y in one.tie_holes():
-            r = TIE_HOLE  # from the middle, so half as much plate beside the hole as the hole is wide
-            box = [(x + a * r, y + b * r) for a, b in _CORNERS]
+            box = [(x + a * edge, y + b * edge) for a, b in _CORNERS]
             if off(box):
                 raise ValueError(
                     f"{one.name} has no screw holes, so cable ties hold it, and there is no plate for a tie "
-                    f"at ({x:.0f}, {y:.0f}). Move it, or make the plate larger"
+                    f"at ({x:.0f}, {y:.0f}): the middle of its hole must be {edge:.1f} mm from the edge. "
+                    "Move it, or make the plate larger"
                 )
             if two := next((s for s in seats if s is not one and s.distance(x, y) < TIE_HOLE / 2), None):
                 raise ValueError(
                     f"{two.name} covers the hole at ({x:.0f}, {y:.0f}) for the cable tie of {one.name}. Move "
                     "them further apart"
+                )
+        for two in seats[i + 1 :]:
+            pairs = [
+                (math.dist(p, q) - (d + e) / 2, max(d, e)) for p, d in one.drilled() for q, e in two.drilled()
+            ]
+            between, wide = min(pairs, default=(math.inf, 0.0))
+            if between < HOLES_APART:
+                raise ValueError(
+                    f"the holes in the plate for {one.name} and {two.name} run into each other, or nearly. "
+                    f"Put the two {math.ceil(wide - between)} mm further apart"
                 )
 
 

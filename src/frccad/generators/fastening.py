@@ -463,6 +463,14 @@ def _look(leaf: Placed, axis: Frame, clearance: float, hole_name: str) -> _Cross
     return _Crossing(leaf, walls, hole, face_at, opens)
 
 
+def _any_walls(leaf: Placed, axis: Frame, clearance: float) -> list[Interval]:
+    """Everything of a part that this hole would touch, also where it is not flat or runs off an edge."""
+    inverse = leaf.frame.inverse()
+    point, direction = inverse.point(axis.origin), inverse.direction(axis.z_axis)
+    rays = walls_around(undrilled(leaf.part), point, direction, clearance / 2 + PROBE_OUTSIDE)
+    return sorted({wall for ray in rays for wall in ray})
+
+
 def _look_at_thread(
     out: _Crossing, rays: list[list[Interval]], point: Vec3, direction: Vec3, hole_name: str
 ) -> _Crossing:
@@ -548,12 +556,14 @@ def _nearest_walls(
     """One wall of each part, starting at the pattern and always taking the wall closest to those chosen.
 
     An assembly that was named as a whole gives the part that is there. What lies behind it across a gap, such
-    as the belly pan under a rail, is not in the joint.
+    as the belly pan under a rail, is not in the joint. When nothing else is there to hold, the closest of
+    those is what the caller means, and the gap in front of it is then reported.
     """
     first = min(own.walls, key=lambda w: min(abs(w[0]), abs(w[1])))
     chosen = [(own, first)]
     rest = [f for f in found if f is not own]
-    while rest:
+    behind_a_gap: list[tuple[float, tuple[_Crossing, Interval]]] = []
+    while rest := [f for f in rest if f.walls]:
         low, high = min(w[0] for _, w in chosen), max(w[1] for _, w in chosen)
         away, i, wall = min(
             (max(w[0] - high, low - w[1], 0.0), i, w) for i, f in enumerate(rest) for w in f.walls
@@ -563,14 +573,33 @@ def _nearest_walls(
         behind = one.name not in named and any(c.name.partition("/")[0] == whole for c, _ in chosen)
         if away <= GAP_IGNORED or not behind:
             chosen.append((one, wall))
+        else:
+            behind_a_gap.append((away, (one, wall)))
+    if len(chosen) == 1 and behind_a_gap:
+        chosen.append(min(behind_a_gap, key=lambda b: b[0])[1])
     return sorted(chosen, key=lambda c: c[1])
 
 
-def _note_left_out(result: Fastening, plans: Iterable[tuple[_Plan, list[_Crossing]]]) -> None:
+def _left_out(result: Fastening, plans: Iterable[tuple[_Plan, list[_Crossing]]]) -> list[str]:
     """Name what ``_nearest_walls`` found behind a gap, because nobody asked to leave it out."""
-    names = {f.name for plan, found in plans for f in found if f not in [c for c, _ in plan.clamped]}
-    for name in sorted(names):
-        _note(result, f"{name} is further on, across a gap, so it is not held. Fasten it by itself")
+    names = {
+        f.name
+        for plan, found in plans
+        for f in found
+        if f is not plan.target and not any(f is c for c, _ in plan.clamped)
+    }
+    notes = [
+        f"{n} is further on, across a gap, so it is not held. Fasten it by itself" for n in sorted(names)
+    ]
+    result.notes += [n for n in notes if n not in result.notes]
+    return notes
+
+
+def _tell(assembly: Assembly, pattern: Ref, notes: Iterable[str]) -> None:
+    """Put notes about a joint with the design's own, so that its report has them too."""
+    for text in notes:
+        if (line := f"{pattern.node.name}: {text}.") not in assembly.notes:
+            assembly.notes.append(line)
 
 
 def _head_side(chosen: list[tuple[_Crossing, Interval]], found: list[_Crossing], want: _Request) -> int:
@@ -609,20 +638,23 @@ def _head_side(chosen: list[tuple[_Crossing, Interval]], found: list[_Crossing],
 
 def _plan(index: int, axis: Frame, found: list[_Crossing], want: _Request) -> _Plan:
     own = next(f for f in found if _belongs(f, want.own))
-    threaded = [f for f in found if f.threaded]
+    nearest = _nearest_walls(found, own, want.named) if want.near_wall else None
+    held = found if nearest is None else [c for c, _ in nearest]
+    threaded = [f for f in held if f.threaded]
     if len(threaded) > 1:
         names = " and ".join(f.name for f in threaded)
         raise FastenError(f"{names} are both threaded here; one screw cannot hold two threads together")
     if threaded:
-        return _plan_threaded(index, axis, found, threaded[0], want)
+        return _plan_threaded(index, axis, held, threaded[0], want)
     if want.head == "shaft_end":
         raise FastenError("a shaft end screw needs a tapped shaft end. Give the shaft an end_tap")
-    if want.near_wall or want.into not in {"auto", "nut"}:
-        every = frozenset(f.name for f in found)
-        chosen = _nearest_walls(found, own, want.named if want.near_wall else every)
+    if nearest is not None:
+        chosen = nearest
+    elif want.into not in {"auto", "nut"}:
+        chosen = _nearest_walls(found, own, frozenset(f.name for f in found))
     else:
         chosen = sorted(((f, w) for f in found for w in f.walls), key=lambda c: c[1])
-    side = _head_side(chosen, found, want)
+    side = _head_side(chosen, held, want)
     if want.into in {"tapped", "rivet_nut", "insert"}:
         target, wall = chosen[0] if side > 0 else chosen[-1]
         start = wall[1] if side > 0 else wall[0]
@@ -886,6 +918,16 @@ def _gather(assembly: Assembly, pattern: Ref, through: Sequence[Node | Ref]) -> 
             and not (isinstance(item, Ref) and p.path != _leaf_path(item))
         ]
     return out
+
+
+def _or_name_another(
+    assembly: Assembly, leaf: Placed, problem: FastenError, named: frozenset[str]
+) -> FastenError:
+    """The same error. When the part came with a whole assembly, it also says how to name another part."""
+    if "/" not in leaf.path or leaf.path in named:
+        return problem
+    way = _by_its_face(assembly, leaf.node)
+    return type(problem)(f"{problem}. If {leaf.path} is not the part you mean, {way}")
 
 
 def _uses(assembly: Assembly, part: Part, prefix: str = "") -> list[tuple[str, Node]]:
@@ -1183,13 +1225,42 @@ def _part_nodes(node: Node) -> Iterator[Node]:
         yield node
 
 
+def _on_axis(
+    assembly: Assembly, parts: list[Placed], axis: Frame, label: str, widths: tuple[float, float | None],
+    named: frozenset[str], near_wall: bool,
+) -> tuple[list[_Crossing], list[_Crossing]]:  # fmt: skip
+    """Every part on the axis of one hole, the pattern's own first, and those that are in the joint."""
+    clearance, rim = widths
+    own = _look(parts[0], axis, clearance, label)
+    if own is None:
+        raise FastenError(f"{label} is not on {parts[0].path}. Check the sign and the origin of the points")
+    found, trouble = [own], []
+    for leaf in parts[1:]:
+        try:
+            seen = _look(leaf, axis, rim - OVERLAP - 2 * PROBE_OUTSIDE, label) if rim else None
+            seen = seen or _look(leaf, axis, clearance, label)
+        except FastenError as problem:
+            seen = _Crossing(leaf, _any_walls(leaf, axis, clearance))
+            trouble.append((seen, _or_name_another(assembly, leaf, problem, named)))
+        if seen is not None:
+            found.append(seen)
+    held = [c for c, _ in _nearest_walls(found, own, named)] if near_wall else found
+    for seen, problem in trouble:
+        if any(c is seen for c in held):
+            raise problem
+    return found, held
+
+
 def _survey(
     assembly: Assembly, pattern: Ref, through: list[Node | Ref], holes: HolePattern,
     only: Iterable[int] | None, clearance: float, notes: list[str], rim: float | None = None,
+    named: frozenset[str] = frozenset(), near_wall: bool = False,
 ) -> list[tuple[int, Frame, list[_Crossing]]]:  # fmt: skip
     """What lies on the axis of each hole. Only a gusset may have holes that nothing uses.
 
     ``rim`` is the width of a shaft end screw's head, which reaches parts that the shaft goes through.
+    With ``near_wall`` only the nearest walls are in the joint, and the parts that were ``named`` one by one.
+    What is behind a gap then needs no hole, and may even move.
     """
     parts = _gather(assembly, pattern, through)
     base = assembly.locate(pattern.node) @ pattern.frame
@@ -1204,27 +1275,18 @@ def _survey(
         axis = base.shifted(x, y)
         label = f"hole {i} of {pattern} at ({x:.1f}, {y:.1f})"
         try:
-            own = _look(parts[0], axis, clearance, label)
-            if own is None:
-                raise FastenError(
-                    f"{label} is not on {parts[0].path}. Check the sign and the origin of the points"
-                )
-            others = [
-                (_look(leaf, axis, rim - OVERLAP - 2 * PROBE_OUTSIDE, label) if rim else None)
-                or _look(leaf, axis, clearance, label)
-                for leaf in parts[1:]
-            ]
+            found, held = _on_axis(assembly, parts, axis, label, (clearance, rim), named, near_wall)
         except _EdgeError:
             if not spare_allowed:
                 raise
             empty.append(i)
             continue
-        found = [own, *(s for s in others if s is not None)]
         if len(found) == 1 and parts[1:]:
             empty.append(i)
             continue
         hit |= {f.name for f in found}
-        for f in found[1:]:
+        for f in held:
+            own = found[0]
             if f.leaf.moves_with != own.leaf.moves_with:
                 moving = ", ".join(sorted(set(f.leaf.moves_with) ^ set(own.leaf.moves_with)))
                 raise FastenError(
@@ -1262,16 +1324,20 @@ def _fasten(
     rim = _head_width("10-32", head) if head == "shaft_end" else None
     guess = thread(asked_thread or _primary_thread()).hole("close").diameter
 
+    left_out: list[str] = []
+
     def survey() -> list[tuple[int, Frame, list[_Crossing]]]:
         result.notes.clear()
-        return _survey(assembly, pattern, through, holes, only, guess, result.notes, rim)
+        return _survey(
+            assembly, pattern, through, holes, only, guess, result.notes, rim, want.named, near_wall
+        )
 
     def planned() -> list[_Plan]:
         plans = [(_plan(i, axis, found, want), found) for i, axis, found in surveyed]
         for plan, found in plans:
             plan.room = _room_behind(plan, found, size.major)
-        if near_wall and into in {"auto", "nut"}:
-            _note_left_out(result, plans)
+        if near_wall:
+            left_out[:] = _left_out(result, plans)
         return [plan for plan, _ in plans]
 
     if only_here:
@@ -1306,6 +1372,7 @@ def _fasten(
     for plan, job in zip(plans, jobs, strict=True):
         _build_screw(builder, plan, job, crush == "sleeve", threadlocker)
     _explain(result, plans)
+    _tell(assembly, pattern, left_out)
     return result
 
 
@@ -1872,9 +1939,11 @@ def rivet(
             for leaf in _gather(assembly, pattern, nodes):
                 _split_off(assembly, leaf)
         size = choose_rivet(inch(0.25), diameter=diameter, body=body).hole_range[1]
-        surveyed = _survey(assembly, pattern, nodes, chosen, only, size, result.notes)
+        surveyed = _survey(
+            assembly, pattern, nodes, chosen, only, size, result.notes, named=want.named, near_wall=True
+        )
         plans = [_plan(i, axis, found, want) for i, axis, found in surveyed]
-        _note_left_out(result, zip(plans, (found for _, _, found in surveyed), strict=True))
+        left_out = _left_out(result, zip(plans, (found for _, _, found in surveyed), strict=True))
         rivets, cuts = [], []
         for plan in plans:
             if plan.gaps:
@@ -1895,6 +1964,7 @@ def rivet(
             builder.seat_on_stack(node, plan, plan.seat(), None)
             result.fasteners.append(node)
             result.stacks.append(_stack(plan, [], 0.0, ""))
+        _tell(assembly, pattern, left_out)
         return result
 
 
