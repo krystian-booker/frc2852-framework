@@ -296,18 +296,23 @@ def _feeder_set_pace(run: Run) -> bool:
     """Whether the pieces came out as fast as they were let go one by one, and never had to queue.
 
     The first one had an empty mechanism before it. If a queue had reached the start, the later ones would
-    have had to wait there for longer. If one had grown inside, they would have come out more slowly.
+    have had to wait there for longer. If one had grown inside, they would have come out more slowly. When
+    they come out touching each other, the mechanism is full and can take no more.
     """
     pieces, places = run.scene.pieces, dict[int, list[int]]()
     for i, piece in enumerate(pieces):
         same = (k for k in places if math.dist(pieces[k].at, piece.at) < _across(piece.part) / 2)
         places.setdefault(next(same, i), []).append(i)
-    fed = [np.array(own) for own in places.values() if len(own) >= FEW]
+    fed = [np.array(own)[np.argsort(run.released[own])] for own in places.values() if len(own) >= FEW]
     for own in fed:
         out, there = run.released[own], np.array([pieces[i].when for i in own])
         held = out[1:] - np.maximum(out[:-1], there[1:])
         if not (held <= 1.2 * held[0] + 0.01).all() or not np.ptp(run.left[own]) <= 1.1 * np.ptp(out):
             return False  # also when a time is NaN, for a piece that never started or never came out
+        row = np.searchsorted(run.times, run.left[own[:-1]]) - 1  # just before each of them went out
+        apart = np.linalg.norm(run.where[row, own[:-1]] - run.where[row, own[1:]], axis=1)
+        if np.nanmedian(apart) <= 1.1 * _across(pieces[own[0]].part):
+            return False
     return bool(fed)
 
 
