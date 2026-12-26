@@ -59,6 +59,7 @@ from frccad.fab.shop import (
     hole_table,
     is_drilled_on_lathe,
     is_drilled_with_guide,
+    refuse_to_make,
     stamp,
 )
 from frccad.fab.steps import Step, WorkPlan, plan_work
@@ -149,8 +150,10 @@ def part_packages(
     """A package for every different made part in an assembly, each with the number to make.
 
     Bought and printed parts have none. A part that fails does not stop the others: they are written first,
-    and then :class:`PackagesError` says what went wrong with each part that has no package.
+    and then :class:`PackagesError` says what went wrong with each part that has no package. An assembly with
+    a note that starts with ``DO NOT MAKE`` gets none at all.
     """
+    refuse_to_make(assembly)
     failed: dict[str, str] = {}
     counts: dict[tuple[str, str], list[Any]] = {}
     for p in assembly.parts():

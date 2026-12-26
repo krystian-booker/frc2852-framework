@@ -25,6 +25,7 @@ from frccad.checks.manufacturing import (
     drill_for,
     face_outline,
 )
+from frccad.core.assembly import Assembly
 from frccad.core.features import DrilledHole, MadePart, Process
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Interface, Profile, Shaft
@@ -68,6 +69,22 @@ class HolesTooCloseError(HoleWithoutBushingError):
             tag, f"holes {first} and {tag} are {distance:.1f} mm apart, too close for two bushings",
             fix="space them further apart, or ",
         )  # fmt: skip
+
+
+DO_NOT_MAKE = "DO NOT MAKE"
+
+
+def refuse_to_make(assembly: Assembly) -> None:
+    """Stop when a design says that nobody may build it, in a note that starts with ``DO NOT MAKE``.
+
+    The faulty designs in ``designs/defects`` have such a note, and so has a robot that contains one.
+    """
+    for note in assembly.notes:
+        if note.startswith(DO_NOT_MAKE):
+            raise FabError(f"nothing was written for {assembly.name}. {note}")
+    for node in assembly.nodes.values():
+        if isinstance(node.item, Assembly):
+            refuse_to_make(node.item)
 
 
 def stamp(part: MadePart) -> str:

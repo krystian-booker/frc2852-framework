@@ -20,6 +20,7 @@ from frccad.core.features import Process
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole
 from frccad.core.part import LOD, Mirrored
+from frccad.export.reports import write_part_files
 from frccad.fab import (
     FabError,
     drawing,
@@ -598,6 +599,23 @@ def test_packages_of_an_assembly_count_the_parts(tmp_path: Path) -> None:
         part_packages(bench, tmp_path, pictures=False)
     assert [p.folder.name for p in caught.value.packages] == ["T-1"]
     assert "an old package is still there" in str(caught.value)
+
+
+def test_a_design_that_says_do_not_make_gets_no_files(tmp_path: Path) -> None:
+    """Nobody may cut metal from the faulty designs in designs/defects, nor from a robot with one in it."""
+    arm = Assembly("faulty arm")
+    arm.add(small_tube(), "rail", at=Frame.identity())
+    assert part_packages(arm, tmp_path / "fine", pictures=False)
+    arm.notes.append("DO NOT MAKE: this design has a mistake in it on purpose")
+    robot = Assembly("robot")
+    robot.add(arm, "arm", at=Frame.identity())
+    for design in (arm, robot):
+        with pytest.raises(FabError, match=r"nothing was written for faulty arm\. DO NOT MAKE: this design"):
+            part_packages(design, tmp_path / "shop", pictures=False)
+        with pytest.raises(FabError, match="DO NOT MAKE"):
+            write_part_files(design, tmp_path / "parts")
+    assert not (tmp_path / "shop").exists()
+    assert not (tmp_path / "parts").exists()
 
 
 def test_mirrored_part_gets_its_own_package(tmp_path: Path) -> None:
