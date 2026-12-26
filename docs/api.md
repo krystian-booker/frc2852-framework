@@ -154,7 +154,8 @@ Rollers in a row that move game pieces along a wall, linked so that one motor tu
 - `PieceFlow(surface_speed_m_s, piece_speed_m_s, piece_spin_rpm, pieces_per_second)`: The most that a row of rollers can pass.
 - `piece_flow(*, surface_speed_m_s, piece, lanes=, wall_speed_m_s=)`: Speed of the pieces, and how many pass a point in a second at most.
 - `surface_speed_for(*, pieces_per_second, piece, lanes=, wall_speed_m_s=)`: The least surface speed, in m/s, at which this many pieces could pass: the opposite of piece_flow.
-- `longest_spacing(*, piece, squeeze, wheel, grip=)`: How far apart two rollers may be so that a ball never loses them both, in mm.
+- `longest_spacing(*, piece, squeeze, wheel, grip=, beside=)`: How far apart two rollers may be so that a ball never loses them both, in mm.
+- `grip_needed(*, piece, squeeze, wheel, spacing)`: The friction that both the wheels and the still wall need, to draw a ball under the next roller.
 - `hopper_lead_in(*, piece, squeeze, wheel, slope)`: How far the wall must reach back from the first roller to meet a hopper floor that slopes down to it.
 - `wall_stiffness(*, thickness, every, piece, material=)`: Newtons that push a flat wall back by 1 mm, halfway between two tubes that are `every` mm apart.
 - `Link(option)`: A belt or chain between two equal rollers.
@@ -176,8 +177,10 @@ Rollers in a row that move game pieces along a wall, linked so that one motor tu
 - `flat_wall(assembly, start, end, line, *, thickness=, every=, name=)`: A polycarbonate sheet between two side plates, on tubes that hold it from behind.
 - `curved_wall(assembly, start, end, *, centre, radius, angles, thickness=, name=)`: A polycarbonate sheet sprung into part of a circle, on tubes behind it.
 - `wall(assembly, channel, *, thickness=, curve_thickness=, name=)`: The wall opposite a row: a flat sheet beside each straight part, and a curved one round each bend.
-- `Hopper(floor, front, path, rest)`: Two walls between the side plates.
+- `Hopper(floor, front, path, rest, back=)`: Walls between the side plates.
 - `hopper(assembly, channel, *, slope, height, thickness=, name=)`: The walls of a hopper that feeds a channel whose wall lies level under the first roller.
+- `floor_rollers(assembly, channel, *, slope, torque_nm, speed_rpm, count=, drive=, driven=, availability=, name=)`: Driven rollers under the balls, from the end of a channel's wall up at `slope` degrees.
+- `driven_hopper(assembly, channel, floor, *, length, height, lean=, slope=, thickness=, name=)`: The walls of a hopper that holds a heap of balls over :func:`floor_rollers`.
 - `Step(at, wheels, blocked_by)`: What a piece touches at one place: the wheels that drive it, and anything else, which is in its way.
 - `walk(assembly, row, piece, path, *, across)`: Carry a piece along a path and note what it touches.
 - `trouble(steps)`: Where nothing drives the piece, and where something stops it.
@@ -356,6 +359,7 @@ An arm that swings on a fixed axle, turned by a chain and a sprocket bolted to t
 Rollers on 1/2 in hex shaft between two side plates, and a motor that drives one by belt or chain.
 
 - `Drum(length, tube=, outside_diameter=, inside_diameter=, sleeve=, hub=)`: A plain tube roller on two hubs.
+  - `.touch_diameter`: Of the surface that touches the piece: the sleeve, or the bare tube.
 - `Roller`: A finished roller.
   - `.start_outboard_at`: Where the room outside the start plate begins.
   - `.touch_diameter`: The biggest diameter on the shaft, before any squeeze.
@@ -412,7 +416,7 @@ Flywheel shooters: a hood that a ball rolls along, a drive for the wheels, and t
 - `plan_belt(*, speed_rpm, motor_at, ratio=, motors=, current_limit_a=, plate=, availability=)`: Choose a motor and a belt that turn the wheels straight from the motor's shaft.
 - `Forecast(wheel_rpm, top_rpm, ideal, spin_up_s, recovery_s, stored_j, whirl_rpm, pull_needed_n, unknown)`: The best shot to hope for.
   - `.speed_lost`: The share of the wheels' speed that one ball takes.
-- `forecast(unit, power, *, exit_speed_m_s, piece_mass_kg, path=, piece_diameter=)`: How fast the wheels must turn for an exit speed, and what one ball does to them.
+- `forecast(unit, power, *, exit_speed_m_s, piece_mass_kg, path=, piece_diameter=, wheel_diameter=)`: How fast the wheels must turn for an exit speed, and what one ball does to them.
 - `whirl_rpm(unit)`: The speed at which the shaft would bow out and shake itself apart: stay well below it.
 
 ### `frccad.generators.structure`
@@ -697,6 +701,7 @@ Thin sheet that is cut and drilled flat, and that its screws then hold in a curv
   - `.how_it_curves`: For a drawing of a flat sheet whose picture in the robot is curved.
 - `CurvedSheet(stretches, rows, width, thickness, flat=, material=)`: A rectangle of sheet that turns one way only, as a row of `stretches`: straight lengths and bends.
   - `.radius`: Of its tightest bend, on the hollow side.
+  - `.uses(stretch)`: How much flat sheet a stretch takes, at the middle of the thickness.
   - `.length`: Of the flat sheet, along the curve.
   - `.at(along)`: Where a point of the flat sheet ends up: on the hollow side, X along the sheet and Z out of it.
   - `.interfaces()`: Every face, and `edge`: the corner where the sheet starts, on its -Z edge, with X along it.
@@ -1316,8 +1321,12 @@ Rollers that push balls along a wall, and a count of the balls that come out eac
   - `.entry(ball)`: Where the middle of a ball of this diameter just touches the first roller and the wall.
   - `.exit`: A plane across the lane, just past the last roller, looking the way the balls go.
 - `feed(part, *, at, speed_m_s=, count=, every_s=, wander=, seed=)`: Pieces that arrive one after another at `at`.
-- `Count(fed, passed, per_second, longest_wait_s, measured_by, notes=)`: Pieces that came out.
-- `count(run)`: How many pieces went out through the scene's `exit`, and how fast they came.
+- `heap(part, *, low, high, count, wander=, seed=)`: A pile of pieces that all start at once, for example in a hopper.
+- `fence(low, high)`: Four walls round the box of a :func:`heap`, for `Scene(obstacles=...)`.
+- `Count(fed, passed, per_second, longest_wait_s, measured_by, notes=, seconds=, waiting=, lost=, wait_from_s=, stopped_s=, feeder_set_pace=)`: Pieces that came out, and what became of the others.
+  - `.left`: Pieces that were still inside, or waiting to come in, when the run ended.
+  - `.jammed`: Nothing came out for the last second or more, although pieces were left.
+- `count(run)`: How many pieces went out through the scene's `exit`, how fast they came, and whether it jammed.
 - `most_per_second(*, ball, diameter, rpm)`: The most a lane can pass: balls that touch each other, rolling along the wall at half surface speed.
 
 ### `frccad.sim.mechanism`
@@ -1329,7 +1338,7 @@ The neutral model: a design as links, joints and motors, with nothing in it abou
 - `Motion(kind, at, lower=, upper=, home=, follows=, ratio=, offset=)`: How a link moves in its parent: about or along Z of `at`, which is in the parent's coordinates.
 - `Link(name, parent=, motion=, parts=, mass=, unweighed=, colliders=)`: Parts that move together.
 - `Actuator(motor, curve, joint, turns, efficiency, current_limit_a, rotor_inertia_kg_m2, inertia_kg_m2=, diameter=)`: One motor and the joint it moves.
-- `Mechanism(name, links, actuators=, problems=, notes=, poses=)`: Links in an order in which each parent comes before its children.
+- `Mechanism(name, links, actuators=, problems=, notes=, poses=, solids=)`: Links in an order in which each parent comes before its children.
   - `.moving`: Every joint.
   - `.pose(values=)`: The value of every joint, with followers worked out.
   - `.place(values=)`: Where each link is, in robot coordinates.
@@ -1353,7 +1362,7 @@ A scene as an MJCF file, the format of the MuJoCo physics engine.
 Runs a scene in MuJoCo and records what moved.
 
 - `SimulationError`: The simulation could not start, or its result is not physical.
-- `Run(scene, times, where, speed_m_s, values, rates, amps, released, left, notes)`: What happened.
+- `Run(scene, times, where, speed_m_s, values, rates, amps, released, left, lost, notes)`: What happened.
   - `.picture(assembly=, *, every=, at=)`: The design with the pieces drawn where they were, as in a photograph with a flashing light.
 - `engine()`: The `mujoco` module, or an error that says how to install it.
 - `load(scene)`: The scene as MuJoCo's `MjModel` and `MjData`, at its start.
@@ -1363,13 +1372,17 @@ Runs a scene in MuJoCo and records what moved.
 
 What to simulate: a mechanism, how its joints move, the game pieces, and how those grip and squash.
 
+- `is_measured(measured_by)`: Whether the text says that somebody measured, and when.
 - `Squash(force_n, mm)`: A push and how much flatter it made the piece.
 - `Surface(friction, squash=)`: One surface that pieces touch.
 - `Feel(squash, bounce, friction, surfaces, measured_by)`: How a game piece grips, squashes and bounces: numbers that a person has measured.
+  - `.pattern(part)`: The first pattern that a part's path matches.
   - `.stiffness(surface=, name=)`: N for each metre that one side of a piece gives way on a surface; on a hard one when not given.
   - `.damping_ratio`: Of a piece on a hard floor: 0 bounces for ever and 1 hardly at all.
 - `Piece(part, at, speed_m_s=, when=)`: A game piece that starts with its own origin `at` a point, in robot coordinates in mm.
-- `Scene(mechanism, feel=, pose=, speeds=, volts=, free=, pieces=, obstacles=, exit=, gravity_m_s2=)`: Everything that a simulator needs.
+- `Scene(mechanism, feel=, pose=, speeds=, volts=, free=, pieces=, obstacles=, exit=, exit_radius=, gravity_m_s2=)`: Everything that a simulator needs.
+  - `.touchable`: Path of every part and obstacle that a piece can touch.
+  - `.grips()`: Which parts got which surface, for a person to read.
   - `.moves(joint)`: `"set"`, `"volts"`, `"free"` or `"held"`.
   - `.speed(joint)`: The set speed in rpm, or mm/s for a slide, worked out for a follower.
   - `.mass_of_piece(piece)`: A solid piece of even density: a ball then resists spinning with 2/5 m r^2.
@@ -1387,6 +1400,7 @@ A part as the few simple solids that a physics engine can collide quickly.
 - `corners(shape)`: Points whose convex hull is the shape.
 - `ShapePart(kind, size=, points=)`: A shape as a part, for a picture of what the simulator sees.
 - `shapes_of(part, *, hollow=)`: Simple solids that cover a part, in its own coordinates.
+- `depth(part, middles, across)`: How deep a ball `across` mm wide really is in a part, for each place of its middle, in mm.
 
 ### `frccad.sim.trains`
 
