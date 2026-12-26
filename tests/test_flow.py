@@ -721,7 +721,7 @@ def test_a_deep_heap_empties_as_well(indexer) -> None:
 
 
 def test_the_same_hopper_jams_when_its_floor_rollers_stand_still(indexer) -> None:
-    """The planted fault for the test above: an arch between the front wall and the floor."""
+    """The planted fault for the tests above. The rollers of the front wall stop with them: one chain."""
     found = [pour(indexer, feel(rollers=GRIPPING), seed, floor_rpm=0) for seed in range(1, 7)]
     stuck = [c for c in found if c.jammed]
     assert len(stuck) >= 3

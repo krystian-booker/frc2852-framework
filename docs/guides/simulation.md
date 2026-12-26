@@ -94,9 +94,9 @@ Write down who measured, how, and on which day. All three are printed with every
 
 `measured_by=Measured(who="Ana and Ben", how="luggage scale, 3 balls", on=date(2027, 1, 12))`
 
-`Measured` is in `frccad.sim.scene`, and `date` is in Python's own `datetime`. A line of text is refused, and so is a day
-that is still to come. With `measured_by=NOT_MEASURED` every result says `TRIAL`. The program cannot know whether you
-really measured, so use `NOT_MEASURED` for every number that you looked up, assumed or made up.
+`Measured` is in `frccad.sim.scene`, and `date` is in Python's own `datetime`. A line of text is refused, and so is a
+day that is still to come. With `measured_by=NOT_MEASURED` every result says `TRIAL`. The program cannot know whether
+you really measured, so use `NOT_MEASURED` for every number that you looked up, assumed or made up.
 
 ## The first example: rollers and a wall
 
@@ -204,18 +204,18 @@ feel = Feel(  # made-up numbers again
     squash=Squash(force_n=30, mm=10),
     bounce=0.4,
     friction=0.4,
-    surfaces={"*/wheel*": grippy, "floor*/drum*": grippy, "*": Surface(friction=0.35)},
+    surfaces={"*/wheel*": grippy, "*/drum*": grippy, "*": Surface(friction=0.35)},
     measured_by=NOT_MEASURED,
 )
 low, high = (-540, -160, 560), (-90, 160, 1300)  # two corners of a box in the air over the hopper
-for floor_rpm in (-1300, 0):  # as designed, and with the floor rollers standing still
+for floor_rpm in (-1300, 0):  # as designed, and with the floor and the front wall standing still
     for seed in (1, 2, 3):
         scene = Scene(
             mechanism=model,
             feel=feel,
             pieces=heap(game_piece(2026, "FUEL"), low=low, high=high, count=16, seed=seed),
             obstacles=fence(low, high),  # walls round that box, so that no ball falls beside the hopper
-            speeds={"roller2/shaft": 900, "floor3/shaft": floor_rpm},
+            speeds={"roller2/shaft": 900, "floor6/shaft": floor_rpm},
             exit=Frame.looking((226, 0, 378), "+Z"),
             exit_radius=180,
         )
@@ -231,10 +231,13 @@ For your own hopper, change these things:
 1. **`low` and `high`**: read them from `uv run frc-cad render <name> --section y --view left`, which has a scale. The
    box must be free of parts. It lies between the hopper's walls and starts a little below their top, so that no ball
    finds a gap between a wall and the fence.
-2. **`speeds`**: `print(model.describe())` lists what turns. Rollers under the balls turn the other way from rollers
-   above them, or they carry the balls back.
+2. **`speeds`**: `print(model.describe())` lists what turns, and what follows what. Rollers under the balls turn the
+   other way from rollers above them, or they carry the balls back.
 3. **`exit`**: a point on the middle of the way out, and the direction the balls go.
 4. **`surfaces`**: one line for each kind of thing that grips. Check them with `print(scene.grips())`.
+
+**Use as many balls as the hopper will really hold.** The first version of this design emptied 38 of 40 heaps of 16
+balls, and its notes said so. With 32 balls only 26 of 40 did, and nobody had tried.
 
 Then change one thing at a time in the *mechanism*, and run all the starts again. Do not change the grip until it
 works: the real balls will not follow.
@@ -254,10 +257,16 @@ says why:
 
 "Standing still" is moving less than 5 % of the ball's size in half a second.
 
-**A jam** looks like this. The newtons tell you which part is pressed the hardest:
+**A jam** looks like this, in the indexer below. Three balls are wedged between its two side plates:
 
 ```text
-@@JAM@@
+JAMMED: 20 of 32 pieces came through, and then nothing for the last 6.6 s. 20 in 9.8 s is 2.0 a second
+left behind: 12 inside (12 of them got nowhere)
+piece 15 stood still for 6.7 s, with its middle at x=-88, y=92, z=311. roller1/wheel2 (18 N), front1/drum1_sleeve (5 N), roller1/wheel1 (2 N) moved against it; it pressed on piece 22 (32 N), left_side (21 N), piece 23 (3 N)
+piece 22 stood still for 6.7 s, with its middle at x=-193, y=28, z=273. floor3/drum1_sleeve (9 N) moved against it; it pressed on piece 15 (32 N), piece 24 (19 N), piece 18 (6 N)
+piece 24 stood still for 6.7 s, with its middle at x=-256, y=-90, z=306. floor5/drum1_sleeve (8 N), floor4/drum1_sleeve (8 N) moved against it; it pressed on piece 22 (19 N), right_side (14 N), piece 29 (5 N)
+the hardest row: left_side > piece 15 > piece 22 > piece 24 > right_side, each pressing with 14 N or more. Its two ends stand still. Where it lies across the way it is an arch: make one end move, or the way wider
+look where they stopped: contact_sheet(run.picture(robot, at=9.8), Path("out/jam.png"), section="y")
 ```
 
 Read it from the top:
@@ -271,11 +280,13 @@ Read it from the top:
    an empty space below them. The row that is named presses the hardest. It may also lie along the way instead of
    across it, so look at the picture before you change anything.
 
+The newtons hold only for the grip and squash that went in. With made-up numbers, use the places and the order.
+
 **Slow but steady** looks like this. No ball stands still anywhere, so looking for a jam would waste your time:
 
 ```text
-SLOW BUT STEADY: 3 of 12 pieces came through, one every 2.1 s, when the 8 s were over. 3 in 8 s is 0.4 a second. Run it for longer
-left behind: 9 inside
+SLOW BUT STEADY: 3 of 12 pieces came through, one every 2.1 s, when the 10.5 s were over. 3 in 10.5 s is 0.3 a second. Run it for longer
+left behind: 2 inside, and 7 never found room to start
 nothing stopped: whenever nothing came out, the next piece kept moving, at 0.07 m/s. So look at the speed and the grip of the rollers, not for an arch
 ```
 
@@ -308,41 +319,59 @@ In your own code, `count(run)` gives the same as data: `verdict`, `jammed`, `sto
 
 ### What helps against an arch
 
-This is what the demonstration indexer did, 16 balls at a time, with its rollers at 900 rpm and the floor at 1300.
-**The grip and squash were made up**, and nobody has built it. The first row is for twelve sets of numbers. The rows
-that say "of 40" are for the four hardest of them, for which the unchanged design jammed 3 times in 160. So 5 in 40 or
-fewer may be luck. Only the big differences mean something.
+This is what the demonstration indexer did with two lanes, its channel at 900 rpm and its floor at 1300. **The grip and
+squash were made up**, and nobody has built it. Each number is how many heaps did *not* come out completely, because
+they jammed, lost a ball, or were not done after 6, 8 and 10 s. "Of 40" is five sets of made-up numbers with eight
+starts each. A few heaps more or less may be luck: only a big difference in a row means something.
 
-| Change | Heaps that jammed |
+| Two lanes, hopper 20 in high | 16 balls | 24 balls | 32 balls |
+|---|---|---|---|
+| **As it is now**: six floor rollers 2.5 in apart, and three in the front wall that move up | **0 of 40** | **0 of 120** | **2 of 120** |
+| The first version: three floor rollers 3.1 in apart, still front wall | 2 of 40 | 5 of 40 | 14 of 40 |
+| Six floor rollers 2.5 in apart, still front wall | 0 of 40 | 1 of 40 | 4 of 40 |
+| Three floor rollers in place of six | 0 of 40 | 3 of 40 | 4 of 40 |
+| Two rollers in the front wall in place of three | 0 of 40 | 1 of 120 | 6 of 120 |
+| The front rollers stand still, the floor turns | 0 of 40 | not run | 3 of 40 |
+| The floor stands still, the front rollers turn | 2 of 40 | not run | 14 of 40 |
+| Both stand still | 40 of 40 | not run | 40 of 40 |
+| The front rollers turn the other way, so they press the heap down | 29 of 40 | not run | 33 of 40 |
+| Five floor rollers 3.1 in apart in place of six at 2.5 in | 1 of 40 | not run | 6 of 40 |
+| The floor slopes 34 degrees in place of 29 | 0 of 40 | not run | 6 of 40 |
+| The floor slopes 24 degrees | 0 of 40 | not run | 1 of 40 |
+| The front wall leans 25 degrees over the heap in place of 15 | 0 of 40 | not run | 5 of 40 |
+| Hopper 80 mm longer | 0 of 40 | not run | 1 of 40 |
+| All rollers at half the speed | 4 of 40 | not run | 6 of 40 |
+| All rollers at 1.7 times the speed | 0 of 40 | not run | 3 of 40 |
+
+| As it is now, in another size | Heaps that did not come out |
 |---|---|
-| None | 5 of 240 |
-| The floor rollers stand still | 20 of 24 |
-| Two floor rollers in place of three | 36 of 40 |
-| The floor slopes 34 degrees in place of 29 | 11 of 40 |
-| The floor slopes 24 degrees | 4 of 40 |
-| The front wall leans 25 degrees over the heap in place of 15 | 5 of 40 |
-| The front wall stands upright | 3 of 40 |
-| Hopper 80 mm shorter, or 80 mm longer | 0 of 40 each |
-| All rollers at half the speed | 2 of 40 |
-| All rollers at 1.7 times the speed | 0 of 40 |
-| One lane and 8 balls | 1 of 40 |
-| Three lanes and 24 balls | 0 of 24 |
+| Hopper 28 in high in place of 20 in | 2 of 40 with 32 balls, 1 of 40 with 40 balls |
+| One lane | 1 of 40 with 8 balls, 0 of 40 with 12, 2 of 40 with 16 |
+| Three lanes | 0 of 40 with 24 balls, 0 of 40 with 36 |
 
-- **Drive the floor** under the entrance. This matters most by far. The balls that hold up an arch must stand on
-  something still, and here they do not.
+- **Drive the floor**, all the way under the heap and not only at the entrance. This matters most by far. An arch must
+  stand on something still.
+- **Drive the front wall too, upward.** It keeps the flow even: of the heaps that emptied, 1 in 278 had a wait of over
+  1 s between two balls, against 8 in 115 with a still wall. Check the direction before the first test. The other way
+  is far worse than no rollers at all.
+- **Keep the rollers close together.** At 3.1 in apart, 7 balls in 80 heaps were drawn through between two of them. Real
+  foam gets stiffer than the model, so on a robot such a ball may stick there instead.
 - **A steeper floor is not better.** It pushes the balls harder into the narrow place.
+- **What is left are the side plates.** They stand still, and now and then three balls wedge between them, as in the jam
+  above. With three lanes that did not happen in 80 heaps.
 - **Let the last ball touch a wheel everywhere.** With three wheels close together in the middle of each lane, a ball
   between two lanes stopped in the channel. `longest_spacing(..., beside=...)` allows for that.
 - **A still wall must grip too.** `grip_needed(...)` gives the friction that the wall needs, or a ball spins on the spot
   between two rollers. Rollers closer together need less of it.
-- **Plan a way out of a jam** in the robot's program. Five of the jams were run again, with all rollers turning back for
-  0.3 s each time that no ball had come out for 0.8 s. Four came loose and one did not. This was a separate trial:
-  `Scene` cannot turn rollers back.
+- **Plan a way out of a jam** in the robot's program. Five jams of the first version were run again, with all rollers
+  turning back for 0.3 s each time that no ball had come out for 0.8 s. Four came loose and one did not. This was a
+  separate trial: `Scene` cannot turn rollers back.
 
-The first row holds for a grip of the wheels from 0.4 to 1.4, of the walls from 0.15 to 0.6, between balls from 0.15 to
-0.8, and a squash of 5 to 20 mm at 30 N. The balls came out at 4 to 12 a second, most often near 9. Outside that range
-it was worse: 11 of 54 heaps jammed, and 5 of 6 when the balls were very soft, 30 mm at 30 N. So
-**measure the squash and the grip first**: they decide whether this layout suits your balls.
+The five sets of numbers have a grip of the wheels from 0.4 to 1.4, of the walls from 0.15 to 0.6, between balls from
+0.15 to 0.8, and a squash of 10 or 20 mm at 30 N. The balls came out at 6 to 12 a second, most often near 9.5. Five
+more sets lay outside that range: wheels at 0.25, walls at 0.8, balls at 1.0, and a squash of 5 or 30 mm. With those,
+0 of 40 heaps of 16 and 1 of 40 heaps of 32 did not come out. That is a good sign for this layout, and no promise for
+yours: **measure the squash and the grip first**.
 
 ## Other programs
 
