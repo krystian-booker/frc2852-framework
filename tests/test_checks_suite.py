@@ -15,6 +15,7 @@ from frccad.checks.suite import BadRequestError, exit_code, not_covered, ranked,
 from frccad.core.assembly import Assembly
 from frccad.core.contracts import parse_contract
 from frccad.core.frames import Frame
+from frccad.design import load_design
 
 OURS = ["geometry", "structure", "motion", "robot"]
 
@@ -168,6 +169,16 @@ def test_a_check_that_repeats_another_is_named_beside_it() -> None:
     assert (row["outcome"], row["repeats"]) == ("unresolved", ["robot.mass"])
     alone = summary(validate(design, only=["robot.centre-of-gravity"]))
     assert "NOT CHECKED [robot.centre-of-gravity]" in alone
+
+
+def test_the_structure_and_motion_of_the_intake_need_no_excuses() -> None:
+    """Its washers, spacers, inserts, tube plugs and hard stops used to give 18 false warnings."""
+    report = load_design("demo_intake").validate(only=["structure", "motion"])
+    assert not report.findings(Severity.ERROR, Severity.UNRESOLVED, Severity.WARNING)
+    looked = {r.id: r.examined for r in report.results}
+    assert looked["structure.fits"] > 15
+    assert looked["structure.contact"] > 15
+    assert looked["motion.travel"] == looked["motion.hard-stops"] == 1
 
 
 def test_every_category_has_a_place_in_the_order() -> None:

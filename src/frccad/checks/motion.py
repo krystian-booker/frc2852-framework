@@ -896,6 +896,7 @@ def _doubt_findings(searcher: Searcher, result: Search) -> Iterator[Finding]:
         "a very shallow or brief touch between the last samples can be missed; the finding states how deep",
         "pairs whose join declares an overlap, and reference parts such as game pieces, are not followed",
         "wires, hoses and game piece paths are not followed unless they are modelled as parts",
+        "a hard stop that is nearest at its own end of travel is not named, even if it is close before that",
     ],
 )
 def travel(ctx: Context) -> Iterator[Finding]:
