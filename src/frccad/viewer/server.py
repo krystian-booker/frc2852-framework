@@ -80,6 +80,9 @@ class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_GET(self) -> None:
+        if self.server.stopping.is_set():  # a connection from before: the browser then asks the next viewer
+            self.close_connection = True
+            return
         # Refusing other host names stops a web page elsewhere from reading the CAD through DNS tricks.
         if self.headers.get("Host", "").rpartition(":")[0] not in {"127.0.0.1", "localhost"}:
             self._send(HTTPStatus.FORBIDDEN, b"open the viewer as http://127.0.0.1", "text/plain")

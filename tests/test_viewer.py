@@ -1,6 +1,7 @@
 """The viewer's server and data, and pictures checked by where coloured parts appear in them."""
 
 import hashlib
+import http.client
 import json
 import re
 import struct
@@ -127,6 +128,17 @@ def test_a_page_gets_all_its_files_from_a_busy_computer(tmp_path, monkeypatch) -
             assert [a.result()[0] for a in answers] == [200] * 40
     finally:
         server.close()
+
+
+def test_a_closed_server_answers_nobody(tmp_path) -> None:
+    first = ViewerServer(tmp_path / "a.glb")
+    kept = http.client.HTTPConnection("127.0.0.1", first.server_port, timeout=10)
+    kept.request("GET", "/")
+    assert kept.getresponse().read()
+    first.close()
+    kept.request("GET", "/events")  # on the connection that is still open
+    with pytest.raises((http.client.RemoteDisconnected, ConnectionResetError)):
+        kept.getresponse()
 
 
 def test_server_announces_each_new_version(tmp_path) -> None:
