@@ -27,7 +27,15 @@ from frccad.fab.drawings import miter_words, stock_lines
 from frccad.fab.fits import PartUse, Seat, Through, tags_of
 from frccad.fab.fixtures import MiterGuide
 from frccad.fab.guides import DrillGuide, PlateGuide, Setup, Station, TubeGuide
-from frccad.fab.planning import drilled_by, far_wall_error, not_drilled, place_error, work_depth
+from frccad.fab.planning import (
+    drilled_by,
+    far_wall_error,
+    group_error,
+    not_drilled,
+    place_error,
+    turned_error,
+    work_depth,
+)
 from frccad.fab.sheets import both, inches
 from frccad.fab.shop import (
     HoleRow,
@@ -41,6 +49,7 @@ from frccad.fab.shop import (
     tag_list,
 )
 from frccad.fab.templates import has_template
+from frccad.generators.fastening import roomy_hole
 from frccad.parts.curved_sheet import FlatSheet
 from frccad.parts.rollers import SiliconeSleeve
 from frccad.parts.spacers import TurnedSpacer
@@ -73,6 +82,7 @@ class WorkPlan:
     minutes: int
     unguided: list[str] = field(default_factory=list)  # holes, or walls of holes, that no guide covers
     said: list[str] = field(default_factory=list)  # what the part itself says to whoever makes it
+    stop: list[str] = field(default_factory=list)  # why some holes must not be drilled in any way we have
 
 
 def plan_work(
@@ -94,13 +104,20 @@ def plan_work(
     turned = {r.tag for r in rows if is_drilled_on_lathe(part, r.hole)}
     done = {d for _, g in drilling for s in g.setups for d in drilled_by(part, g, s)}
     loose = [(tag, face) for tag, face in not_drilled(part, done) if tag not in turned | later]
+    too_far = _too_far(part, use, [g for _, g in drilling], {tag for tag, _ in loose}, team)
+    loose = [(tag, face) for tag, face in loose if tag not in too_far]
     steps = [*_cut(part, bool(drilling)), *_mark(part, rows)]
     steps += _lathe(part, [r for r in rows if r.tag in turned])
     if rows and family(part.material) == "polycarbonate":
         steps.append(_speeds())
     if use is None:
         steps += _through_the_mate(rows, drilling, {tag for tag, _ in loose}, team)
-    steps += [_guided(part, rows, team, *place) for place in _in_order(drilling)]
+    for place in _in_order(drilling):
+        steps.append(
+            _on_a_line(part, rows, team, use, *place)
+            if place[2].locate == "hole"
+            else _guided(part, rows, team, *place)
+        )
     finish = _finish(part, rows, drilling)
     steps += finish if not through else []
     pins = _pins(through, {tag for tag, _ in loose})
@@ -117,7 +134,7 @@ def plan_work(
         words = f"File or deburr every edge{holes}{inside}. Blow or brush the chips out."
         steps.append(Step("Take off the sharp edges", words))
     if use:
-        steps += _with_others(part, rows, use)
+        steps += _with_others(part, rows, use, [g for _, g in drilling], team)
     if isinstance(part, FlatSheet):
         words = (
             f"{part.how_it_curves} Put the screws in one row at a time, from one end to the other. Have a "
@@ -133,13 +150,13 @@ def plan_work(
     threads = {r.hole.hole.thread for r in rows if r.hole.hole.thread}
     end_taps = [t for t in (part.start_tap, part.end_tap) if t] if isinstance(part, HexShaft) else []
     return WorkPlan(
-        tools=_tools(part, rows, bool(guides), bool(loose), use),
+        tools=_tools(part, rows, [g for _, g in guides], bool(loose), use),
         drills=_drills(part, rows, drilling, end_taps, use, through),
         taps=[f"{t} tap, with {_coolant(part)}" for t in sorted(threads | {t.thread for t in end_taps})],
         printed=_printed(guides), steps=steps, checks=_checks(part, rows, team),
         safety=_safety(part, rows, use),
         minutes=_minutes(part, rows, drilling), unguided=[place_list([p]) for p in loose],
-        said=shop_notes(part),
+        said=shop_notes(part), stop=list(dict.fromkeys(too_far.values())),
     )  # fmt: skip
 
 
@@ -194,6 +211,39 @@ def drilled_through(part: MadePart, use: PartUse | None, team: TeamProfile) -> l
                 places.append((of[tags[0]], rest, seat))
         if places:
             out.append(DrilledThrough(t, places))
+    return out
+
+
+def must_fit(part: MadePart, use: PartUse) -> list[tuple[float, list[str], Through, int]]:
+    """Every bolt pattern that meets threads that a maker has cut: how far each of its holes may be off, the
+    labels of its holes, its rule, and which group of that rule it is."""
+    rows = hole_table(part)
+    return [
+        (room, tags_of(part, rows, g), t, n)
+        for t in use.plan
+        if t.how == "try" and (room := use.room(t)) is not None
+        for n, g in enumerate(t.groups)
+    ]
+
+
+def _too_far(
+    part: MadePart, use: PartUse | None, guides: Sequence[DrillGuide], by_hand: set[str], team: TeamProfile
+) -> dict[str, str]:
+    """Why holes for bought threads must not be made, by label: only hand marks would place them.
+
+    Nobody should find that out when the plate is drilled and a screw does not start.
+    """
+    out: dict[str, str] = {}
+    paper = team.accuracy[Accuracy.HAND].value
+    for room, tags, t, _ in must_fit(part, use) if use else ():
+        if room < group_error(part, guides, tags, team) and not by_hand.isdisjoint(tags):
+            words = (
+                f"Do not make {tag_list(tags)} by hand marks alone. They must fit the threads of {t.other}: "
+                f"each must be within {both(room)} of its place, and a hand mark is only good to "
+                f"{both(paper)}. No printed guide holds them. Show this to a mentor before you cut anything. "
+                "The designer has to move these holes, or hold that part in another way."
+            )
+            out |= dict.fromkeys(tags, words)
     return out
 
 
@@ -408,13 +458,6 @@ def _guided(
     part: MadePart, rows: Sequence[HoleRow], team: TeamProfile, name: str, g: DrillGuide, s: Setup, n: int
 ) -> Step:  # fmt: skip
     of = {r.tag: r for r in rows}
-    drills: dict[str, list[str]] = {}
-    for station, tag in zip(g.stations, s.tags, strict=True):
-        if station.use != "pin":
-            use = " as a pilot" if station.use == "pilot" else ""
-            how = f"with {drill_for(station.part.bore).name}{use}, {_how_far(of[tag], station)}"
-            drills.setdefault(how, []).append(tag)
-    do = "; ".join(f"{tag_list(tags)} {how}" for how, tags in drills.items())
     more = ""
     if isinstance(g, TubeGuide) and g.style == "slip_on" and any(x.wall == "-Z" for x in g.stations):
         more = " Then turn it all over and drill from the far side, without moving the guide."
@@ -423,9 +466,73 @@ def _guided(
     return Step(
         f"Drill with guide {name}{where}",
         f"{_put(part, g, s)}{_locate(part, g, s)}. Check {what} engraved on it. {_hold(g)}. "
-        f"Drill {do}.{more} {_how_close(part, of, team, g, s)}",
+        f"Drill {_which_drills(g, s, of)}.{more} {_how_close(part, of, team, g, s)}",
         picture=f"{name}-{n}",
     )
+
+
+def _which_drills(g: DrillGuide, s: Setup, rows: Mapping[str, HoleRow], but: str = "") -> str:
+    drills: dict[str, list[str]] = {}
+    for station, tag in zip(g.stations, s.tags, strict=True):
+        if station.use != "pin" and tag != but:
+            use = " as a pilot" if station.use == "pilot" else ""
+            how = f"with {drill_for(station.part.bore).name}{use}, {_how_far(rows[tag], station)}"
+            drills.setdefault(how, []).append(tag)
+    return "; ".join(f"{tag_list(tags)} {how}" for how, tags in drills.items())
+
+
+def _on_a_line(
+    part: MadePart, rows: Sequence[HoleRow], team: TeamProfile, use: PartUse | None, name: str, g: DrillGuide,
+    s: Setup, n: int,
+) -> Step:  # fmt: skip
+    """A guide that is put on one hole, which is made by hand, and turned to a line."""
+    assert isinstance(g, PlateGuide)
+    assert g.line is not None
+    of, first = {r.tag: r for r in rows}, s.tags[0]
+    d, drill = datum(part, s.face), drill_for(g.stations[0].part.bore).name
+    edge = g.edges[g.line].upper()
+    away = abs(g.corner[g.line] - (d.x0, d.y0)[g.line])
+    todo = [
+        f"Tape the paper template on. Center punch {first} through it, and only {first}. Take the template "
+        f"off and drill {first} with {drill}, right through.",
+        f"Measure {both(away)} from {edge} near both ends of the plate, and draw a straight line through the "
+        "two marks.",
+        f"Put the guide on the {s.face.upper()} face with its LINE side towards {edge}. Put the shank of a "
+        f"second {drill} drill through its bushing {first} into the hole. Check the version and the face "
+        "engraved on it.",
+        "Turn the guide until its LINE side lies on the line, or is equally far from it at both ends. "
+        f"{_hold(g)}.",
+        f"Drill {_which_drills(g, s, of, but=first)}.",
+    ]
+    words = (
+        "These holes are too far from the edges for a guide that is pushed against them. This guide goes on "
+        "one hole that you drill by hand, and that puts all the others in their places beside it:\n"
+    )
+    words += "\n".join(f"- {t}" for t in todo)
+    among = group_error(part, [g], s.tags, team)
+    words += (
+        f"\nEach hole is then within {both(among)} of its place beside the others. All of them together may "
+        f"be {both(turned_error(part, g, team))} from their place on the plate. "
+        f"{_moved_together(part, use, s)}"
+    )
+    return Step(f"Drill with guide {name}", words.rstrip(), picture=f"{name}-{n}")
+
+
+def _moved_together(part: MadePart, use: PartUse | None, s: Setup) -> str:
+    """What a bolt pattern does that is right in itself, but not quite in its place on the plate."""
+    here = [(t, n) for _, tags, t, n in must_fit(part, use) if not {*tags} - {*s.tags}] if use else []
+    out = []
+    if any(t.behind for t, _ in here):
+        out.append(
+            "A tube between two plates then leans a little. That does no harm if you put in all its screws "
+            "before you tighten any."
+        )
+    for words in dict.fromkeys(w for t, n in here if t.loops for w in t.loops[n]):
+        out.append(
+            f"But {words}, and this guide cannot promise that. Measure it when both shafts are in. If it is "
+            "less or more, do not run it: show it to a mentor."
+        )
+    return " ".join(out)
 
 
 def _how_close(
@@ -679,22 +786,48 @@ def _short_name(other: str) -> str:
     return other.partition(",")[0].partition(" (")[0]
 
 
-def _with_others(part: MadePart, rows: Sequence[HoleRow], use: PartUse) -> list[Step]:
+def _with_others(
+    part: MadePart, rows: Sequence[HoleRow], use: PartUse, guides: Sequence[DrillGuide], team: TeamProfile
+) -> list[Step]:
     """Try a bought part that has its threads already, and drill what only a part that goes in can show."""
-    out = []
-    for t in use.plan:
-        if t.how == "try":
-            tags = tag_list(tags_of(part, rows, [i for g in t.groups for i in g]))
-            words = (
-                f"Put {t.other} in its place and turn a screw by hand through each of {tags} into it. It is "
-                "bought with its threads, so nothing can be marked or drilled through it. If a screw does "
-                "not start, do not force it. Stop and show it to a mentor."
-            )
-            out.append(Step(f"Try {_short_name(t.other)}", words))
+    out = [_try(part, rows, use, t, guides, team) for t in use.plan if t.how == "try"]
     for m in use.marked:
         words = f"{m.words} The drill is {drill_for(m.hole)}. These holes are not on the drawing."
         out.append(Step("Mark and drill the holes for the hub screws", words))
     return out
+
+
+def _try(
+    part: MadePart, rows: Sequence[HoleRow], use: PartUse, t: Through, guides: Sequence[DrillGuide],
+    team: TeamProfile,
+) -> Step:  # fmt: skip
+    groups = [tags_of(part, rows, g) for g in t.groups]
+    tags = tags_of(part, rows, [i for g in t.groups for i in g])
+    room, off = use.room(t), max(group_error(part, guides, g, team) for g in groups)
+    words = f"Put {t.other} in its place and turn a screw by hand through each of {tag_list(tags)} into it. "
+    if t.behind:
+        words += "Do it before the plug goes into its tube. "
+    words += "If a screw does not start, do not force it. "
+    if room is not None and room < off:
+        words += (
+            f"That can happen here: each of these holes may be only {both(room)} off, and ours may be "
+            f"{both(off)} off. "
+        )
+        size = roomy_hole(next(r.hole.hole.for_fastener or "" for r in rows if r.tag in tags))
+        gap = (size.diameter - thread(size.for_fastener or "").major) / 2
+        if gap >= off:
+            words += (
+                f"With a mentor, open them to {drill_for(size.diameter)}. Then each may be {both(gap)} off, "
+                "and the head of the screw still covers the hole. "
+            )
+    if t.behind:
+        words += (
+            "Hold the plug on with the screws that do start, and push a fine pen from behind through the "
+            "empty thread: it goes right through the plug. The mark shows which way the hole is off. "
+        )
+    else:
+        words += "Do not drill through it: that spoils its threads. "
+    return Step(f"Try {_short_name(t.other)}", words + "Then stop and show it to a mentor.")
 
 
 def _tap(part: MadePart, rows: Sequence[HoleRow]) -> list[Step]:
@@ -809,8 +942,9 @@ def machines(part: MadePart, use: PartUse | None = None) -> list[str]:
 
 
 def _tools(
-    part: MadePart, rows: Sequence[HoleRow], guides: bool, loose: bool, use: PartUse | None
-) -> list[str]:
+    part: MadePart, rows: Sequence[HoleRow], guides: Sequence[DrillGuide | MiterGuide], loose: bool,
+    use: PartUse | None,
+) -> list[str]:  # fmt: skip
     form = _form(part)
     out = ["safety glasses", "calipers", "tape measure", "marker and scriber"]
     out.append(SAWS.get(form, "chop saw with a stop block"))
@@ -821,8 +955,11 @@ def _tools(
         out.append("two clamps")
     if guides:
         out.append("the printed guides listed below")
-    if loose or marked:
+    by_line = any(isinstance(g, PlateGuide) and g.line is not None for g in guides)
+    if loose or marked or by_line:
         out.append("center punch and hammer")
+    if by_line:
+        out.append("long straight ruler")
     if form == "round tube" and (rows or marked):
         out.append("V-block")
     if any(r.hole.hole.diameter > LARGE_HOLE for r in rows):
@@ -960,4 +1097,7 @@ def _minutes(part: MadePart, rows: Sequence[HoleRow], guides: Sequence[tuple[str
     return int(-(-total // 5) * 5)
 
 
-__all__ = ["DrilledThrough", "Step", "WorkPlan", "drilled_through", "machines", "plan_work", "shop_notes"]
+__all__ = [
+    "DrilledThrough", "Step", "WorkPlan", "drilled_through", "machines", "must_fit", "plan_work",
+    "shop_notes",
+]  # fmt: skip

@@ -42,6 +42,8 @@ from frccad.calc.fasteners import (
     is_polycarbonate,
     material_kind,
 )
+from frccad.catalog.registry import component
+from frccad.checks.manufacturing import drill_for
 from frccad.core import geometry
 from frccad.core.assembly import Assembly, Contact, Node, Placed, Ref
 from frccad.core.features import DrilledHole, MadePart, Through
@@ -866,7 +868,28 @@ def _clearance_for(leaf: Placed, screw_thread: str, fit: str) -> Hole:
     hole = size.hole("free" if fit == "free" else "close")
     if leaf.part.origin is Origin.PRINTED:
         return replace(hole, diameter=round(hole.diameter + printed_slip(), 3))
-    return hole
+    return roomy_hole(screw_thread) if fit == "roomy" else hole
+
+
+def roomy_hole(screw_thread: str) -> Hole:
+    """The clearance hole for a group of screws whose threads somebody else has cut: 7/32 in for a #10.
+
+    A close hole suits one screw, or parts that are drilled through each other. Nothing can be drilled through
+    the threads of a gearbox or a tube plug, and then ASME B18.3 gives the larger "normal fit": Unbrako
+    Engineering Guide page 82. For a #10 that is 0.221 in, and 7/32 in is the drill that everybody has beside
+    it. Each hole may be 0.36 mm off, against 0.08 mm in a #9 hole, and a printed guide is good to 0.30 mm.
+    The head of the screw still covers the hole all round. Metric threads get the medium fit of ISO 273.
+    """
+    size = thread(screw_thread)
+    for row in component("generic.thread-and-hole-table-inch").record.options:
+        if row["thread"] == size.name:
+            wide = inch(row["clearance_asme_normal_in"])
+            return Hole(drill_for(wide).diameter, for_fastener=size.name)
+    return size.hole("free")
+
+
+def _is_threaded_by_a_maker(plan: _Plan) -> bool:
+    return plan.target is not None and plan.target.threaded and _made(plan.target.leaf.part) is None
 
 
 # Finding the parts -------------------------------------------------------------------------------------
@@ -1162,7 +1185,7 @@ def fasten(
     into: Into = "auto",
     head_on: Node | None = None,
     near_wall: bool = False,
-    fit: Literal["close", "free"] = "close",
+    fit: Literal["auto", "close", "free", "roomy"] = "auto",
     washers: Washers = "auto",
     nut: NutStyle = "nylon",
     crush: Literal["sleeve", "block"] | None = None,
@@ -1190,6 +1213,9 @@ def fasten(
     wall of a tube. ``crush`` fills the hollow of a tube that
     is bolted right through: "sleeve" adds a metal spacer on each screw, "block" a printed block. Without it
     the result lists the holes in ``needs_crush_support``.
+
+    ``fit`` is how much room a screw gets. "roomy" is :func:`roomy_hole`, for threads that a maker has cut.
+    "auto" takes that where several screws go into such threads, and a close hole everywhere else.
 
     ``only`` picks holes by index, from 0. ``length`` forces a screw length. ``thread`` defaults to the
     maker's thread, then to the team's 10-32. ``reason`` explains any other thread on the drawing.
@@ -1380,7 +1406,8 @@ def _fasten(
     for plan in plans:
         job = _choose(plan, want, chosen, nut_style, washers, length, room, reason or why)
         jobs.append(job)
-        cuts += _screw_cuts(plan, job, chosen, fit)
+        roomy = fit == "auto" and len(plans) > 1 and _is_threaded_by_a_maker(plan)
+        cuts += _screw_cuts(plan, job, chosen, "roomy" if roomy else fit)
     _merge(cuts)
     _refuse_clashes(cuts)
     _apply(assembly, cuts, result)
