@@ -898,7 +898,8 @@ def _wide_holes(name: str) -> list[tuple[float, float]]:
     """The standard's sizes above a close hole, each with the largest that it still allows."""
     for row in component("generic.thread-and-hole-table-inch").record.options:
         if row["thread"] == name:
-            return [(inch(row["clearance_asme_normal_in"]),) * 2]
+            normal = inch(row["clearance_asme_normal_in"])
+            return [(normal, normal)]
     for row in component("generic.thread-and-hole-table-metric").record.options:
         if row["thread"] == name:
             medium, coarse = row["clearance_normal_mm"], row["clearance_loose_mm"]

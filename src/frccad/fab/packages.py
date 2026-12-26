@@ -62,11 +62,18 @@ from frccad.export.bom import is_estimate
 from frccad.export.reports import ToolPart
 from frccad.fab.assembly_sheets import ASSEMBLY, assembly_sheets
 from frccad.fab.drawings import drawing, hole_cells, stock_lines, view_frame
-from frccad.fab.fits import PartUse, find_uses, part_key
+from frccad.fab.fits import PartUse, find_uses, part_key, tags_of
 from frccad.fab.fixtures import MiterGuide, miter_guide
 from frccad.fab.guides import DrillGuide, PlateGuide, Setup, ShaftGuide, Style, TubeGuide
 from frccad.fab.index import Entry, Pictures, read_first
-from frccad.fab.planning import drill_guides, drilled_by, group_error, group_guides, not_drilled
+from frccad.fab.planning import (
+    drill_guides,
+    drilled_by,
+    group_error,
+    group_guides,
+    not_drilled,
+    shafts_error,
+)
 from frccad.fab.sheets import GREY, MARGIN, Sheet, line_step, look, wrap
 from frccad.fab.shop import (
     FabError,
@@ -107,6 +114,7 @@ class PartPackage:
     files: tuple[str, ...]
     notes: tuple[str, ...] = field(default=())  # problems and things that were not checked
     was: str = ""  # what the package was for until now, when its number went to a part with another name
+    stop: tuple[str, ...] = ()  # why the job card says not to make the part yet
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,7 +167,7 @@ def part_package(
     if not force and old.get("digest") == digest and all((home / f).exists() for f in old["files"]):
         return PartPackage(
             home, home / old["index"], old["revision"], old["version"], False, tuple(old["files"]),
-            tuple(old["notes"]),
+            tuple(old["notes"]), stop=tuple(old.get("stop", ())),
         )  # fmt: skip
     revision, history = _revision(old, part)
     folder.mkdir(parents=True, exist_ok=True)
@@ -171,7 +179,7 @@ def part_package(
         manifest = {
             "part_id": part.part_id, "name": name, "quantity": quantity, "revision": revision,
             "version": stamp(part), "key": part.key, "digest": digest, "index": index, "files": files,
-            "guides": writer.guide_facts(), "notes": notes, "history": history,
+            "guides": writer.guide_facts(), "stop": writer.stop, "notes": notes, "history": history,
         }  # fmt: skip
         (work / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
         _install(work, home, old)
@@ -187,6 +195,7 @@ def part_package(
         tuple(files),
         tuple(notes),
         "" if was == name else was,
+        tuple(writer.stop),
     )
 
 
@@ -247,10 +256,9 @@ def part_packages(
         Entry(j.part, j.quantity, j.about.use if j.about else None, j.picture)
         for j in jobs if _label(j.part) not in failed
     ]  # fmt: skip
-    read_first(
-        assembly, folder, entries, settings=settings, sheets=sheets is not None,
-        without=without | {name: why for name, why in failed.items() if name != ASSEMBLY},
-    )  # fmt: skip
+    not_yet = {p.folder.name: f"its job card says why. {p.stop[0]}" for p in out if p.stop}
+    not_yet |= without | {name: why for name, why in failed.items() if name != ASSEMBLY}
+    read_first(assembly, folder, entries, settings=settings, sheets=sheets is not None, without=not_yet)
     if failed:
         raise PackagesError(out, failed)
     return out
@@ -401,16 +409,62 @@ def _plan_guides(
     if use is None or part.stock().get("form") != "sheet":
         return guides, notes
     # A bolt pattern that must fit bought threads, and that no guide from the edges drills in one go.
-    far = [
-        tags
-        for room, tags, _, _ in must_fit(part, use)
-        if group_error(part, guides, tags, team) > max(room, team.accuracy[Accuracy.GUIDE].value)
-    ]
-    by_line = group_guides(part, far, skip=skip, team=team) if far else []
+    far, near = list[list[str]](), list[str]()
+    for room, tags, _, _ in must_fit(part, use):
+        if group_error(part, guides, tags, team) > max(room, team.accuracy[Accuracy.GUIDE].value):
+            far.append(tags)
+        else:
+            near += tags
+    groups = _together(part, use, guides, far, skip, team)
+    leave = set(near).difference(*groups)  # a guide with a LINE takes no hole out of a pattern that is fine
+    by_line = group_guides(part, groups, skip=[*skip, *leave], team=team)
     if by_line:
         made = [t for g in by_line for s in g.setups for t, _ in drilled_by(part, g, s)]
         guides, notes = _edge_guides(part, [*skip, *made], team, style)
     return [*guides, *by_line], notes
+
+
+def _together(
+    part: MadePart, use: PartUse, guides: Sequence[DrillGuide], far: Sequence[list[str]], skip: list[str],
+    team: TeamProfile,
+) -> list[list[str]]:  # fmt: skip
+    """What each guide with a LINE drills: the groups ``far`` from every edge, and what must fit beside them.
+
+    That is the posts of a gearbox's outer plate, which has a bearing for the same shaft, and the other shaft
+    of a belt or a chain that nothing can adjust. Each joins a group where one guide can still be made.
+    """
+    rows, groups = hole_table(part), [set(tags) for tags in far]
+    places = [{tag for tag, _ in drilled_by(part, g, s)} for g in guides for s in g.setups]
+    placed = set[str]().union(*places)
+    posts = {holes: held for t in use.plan for holes, (_, held) in zip(t.groups, t.outer, strict=False)}
+
+    def joined(more: Sequence[int]) -> tuple[set[str], list[PlateGuide]]:
+        whole = set(tags_of(part, rows, more))
+        whole = whole.union(*(g for g in groups if g & whole))
+        return whole, group_guides(part, [sorted(whole)], skip=skip, team=team)
+
+    def keep(whole: set[str]) -> None:
+        groups[:] = [*(g for g in groups if not g & whole), whole]
+
+    for holes, held in posts.items():
+        if any(g & set(tags_of(part, rows, holes)) for g in groups):
+            whole, guide = joined([*holes, *held])
+            if guide:
+                keep(whole)
+    for loop in (x for x in use.loops if len(x.shafts) == 2):
+        a, b = (set(tags_of(part, rows, s)) for s in loop.shafts)
+        if any(place >= a | b for place in [*places, *groups]):
+            continue
+        both = [i for s in loop.shafts for i in s]
+        for more in ([*both, *(i for s in loop.shafts for i in posts.get(s, ()))], both):
+            whole, guide = joined(more)
+            # Guides from the edges stay, unless this one makes the belt or the chain right.
+            if guide and (
+                not placed >= a | b or shafts_error(part, guide, a, b, team) <= min(loop.low, loop.high)
+            ):
+                keep(whole)
+                break
+    return [sorted(g) for g in groups]
 
 
 def _edge_guides(
@@ -561,7 +615,8 @@ class _Writer:
     about: OnRobot | None = None
     tools: list[tuple[str, Tool]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
-    problems: list[str] = field(default_factory=list)  # reasons not to make the part yet
+    problems: list[str] = field(default_factory=list)  # errors from the manufacturing checks
+    stop: list[str] = field(default_factory=list)  # every reason not to make the part yet
 
     @property
     def stem(self) -> str:
@@ -583,6 +638,7 @@ class _Writer:
         if self.pictures:
             self._render()
         plan = plan_work(self.part, self.tools, self.team, self.use)
+        self.stop = [*plan.stop, *self.problems]
         index = f"{self.stem}.pdf"
         _JobCard(self, plan, self.folder / index).write()
         return index, [*self.problems, *self.notes]
@@ -877,8 +933,7 @@ class _JobCard:
 
     def _stop(self, s: Sheet, y: float) -> float:
         """Holes that nothing here can place, and errors from the manufacturing checks, before any cut."""
-        problems = [*self.plan.stop, *self.job.problems]
-        if not problems:
+        if not (problems := self.job.stop):
             return y
         shown = problems[:5]
         if more := len(problems) - len(shown):

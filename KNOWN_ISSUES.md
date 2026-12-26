@@ -95,9 +95,14 @@ has looked at those results yet.
 ## Drill guides
 
 - A guide holds about 0.3 mm (assumed). A #10 clearance hole forgives 0.15 mm. The card warns where that matters.
-- A bolt pattern far from the edges of a plate is right in itself, but may be 0.9 mm from its place. A belt or chain with
-  no tensioner can then be too tight or too loose. The card names it. Nothing puts the two shafts right for you.
-- Some hole sizes have no drill bushing in the catalog. The card then says to mark those by hand.
+- A bolt pattern far from the edges of a plate is right in itself, but may be 0.8 to 1.4 mm from its place. Laying its
+  guide on the line by eye adds more, which nobody has measured. Each card says how much a small slip moves the last hole.
+- **No belt or chain between two fixed shafts surely fits**, because even one guide can put the shafts 0.6 to 0.7 mm off.
+  The card then starts with "Do not make this part yet". So `demo_roller`, `demo_shooter`, `demo_intake`, `demo_robot`
+  and `demo_indexer` have side plates with that box: they show mechanisms, and still need adjusters before a team cuts
+  them. The framework has none ready for a chain that turns all the time.
+- No check looks at the drill chuck or the press head. Bring the drill down beside the clamps before you switch on.
+- How far a clamp reaches is a number from a shop's page for one clamp (`clamp_reach_mm` in `team/profile.yaml`).
 - Print the card, drawing, template and guide of one part together. Do not mix them with older prints.
 
 ## Assembly sheets

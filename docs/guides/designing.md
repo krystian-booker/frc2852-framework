@@ -22,9 +22,8 @@ There `fasten` drills 7/32 in, which forgives 0.37 mm. So:
 - **Keep gearboxes and tube plugs near a square corner of a plate**, or within about 9 in of one of its two square
   edges. A guide that is pushed against the edges puts them within 0.3 mm, or 0.7 mm where it has to move along.
   Further in, the whole group can be 0.9 mm off.
-- **Give every belt and chain a way to be tightened**, unless its two bearings sit in one plate that is drilled with a guide.
-  A chain that runs more than 18 in from sprocket to sprocket needs a turnbuckle or an idler in any case, because chain
-  gets longer as it wears.
+- **Give every belt and chain a way to be tightened.** Even two holes from one guide can be 0.6 mm from their distance. A
+  belt allows 0.08 mm too much and a chain 0.46 mm. Without an adjuster the job card says "Do not make this part yet".
 - **Two bearings per shaft.** A third one fights the other two when holes are hand-drilled.
 - **Straight saw cuts are cheap.** Curves in plate are cut by hand from a paper template, so keep them few and gentle.
 - **Print what is complicated**: bearing blocks for light loads, spacers, pulleys, sensor mounts, drill guides. Do not

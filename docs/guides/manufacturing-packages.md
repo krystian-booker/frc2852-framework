@@ -78,8 +78,9 @@ Some rules for the parts:
 Calling it again is quick when nothing changed. When the part changes, the revision letter goes up, the old
 files are replaced, and files that you added yourself are left alone. A guide that fails its own checks is never
 written: a note says which check, and the card tells the student to mark those holes by hand. If the part itself
-has a fault, the card says "Do not make this part yet" at the top. Packages of parts that
-the design no longer has are moved to `OLD-DO-NOT-MAKE`. Give each part a number that it keeps: when numbers move from
+has a fault, the card says "Do not make this part yet" at the top, and why. `frc-cad package` prints the same after
+`DO NOT MAKE` and ends with exit code 1, `--json` and `package.json` have it under `stop`, and `READ-FIRST.pdf` names
+the part. Packages of parts that the design no longer has are moved to `OLD-DO-NOT-MAKE`. Give each part a number that it keeps: when numbers move from
 one part to another, printed cards in the shop become wrong.
 
 The QR code holds a relative path unless you pass `base_url="https://..."`. A phone can show a relative path but
@@ -113,20 +114,38 @@ hole may be off by the gap round its screw, which is half of what the hole and t
 - `fasten` gives 7/32 in where several screws go into such threads. The standard means its normal fit for this
   (Unbrako Engineering Guide, page 82). The head of the screw still covers the hole. Holes with a nut, single
   screws and printed parts keep their size. `fit="close"` or `fit="roomy"` asks for one or the other.
+- Other screws get a larger hole in the same way, if the catalog has a drill bushing to start it with: #25 for M3, #9
+  for M4 and 8-32. Where it has none, as for M2, the hole keeps its close fit.
 - A printed guide is good to 0.30 mm, so it is good enough for a 7/32 in hole. A hand mark, at 0.80 mm, never is.
-- **Far from every edge** a plate gets a small guide marked LINE for each such group. The student drills one hole
-  from a mark, puts the drill through the guide into it, turns the guide to a line drawn on the plate, clamps it and
-  drills the rest. The holes are then within 0.35 mm beside each other. All of them together are as far off as that
-  first mark, and a little more at the end of the guide: the card gives the number.
+- **Far from every edge** a plate gets a small guide marked LINE for each such group. All first holes are marked in
+  one step, with the paper template taped on once. For each guide the student drills one hole from its mark, puts
+  a second drill through the guide into it, turns the guide to a line drawn on the plate and clamps it. Then that
+  drill **comes out again**, because the drill chuck needs its room, and the rest is drilled. The holes are then
+  within 0.35 mm beside each other. All of them together are as far off as that first mark, and a little more at the
+  end of the guide: the card gives the number. How well the guide lies on the line is not counted, because nobody
+  has measured it. The card says how much a slip moves the last hole.
+- **Clamps must reach the guide.** Such a guide is made longer until two clamps reach it from an edge, side by side.
+  `clamp_reach_mm` in the team profile says how far a clamp reaches: 87 mm, or 3-1/2 in, for a common 6 in C-clamp.
+  Measure yours. The card says how far they have to reach. Where no such guide can be printed, the card says stop.
 - A group that is 0.8 mm off as a whole does no harm to its own screws. A tube between two plates leans by up to
-  1.6 mm from end to end, so put in all its screws before you tighten any. **A belt or a chain between two fixed
-  shafts can be too tight or too loose.** The card names it and says what the distance must be.
+  1.6 mm from end to end, so put in all its screws before you tighten any.
+- **A gearbox with an outer plate**: the holes for the posts of that plate go into the same guide as the gearbox, if
+  one can be printed. The card also says to turn the shaft by hand in the outer bearing before any screw is tight.
 - If no guide can hold such a group, the first page says "Do not make this part yet", and why.
 - The last steps of the card try the bought part on. A REV tube plug is open at the back, because its holes are
   "10-32 UNF THRU ALL" (REV drawing REV-21-3612-DR). So a pen from behind shows which way a hole is off, as long as
   the plug is not in its tube yet. A mark like that is a way to find a mistake. It is not good enough to drill from.
 - The holes for SDS MK4i modules are 7/32 in too. SDS's CAD file shows 0.201 in, which leaves less room than a
   guide needs. See `DECISIONS.md`, 11.
+
+### A belt or a chain that nothing can adjust
+
+The shafts of a belt may be 0.08 mm too far apart or 0.51 mm too close, and those of a chain 0.46 or 1.52 mm: these are
+the limits of `power.belt-length` and `power.chain-length`. One guide can put two holes 0.6 mm from their distance, or
+0.7 mm where the guide starts from a hole. Two hand marks can be 1.6 mm off. So for every belt and chain between two fixed shafts, the software compares the
+two. Both shafts come from one guide where one can be printed. If the loop does not fit even with the worst holes,
+the first page says "Do not make this part yet", with the numbers. The cure is an adjuster: see
+[mechanisms.md](mechanisms.md#every-chain-needs-an-adjuster). The checklist also gives the distance to measure.
 
 ### Two lengths for the lathe
 

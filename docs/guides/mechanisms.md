@@ -179,9 +179,12 @@ Holes that you drill by hand are never exact, and a new chain gets longer as it 
 | From the gearbox to an arm or a linkage | `cam=1` or `cam=-1`: a printed cam that presses on the loose run |
 | Along an arm, with `keep_level` | a turnbuckle, always |
 | On an elevator | a turnbuckle, always |
-| From the gearbox to a roller, or from roller to roller | none yet, so its holes alone decide how tight it is |
+| From the gearbox to a roller, or from roller to roller | none ready. Use a belt with an idler, if one is strong enough. `chain_cam` in `frccad.generators.cams` puts a cam beside any chain of two sprockets, but nobody has tried one on a chain that turns all the time, and the chain slides on it |
 
 A belt cannot get a turnbuckle. `_idler` in `designs/demo_intake.py` shows an idler for one, on a screw that can move.
+
+Without an adjuster, the holes would have to be right to 0.08 mm for a belt and 0.46 mm for a chain. A printed guide
+cannot do that surely. So the job card of the plate that holds both shafts says "Do not make this part yet".
 
 ## Before you size it
 

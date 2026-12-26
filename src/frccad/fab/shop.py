@@ -313,11 +313,12 @@ def hole_table(part: MadePart) -> list[HoleRow]:
     counts: dict[str, int] = {}
     out = []
     hollow = part.stock().get("form") in {"rectangular tube", "round tube"}
+    measured_from = {face: datum(part, face) for face in dict.fromkeys(h.face for h in holes)}
     for h in holes:
         kind = (round(h.hole.diameter, 2), h.hole.thread, h.hole.depth, h.process)
         letter = letters.setdefault(kind, _letter(len(letters)))
         counts[letter] = counts.get(letter, 0) + 1
-        d = datum(part, h.face)
+        d = measured_from[h.face]
         along, across = d.measure(h.x, h.y)
         tag = f"{letter}{counts[letter]}"
         out.append(HoleRow(tag, h.face, along, across, d.edge, drill_for(h.hole.diameter), h, hollow))
