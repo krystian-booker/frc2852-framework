@@ -12,7 +12,14 @@ from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.core.interfaces import HolePattern, Port, Zone
 from frccad.core.part import LOD, Origin, Part
-from frccad.generators.electronics import Spot, cradle, electronics_tray
+from frccad.generators.electronics import (
+    Spot,
+    cradle,
+    electronics_plate,
+    electronics_tray,
+    fasten_devices,
+)
+from frccad.generators.fastening import fasten
 from frccad.parts.battery import Battery, BatteryBox, BatteryStrap
 from frccad.parts.controllers import SparkMax
 from frccad.parts.electrical import (
@@ -28,6 +35,8 @@ from frccad.parts.electrical import (
     device,
     screw_for,
 )
+from frccad.parts.fasteners import Washer
+from frccad.parts.stock import Plate
 from frccad.units import inch, to_inch
 
 
@@ -331,6 +340,8 @@ def test_tray_holds_each_device_where_it_was_put():
         ({"a": Spot(Systemcore(), 0, 0), "b": Spot(device("ctre.pigeon-2"), 10, 0)}, "same place"),
         ({"a": Spot(PDH(), 0, 0)}, "hangs over the edge"),
         ({"a": Spot(device("ctre.pigeon-2"), 75, 75)}, "screw"),
+        # Its lip ends 4.2 mm from the middle of a screw. A 5/8 in washer needs 7.9 mm, and some play.
+        ({"a": Spot(Radio(), 40, -91 + 4.2 + 3.3 + Radio().size()[1] / 2)}, "washer needs 8.1 mm round it"),
     ],
 )
 def test_impossible_trays_are_refused(spots, message):
@@ -354,6 +365,78 @@ def test_ties_run_through_the_makers_notches(held, apart):
     mount = unit.interface("mount").spec
     assert isinstance(mount, HolePattern)
     assert len(mount.points) == 2
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: cradle(Radio()),
+        lambda: cradle(SparkMax()),
+        lambda: cradle(Radio(), screw="1/4-20"),
+        lambda: electronics_tray(  # the example at the top of the module
+            {
+                "systemcore": Spot(Systemcore(), 0, 45),
+                "power": Spot(device("rev.mini-power-module"), 0, -30),
+            },
+            size=(180, 180),
+        ),
+    ],
+)
+def test_the_washers_that_hold_a_tray_down_fit_beside_the_devices(make):
+    """The lips of the radio's cradle were cut 0.14 mm by the washer that fasten() itself had chosen."""
+    robot = Assembly("robot")
+    pan = robot.add(
+        Plate(thickness=inch(0.125), size=(400, 300), material="polycarbonate"), "pan", at=Frame.identity()
+    )
+    tray = make()
+    fasten_devices(tray)
+    unit = robot.add(tray, "tray")
+    robot.mount(unit["mount"], pan["top"])
+    fasten(robot, unit["mount"], [pan])
+    wide = [p.part for p in robot.parts() if isinstance(p.part, Washer)]
+    assert min(w.outer_diameter for w in wide) >= inch(0.62)
+    meet = find_overlaps(robot.parts(), intended=intended_contacts(robot))
+    assert [o for o in meet if not o.intended] == []  # a screw in its nut is meant
+
+
+def test_a_plate_has_a_hole_for_each_cable_tie_of_a_device_without_screw_holes():
+    """The SPARK MAX is 1.375 in wide, and REV's drawing has its two notches 44.0 mm apart."""
+    unit = electronics_plate({"left": Spot(SparkMax(), 10, -5, turn=90)}, size=(120, 120))
+    plate = _part(unit, "plate")
+    assert isinstance(plate, Plate)
+    beside = (inch(1.375) + inch(0.25)) / 2
+    want = {(10 + a * beside, -5 + b * 22) for a in (-1, 1) for b in (-1, 1)}
+    got = {(h.x, h.y) for h in plate.holes}
+    assert all(any(math.dist(w, g) < 0.6 for g in got) for w in want)
+    assert len(got) == 4
+    assert {(h.hole.diameter, h.reason) for h in plate.holes} == {(inch(0.25), "open: cable tie for left")}
+    assert any("four holes beside it" in n for n in unit.notes)
+    ours = electronics_plate({"held": Spot(device("brainboxes.sw-005"), 0, 0)}, size=(180, 160))
+    assert any("the place of the ties is our choice" in n for n in ours.notes)
+
+
+L_SHAPE = [(-80, -80), (80, -80), (80, 0), (0, 0), (0, 80), (-80, 80)]
+
+
+@pytest.mark.parametrize(
+    ("spots", "shape", "message"),
+    [
+        ({"a": Spot(SparkMax(), 50, 0)}, {"size": (100, 76)}, "a hangs over the edge of the plate"),
+        ({"a": Spot(device("ctre.pigeon-2"), 45, 0)}, {"size": (100, 76)}, "a hangs over the edge"),
+        ({"a": Spot(SparkMax(), 0, 0)}, {"size": (100, 40)}, "no plate for a tie"),
+        ({"a": Spot(SparkMax(), 40, 40)}, {"outline": L_SHAPE}, "a hangs over the edge"),
+        ({"a": Spot(SparkMax(), -5, -25)}, {"outline": L_SHAPE}, "no plate for a tie"),
+        ({"a": Spot(SparkMax(), 0, 20), "b": Spot(SparkMax(), 0, -17)}, {"size": (160, 160)}, "b covers"),
+    ],
+)
+def test_a_device_that_a_plate_cannot_hold_is_refused(spots, shape, message):
+    with pytest.raises(ValueError, match=message):
+        electronics_plate(spots, **shape)
+
+
+def test_a_device_may_fill_one_arm_of_a_plate():
+    unit = electronics_plate({"a": Spot(SparkMax(), -5, -40)}, outline=L_SHAPE)
+    _clean(unit)
 
 
 def test_a_tie_position_that_is_our_choice_is_said_so():

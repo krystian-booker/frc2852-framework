@@ -429,6 +429,50 @@ def test_one_part_of_an_assembly_can_be_named_by_its_face() -> None:
         fasten(a, plate["top"], [whole["near"], whole["lower"]], points=[(20, 0)], crush="sleeve")
 
 
+def base_with_pan(under: float) -> Assembly:
+    """A rail with a belly pan ``under`` mm below its top wall, like a drivetrain."""
+    base = Assembly("base")
+    rail = base.add(RectTube(length=300), "rail", at=Frame.identity())
+    top = (base.locate(rail) @ rail.item.interface("top").frame).origin[2]
+    base.add(Plate(thickness=EIGHTH, size=(600, 200)), "pan", at=Frame.at(z=top - under - EIGHTH))
+    base.expose("rail_top", rail["top"])
+    base.expose("pan_top", base.nodes["pan"]["top"])
+    return base
+
+
+def test_a_rivet_into_a_base_holds_its_rail_and_not_the_pan_far_below() -> None:
+    a = Assembly("robot")
+    base = a.add(base_with_pan(70), "base", at=Frame.identity())
+    plate = a.add(Plate(thickness=EIGHTH, size=(80, 20)), "plate")
+    a.mount(plate["bottom"], base["rail_top"].shifted(x=100))
+    for r in (
+        rivet(a, plate["top"], [base], points=[(0, 0)], name="whole"),
+        rivet(a, plate["top"], [base["rail_top"]], points=[(20, 0)], name="face"),
+    ):
+        assert {layer.part for layer in r.stacks[0].layers} == {"plate", "base/rail"}
+        assert any("base/pan is further on" in n for n in r.notes) is (
+            r.fasteners[0].name.startswith("whole")
+        )
+    # Both named one by one: then the gap is a fault, and the message says between what.
+    with pytest.raises(FastenError, match=r"gap between base/rail and base/pan .*base\[\"pan_top\"\]"):
+        rivet(a, plate["top"], [base["rail_top"], base["pan_top"]], points=[(-20, 0)])
+
+
+def test_a_part_inside_another_assembly_is_named_by_its_face() -> None:
+    a = Assembly("robot")
+    inner = base_with_pan(70)
+    base = a.add(inner, "base", at=Frame.identity())
+    plate = a.add(Plate(thickness=EIGHTH, size=(80, 20)), "plate")
+    a.mount(plate["bottom"], base["rail_top"].shifted(x=100))
+    with pytest.raises(FastenError, match=r"name it by an exposed face: base\[\"rail_top\"\]"):
+        rivet(a, plate["top"], [inner.nodes["rail"]], points=[(0, 0)])
+    closed = Assembly("closed")  # exposes nothing
+    a.add(closed, "closed", at=Frame.identity())
+    hidden = closed.add(Plate(thickness=EIGHTH, size=(80, 20)), "hidden", at=Frame.identity())
+    with pytest.raises(FastenError, match=r"expose\(\) a face of it"):
+        rivet(a, plate["top"], [hidden], points=[(0, 0)])
+
+
 def test_bought_parts_are_never_drilled() -> None:
     a = Assembly("t")
     g = a.add(Gusset(kind="90deg"), "gusset", at=Frame.identity())

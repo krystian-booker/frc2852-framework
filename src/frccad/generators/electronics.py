@@ -8,7 +8,7 @@
 
     tray = electronics_tray(
         {"systemcore": Spot(Systemcore(), 0, 45), "power": Spot(device("rev.mini-power-module"), 0, -30)},
-        size=(170, 180),
+        size=(180, 180),
     )
     fasten_devices(tray)
     brain = robot.add(tray, "brain")
@@ -25,8 +25,9 @@
 **Holding devices.** On a printed tray a device with screw holes stands on posts, and its screws go down into
 nuts in hexagonal pockets. The pockets are open at the underside, so fit the devices before the tray goes on
 the robot. On a plate the screws go right through to nuts underneath, so a plate needs free space under it:
-put it across two rails. A device without holes lies between two lips, and cable ties run through slots and a
-groove under the tray, in line with the device's own notches. The tray itself is held by ``mount``:
+put it across two rails. A device without holes is held by two cable ties, in line with its own notches. On a
+tray it lies between two lips, and the ties run through slots and a groove underneath. On a plate they run
+through four 1/4 in holes, so the plate must be larger than the device. The tray itself is held by ``mount``:
 ``fasten(robot, tray["mount"], [pan])``.
 
 :func:`fasten_devices` adds the screws and nuts when the catalog says how thick the device is under their
@@ -50,7 +51,7 @@ from frccad.core.assembly import Assembly, Node, Ref
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Face, Hole, HolePattern, Interface, Zone
 from frccad.core.part import LOD, Part
-from frccad.generators.fastening import fasten, rivet, screw_seat
+from frccad.generators.fastening import fasten, rivet, screw_seat, washer_reach
 from frccad.generators.structure import gusset_joint
 from frccad.parts.battery import PrintedPart
 from frccad.parts.bought import BoughtPart
@@ -70,7 +71,15 @@ NUT_ROOM = 0.3  # mm across flats, so that a nut presses in by hand
 LEAST_PLASTIC = 3.0  # mm of post between a device and its nut
 TIP_ROOM = 0.5  # mm between the tip of a device's screw and whatever the tray stands on
 TIE = (6.0, 2.5)  # mm: slot for the common 4.8 mm cable tie
+TIE_HOLE = inch(0.25)  # the same tie through a plate, where the shop drills a round hole
 LIP = (3.0, 6.0)  # mm: thickness and height
+LIP_GAP = 0.3  # mm between a lip and the device
+
+
+TIES_ARE_OURS = (
+    "the catalog has no cable-tie notches for it, so the place of the ties is our choice. Check on the real "
+    "part that they cover no connector."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +120,16 @@ class Seat:
         a, b = self.size[0] / 2 + margin, self.size[1] / 2 + margin
         frame = Frame.at(self.x, self.y).turned(self.turn)
         return [(p[0], p[1]) for p in (frame.point((sx * a, sy * b, 0)) for sx, sy in _CORNERS)]
+
+    def distance(self, x: float, y: float, lip: float = 0.0) -> float:
+        """From a point to the nearest edge of the footprint, made wider by a ``lip`` on each long side."""
+        px, py, _ = Frame.at(self.x, self.y).turned(self.turn).inverse().point((x, y, 0))
+        return math.hypot(max(abs(px) - self.size[0] / 2, 0.0), max(abs(py) - self.size[1] / 2 - lip, 0.0))
+
+    def tie_holes(self) -> list[tuple[float, float]]:
+        """Where a plate is drilled for the cable ties: beside the device, close enough to pull it down."""
+        frame, y = Frame.at(self.x, self.y).turned(self.turn), (self.size[1] + TIE_HOLE) / 2
+        return [(p[0], p[1]) for p in (frame.point((x, side * y, 0)) for x in self.ties for side in (-1, 1))]
 
 
 _CORNERS = ((-1, -1), (1, -1), (1, 1), (-1, 1))
@@ -220,8 +239,8 @@ class ElectronicsTray(PrintedPart):
             if not s.holes:
                 width = s.size[1]
                 lip, high = LIP
-                y_lip = width / 2 + 0.3 + lip / 2
-                y_tie = width / 2 + TIE[1] / 2 + 0.3
+                y_lip = width / 2 + LIP_GAP + lip / 2
+                y_tie = width / 2 + TIE[1] / 2 + LIP_GAP
                 run = max(s.ties) - min(s.ties) - TIE[0] - 6
                 for side in (-1, 1):
                     if run > 5:
@@ -250,15 +269,16 @@ def electronics_tray(
 ) -> Assembly:
     """A printed tray carrying ``devices``, centred on its own origin with its underside at z=0.
 
-    ``screws`` are the holes that hold the tray down; the default is one 8 mm in from each corner. ``lift`` is
-    the least height of the posts above the plate. Raises ``ValueError`` when two devices overlap or one hangs
-    over the edge.
+    ``screws`` are the holes that hold the tray down; the default is one in each corner, with room for its
+    washer. ``lift`` is the least height of the posts above the plate. Raises ``ValueError`` when two devices
+    overlap, one hangs over the edge, or a screw's washer would lie on a post or under a device.
     """
     seats = tuple(seat_for(n, spot, thickness + lift) for n, spot in devices.items())
     half = (size[0] / 2, size[1] / 2)
     if screws is None:
-        screws = [(sx * (half[0] - 8), sy * (half[1] - 8)) for sx, sy in _CORNERS]
-    _refuse_clashes(seats, half, screws, thread(screw).hole("close").diameter)
+        inset = math.ceil(washer_reach(screw))
+        screws = [(sx * (half[0] - inset), sy * (half[1] - inset)) for sx, sy in _CORNERS]
+    _refuse_clashes(seats, half, screws, washer_reach(screw))
     unit = Assembly(name)
     tray = unit.add(
         ElectronicsTray(
@@ -271,10 +291,7 @@ def electronics_tray(
         _add_device(unit, n, spot.device, tray[f"seat_{n}"])
     for seat in seats:
         if seat.ties and not _notches(devices[seat.name].device):
-            unit.notes.append(
-                f"{devices[seat.name].device.description}: the catalog has no cable-tie notches for it, so "
-                "the place of the ties is our choice. Check on the real part that they cover no connector."
-            )
+            unit.notes.append(f"{devices[seat.name].device.description}: {TIES_ARE_OURS}")
     unit.expose("mount", tray["mount"])
     unit.expose("top", tray["top"])
     return unit
@@ -343,7 +360,8 @@ def electronics_plate(
 
     Give ``size`` for a rectangle round the origin, or ``outline`` for any other shape. The underside is at
     z=0. Call :func:`fasten_devices`, put it across two rails and rivet it down through ``top``. The nuts need
-    free space under it.
+    free space under it. A device without screw holes gets four holes for cable ties. Raises ``ValueError``
+    when a device or its ties would not lie on the plate, or two devices are in the same place.
     """
     unit = Assembly(name)
     sheet = Plate(
@@ -352,15 +370,17 @@ def electronics_plate(
     )  # fmt: skip
     plate = unit.add(sheet, "plate", at=Frame.identity())
     seats = {n: seat_for(n, spot) for n, spot in devices.items()}
-    taken = list(seats.values())
-    for i, one in enumerate(taken):
-        for two in taken[i + 1 :]:
-            if _overlap(one.corners(), two.corners()):
-                raise ValueError(f"{one.name} and {two.name} are in the same place on the plate; move one")
+    _refuse_off_plate(list(seats.values()), sheet)
     for n, spot in devices.items():
         _add_device(unit, n, spot.device, plate["top"].shifted(spot.x, spot.y).turned(spot.turn))
+        for x, y in seats[n].tie_holes():
+            sheet.drill("top", x, y, TIE_HOLE, reason=f"open: cable tie for {n}")
         if seats[n].ties:
-            unit.notes.append(f"{spot.device.description} has no screw holes: hold it down with cable ties.")
+            text = f"{spot.device.description} has no screw holes: two cable ties go through the four holes "
+            text += "beside it and round it."
+            if not _notches(spot.device):
+                text += f" Note that {TIES_ARE_OURS}"
+            unit.notes.append(text)
     unit.expose("top", plate["top"])
     unit.expose("bottom", plate["bottom"])
     return unit
@@ -572,8 +592,9 @@ def _upright(assembly: Assembly, bracket: Node, spot: Ref) -> float:
 
 
 def _refuse_clashes(
-    seats: Sequence[Seat], half: tuple[float, float], screws: Sequence[tuple[float, float]], hole: float
+    seats: Sequence[Seat], half: tuple[float, float], screws: Sequence[tuple[float, float]], washer: float
 ) -> None:
+    """``washer`` is how far from its middle each screw of the tray needs a free, flat face."""
     for i, a in enumerate(seats):
         reach = [max(abs(x) for x, _ in a.corners()), max(abs(y) for _, y in a.corners())]
         if reach[0] > half[0] + 1e-6 or reach[1] > half[1] + 1e-6:
@@ -585,15 +606,50 @@ def _refuse_clashes(
         at = Frame.at(a.x, a.y).turned(a.turn)
         posts = [at.point((x, y, 0)) for x, y in a.holes]
         for x, y in screws:
-            r = hole  # half a washer: about one hole diameter
-            if any(math.hypot(px - x, py - y) < a.post / 2 + r for px, py, _ in posts):
+            where = f"the tray's screw at ({x:.0f}, {y:.0f}), whose washer needs {washer:.1f} mm round it"
+            if any(math.hypot(px - x, py - y) < a.post / 2 + washer for px, py, _ in posts):
                 raise ValueError(
-                    f"a post for {a.name} is too close to the tray's screw at ({x:.0f}, {y:.0f}): make the "
-                    "tray larger, or pass screws=[...]"
+                    f"a post for {a.name} is too close to {where}. Make the tray larger, or pass screws=[...]"
                 )
-            box = [(x - r, y - r), (x + r, y - r), (x + r, y + r), (x - r, y + r)]
-            if _overlap(a.corners(), box):
-                raise ValueError(f"{a.name} covers the tray's screw at ({x:.0f}, {y:.0f}); pass screws=[...]")
+            if a.distance(x, y, LIP_GAP + LIP[0] if a.ties else 0.0) < washer - 1e-6:
+                raise ValueError(
+                    f"{a.name} is too close to {where}. Make the tray larger, or pass screws=[...]"
+                )
+
+
+def _refuse_off_plate(seats: Sequence[Seat], plate: Plate) -> None:
+    """A tie needs a hole on each side of its device, with plate all round the hole."""
+    ring = list(zip(plate.outline, [*plate.outline[1:], plate.outline[0]], strict=True))
+
+    def off(shape: Sequence[tuple[float, float]]) -> bool:
+        x, y = (sum(v) / len(shape) for v in zip(*shape, strict=True))
+        crossed = [
+            (a[1] > y) != (b[1] > y) and x < a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1])
+            for a, b in ring
+        ]
+        return sum(crossed) % 2 == 0 or any(_overlap(edge, shape) for edge in ring)
+
+    for i, one in enumerate(seats):
+        for two in seats[i + 1 :]:
+            if _overlap(one.corners(), two.corners()):
+                raise ValueError(f"{one.name} and {two.name} are in the same place on the plate; move one")
+        if off(one.corners()):
+            raise ValueError(
+                f"{one.name} hangs over the edge of the plate. Move it, or make the plate larger"
+            )
+        for x, y in one.tie_holes():
+            r = TIE_HOLE  # from the middle, so half as much plate beside the hole as the hole is wide
+            box = [(x + a * r, y + b * r) for a, b in _CORNERS]
+            if off(box):
+                raise ValueError(
+                    f"{one.name} has no screw holes, so cable ties hold it, and there is no plate for a tie "
+                    f"at ({x:.0f}, {y:.0f}). Move it, or make the plate larger"
+                )
+            if two := next((s for s in seats if s is not one and s.distance(x, y) < TIE_HOLE / 2), None):
+                raise ValueError(
+                    f"{two.name} covers the hole at ({x:.0f}, {y:.0f}) for the cable tie of {one.name}. Move "
+                    "them further apart"
+                )
 
 
 def _overlap(a: Sequence[tuple[float, float]], b: Sequence[tuple[float, float]]) -> bool:
@@ -614,10 +670,10 @@ def cradle(
 ) -> Assembly:
     """A small tray for one device, with a screw tab at each side. The two screws are on the X=0 line."""
     seat = seat_for("device", Spot(device, 0, 0))
-    hole = thread(screw).hole("close").diameter
-    tab = 2 * hole + 4
+    tab = 2 * washer_reach(screw)
+    beside = max([seat.size[1] / 2 + LIP_GAP + LIP[0], *(abs(y) + seat.post / 2 for _, y in seat.holes)])
     length = seat.size[0] + (2 * POST_WALL if seat.holes else 0)
-    width = seat.size[1] + 2 * (tab + LIP[0] + 1)
+    width = 2 * (beside + tab)
     y = width / 2 - tab / 2
     label = name or f"cradle for {device.description}"
     return electronics_tray(
