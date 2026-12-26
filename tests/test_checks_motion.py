@@ -162,7 +162,11 @@ class HexArm(Part):
 
     def interfaces(self) -> Mapping[str, Interface]:
         bore = Bore(Profile.HEX, inch(0.5), 20, drives=True)
-        return {"bore": Interface("bore", Frame.identity(), bore)}
+        return {
+            "bore": Interface("bore", Frame.identity(), bore),
+            "top": Interface("top", Frame.at(z=20), Face(40, 40)),
+            "under": Interface("under", Frame.looking((0, 0, 0), "-Z", "+X"), Face(40, 40)),
+        }
 
     def build(self, lod: LOD) -> Any:
         from build123d import Box, Pos, RegularPolygon, extrude
@@ -217,6 +221,36 @@ def test_a_hex_bore_that_turns_on_a_fixed_hex_shaft_jams() -> None:
     [jam] = [f for f in run(a).findings if f.severity is ERROR]
     assert set(jam.parts) == {"axle", "arm"}
     assert "between the shaft and its bearing" in jam.fix
+
+
+@pytest.mark.parametrize(
+    ("second", "bad"),
+    [
+        (None, False),
+        ({"joint": "same"}, False),
+        ({"turn": 60, "joint": "same"}, False),
+        ({"turn": 17, "joint": "same"}, True),  # no hex shaft fits both bores
+        ({"joint": "other"}, True),  # two arms on one hex shaft cannot move apart
+        ({}, True),  # this one stands still while the shaft has to turn
+    ],
+)
+def test_a_joint_on_the_arm_turns_the_shaft_only_when_all_on_it_agrees(second: Any, bad: bool) -> None:
+    a = Assembly("pivot")
+    bearing = a.add(half_hex_bearing(), "bearing", at=Frame.at(z=200))
+    shaft = a.add(HexShaft(length=150), "shaft")
+    a.on_shaft(shaft["axis"], bearing["bore"], at=-2)
+    arm = a.add(HexArm(), "arm")
+    a.on_shaft(arm["bore"], shaft["axis"], at=30, joint=Joint("arm", "revolute", 0, 50))
+    if second is not None:
+        joint, turn = second.get("joint"), second.get("turn", 0)
+        other = a.add(HexArm(), "other")
+        if joint == "same":
+            a.mount(other["under"], arm["top"], turn=turn)
+        else:
+            swing = Joint("other", "revolute", 0, 50) if joint else None
+            a.on_shaft(other["bore"], shaft["axis"], at=80, joint=swing)
+    report = validate(a, only=["motion.travel", "geometry.interference"])
+    assert bool([f for f in report.findings("error") if "shaft" in f.parts]) is bad
 
 
 def test_a_shaft_in_the_socket_of_a_gearbox_turns() -> None:

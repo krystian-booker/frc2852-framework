@@ -114,6 +114,7 @@ class Spin:
     turn: float  # degrees from the bore's X axis to the shaft's
     who: int  # which of the two parts is round outside the fit, so that turning it changes nothing: 0 or 1
     centred: bool
+    hexagonal: bool
 
 
 def parts_at(assembly: Assembly, pose: Mapping[str, float]) -> list[Placed]:
@@ -246,13 +247,24 @@ class Model:
 
     @cached_property
     def _live_shafts(self) -> frozenset[str]:
-        """Shafts that a bearing or socket lets turn, in a design that gives the joint to what is on them."""
-        parts, out = self.at("home"), set()
+        """Shafts that turn with what is on them, in a design that gives the joint to that and not the shaft.
+
+        A bearing or socket must let the shaft turn. Everything on it must move as one and suit one angle of
+        the shaft, because a hex or splined shaft locks it all together.
+        """
+        parts, free, on = self.at("home"), set(), defaultdict(set)
         for i, j in near_pairs(self.boxes(parts)):
-            a, b = parts[i], parts[j]
-            if a.moves_with == b.moves_with and self._spin(a, b, frozenset()):
-                out |= {p.path for p in (a, b) if self._profiled(p.part).shafts}
-        return frozenset(out)
+            pair = parts[i], parts[j]
+            for shaft, other in (pair, pair[::-1]):
+                if not self._profiled(shaft.part).shafts:
+                    continue
+                if self._spin(shaft, other, frozenset()):
+                    if shaft.moves_with == other.moves_with:
+                        free.add(shaft.path)
+                elif spin := self._spin(shaft, other, frozenset((shaft.path,))):
+                    angle = round(spin.turn % 60) % 60 if spin.hexagonal else 0
+                    on[shaft.path].add((other.moves_with, angle, other.moves_with == shaft.moves_with))
+        return frozenset(s for s in free if len(on[s]) == 1 and not next(iter(on[s]))[2])
 
     def _spin(self, a: Placed, b: Placed, live: frozenset[str]) -> Spin | None:
         for n, (outer, inner) in enumerate(((a, b), (b, a))):
@@ -273,7 +285,8 @@ class Model:
                     who = 1 - n
                 x, y, _ = axis.inverse().direction(own.x_axis)
                 turn = float(np.degrees(np.arctan2(y, x)))
-                return Spin(axis, turn if who == n else -turn, who, off <= SAME_AXIS)
+                hexagonal = bore.profile in (Profile.HEX, Profile.ROUNDED_HEX)
+                return Spin(axis, turn if who == n else -turn, who, off <= SAME_AXIS, hexagonal)
         return None
 
     def _lined_up(self, a: Placed, b: Placed) -> tuple[Placed, Placed]:
