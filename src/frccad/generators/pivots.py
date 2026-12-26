@@ -20,23 +20,30 @@ points forward down. At zero the X axis of the arm's plate and that of the ``end
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 
 from frccad.core.assembly import Assembly, Joint, Node, Ref
 from frccad.core.frames import Frame
 from frccad.core.part import Part
 from frccad.generators.drives import (
     HEAD_ROOM,
+    LIGHT,
     GearedDrive,
+    advised,
     along_shaft,
     crossing,
     drillable,
+    easier,
     flange_thickness,
     height_above,
     hex_spacer,
+    no_link,
     peak_torque_nm,
-    pick_link,
+    pick_together,
+    works,
 )
 from frccad.generators.fastening import fasten, mount_and_fasten
 from frccad.parts.bearings import half_hex_bearing
@@ -45,9 +52,9 @@ from frccad.parts.collars import HALF_HEX
 from frccad.parts.fasteners import thread
 from frccad.parts.spacers import CrushBlock
 from frccad.parts.sprockets import Sprocket
-from frccad.parts.stock import HexShaft, Plate, TappedEnd
-from frccad.select.gearbox import Move, select_gearbox
-from frccad.select.transmission import Availability, select_drive
+from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd
+from frccad.select.gearbox import Move, NoGearboxError
+from frccad.select.transmission import Availability, DriveChoice, DriveOption, select_drive
 from frccad.units import inch
 
 SPROCKET_GAP = inch(0.25)  # between the arm plate and the sprocket, so that the chain clears the plate
@@ -57,6 +64,9 @@ PLAY = 0.5  # mm that the arm may slide along the axle; with none, the bearings 
 TAP_DEPTH = inch(0.75)
 GEARBOX_EDGE = 36.0  # mm from a gearbox's shaft to the edge of a plate of its own: past its face screws
 STOP_SCREWS = 18.0  # mm between the two screws of a stop block
+USUAL_RATIO = 4.0  # of the chain: the smallest sprocket that carries much, and the largest that bolts on
+SAME_RATIO, ANY_RATIO = 0.05, 9.0  # how far off a chain's ratio may be, as a share of the one wanted
+WITH = "#25 chain with a bolt-on plate sprocket"
 
 
 @dataclass(frozen=True)
@@ -239,48 +249,113 @@ def plan_pivot_drive(
     travel_deg: float,
     seconds: float,
     motor_at: tuple[float, float],
-    ratio: float = 4.0,
+    ratio: float | None = None,
     inertia_kg_m2: float | None = None,
-    hold_unpowered: bool = False,
     motors: Sequence[str] | None = None,
     current_limit_a: float | None = None,
     availability: Availability | None = None,
 ) -> PivotDrive:
-    """Choose a MAXPlanetary, a #25 chain and a sprocket that swing an arm in a given time.
+    """Choose a MAXPlanetary, a #25 chain and a sprocket, together, that swing an arm in a given time.
 
     ``reach`` is the distance in mm from the axis to the arm's centre of mass. Gravity is taken as if the arm
     were level all the way. ``motor_at`` is where the gearbox should go, measured from the axis in the axle's
     x and y; the result gives the exact place where a whole number of chain links runs tight. ``ratio`` is
-    gearbox turns for each turn of the arm, and must be one that a 48T or 64T plate sprocket can give.
-    ``hold_unpowered`` adds a brake that holds the arm with the robot off.
+    gearbox turns for each turn of the arm. Leave it out to try 4 first, and then every other ratio that a
+    bolt-on sprocket gives. ``current_limit_a`` is the most to use: the result has a lower limit when the
+    chain, the gears or the shaft would not survive a jam at this one.
+
+    With the robot off the arm falls, because REV does not allow its brake on arms. Let the arm rest on a hard
+    stop, or carry its weight with a spring.
     """
     arm = Move.arm(
         mass_kg=mass_kg, reach=reach, travel_deg=travel_deg, seconds=seconds, inertia_kg_m2=inertia_kg_m2
     )
-    felt = replace(
-        arm, inertia_kg_m2=arm.inertia_kg_m2 / ratio**2, travel_deg=travel_deg * ratio,
-        load_torque_nm=arm.load_torque_nm / ratio,
-    )  # fmt: skip
-    best = select_gearbox(
-        move=felt, use="arm", motors=motors, current_limit_a=current_limit_a, hold_unpowered=hold_unpowered
-    ).best
-    peak = peak_torque_nm(best)
-    speed = 2 * travel_deg / 6 / seconds * ratio  # rpm: the fastest moment of a steady start and stop
-    links = select_drive(
-        motor_at, (0.0, 0.0), ratio=ratio, torque_nm=peak, speed_rpm=speed, kinds=["chain"],
-        driver_bore=HALF_HEX, driven_bore="MAXSpline", availability=availability, limit=2000,
-    )  # fmt: skip
-    plates = [
-        o
-        for o in links.options
-        if o.driver.adapter is None
-        and isinstance(part := o.driven.part(), Sprocket)
-        and "mount" in part.interfaces()
-    ]
-    link = pick_link(links, plates, f"chain with a bolt-on plate sprocket near {ratio:g}:1")
-    dx, dy = link.new_driven
-    exact = (motor_at[0] - dx, motor_at[1] - dy)
-    return PivotDrive(gearbox=best, link=link, motor_at=exact, peak_torque_nm=peak)
+    job = _Swing(arm, motor_at, motors, current_limit_a, availability)
+    wanted = USUAL_RATIO if ratio is None else ratio
+    refused: dict[float, NoGearboxError] = {}
+    for within in (SAME_RATIO, ANY_RATIO) if ratio is None else (SAME_RATIO,):
+        for near in job.ratios(wanted, within):
+            if near in refused:
+                continue
+            try:
+                return job.drive(near)
+            except NoGearboxError as problem:
+                refused[near] = problem
+
+    others = [] if ratio is None else [r for r in job.ratios(ratio, ANY_RATIO) if r not in refused]
+    other = next((r for r in others if works(job.drive, r)), None)
+    ways = [] if other is None else [f"ratio={other:.3f}"]
+    if not refused:
+        raise advised(no_link(*job.links(wanted, SAME_RATIO, LIGHT), WITH), ways + job.farther(wanted))
+    nearest = max(refused, key=lambda r: near.closeness if (near := refused[r].nearest) else (False, 0))
+    raise advised(refused[nearest], ways + easier(partial(job.eased, nearest), seconds, current_limit_a))
+
+
+@dataclass(frozen=True)
+class _Swing:
+    """What a pivot's drive has to do."""
+
+    arm: Move
+    motor_at: tuple[float, float]
+    motors: Sequence[str] | None
+    current_limit_a: float | None
+    availability: Availability | None
+
+    def links(self, ratio: float, within: float, torque_nm: float) -> tuple[DriveChoice, list[DriveOption]]:
+        """The chains with a sprocket that bolts to the arm, near a ratio."""
+        found = select_drive(
+            self.motor_at, (0.0, 0.0), ratio=ratio, ratio_tolerance=within, torque_nm=torque_nm,
+            speed_rpm=2 * self.arm.travel_deg / 6 / self.arm.seconds * ratio,  # at its fastest moment
+            kinds=["chain"], driver_bore=HALF_HEX, driven_bore="MAXSpline", availability=self.availability,
+            limit=2000,
+        )  # fmt: skip
+        plates = [
+            o
+            for o in found.options
+            if o.driver.adapter is None
+            and isinstance(part := o.driven.part(), Sprocket)
+            and "mount" in part.interfaces()
+        ]
+        return found, plates
+
+    def ratios(self, wanted: float, within: float) -> list[float]:
+        """Those whose chain fits between the gearbox and the axis, nearest first."""
+        _, plates = self.links(wanted, within, LIGHT)
+        return sorted({o.ratio for o in plates if not o.problems}, key=lambda r: abs(math.log(r / wanted)))
+
+    def drive(self, ratio: float) -> PivotDrive:
+        arm = self.arm
+        felt = Move(
+            arm.inertia_kg_m2 / ratio**2, arm.travel_deg * ratio, arm.seconds, arm.load_torque_nm / ratio
+        )
+        best, link = pick_together(
+            partial(self.links, ratio, 1e-6), WITH, move=felt, use="arm", motors=self.motors,
+            current_limit_a=self.current_limit_a,
+        )  # fmt: skip
+        (x, y), (dx, dy) = self.motor_at, link.new_driven
+        return PivotDrive(
+            gearbox=best, link=link, motor_at=(x - dx, y - dy), peak_torque_nm=peak_torque_nm(best)
+        )
+
+    def eased(self, ratio: float, seconds: float, share: float, current_limit_a: float | None) -> PivotDrive:
+        """The drive for part of the load, for more time or at another current limit."""
+        inertia, load = self.arm.inertia_kg_m2 * share, self.arm.load_torque_nm * share
+        arm = replace(self.arm, inertia_kg_m2=inertia, load_torque_nm=load, seconds=seconds)
+        return replace(self, arm=arm, current_limit_a=current_limit_a).drive(ratio)
+
+    def farther(self, ratio: float) -> list[str]:
+        """The nearest place, on the line from the axis through ``motor_at``, where a chain fits and works."""
+
+        def place(steps: int) -> _Swing:
+            x, y = self.motor_at
+            return replace(self, motor_at=(round(x * 1.05**steps, 1), round(y * 1.05**steps, 1)))
+
+        def there(steps: int) -> bool:
+            job = place(steps)
+            return any(works(job.drive, r) for r in job.ratios(ratio, SAME_RATIO))
+
+        steps = bisect_left(range(41), True, key=there)
+        return [f"motor_at={place(steps).motor_at}"] if steps <= 40 else []
 
 
 # Hard stops -----------------------------------------------------------------------------------------------
@@ -297,10 +372,10 @@ def stop_block(
     material: str = "PETG",
     name: str = "stop",
 ) -> Node:
-    """A printed block, screwed to the start upright, that the arm's plate lands on at ``angle``.
+    """A printed block, screwed to the start upright, that the arm's plate or tube lands on at ``angle``.
 
-    ``edge`` is the point of the plate's edge that lands on the middle of the block, and ``facing`` the
-    direction in degrees that this edge looks, out of the plate. Both are measured in the axle's x and y with
+    ``edge`` is the point of the arm's edge that lands on the middle of the block, and ``facing`` the
+    direction in degrees that this edge looks, out of the arm. Both are measured in the axle's x and y with
     the arm at zero. ``size`` is the block's length along the edge and its depth. Set ``angle`` a degree past
     the joint's limit, so that the software stops the arm before the block does.
     """
@@ -309,12 +384,10 @@ def stop_block(
     x, y = turned[0] + size[1] / 2 * math.cos(out), turned[1] + size[1] / 2 * math.sin(out)
     axis = turning.axle["axis"]
     spot = crossing(assembly, axis, turning.start, x, y)
-    plate = turning.arm_start.node.item
-    assert isinstance(plate, Plate)
     block = assembly.add(
         CrushBlock(
-            length=size[0], width=size[1], height=turning.arm_from + plate.thickness, material=material,
-            name=f"{name} block",
+            length=size[0], width=size[1], height=turning.arm_from + _across(turning.arm_start),
+            material=material, name=f"{name} block",
         ), name,
     )  # fmt: skip
     along = (assembly.locate(axis.node) @ axis.frame @ Frame.identity().turned(facing + angle - 90)).x_axis
@@ -324,3 +397,16 @@ def stop_block(
     screws = [(middle - half, 0.0), (middle + half, 0.0)]
     fasten(assembly, block["top"], [spot.node], points=screws, reason=f"{name} block")
     return block
+
+
+def _across(face: Ref) -> float:
+    """How thick a plate or tube is behind one of its faces."""
+    part = face.node.item
+    if isinstance(part, Plate):
+        return part.thickness
+    if isinstance(part, RectTube):
+        return part.width if face.name in ("left", "right") else part.height
+    raise TypeError(
+        f"a stop block catches a Plate or a RectTube, and {face.node.name} is neither: put a plate on that "
+        "side of the arm"
+    )

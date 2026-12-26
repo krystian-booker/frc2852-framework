@@ -117,12 +117,15 @@ def test_the_move_takes_as_long_as_a_hand_calculation_says(two) -> None:
     _, lift = two
     felt, ratio = lift.model.phases()[0], lift.drive.gearbox.gearbox.ratio
     radius = PITCH / math.sin(math.pi / 16) / 2000  # of a 16 tooth sprocket, in metres
-    pull = lift.drive.peak_torque_nm / radius
-    assert pull == pytest.approx(lift.drive.link.pull, rel=1e-3)
+    jam = lift.drive.peak_torque_nm / radius
+    assert jam == pytest.approx(lift.drive.link.pull, rel=1e-3)
+    kept = 0.9**2  # of the torque, after the two gear sets in the 9:1. None of it is taken off in a jam
+    pull = kept * jam
     up = (pull - felt.rope_force_n) / felt.rope_mass_kg
     down = (pull + felt.rope_force_n) / felt.rope_mass_kg
-    # REV's figures for a NEO Vortex are 6784 rpm free and 3.6 N-m stalled. 0.9 is the gearbox's efficiency.
-    share = felt.rope_force_n * radius / ratio / 0.9 / 3.6
+    assert ratio == 9
+    # REV's figures for a NEO Vortex are 6784 rpm free and 3.6 N-m stalled.
+    share = felt.rope_force_n * radius / ratio / kept / 3.6
     speed = 6784 * (1 - share) / ratio * 2 * math.pi / 60 * radius
     even = 0.4 - speed**2 / 2 / up - speed**2 / 2 / down
     assert even > 0

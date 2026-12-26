@@ -29,6 +29,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from frccad.calc.transmission import (
+    RT25,
+    RT25_GUIDE,
     BeltRating,
     LoopError,
     belt_center_distance,
@@ -136,6 +138,7 @@ class DriveOption:
     diameters: tuple[float, float]  # circle to keep clear round each wheel
     width: float
     guide: float | None = None  # without a rating: load / the nearest one there is. A note names it
+    most_torque_nm: float | None = None  # at the driver. More is known to overload it; None: nobody can tell
     extras: tuple[Item, ...] = ()  # connecting links that do not come with the chain
     availability: float = 0.0
     ranks: tuple[float, ...] = ()  # the same for each item in ``shopping``; empty when nobody asked
@@ -620,11 +623,13 @@ def _belt_option(
         key=lambda i: ("vex." in i.component_id, job.rank([i]), i.provisional, i.part_number is None),
     )  # fmt: skip
     wheels = (driver.part(), driven.part())
+    load = rating.guide if rating.utilisation is None else rating.utilisation
+    most = job.torque_nm / load * (RT25_GUIDE if profile == RT25 else 1) if load else None
     return DriveOption(
         "belt", driver, driven, h.teeth / g.teeth, c, c - job.distance, job.moved(c), belt, teeth, wraps,
         meshed, False, tension.effective, rating.utilisation, basis, rating.overloaded, tolerance.value,
         tolerance.value, (wheels[0].clearance_diameter, wheels[1].clearance_diameter),
-        max(_length(driver), _length(driven)), guide=rating.guide,
+        max(_length(driver), _length(driven)), guide=rating.guide, most_torque_nm=most,
         problems=tuple(problems), notes=tuple(notes), same_geometry=len(first) * len(second) * len(sold),
     )  # fmt: skip
 
@@ -710,6 +715,7 @@ def _chain_option(
         0.0, pitch,
         (wheels[0].clearance_diameter, wheels[1].clearance_diameter),
         max(standard.get("overall_width_over_pin"), _length(driver), _length(driven)), extras=extras,
+        most_torque_nm=rated * da / 2000 if rated else None,
         problems=tuple(problems), notes=tuple(notes), same_geometry=len(first) * len(second),
     )  # fmt: skip
 

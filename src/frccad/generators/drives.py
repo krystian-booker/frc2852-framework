@@ -10,8 +10,10 @@ Use it through :func:`frccad.generators.rollers.plan_drive` or
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from bisect import bisect_left
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 from frccad.calc.motors import MotorCurve
 from frccad.catalog.registry import component
@@ -26,7 +28,15 @@ from frccad.parts.planetary import OUTPUT_SHAFT, OUTPUT_STAGE, MaxPlanetary
 from frccad.parts.rollers import TubeSpacer
 from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import Plate
-from frccad.select.gearbox import STAGE_EFFICIENCY, GearboxOption, train_efficiency
+from frccad.select.gearbox import (
+    STAGE_EFFICIENCY,
+    GearboxOption,
+    NoGearboxError,
+    Rejected,
+    jam_torque_nm,
+    select_gearbox,
+    train_efficiency,
+)
 from frccad.select.transmission import DriveChoice, DriveOption
 from frccad.units import inch
 
@@ -41,6 +51,9 @@ POST = 12.7  # mm: widest thing on a post's screw, with room to spare
 POST_CIRCLE = 48  # mm: smallest radius that clears the gearbox and the heads of its four face screws
 PLATE_EDGE = 10.0  # mm from the middle of a post, or the edge of the bearing, to the plate's edge
 SHAFT_HOLE = inch(0.875)  # clears the 3/4 in spacer on the gearbox's shaft
+LIGHT = 1e-3  # N-m: a load that no belt or chain minds, to see which of them fit
+
+type Links = Callable[[float], tuple[DriveChoice, Sequence[DriveOption]]]
 
 
 def crossing(assembly: Assembly, line: Ref, face: Ref, x: float = 0.0, y: float = 0.0) -> Ref:
@@ -96,22 +109,101 @@ def efficiency(option: GearboxOption) -> float:
 
 
 def peak_torque_nm(option: GearboxOption) -> float:
-    """At the gearbox's output, with the motor stalled at its current limit."""
-    curve = MotorCurve.from_catalog(option.gearbox.motor)
-    stalled = curve.torque_at(0, current_limit_a=option.current_limit_a)
-    return stalled * option.gearbox.ratio * efficiency(option)
+    """What a jam puts on the gearbox's output: see :func:`~frccad.select.gearbox.jam_torque_nm`.
+
+    To lift something it gives less, because friction takes a share: see :func:`efficiency`.
+    """
+    return jam_torque_nm(option.gearbox, option.current_limit_a)
+
+
+def pick_together(links: Links, what: str, **job: Any) -> tuple[GearboxOption, DriveOption]:
+    """Choose a gearbox, and the belt or chain after it, that suit each other.
+
+    ``links`` gives what :func:`~frccad.select.transmission.select_drive` finds for a torque at the gearbox,
+    and which of its options may be used. ``job`` is for :func:`~frccad.select.gearbox.select_gearbox`.
+
+    The strongest belt or chain says how hard a gearbox may push in a jam, and each gearbox's current limit is
+    cut to that. So a NoGearboxError means that every gearbox fails, with any limit that a chain survives.
+    """
+    found, wanted = links(LIGHT)
+    pick_link(found, wanted, what)  # with hardly any load, so what is wrong now is the place or the stock
+    usable = [o for o in wanted if not o.problems]
+    known, unknown = [], []
+    for o in usable:
+        (unknown if o.utilisation is None else known).append(o)
+    closest: list[tuple[Rejected, DriveOption]] = []
+    for group in filter(None, (known, unknown)):  # those with a rating first
+        strongest = max(group, key=_most)
+        limit = _most(strongest) * (1 - 1e-9)  # so that rounding cannot put it over
+        boxes = select_gearbox(**job, max_output_nm=None if math.isinf(limit) else limit)
+        if boxes.options or boxes.nearest is None:
+            best = boxes.best  # or a NoGearboxError that says why no gearbox is allowed here
+            return best, pick_link(*links(peak_torque_nm(best)), what)
+        closest.append((boxes.nearest, strongest))
+    near, link = max(closest, key=lambda c: c[0].closeness)
+    raise NoGearboxError(
+        f"no gearbox and {what} do this together. The nearest is {near.gearbox.title} with {link.title}: "
+        f"{near.detail}",
+        near,
+    )
+
+
+def _most(option: DriveOption) -> float:
+    return math.inf if option.most_torque_nm is None else option.most_torque_nm
+
+
+def easier(
+    attempt: Callable[[float, float, float | None], object], seconds: float, current_limit_a: float | None,
+    load: str = "the load",
+) -> list[str]:  # fmt: skip
+    """The smallest changes that make an impossible move possible. Each one is tried.
+
+    ``attempt`` takes the seconds, the share of the load and the current limit, and raises a LookupError when
+    that fails.
+    """
+    times = [math.ceil(seconds * 1.05**k * 100) / 100 for k in range(1, 61)]
+    shares = [percent / 100 for percent in range(95, 0, -5)]
+    amps = [a for a in range(10, 90, 10) if a > (current_limit_a or 0)]
+    slower = bisect_left(times, True, key=lambda t: works(attempt, t, 1.0, current_limit_a))
+    lighter = bisect_left(shares, True, key=lambda s: works(attempt, seconds, s, current_limit_a))
+    return [
+        *(f"seconds={t:g}" for t in times[slower : slower + 1]),
+        *(f"current_limit_a={a}" for a in [a for a in amps if works(attempt, seconds, 1.0, a)][:1]),
+        *(f"{s:.0%} of {load}" for s in shares[lighter : lighter + 1]),
+    ]
+
+
+def works(attempt: Callable[..., object], *settings: float | None) -> bool:
+    """Whether a plan can be made."""
+    try:
+        attempt(*settings)
+    except LookupError:
+        return False
+    return True
+
+
+def advised(problem: LookupError, ways: Sequence[str]) -> LookupError:
+    """The same error, with the changes that were tried and work."""
+    says = f"This works: {', or '.join(ways)}" if ways else "Nothing near it works either"
+    problem.args = (f"{problem}. {says}",)
+    return problem
 
 
 def pick_link(choice: DriveChoice, wanted: Sequence[DriveOption], what: str) -> DriveOption:
     """The first of ``wanted`` that has no problem, or a LookupError that says what to change."""
+    if wanted and not wanted[0].problems:
+        return wanted[0]
+    raise no_link(choice, wanted, what)
+
+
+def no_link(choice: DriveChoice, wanted: Sequence[DriveOption], what: str) -> LookupError:
+    """Why none of ``wanted`` will do."""
     if not wanted:
-        raise LookupError(f"no {what} does this. {choice.why()}")
-    if wanted[0].problems:
-        raise LookupError(
-            f"every {what} that fits has a problem. The best is {wanted[0].title}: "
-            f"{'; '.join(wanted[0].problems)}. Move the motor, change the ratio or lower the current limit"
-        )
-    return wanted[0]
+        return LookupError(f"no {what} does this. {choice.why()}")
+    return LookupError(
+        f"every {what} that fits has a problem. The best is {wanted[0].title}: "
+        f"{'; '.join(wanted[0].problems)}. Move the motor, change the ratio or lower the current limit"
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -121,7 +213,7 @@ class GearedDrive:
     gearbox: GearboxOption
     link: DriveOption
     motor_at: tuple[float, float]  # from the driven axis, in that axis's own x and y
-    peak_torque_nm: float  # at the gearbox's output, with the motor stalled at its current limit
+    peak_torque_nm: float  # that a jam puts on the gearbox's output, at the current limit
 
     def driven_rpm(self, torque_nm: float) -> float:
         """Speed of the driven shaft under a steady torque on it, at the current limit or below."""
@@ -135,10 +227,12 @@ class GearedDrive:
         x, y = self.motor_at
         lines = [
             f"{self.gearbox.gearbox.title}, limit {self.gearbox.current_limit_a:g} A",
+            *self.gearbox.reasons,
             str(self.link),
+            f"a jam puts {self.peak_torque_nm:.1f} N-m on the gearbox's shaft, if friction takes none of it",
             f"gearbox at x={x:.3f}, y={y:.3f} mm from the driven axis",
         ]
-        return "\n".join([*lines, *self.link.problems, *self.link.notes])
+        return "\n".join([*lines, *self.gearbox.warnings, *self.link.problems, *self.link.notes])
 
     def bolt_on(
         self, assembly: Assembly, line: Ref, plate: Ref, *, middle: float, turn: float, name: str,

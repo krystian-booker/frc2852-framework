@@ -45,13 +45,15 @@ from frccad.core.part import Part
 from frccad.generators.drives import (
     HEAD_ROOM,
     GearedDrive,
+    advised,
     along_shaft,
     crossing,
+    easier,
     efficiency,
     flange_thickness,
     hex_spacer,
     peak_torque_nm,
-    pick_link,
+    pick_together,
 )
 from frccad.generators.fastening import fasten
 from frccad.parts.bearings import half_hex_bearing
@@ -71,8 +73,8 @@ from frccad.parts.gussets import TubePlug
 from frccad.parts.spacers import CrushBlock
 from frccad.parts.sprockets import Sprocket
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd
-from frccad.select.gearbox import Move, select_gearbox
-from frccad.select.transmission import Availability, select_drive
+from frccad.select.gearbox import GearboxOption, Move, NoGearboxError
+from frccad.select.transmission import Availability, DriveChoice, DriveOption, select_drive
 from frccad.units import inch
 
 WIDE, DEEP = inch(1), inch(2)  # of the tube, seen from above: across the robot, and fore and aft
@@ -675,29 +677,41 @@ def _drive(
 ) -> GearedDrive:  # fmt: skip
     """Choose the gearbox and the chain, and build them onto the fixed frame."""
     felt, r = model.phases()[0], made.radius / 1000
-    move = Move(
-        inertia_kg_m2=felt.rope_mass_kg * r**2, travel_deg=math.degrees(made.each / 1000 / r),
-        seconds=seconds, load_torque_nm=felt.rope_force_n * r,
-    )  # fmt: skip
-    best = select_gearbox(
-        move=move, use="elevator", motors=motors, current_limit_a=current_limit_a,
-        hold_unpowered=hold_unpowered,
-    ).best  # fmt: skip
+    turned = math.degrees(made.each / 1000 / r)
     axis = fixed.nodes["drive_idler_shaft"]["axis"]
     line = fixed.locate(axis.node) @ axis.frame
     x, y, _ = line.inverse().point((0, made.loop, made.legs + GEARBOX_AT))
-    peak = peak_torque_nm(best)
-    links = select_drive(
-        (x, y), (0.0, 0.0), ratio=1.0, torque_nm=peak, speed_rpm=2 * move.travel_deg / 6 / seconds,
-        kinds=["chain"], driver_bore=HALF_HEX, driven_bore=HALF_HEX, availability=availability, limit=2000,
-    )  # fmt: skip
-    same = [
-        o for o in links.options
-        if all(w.adapter is None and w.part().key == made.wheel.key for w in (o.driver, o.driven))
-    ]  # fmt: skip
-    link = pick_link(links, same, f"#25 chain on two {SPROCKET} sprockets")
+
+    def links(torque_nm: float) -> tuple[DriveChoice, list[DriveOption]]:
+        found = select_drive(
+            (x, y), (0.0, 0.0), ratio=1.0, torque_nm=torque_nm, speed_rpm=2 * turned / 6 / seconds,
+            kinds=["chain"], driver_bore=HALF_HEX, driven_bore=HALF_HEX, availability=availability,
+            limit=2000,
+        )  # fmt: skip
+        wheels = made.wheel.key
+        same = [
+            o for o in found.options
+            if all(w.adapter is None and w.part().key == wheels for w in (o.driver, o.driven))
+        ]  # fmt: skip
+        return found, same
+
+    def attempt(seconds: float, share: float, amps: float | None) -> tuple[GearboxOption, DriveOption]:
+        """For this time, this share of the weight and this current limit."""
+        move = Move(felt.rope_mass_kg * share * r**2, turned, seconds, felt.rope_force_n * share * r)
+        return pick_together(
+            links, f"#25 chain on two {SPROCKET} sprockets", move=move, use="elevator", motors=motors,
+            current_limit_a=amps, hold_unpowered=hold_unpowered,
+        )  # fmt: skip
+
+    try:
+        best, link = attempt(seconds, 1.0, current_limit_a)
+    except NoGearboxError as problem:
+        lifted = "the weight of the moving frames and what they carry"
+        raise advised(problem, easier(attempt, seconds, current_limit_a, lifted)) from None
     dx, dy = link.new_driven
-    drive = GearedDrive(gearbox=best, link=link, motor_at=(x - dx, y - dy), peak_torque_nm=peak)
+    drive = GearedDrive(
+        gearbox=best, link=link, motor_at=(x - dx, y - dy), peak_torque_nm=peak_torque_nm(best)
+    )
 
     z = line.point((*drive.motor_at, 0.0))[2]
     bar, low = fixed.nodes["low_bar"], z - GEAR_PLATE[1]
