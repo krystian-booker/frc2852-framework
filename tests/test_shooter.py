@@ -321,6 +321,8 @@ def demo() -> Assembly:
 def test_the_demonstration_has_no_errors(settings) -> None:
     found = load_design("demo_shooter", settings).validate().findings()
     assert [f"{f.check}: {f.message}" for f in found if f.severity.value == "error"] == []
+    # Every hole was really judged. A round flange has no edge that this check can find.
+    assert not [f for f in found if f.check == "manufacturing.hole-edge" and f.severity.value == "unresolved"]
 
 
 @pytest.mark.parametrize(("angle", "launch"), [(0.0, 65.0), (TRAVEL, 45.0)])
@@ -366,7 +368,7 @@ def test_a_ball_goes_in_round_and_out_and_touches_only_wheels_and_hood(angle: fl
 
     # Halfway between wheel and hood it meets both, all the way round: there is nowhere that it falls free.
     for a in range(95 + round(angle), round(math.degrees(end)), 15):
-        assert {*wheels, "hood/sheet"} <= touched(*path.piece_at(a))
+        assert {*wheels, "hood/hood_sheet"} <= touched(*path.piece_at(a))
 
 
 def test_a_hood_without_its_stop_is_found() -> None:

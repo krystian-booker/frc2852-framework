@@ -333,7 +333,7 @@ class HoodJournal(MadePart):
     plate: float = CHEEK  # thickness of what turns on the stub
     material: str = "PETG"
 
-    FLANGE = 82.0  # mm across, and
+    FLANGE = 86.0  # mm across the flats of an octagon with a screw near every second corner, and
     THICK = 13.0  # mm high: room for a heat-set insert and a floor under it
     NECK = 33.0  # mm: passes through the 34.9 mm hole of a plate sprocket
     BORE = 21.0  # mm: clears the 3/4 in spacers on the shaft
@@ -376,7 +376,7 @@ class HoodJournal(MadePart):
         return super().processes() | {Process.PRINT_3D}
 
     def build(self, lod: LOD) -> Body:
-        from build123d import Align, Cylinder, Pos
+        from build123d import Align, Cylinder, Pos, RegularPolygon, extrude
 
         def rod(diameter: float, low: float, high: float) -> Body:
             stand = (Align.CENTER, Align.CENTER, Align.MIN)
@@ -387,7 +387,8 @@ class HoodJournal(MadePart):
             self.stand_off + self.plate,
             bearing.width - bearing.interface("mount").frame.origin[2] + 0.5,
         )
-        body = rod(self.FLANGE, 0, self.THICK) + rod(self.NECK, 0, self.stand_off) + rod(self.stub, 0, top)
+        flange = extrude(RegularPolygon(self.FLANGE / 2, 8, major_radius=False), self.THICK)
+        body = flange + rod(self.NECK, 0, self.stand_off) + rod(self.stub, 0, top)
         body = body - rod(self.BORE, -1, top + 1) - rod(self.NECK, -1, sunk)  # clear of the bearing's flange
         depth = {"wall": self.THICK, "all": self.THICK}
         return drill_all(body, self.faces(), self.holes, {"base": depth})
@@ -448,7 +449,7 @@ def fit_hood(
     sheet = hood_sheet(
         path, width=lane - 2 * SIDE_AIR, thickness=thickness, lead_in=lead_in, name=f"{name} sheet"
     )
-    node = assembly.add(sheet, name)
+    node = assembly.add(sheet, f"{name}_sheet")
     assembly.mount(
         node["edge"], right, gap=SIDE_AIR, turn=path.start_deg, contact="clear", note="held by the tubes"
     )
@@ -471,6 +472,11 @@ def fit_hood(
             assembly, node[f"inside{i}"], [tube], points=[(0, -across), (0, across)], head="button",
             into="tapped", near_wall=True, reason=f"{name} sheet",
         )  # fmt: skip
+    assembly.notes.append(
+        f"{name} sheet: cut and drill it flat, {sheet.length:.1f} mm long, from the drawing of its flat() "
+        "part. Then curve it cold as its screws go in, from the end where the ball enters. Measurements "
+        "taken on the curved part are wrong"
+    )
     return node
 
 
@@ -545,7 +551,7 @@ def swinging_hood(
     hole = half_hex_bearing().housing_hole()
     for plate in cheeks:
         drillable(plate["top"]).drill("top", 0, 0, hole, reason=f"{name} journal")
-    fit_hood(hood, path, right["top"], left["bottom"], thickness=thickness, lead_in=lead_in, name="sheet")
+    fit_hood(hood, path, right["top"], left["bottom"], thickness=thickness, lead_in=lead_in, name=name)
     hood.expose("axis_right", right["bottom"])
     hood.expose("axis_left", left["top"])
     left.tags |= {"load"}  # what the motor is meant to turn
