@@ -26,18 +26,19 @@ export function snap(stage, x, y) {
   const { hit, face } = view;
   const { hole, unsure } = holeUnder(view);
   if (unsure) return null;
-  const inside = hole && face?.normal && isInside(hit.part, face, hole);
+  const inside = hole && isClicked(view, hole);
   if (hole && !inside) return pickOf(view, hole);
 
   // In a hole counts what lies within its wall, but no corner of a screw's socket or of a shaft.
   const filled = inside && isFilling(hit.part, hole);
   const counts = (c) => !inside || ((c.diameter || !filled) && (c.onCut || fromAxis(c.point, hole) < hole.radius - LOOSE));
-  // The floor was clicked, so it is in sight, although its edge can lie exactly behind the edge of the hole.
-  const isFloor = (c) => inside && c.diameter && isInLine(c.point, hole);
   const isSeen = (c) => c.seen.some((p) => isDrawn(stage, p));
   const parts = hit ? [hit.part] : stage.visibleParts().filter((p) => isNear(view, p));
-  const found = parts.flatMap((p) => [...edgePoints(view, p), ...roundEdges(view, p)]).filter(counts);
-  const near = found.filter((c) => isFloor(c) || (c.away <= REACH && isSeen(c))).sort((a, b) => a.away - b.away);
+  const found = parts.flatMap((p) => [...edgePoints(view, p), ...roundEdges(view, p)]).filter(counts).sort((a, b) => a.away - b.away);
+  // The floor was clicked, so it is in sight, although its edge can lie exactly behind the edge of the hole.
+  const floors = found.filter((c) => inside && c.diameter && isInLine(c.point, hole));
+  const floor = floors.find(isSeen) ?? floors[0];
+  const near = found.filter((c) => c === floor || (c.away <= REACH && isSeen(c)));
   if (near.length) {
     if (face?.normal) return pickOf(view, near[0]); // all of them lie in one plane
     const far = (c) => c.point.distanceTo(view.ray.origin);
@@ -118,12 +119,15 @@ function holeUnder(view) {
     }
   }
   all.sort((a, b) => a.depth - b.depth);
-  const inPicture = all.filter((h) => isInPicture(view, h));
-  const isStep = (h, hole) => isInside(h.part, h.part.shape.faceAt(h.circle.vertex), hole);
+  const isStep = (h, hole) => h.face && isInside(h.part, h.part.shape.faceAt(h.circle.vertex), hole);
+  // In perspective the ends of a hole are at different places on the page. The near one counts, or a floor that was clicked.
+  const nearEnd = (h) => all.find((f) => isInLine(h.point, f) && !isBehindOpening(h, f) && !isStep(h, f)) ?? h;
+  const isShown = (h) => isInPicture(view, h) || (isClicked(view, h) && isInPicture(view, { point: atDepth(h, hit.point) }));
+  const inPicture = all.filter((h) => isShown(nearEnd(h)));
   const isWhole = (h) => h.seen.every((p) => isDrawn(stage, p));
-  const isOther = (h, hole) => h.radius < hole.radius - TOUCH && (isBehindOpening(h, hole) || !isInLine(h.point, hole)) && isWhole(h);
+  const isOther = (h, hole) => h.face && h.radius < hole.radius - TOUCH && (isBehindOpening(h, hole) || !isInLine(h.point, hole)) && isWhole(h);
   const [first = null, ...behind] = hit || inPicture.length ? inPicture : all;
-  const hole = behind.reduce((hole, h) => (h.face && (isStep(h, hole) || isOther(h, hole)) ? h : hole), first);
+  const hole = behind.reduce((hole, h) => (isStep(h, hole) || isOther(h, hole) ? h : hole), first);
   const unsure = hole !== null && all.some((h) => h.face && isBehindOpening(h, hole) && !isInLine(h.point, hole));
   return { hole, unsure };
 }
@@ -139,6 +143,8 @@ function isInside(part, { corners }, hole) {
 }
 
 const isBehindOpening = (hole, front) => hole.radius * WIDE < front.radius;
+/** Whether what was clicked is a flat face within a hole. */
+const isClicked = ({ hit, face }, hole) => Boolean(face?.normal) && isInside(hit.part, face, hole);
 const fromAxis = (point, hole) => point.clone().sub(hole.point).projectOnPlane(hole.inward).length();
 const isInLine = (point, hole) => fromAxis(point, hole) < LOOSE;
 const isSquare = ({ normal }, hole) => Math.abs(normal.clone().transformDirection(hole.part.drawn()).dot(hole.inward)) > PARALLEL;
