@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 import pytest
 import yaml
 
+from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
+from frccad.export.glb import scene_data
 from frccad.rules import SeasonDataError
 from frccad.rules import field as fields
 from frccad.rules.field import GamePiece, game_piece
@@ -78,6 +81,17 @@ def test_a_cone_on_a_square_foot_is_one_solid(season_with):
     assert piece.mass_properties().center[2] < 0  # the heavy end is down
 
 
+def test_the_example_in_the_guide_is_a_cone_on_a_foot(season_with):
+    guide = Path(__file__).parents[1] / "docs" / "guides" / "season-updates.md"
+    (block,) = re.findall(r"```yaml\n(game_pieces:.*?)```", guide.read_text(encoding="utf-8"), re.DOTALL)
+    (cone,) = yaml.safe_load(block)["game_pieces"]
+    values = cone["values"]
+    assert spans(season_with(values, cone["solids"])) == pytest.approx([8, 8, 12.5])
+    known = {name: v for name, v in values.items() if "tolerance" in v or "value" not in v}
+    assert set(known) == {"height", "stiffness"}
+    assert set(season_with(values, cone["solids"]).unknown) == {"stiffness"}
+
+
 @pytest.mark.parametrize("along", ["Y", "Z"])
 def test_a_wedge_is_a_prism(season_with, along):
     """A triangle of 6 x 4 in, 10 in long: 120 in3. Along Y its points are (x, z)."""
@@ -90,6 +104,15 @@ def test_a_wedge_is_a_prism(season_with, along):
 def test_a_piece_without_a_tolerance_has_no_largest_one(season_with):
     with pytest.raises(MissingDataError, match=r"how much it differs .*largest"):
         season_with({"side": size(10)}, [{"box": ["side", "side", "side"]}], "largest").bounds()
+
+
+def test_a_piece_that_nobody_has_weighed_can_be_drawn(season_with):
+    piece = season_with({"side": size(10)}, [{"box": ["side", "side", "side"]}])
+    assert not piece.mass_properties().mass.known
+    assert piece.unknown == {"mass": "field.yaml gives no mass for it"}
+    scene = Assembly("scene")
+    scene.add(piece, "thing", at=Frame.identity())
+    assert [p["path"] for p in scene_data(scene)["parts"]] == ["thing"]
 
 
 def test_a_weight_between_two_numbers_counts_as_the_middle_one(season_with):

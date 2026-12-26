@@ -33,6 +33,7 @@ class Standing(StrEnum):
     OFFICIAL = "official"  # read in the released game manual
     ANNOUNCED = "announced"  # published by FIRST before the manual; may still change
     ESTIMATE = "estimate"  # our own planning value, NOT a rule
+    COPIED = "last year's"  # copied to start a new season, and not yet compared with the new manual
 
 
 class How(StrEnum):
@@ -203,6 +204,18 @@ class Baseline(Strict):
     transcribed_by: str
     transcribed_on: dt.date
     review: Review | None = None  # filled in when a person has compared the package with the manual
+    # A new season starts from last year's rules. Until all are done, this lists those that say what the new
+    # manual says. Every other rule is COPIED, and "not checked" for every robot.
+    written_so_far: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _written_before_reviewed(self) -> Baseline:
+        if self.review is not None and self.written_so_far is not None:
+            raise ValueError(
+                "the package has a review, but written_so_far says that some rules are still last year's. "
+                "Finish those and delete written_so_far"
+            )
+        return self
 
 
 class Amendments(Strict):

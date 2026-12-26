@@ -272,14 +272,20 @@ def motor_count(ctx: Context) -> Iterator[Finding]:
                 f"{have}, and no season limit was given", fix="pass season=..., or motor_limit=n"
             )
             return
-        if found.none:
-            yield info(f"{have}; this season sets no limit (rule {rule})", measured=len(motors))
-            return
         if found.unknown:
             yield unresolved(
                 f"{have}, and the season's limit is not known yet",
                 fix="enter it in the season package when the manual is out",
             )
+            return
+        if _is_last_years(ctx.season, rule):
+            yield unresolved(
+                f"{have}, and the season's limit is not known yet, because {rule} is still last year's rule",
+                fix=f"compare {rule} with this year's manual, as docs/guides/season-updates.md shows",
+            )
+            return
+        if found.none:
+            yield info(f"{have}; this season sets no limit (rule {rule})", measured=len(motors))
             return
         limit, rule = found.value, f" by rule {rule}"
     if len(motors) > limit:
@@ -382,6 +388,12 @@ def channels(ctx: Context) -> Iterator[Finding]:
         )
 
 
+def _is_last_years(season: Any, rule: str) -> bool:
+    from frccad.rules import Season, load_season
+
+    return rule in (season if isinstance(season, Season) else load_season(season)).copied
+
+
 def _main_wire(season: Any) -> tuple[str, Any]:
     """The season's rule for the wires between battery and hub, and its limit, or "" and None."""
     if season is None:
@@ -391,7 +403,9 @@ def _main_wire(season: Any) -> tuple[str, Any]:
     package = season if isinstance(season, Season) else load_season(season)
     id = next((id for id, rule in package.rules.items() if "main_wire" in rule.parameters), "")
     limit = package.limit(f"{id}.main_wire") if id else None
-    return id, None if limit is None or limit.unknown or limit.none else limit
+    if limit is None or limit.unknown or limit.none or _is_last_years(package, id):
+        return id, None
+    return id, limit
 
 
 @check(
@@ -459,7 +473,7 @@ def _main_path(ctx: Context) -> Iterator[Finding]:
     if limit is None:
         yield unresolved(
             f"the size of {counted(len(runs), 'main wire')} was not checked ({listed(paths)}), because "
-            f"{'no season is named' if ctx.season is None else 'this season gives no size for them'}",
+            f"{'no season is named' if ctx.season is None else 'this season gives no size for them yet'}",
             *paths, fix="name the season whose rules hold" if ctx.season is None else "read the size in this "
             "season's manual, and add main_wire to its rule for the main power, as R609 of 2026 has it",
         )  # fmt: skip

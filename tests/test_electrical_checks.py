@@ -34,6 +34,7 @@ from frccad.parts.motors import motor
 from frccad.parts.stock import Plate
 from frccad.parts.swerve import MK4iBody, mk4i
 from frccad.rules import Circuit, load_season
+from frccad.rules.package import parse_season, seasons_dir
 from frccad.team.profile import load_profile
 from frccad.values import MissingDataError
 
@@ -177,6 +178,21 @@ def test_2027_allows_18_motors():
     assert "19 motors, but only 18" in texts(
         run(bench([NEO] * 19), "motor-count", season=season), Severity.ERROR
     )
+
+
+def test_limits_that_were_copied_from_last_year_do_not_count_yet():
+    """A new season starts from last year's rules. Neither its motors nor its main wire are known then."""
+    texts_of = {p.name: p.read_text(encoding="utf-8") for p in (seasons_dir() / "2026").glob("*.yaml")}
+    line = "  review:"
+    assert texts_of["amendments.yaml"].count(line) == 1
+    start, _, _ = texts_of["amendments.yaml"].partition(line)
+    baseline = start + "  written_so_far: [R622]\nupdates: []\n"
+    copied = parse_season(texts_of | {"amendments.yaml": baseline}, "copied")
+    told = texts(run(bench([NEO] * 3), "motor-count", season=copied), Severity.UNRESOLVED)
+    assert "R501 is still last year's rule" in told
+    asm, circuits = wired()
+    told = texts(run(asm, "wire-sizes", circuits=circuits, season=copied), Severity.UNRESOLVED)
+    assert "the size of 1 main wire was not checked" in told
 
 
 def test_a_limit_nobody_knows_yet_stays_unknown(monkeypatch):

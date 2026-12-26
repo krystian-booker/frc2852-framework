@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from frccad.rules.package import Season, parse_season
+from frccad.rules.package import WRITE_IT, Season, parse_season
 from frccad.rules.schema import RuleRecord, Standing, Update
 
 
@@ -153,6 +153,11 @@ def review_problems(season: Season) -> list[str]:
     baseline = season.amendments.baseline
     if baseline is None and not season.provisional:
         out.append("amendments.yaml has no baseline, so nobody can tell which updates the package contains")
+    if left := season.copied:
+        out.append(
+            f"{len(left)} of the {len(season.rules)} rules are still last year's: {', '.join(left)}. For "
+            f"each, {WRITE_IT}"
+        )
     if baseline is not None and baseline.review is None:
         out.append(
             f"the package itself, written from {baseline.revision}, has not been compared with the manual"
@@ -171,6 +176,7 @@ def package_problems(old: Season, new: Season) -> list[str]:
         return []  # everything is new, and the whole package waits for baseline.review
     before, after = _entries(old), _entries(new)
     explained = {id for (_, id), review in after.items() if (_, id) not in before or before[_, id] != review}
+    explained |= {*old.copied, *new.copied}
     explained |= {id for u in waiting_for_review(new) for id in set(u.rules) - set(u.reviews)}
     kinds = {"limit", "added", "removed", "text"}
     changed = dict.fromkeys(
@@ -279,9 +285,10 @@ def read_manual(path: str | Path) -> ManualText:
     except FileNotFoundError:
         raise RuntimeError("pdftotext is not installed; on a Mac run: brew install poppler") from None
     except subprocess.CalledProcessError as problem:
+        why = problem.stderr.decode(errors="replace").strip().partition("\n")[0]
         raise ValueError(
-            f"{path} is not a readable PDF: {problem.stderr.decode(errors='replace').strip()}. A manual can "
-            "also be a text file, with a name that ends in .txt or .md"
+            f"{path} is not a readable PDF ({why}). A download that stopped half-way looks like this, so "
+            "fetch it again. A manual can also be a text file, with a name that ends in .txt or .md"
         ) from None
     pages = done.stdout.decode("utf-8", errors="replace").split("\f")
     return ManualText(path, hashlib.sha256(data).hexdigest(), pages)
@@ -341,7 +348,7 @@ def check_manual(season: Season, path: str | Path) -> ManualCheck:
     texts = {id: _plain(text) for id, text in manual.rules().items()}
     moved, missing = {}, {}
     for rule in season.rules.values():
-        if rule.source != "manual" or rule.standing is not Standing.OFFICIAL:
+        if rule.source != "manual" or rule.standing not in {Standing.OFFICIAL, Standing.COPIED}:
             continue
         quote = _plain(rule.quote)
         holders = [id for id, text in texts.items() if quote in text]

@@ -19,7 +19,8 @@ from functools import cached_property
 
 from frccad.checks.findings import Finding, Severity, info, unresolved
 from frccad.core.assembly import Assembly
-from frccad.rules.package import Season, load_season
+from frccad.rules.limits import Items, Limit
+from frccad.rules.package import WRITE_IT, Season, load_season
 from frccad.rules.robot import Circuit, RobotView
 from frccad.rules.schema import How, RuleRecord, Standing
 from frccad.values import MissingDataError
@@ -67,7 +68,9 @@ class RuleResult:
 _LABEL = {
     Standing.ANNOUNCED: "announced, not final",
     Standing.ESTIMATE: "PLANNING ESTIMATE, NOT A RULE",
+    Standing.COPIED: "LAST YEAR'S RULE",
 }
+_OUTLINE_TOPICS = {"size", "extension", "bumpers"}  # these measure from the robot perimeter
 
 
 @dataclass(frozen=True)
@@ -195,7 +198,7 @@ def judge_rule(robot: RobotView, id: str, confirmed: str = "") -> RuleResult:
             )
     unique = {(f.severity, f.message, f.parts): f for f in findings}  # two checks may miss the same thing
     findings = [_by_standing(f, rule) for f in unique.values()]
-    about_the_rule = [*_unreviewed(season, rule)]
+    about_the_rule = [*_still_last_years(season, rule), *_unreviewed(season, rule)]
     if confirmed and (old := _outdated(season, rule, confirmed)):
         about_the_rule.append(old)
         confirmed = ""
@@ -243,9 +246,24 @@ def _by_standing(f: Finding, rule: RuleRecord) -> Finding:
     if rule.standing is Standing.OFFICIAL or f.severity is Severity.UNRESOLVED:
         return f
     severity = f.severity
-    if rule.standing is Standing.ESTIMATE and severity is Severity.ERROR:
+    if rule.standing in {Standing.ESTIMATE, Standing.COPIED} and severity is Severity.ERROR:
         severity = Severity.WARNING  # nobody can break a rule that does not exist
     return replace(f, severity=severity, message=f"{f.message} [{_LABEL[rule.standing]}]")
+
+
+def _still_last_years(season: Season, rule: RuleRecord) -> Iterable[Finding]:
+    """A new season starts from last year's rules, and those say nothing about this year."""
+    if rule.standing is Standing.COPIED:
+        yield unresolved("this is still last year's rule, so nothing it says counts yet", fix=WRITE_IT)
+        return
+    outline = season.info.perimeter
+    names = [outline.zone_bottom, outline.zone_top, outline.minor_protrusion] * (
+        rule.topic in _OUTLINE_TOPICS
+    )
+    names += [limit.name for bound in season.checks(rule.id) for limit in bound.arguments.values()
+              if isinstance(limit, Limit | Items)]  # fmt: skip
+    if old := sorted({n.partition(".")[0] for n in names} & set(season.copied)):
+        yield unresolved(f"this rule needs {', '.join(old)}, which is still last year's rule", fix=WRITE_IT)
 
 
 def _unreviewed(season: Season, rule: RuleRecord) -> Iterable[Finding]:
@@ -296,6 +314,12 @@ def package_notices(season: Season) -> Iterable[Finding]:
         yield unresolved(
             "amendments.yaml has no baseline, so nobody can tell which updates the package contains",
             fix="add the baseline: the manual's revision and date, and who wrote the package from it",
+        )
+    if left := season.copied:
+        yield unresolved(
+            f"{len(left)} of the {len(season.rules)} rules are still last year's, so they are not checked: "
+            f"{', '.join(left)}",
+            fix=WRITE_IT,
         )
     if baseline is not None and baseline.review is None:
         yield unresolved(

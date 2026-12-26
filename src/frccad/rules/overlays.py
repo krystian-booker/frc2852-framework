@@ -35,6 +35,7 @@ WHAT = ("perimeter", "start", "extension", "height", "bumpers")
 _NOT_FINAL = {
     Standing.ESTIMATE: " (PLANNING ESTIMATE, NOT A RULE)",
     Standing.ANNOUNCED: " (announced, not final)",
+    Standing.COPIED: " (LAST YEAR'S RULE)",
 }
 
 

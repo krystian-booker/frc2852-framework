@@ -53,6 +53,7 @@ if TYPE_CHECKING:
 
 
 Which = Literal["nominal", "smallest", "largest"]
+NO_MASS = "field.yaml gives no mass for it"
 
 
 def sourced(season: Season, measure: Measure, what: str) -> Sourced:
@@ -120,7 +121,9 @@ class GamePiece(_FieldPart):
     @property
     def unknown(self) -> dict[str, str]:
         """What nobody knows about it yet, and why: often its grip and how soft it is."""
-        return {n: m.note for n, m in self.record.values.items() if m.status is Status.UNKNOWN}
+        values = self.record.values
+        gone = {} if "mass" in values else {"mass": NO_MASS}
+        return gone | {n: m.note for n, m in values.items() if m.status is Status.UNKNOWN}
 
     def geometry_inputs(self) -> str:
         return _fingerprint(self.record)
@@ -142,7 +145,8 @@ class GamePiece(_FieldPart):
         from build123d import CenterOf
 
         middle = self.shape().center(CenterOf.MASS)
-        return MassProperties(self.value("mass"), (middle.X, middle.Y, middle.Z), Status.ESTIMATED)
+        mass = self.value("mass") if "mass" in self.record.values else Sourced.unknown(NO_MASS)
+        return MassProperties(mass, (middle.X, middle.Y, middle.Z), Status.ESTIMATED)
 
 
 def game_piece(season: int, id: str, *, size: Which = "nominal") -> GamePiece:

@@ -19,6 +19,10 @@ from frccad.rules.registry import Bound, SeasonDataError, bind, lookup
 from frccad.rules.schema import Amendments, FieldRecord, How, RuleRecord, SeasonInfo, Standing, Update
 from frccad.values import Status
 
+WRITE_IT = (
+    "compare it with this year's manual, correct it in rules.yaml, and add its number to written_so_far in "
+    "amendments.yaml"
+)
 RULE_FILES = ("rules.yaml", "planning.yaml")  # planning.yaml holds estimates only, and is deleted at Kickoff
 
 
@@ -42,6 +46,15 @@ class Season:
             if rule.id in self.rules:
                 raise SeasonDataError(f"{origin}: {rule.id} appears twice")
             self.rules[rule.id] = rule
+        baseline = amendments.baseline
+        if baseline is not None and baseline.written_so_far is not None:
+            if unknown := [id for id in baseline.written_so_far if id not in self.rules]:
+                raise SeasonDataError(
+                    f"{origin}: written_so_far in amendments.yaml names {', '.join(unknown)}, which "
+                    "rules.yaml does not have"
+                )
+            for id in self.rules.keys() - set(baseline.written_so_far):
+                self.rules[id] = self.rules[id].model_copy(update={"standing": Standing.COPIED})
         self._validate()
 
     @property
@@ -70,6 +83,11 @@ class Season:
     def checks(self, id: str) -> list[Bound]:
         return bind(self.rule(id), self.rules)
 
+    @property
+    def copied(self) -> list[str]:
+        """The rules that are still last year's, because nobody has compared them with this manual."""
+        return [id for id, r in self.rules.items() if r.standing is Standing.COPIED]
+
     def updates_for(self, id: str) -> list[Update]:
         """The Team Updates that changed a rule, oldest first."""
         return [u for u in self.amendments.updates if id in u.rules]
@@ -89,7 +107,7 @@ class Season:
                 )
             if self.provisional and rule.standing is Standing.OFFICIAL:
                 raise SeasonDataError(f"{where}: {rule.id} is marked official, but there is no manual yet")
-            if not self.provisional and rule.standing is not Standing.OFFICIAL:
+            if not self.provisional and rule.standing not in {Standing.OFFICIAL, Standing.COPIED}:
                 raise SeasonDataError(f"{where}: {rule.id} is only {rule.standing}, but the manual is out")
             if not self.provisional and not rule.place:
                 raise SeasonDataError(f"{where}: {rule.id} gives no page, and no section either")

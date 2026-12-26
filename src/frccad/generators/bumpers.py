@@ -111,6 +111,7 @@ class BumperRules:
             else:
                 found[name] = None if limit.none else limit.value
                 guessed |= {i for i in rules if season.rule(i).standing == "estimate"}
+                guessed |= {f"{i} (still last year's)" for i in rules if i in season.copied}
         if guessed and not allow_estimates:
             names = ", ".join(sorted(guessed))
             raise MissingDataError(
@@ -278,8 +279,8 @@ def bumpers(
     both = Assembly("bumpers")
     if rules.estimates:
         both.notes.append(
-            "PLANNING ESTIMATE, NOT A RULE. Do not cut boards or order foam from this design. This season's "
-            f"manual does not give these numbers: {', '.join(rules.estimates)}."
+            "PLANNING ESTIMATE, NOT A RULE. Do not cut boards or order foam from this design. These numbers "
+            f"are not from this season's manual: {', '.join(rules.estimates)}."
         )
     for name, turn in (("front", 0), ("back", 180)):
         node = both.add(half(f"{name} bumper"), name, at=Frame.identity().turned(turn))
