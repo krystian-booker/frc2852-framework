@@ -26,8 +26,8 @@ from frccad.values import MissingDataError
 
 PERSON = "a person must check this"
 CONFIRM = (
-    'write down who checked it and when: confirmed={"R202": "Ana, 2027-02-14: all edges filed"}. Give that to '
-    "Design(...), validate(...) or judge(...)"
+    "write down who checked it and when, and give that to Design(...), validate(...) or judge(...): "
+    'confirmed={"R202": "Ana, 2027-02-14: all edges filed"}'
 )
 
 
