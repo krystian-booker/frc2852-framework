@@ -7,9 +7,11 @@ code gives a new entry. Nothing stale is ever reused, and nothing needs to be cl
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import inspect
 import os
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -63,24 +65,67 @@ def _framework_fingerprint() -> str:
     return digest.hexdigest()[:16]
 
 
+def _classes(part: Part) -> set[type]:
+    """The part's class, and those of the parts in its fields, such as the base of a mirrored part."""
+    out = {type(part)}
+    for value in part.parameters().values():
+        for item in value if isinstance(value, (list, tuple)) else (value,):
+            if isinstance(item, Part):
+                out |= _classes(item)
+    return out
+
+
 @cache
-def _code_fingerprint(cls: type) -> str:
-    """Changes when the framework's building code, or the file that defines ``cls``, changes."""
+def _code_fingerprint(classes: frozenset[type]) -> str:
+    """Changes when the framework's building code changes, or any design file that these classes use."""
     digest = hashlib.sha256(_framework_fingerprint().encode())
-    for base in cls.__mro__:
-        if base is object or base.__module__.startswith("frccad.core"):
+    files: dict[str, Path] = {}
+    for base in {b for c in classes for b in c.__mro__ if b is not object}:
+        if base.__module__.partition(".")[0] == "frccad":
             continue
         try:
-            digest.update(Path(inspect.getfile(base)).read_bytes())
+            _follow_imports(Path(inspect.getfile(base)).resolve(), base.__module__, files)
         except (TypeError, OSError):
-            digest.update(base.__qualname__.encode())
+            digest.update(f"{base.__module__}.{base.__qualname__}".encode())
+    for path in sorted(set(files.values())):
+        digest.update(path.read_bytes())
     return digest.hexdigest()[:16]
+
+
+def _follow_imports(path: Path, module: str, files: dict[str, Path]) -> None:
+    """Add a design file and every file of the same project that it imports, directly or not."""
+    if module in files:
+        return
+    files[module] = path
+    package = module if path.name == "__init__.py" else module.rpartition(".")[0]
+    for node in ast.walk(ast.parse(path.read_bytes())):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            above = package.split(".")[: len(package.split(".")) - node.level + 1] if node.level else []
+            source = ".".join([*above, *([node.module] if node.module else [])])
+            names = [source, *(f"{source}.{a.name}" for a in node.names)]
+        for name in names:
+            found = getattr(sys.modules.get(name), "__file__", None)
+            if found and name.partition(".")[0] != "frccad" and _is_design_file(Path(found)):
+                _follow_imports(Path(found).resolve(), name, files)
+
+
+def _is_design_file(path: Path) -> bool:
+    """Not part of Python and not an installed package."""
+    return (
+        path.suffix == ".py" and "site-packages" not in path.parts and _PYTHON not in path.resolve().parents
+    )
+
+
+_PYTHON = Path(ast.__file__).resolve().parent
 
 
 def _entry(part: Part, lod: LOD) -> str:
     inputs = part.geometry_inputs()
     extra = "-" + hashlib.sha256(inputs.encode()).hexdigest()[:12] if inputs else ""
-    return f"{part.key}-{_code_fingerprint(type(part))}{extra}-{int(lod)}"
+    return f"{part.key}-{_code_fingerprint(frozenset(_classes(part)))}{extra}-{int(lod)}"
 
 
 def shape(part: Part, lod: LOD = LOD.MECHANICAL) -> Body:

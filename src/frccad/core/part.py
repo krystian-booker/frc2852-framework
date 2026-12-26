@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import inspect
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from frccad.core.frames import Frame, Vec3
@@ -119,8 +121,7 @@ class Part:
     @property
     def key(self) -> str:
         """A short fingerprint of what the part is. Equal keys mean interchangeable parts."""
-        payload = [type(self).__qualname__, self.parameters()]
-        text = json.dumps(payload, sort_keys=True, default=_jsonable, separators=(",", ":"))
+        text = json.dumps(_canonical(self), sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()[:16]
 
     def shape(self, lod: LOD = LOD.MECHANICAL) -> Body:
@@ -147,18 +148,37 @@ class Part:
         return table[name]
 
 
-def _jsonable(value: Any) -> Any:
+def _canonical(value: Any) -> Any:  # noqa: PLR0911 - one return per kind of value
+    """Plain data that is the same for the same part: 300 and 300.0 are one length."""
     if isinstance(value, Part):
-        return [type(value).__qualname__, value.parameters()]
+        return [class_name(type(value)), _canonical(value.parameters())]
+    if value is None or isinstance(value, (bool, str)):
+        return str(value) if isinstance(value, StrEnum) else value
+    if isinstance(value, (int, float)):
+        return float(value)
     if isinstance(value, Frame):
-        return value.rounded()
+        return _canonical(value.rounded())
+    if isinstance(value, Mapping):
+        return {str(k): _canonical(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_canonical(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted(_canonical(v) for v in value)
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {
-            f.name: getattr(value, f.name) for f in dataclasses.fields(value) if f.metadata.get("key", True)
+            f.name: _canonical(getattr(value, f.name))
+            for f in dataclasses.fields(value)
+            if f.metadata.get("key", True)
         }
-    if isinstance(value, (set, frozenset)):
-        return sorted(value)
     raise TypeError(f"{type(value).__name__} cannot be part of a part key; use numbers, text or dataclasses")
+
+
+def class_name(cls: type) -> str:
+    """The class with its module, because two designs may each have their own ``SidePlate``."""
+    module = cls.__module__
+    if module == "__main__":  # run as a script: the same name that importing the file would give
+        module = Path(inspect.getfile(cls)).stem
+    return f"{module}.{cls.__qualname__}"
 
 
 @dataclass(eq=False, kw_only=True)
@@ -167,9 +187,13 @@ class Mirrored(Part):
 
     Bought parts that are symmetric do not need this: placing the ordinary part is enough. The catalog
     records which bought parts really exist in left and right versions.
+
+    For a part the team makes, :func:`frccad.core.features.made` gives the other hand as a part in its own
+    right, with its own holes, cuts and ``part_id``. Checks, drawings and guides use that.
     """
 
     base: Part
+    part_id: str = field(default="", metadata={"key": False})  # empty: the base part's number and "-M"
 
     @property
     def origin(self) -> Origin:
@@ -188,7 +212,7 @@ class Mirrored(Part):
 
     @property
     def description(self) -> str:
-        return f"{self.base.description} (mirrored)"
+        return self.name or f"{self.base.description} (mirrored)"
 
     def interfaces(self) -> Mapping[str, Interface]:
         from frccad.core.interfaces import HolePattern

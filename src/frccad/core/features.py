@@ -10,12 +10,12 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole
-from frccad.core.part import LOD, MassProperties, Origin, Part, Representation
-from frccad.values import Sourced, Status
+from frccad.core.part import LOD, MassProperties, Mirrored, Origin, Part, Representation
+from frccad.values import MissingDataError, Sourced, Status
 
 
 class Process(StrEnum):
@@ -138,6 +138,36 @@ class MadePart(Part):
         self.holes.append(new)
         return new
 
+    def mirror_image(self) -> MadePart:
+        """The other hand of this part, reflected in its own XZ plane, as a part of the same kind.
+
+        It works when the undrilled stock is symmetric, so that each face has a partner. A class whose shape
+        has a left and a right adds the changed fields in :meth:`other_hand`.
+        """
+        faces = self.faces()
+        partner: dict[str, str] = {}
+        for name, frame in faces.items():
+            want = frame.mirrored("XZ")
+            for other, there in faces.items():
+                distance, tilt = want.distance_to(there), want.axis_offset(there)[1]
+                if distance < 1e-6 and tilt < 1e-6 and _dot(want.z_axis, there.z_axis) > 0:
+                    partner[name] = other
+        holes = []
+        for h in self.holes:
+            if h.face not in partner:
+                raise MissingDataError(f"the mirror image of face {h.face}", self.description)
+            x, y, z = faces[h.face].point((h.x, h.y, 0))
+            there = faces[partner[h.face]].inverse().point((x, -y, z))
+            holes.append(replace(h, face=partner[h.face], x=round(there[0], 6), y=round(there[1], 6)))
+        return replace(
+            self, holes=holes, name=f"{self.description} (mirrored)",
+            part_id=f"{self.part_id}-M" if self.part_id else "", **self.other_hand(),
+        )  # fmt: skip
+
+    def other_hand(self) -> dict[str, Any]:
+        """Fields, other than holes, that differ in the mirror image. Symmetric stock has none."""
+        return {}
+
     def representation(self, lod: LOD) -> Representation:
         return Representation.ENVELOPE if lod is LOD.ENVELOPE else Representation.EXACT
 
@@ -159,3 +189,42 @@ class MadePart(Part):
             shape.volume * 1e-9 * density.value, status, density.source, f"volume x {self.material} density"
         )
         return MassProperties(mass, (c.X, c.Y, c.Z), Status.CALCULATED)
+
+
+_twins: dict[str, MadePart] = {}
+
+
+def made(part: Part) -> MadePart | None:
+    """The part the shop makes: the part itself, or the other hand of a :class:`Mirrored` one.
+
+    None for bought parts. The other hand is compared with the mirrored solid, so a class that forgets a
+    left-or-right feature raises :class:`~frccad.values.MissingDataError` instead of giving a wrong part.
+    """
+    if isinstance(part, MadePart):
+        return part
+    if not isinstance(part, Mirrored) or not isinstance(part.base, MadePart):
+        return None
+    if part.key not in _twins:
+        twin = part.base.mirror_image()
+        ours, wanted = twin.shape(), part.shape()
+        a, b = ours.bounding_box(), wanted.bounding_box()
+        off = max(
+            *(abs(p - q) for p, q in zip((*a.min, *a.max), (*b.min, *b.max), strict=True)),
+            *(abs(p - q) for p, q in zip(ours.center(), wanted.center(), strict=True)),
+        )
+        if off > 0.01 or abs(ours.volume - wanted.volume) > 1e-4 * wanted.volume:
+            raise MissingDataError(
+                f"the mirror image of {type(part.base).__name__} (give the class an other_hand() method)",
+                part.description,
+            )
+        _twins[part.key] = twin
+    twin = _twins[part.key]
+    base_id = part.base.part_id
+    return replace(
+        twin, name=part.description, part_id=part.part_id or (f"{base_id}-M" if base_id else ""),
+        holes=list(twin.holes),
+    )  # fmt: skip
+
+
+def _dot(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
+    return sum(p * q for p, q in zip(a, b, strict=True))

@@ -171,6 +171,10 @@ def _shaft_in_bore(shaft: Shaft, bore: Bore, tol: float) -> Fit:  # noqa: PLR091
     gap = bore.size - shaft.size
     names = f"{shaft.profile} {shaft.size:.2f} mm shaft in {bore.profile} {bore.size:.2f} mm bore"
     hexes = (Profile.HEX, Profile.ROUNDED_HEX)
+    if bore.profile is Profile.ROUND and not bore.drives and shaft.profile not in (*hexes, Profile.ROUND):
+        # A bearing on a keyed or splined shaft sits on its outside.
+        across = bore.size - (shaft.corner or shaft.size)
+        return Fit(across >= -tol, f"{names}: {'fits' if across >= -tol else 'shaft is too big'}", across)
     if shaft.profile is Profile.SPLINE or bore.profile is Profile.SPLINE:
         same = shaft.profile is bore.profile and shaft.standard == bore.standard
         return Fit(same, f"{names}: spline standards {'match' if same else 'differ'}", gap)
@@ -178,6 +182,8 @@ def _shaft_in_bore(shaft: Shaft, bore: Bore, tol: float) -> Fit:  # noqa: PLR091
         # A plain hex has sharp corners that a rounded-hex bore does not clear.
         if shaft.profile is Profile.HEX and bore.profile is Profile.ROUNDED_HEX:
             return Fit(False, f"{names}: sharp hex corners do not clear a rounded-hex bore", gap)
+        if bore.drives and (shaft.corner or shaft.size * 2 / 3**0.5) <= bore.size:
+            return Fit(False, f"{names}: the shaft is so small that it turns inside the bore", gap)
         return Fit(gap >= -tol, f"{names}: {'fits' if gap >= -tol else 'shaft is too big'}", gap)
     if shaft.profile is bore.profile:
         return Fit(gap >= -tol, f"{names}: {'fits' if gap >= -tol else 'shaft is too big'}", gap)

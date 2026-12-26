@@ -231,12 +231,24 @@ class Assembly:
             )
         if joint is not None and joint.name in {j.name for j in self._own_joints()}:
             raise AssemblyError(f"{self.name} already has a joint named {joint.name!r}")
+        if places and (inner := self._moved_by(moving)):
+            raise AssemblyError(
+                f"{moving} is moved by {moving.node.name}'s own joint {', '.join(inner)}, so it cannot place "
+                f"{moving.node.name}. Place it by a side that stays still, and join the moving side after that"
+            )
         join = Join(moving, fixed, link, style, places, joint, contact, note)
         if places:
             self._refuse_loop(moving.node, fixed.node)
             moving.node.placed_by = join
         self.joins.append(join)
         return join
+
+    def _moved_by(self, ref: Ref) -> tuple[str, ...]:
+        """The joints inside a subassembly that move one of its exposed interfaces."""
+        item = ref.node.item
+        if not isinstance(item, Assembly) or not item.joints():
+            return ()
+        return self._ref_frame(ref, {f"{ref.node.name}/{n}": v for n, v in item.pose().items()}, "")[1]
 
     def _refuse_loop(self, moving: Node, fixed: Node) -> None:
         current: Node | None = fixed
@@ -253,6 +265,10 @@ class Assembly:
 
     def configure(self, name: str, **joints: float) -> None:
         """Name a pose, such as ``configure("deployed", pivot=95)``. Use a dict for nested joint paths."""
+        if name == "home":
+            raise AssemblyError(
+                '"home" is every joint at its own home; set Joint(home=...), or use another name'
+            )
         self.configurations[name] = dict(joints)
 
     # Reading ----------------------------------------------------------------------------------------

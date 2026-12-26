@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from frccad.core.features import DrilledHole, EndCut, MadePart, Process
@@ -98,6 +98,12 @@ class RectTube(MadePart):
             "height": self.height, "wall": self.wall, "length": self.length,
         }  # fmt: skip
 
+    def other_hand(self) -> dict[str, Any]:
+        def flip(cut: EndCut | None) -> EndCut | None:
+            return replace(cut, angle=-cut.angle) if cut and cut.face == "top" else cut
+
+        return {"start_cut": flip(self.start_cut), "end_cut": flip(self.end_cut)}
+
     def processes(self) -> set[Process]:
         angled = any(c and c.angle for c in (self.start_cut, self.end_cut))
         return super().processes() | {Process.SAW_STRAIGHT} | ({Process.SAW_ANGLE} if angled else set())
@@ -156,6 +162,9 @@ class Plate(MadePart):
             raise ValueError("give a plate either a size or an outline of at least three points")
         if self.size is not None:
             self.outline = rectangle
+        # A clockwise polygon would be extruded downwards, and a clockwise window would not be cut.
+        self.outline = _counter_clockwise(self.outline)
+        self.cutouts = tuple(_counter_clockwise(c) for c in self.cutouts)
 
     def faces(self) -> Mapping[str, Frame]:
         return {
@@ -177,6 +186,13 @@ class Plate(MadePart):
             "width": min(x, y),
         }  # fmt: skip
 
+    def other_hand(self) -> dict[str, Any]:
+        def flip(points: tuple[tuple[float, float], ...]) -> tuple[tuple[float, float], ...]:
+            return tuple((x, -y) for x, y in reversed(points))
+
+        cutouts = tuple(flip(c) for c in self.cutouts)
+        return {"cutouts": cutouts} if self.size else {"outline": flip(self.outline), "cutouts": cutouts}
+
     def processes(self) -> set[Process]:
         curved = self.corner_radius > 0 or bool(self.cutouts)
         return super().processes() | {Process.SHEET_CUT_CURVED if curved else Process.SHEET_CUT_STRAIGHT}
@@ -191,6 +207,14 @@ class Plate(MadePart):
             body -= extrude(Polygon(*c, align=None), self.thickness)
         t = {"wall": self.thickness, "all": self.thickness}
         return drill_all(body, self.faces(), self.holes, {"top": t, "bottom": t})
+
+
+def _counter_clockwise(points: Sequence[tuple[float, float]]) -> tuple[tuple[float, float], ...]:
+    given = tuple((float(x), float(y)) for x, y in points)
+    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(given, (*given[1:], given[0]), strict=True))
+    if len(given) < 3 or abs(area) < 1e-9:
+        raise ValueError("a plate outline or cutout needs at least three points that are not on one line")
+    return given if area > 0 else given[::-1]
 
 
 @dataclass(frozen=True, slots=True)
