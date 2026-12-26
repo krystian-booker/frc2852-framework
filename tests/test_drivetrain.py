@@ -569,7 +569,9 @@ def _moved(design, group: str, by, *, without=()) -> list:
     return [o for o in find_overlaps(out, intended=intended_contacts(design)) if not o.intended]
 
 
-@pytest.mark.parametrize("settings", [{}, {"length": "27in", "width": "28in"}, {"length": "26.6in"}])
+@pytest.mark.parametrize(
+    "settings", [{}, {"length": "27in", "width": "28in"}, {"length": "26.6in"}, {"width": "33.4in"}]
+)
 def test_the_complete_drivetrain_has_no_errors(settings):
     report = load_design("demo_drivetrain", settings).validate()
     errors = [f"{f.check}: {f.message}" for f in report.findings() if f.severity is Severity.ERROR]

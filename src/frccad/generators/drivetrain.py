@@ -278,13 +278,19 @@ def largest_frame(perimeter: float, team: TeamProfile | None = None) -> tuple[fl
 
     It keeps :func:`perimeter_margin` free and goes in steps of 1/4 in. The frame is as near to square as it
     can be with room for the power panel of ``generators.drive_wiring``. Under about 101.25 in there is no
-    such frame, and this is the squarest one.
+    such frame, and this is the squarest one that has room for the four modules.
     """
     steps = int(to_inch(perimeter - perimeter_margin(team)) / 2 / STEP + 1e-6)
-    shortest, narrowest = (math.ceil(to_inch(size) / STEP - 1e-6) for size in PANEL_FITS)
-    length = steps // 2
-    if steps >= shortest + narrowest:
-        length = max(length, shortest)
+    for smallest in (PANEL_FITS, _smallest()):
+        shortest, narrowest = (math.ceil(to_inch(size) / STEP - 1e-6) for size in smallest)
+        if steps >= shortest + narrowest:
+            break
+    else:
+        raise ValueError(
+            f"no frame with four MK4i modules has a perimeter of {to_inch(perimeter):g} in. The smallest is "
+            f"{shortest * STEP:g} in long and {narrowest * STEP:g} in wide"
+        )
+    length = max(steps // 2, shortest)
     return inch(length * STEP), inch((steps - length) * STEP)
 
 
@@ -381,6 +387,22 @@ def swerve_drivetrain(
     return unit
 
 
+def _module_reach() -> float:
+    """How far a module reaches into the frame. Its motors reach further in than its plates do."""
+    return component(MODULE).get("overall_width_plan_neo") + inch(0.1)
+
+
+def _gusset_reach() -> float:
+    return max(abs(p[1]) for p in Gusset(kind="T-Shape").outline)
+
+
+def _smallest() -> tuple[float, float]:
+    """The shortest and the narrowest frame that has room for four modules and the crossmembers."""
+    narrowest = 2 * _module_reach() + inch(4)
+    beside = component(MODULE).get("plate_leg_length") + _gusset_reach() + 1.0
+    return max(narrowest, TUBE[0] + 2 * _gusset_reach() + 2 * beside), narrowest
+
+
 class _Layout:
     """Where everything goes, checked before anything is made."""
 
@@ -391,13 +413,10 @@ class _Layout:
         self.length, self.width, self.rail_start = length, width, rail_start
         self.low, self.top = module.get("frame_tube_bottom_height"), module.get("frame_tube_top_height")
         self.plate = module.get("plate_leg_length")
-        # Motors reach further in than the plates do.
-        self.module = module.get("overall_width_plan_neo") + inch(0.1)
-        narrowest = 2 * self.module + inch(4)
-        gusset = Gusset(kind="T-Shape")
-        self.gusset_reach = max(abs(p[1]) for p in gusset.outline)
+        self.module = _module_reach()
+        self.gusset_reach = _gusset_reach()
         apart = TUBE[0] + 2 * self.gusset_reach  # crossmembers any closer have overlapping gussets
-        shortest = max(narrowest, apart + 2 * (self.plate + self.gusset_reach + 1.0))
+        shortest, narrowest = _smallest()
         if length < shortest or width < narrowest:
             raise ValueError(
                 "the frame is too small for four MK4i modules and what goes between them: it must be at "

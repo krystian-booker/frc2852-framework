@@ -3,7 +3,7 @@
     uv run python tests/test_frame_sizes.py        # builds and checks every row, and prints the table
 
 The table is in ``docs/guides/integration.md``, and the tests here compare the two. Each frame has bumpers and
-is judged by the rules of 2026, with one number changed: the largest perimeter.
+is judged by the rules of 2026, with two changes: the largest perimeter, and no roboRIO.
 """
 
 from copy import deepcopy
@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from frccad.checks.findings import Severity
+from frccad.checks.interference import find_overlaps
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
@@ -31,6 +32,7 @@ from frccad.generators.drivetrain import (
     swerve_drivetrain,
 )
 from frccad.generators.electronics import where_in
+from frccad.parts.stock import Plate
 from frccad.rules import load_season
 from frccad.rules.package import Season
 from frccad.units import inch, to_inch
@@ -109,6 +111,31 @@ def test_the_panel_and_the_main_wires_fit_every_frame_that_they_promise(size):
     assert errors(base, 120.2, base) == []
 
 
+@pytest.mark.parametrize("size", [(27.25, 27.5), (26.75, 26), (26.75, 25), (26.6, 23.75), (30, 24)])
+def test_a_hand_reaches_every_bumper_screw_and_can_take_it_out(size):
+    """The bumpers come off between matches. Each screw is 2 in long. The power panel is 1 in above it."""
+    base = wired(*size)
+    assert len(base.bumper_screws) == 8
+    way_out = Plate(thickness=inch(0.4), size=(inch(1.7), inch(0.4)), material="PETG")
+    hand = Plate(thickness=inch(5), size=(inch(0.9), inch(0.4)), material="PETG")
+    for i, (x, y, z) in enumerate(base.bumper_screws):
+        turn = (0 if x < 0 else 180) if abs(x) > inch(8) else (90 if y < 0 else -90)  # X is inwards
+        head = Frame.at(x, y, z).turned(turn)
+        base.add(way_out, f"probe_out_{i}", at=head @ Frame.at(inch(1.15), 0, -inch(0.2)))
+        base.add(hand, f"probe_hand_{i}", at=head @ Frame.at(inch(0.75), 0, inch(0.3)))
+    devices = ("power/", "systemcore", "battery")
+    near = [p for p in base.parts() if p.path.startswith((*devices, "probe_"))]
+    assert {"power/plate", "power/pdh", "systemcore"} <= {p.path for p in near}
+    met = [(o.a, o.b) for o in find_overlaps(near, exact=False)]
+    assert [
+        pair for pair in met if any(n.startswith("probe_") for n in pair) and not _both_probes(pair)
+    ] == []
+
+
+def _both_probes(pair: tuple[str, str]) -> bool:
+    return all(name.startswith("probe_") for name in pair)
+
+
 def test_a_short_wide_frame_is_built_long_and_turned():
     """The battery has no room along a frame 24 in long, and any side of a swerve can be its front."""
     with pytest.raises(ValueError, match=r"30 in long and 24 in wide.*turned\(90\)"):
@@ -141,6 +168,18 @@ def test_the_largest_frame_keeps_the_margin_and_has_room_for_the_panel():
         assert 0 <= inch(limit) - perimeter_margin() - 2 * (length + width) < inch(0.5)
         assert length >= PANEL_FITS[0]
         assert width >= PANEL_FITS[1]
+
+
+@pytest.mark.parametrize("limit", [101, 95, 94, 90, 87])
+def test_below_the_power_panel_the_largest_frame_still_holds_four_modules(limit):
+    length, width = largest_frame(inch(limit))
+    assert 0 <= inch(limit) - perimeter_margin() - 2 * (length + width) < inch(0.5)
+    frame(to_inch(length), to_inch(width))  # it builds
+
+
+def test_a_perimeter_that_is_too_small_for_four_modules_gets_no_frame():
+    with pytest.raises(ValueError, match=r"no frame .* 80 in. The smallest is 23.5 in long and 19.5 in wide"):
+        largest_frame(inch(80))
 
 
 def test_one_channel_of_the_hub_is_free_in_every_frame():

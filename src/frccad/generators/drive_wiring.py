@@ -38,7 +38,7 @@ from frccad.catalog.registry import component
 from frccad.core.assembly import Node, Ref
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Zone
-from frccad.generators.drivetrain import PANEL_FITS, STEP, SwerveDrivetrain
+from frccad.generators.drivetrain import BESIDE_BOLT, PANEL_FITS, STEP, SwerveDrivetrain
 from frccad.generators.electronics import Spot, cable, electronics_plate, fasten_devices, point_in, where_in
 from frccad.generators.fastening import fasten, rivet
 from frccad.parts.electrical import PDH, BatteryConnector, MainBreaker, Systemcore, Wire
@@ -64,6 +64,22 @@ def _up(base: SwerveDrivetrain) -> float:
     each side of its middle.
     """
     return max(0.0, 7.43 + 4.46 - to_inch(base.width / 2) - HUB_Y)
+
+
+def _out(base: SwerveDrivetrain) -> float:
+    """How much further out the modules are than in a frame 27.5 in wide, in inches. Negative: further in."""
+    return to_inch(base.width / 2) - 13.75
+
+
+def _beside_bumper_screws(base: SwerveDrivetrain) -> tuple[float, float]:
+    """The left and the right edge of the panel at the back rail, in inches.
+
+    They leave the bumper screws there open from above, because a hand has to turn them in every match. In a
+    narrow frame the screws are nearer to the middle.
+    """
+    back = [abs(y) for x, y, _ in base.bumper_screws if x < inch(2) - base.length / 2]
+    free = to_inch(min(back) - BESIDE_BOLT) if back else math.inf
+    return min(4.1, free), -min(4.4, free)
 
 
 def crossmembers(base: SwerveDrivetrain) -> tuple[float, float]:
@@ -93,11 +109,12 @@ def power_panel(base: SwerveDrivetrain) -> Node:
     up = _up(base)
     x, y, rail = back - 3.2, HUB_Y + up, to_inch(-base.length / 2)
     west, east, near, far = rail + 0.06, front + 0.52, back + 0.52, x - 2.6
-    high = max(4.1, y + 4.65)
+    left, right = _beside_bumper_screws(base)
+    high = max(left, y + 4.65)
     outline = [
         (far, y - 4.85), (back - 0.7, y - 4.85), (back - 0.7, -6.35), (near, -6.35), (near, 3.75 + up),
         (east, 3.75 + up), (east, 6.75 + up), (back - 0.52, 6.75 + up), (back - 0.52, high),
-        *([(far, high), (far, 4.1)] if high > 4.1 else []), (west, 4.1), (west, -4.4), (far, -4.4),
+        *([(far, high), (far, left)] if high > left else []), (west, left), (west, right), (far, right),
     ]  # fmt: skip
     plate = electronics_plate(
         {
@@ -113,7 +130,7 @@ def power_panel(base: SwerveDrivetrain) -> Node:
     fasten_devices(plate)
     node = base.add(plate, "power", at=Frame.at(z=base.interface("front_top").frame.origin[2]))
     rivets = {
-        "back_rail": [(rail + 0.62, y) for y in (-3.9, -0.1, 3.6)],
+        "back_rail": [(rail + 0.62, y) for y in (right + 0.5, -0.1, left - 0.5)],
         "crossmember_back": [(back, y) for y in (-5.8, 3.6 + up, 6.25 + up)],  # clear of the hub's wires
         "crossmember_front": [(front, y) for y in (5.6 + up, 6.25 + up)],
     }
@@ -157,9 +174,13 @@ def _refuse_small(base: SwerveDrivetrain) -> None:
 
 
 def systemcore_on_pan(base: SwerveDrivetrain) -> Node:
-    """Flat on the belly pan, with its sockets up and its nuts under the robot."""
+    """Flat on the belly pan, with its sockets up and its nuts under the robot.
+
+    In a narrow frame it stands nearer to the battery, so that the bumper screw beside it can come out.
+    """
     node, pan = base.add(Systemcore(), "systemcore"), base.nodes["pan"]
-    base.mount(node["mount"], pan["top"].shifted(inch(SYSTEMCORE[0]), inch(SYSTEMCORE[1])))
+    y = SYSTEMCORE[1] - min(_out(base), 0.0)
+    base.mount(node["mount"], pan["top"].shifted(inch(SYSTEMCORE[0]), inch(y)))
     fasten(base, node["mount"], [pan], head_on=node)
     return node
 
@@ -247,7 +268,7 @@ def motor_leads(base: SwerveDrivetrain, panel: Node) -> None:
     level = where_in(base, hub_channel(base, panel, "left", 0))[2]
     ahead, over = front + 0.95, back + 0.38  # in front of one crossmember, and on top of the other
     behind = back - 3.2 - 2.22 - 1.0  # between the hub and the back rail
-    up, out = _up(base), to_inch(base.width / 2) - 13.75  # how much further out the modules are
+    up, out = _up(base), _out(base)
     ends, beside = to_inch(base.length / 2) - 2.925, min(out, 0.0)
     down = [(over, 6.4 + up, 5), (over, 4 + up, 5), (over, 2.9 + up, level)]  # over the battery's cables
     if out > up - 1.6:  # where there is room for a flat piece before it climbs
@@ -263,7 +284,7 @@ def motor_leads(base: SwerveDrivetrain, panel: Node) -> None:
             (over, -9.6 - out, 4.1), (over, -6.3 + up, 4.1), (over, -4.6 + up, level),
         ]),
         "bl_steer": ("right", 2.5 + beside, [(behind, 4.2 + out, 4.4), (behind, 2.5 + beside, level)]),
-        "br_drive": ("right", -3.2 - beside, [(behind, -4.9 - out, 4.4), (behind, -3.2 - beside, level)]),
+        "br_drive": ("right", -3.2 - beside, [(behind, -4.9 - beside, 4.4), (behind, -3.2 - beside, level)]),
     }  # fmt: skip
     short = []
     for name, (side, y, way) in routes.items():
@@ -274,7 +295,7 @@ def motor_leads(base: SwerveDrivetrain, panel: Node) -> None:
         )  # fmt: skip
         assert isinstance(node.item, Wire)
         if node.item.length() > CAPTIVE:
-            short.append(f"{name} ({to_inch(node.item.length() - CAPTIVE):.0f} in)")
+            short.append(f"{name} ({math.ceil(to_inch(node.item.length() - CAPTIVE))} in)")
     if short:
         base.notes.append(
             f"The SPARK Flex comes with {to_inch(CAPTIVE):.0f} in of power wire. These do not reach the hub, "

@@ -246,6 +246,7 @@ A swerve drivetrain from its outside size: frame, belly pan, four modules, batte
   - `.lowest`: The lowest part that is not a wheel, screws included, and its height above the floor on new tread.
   - `.ground_clearance`: Free height above the floor under everything but the wheels.
 - `perimeter_margin(team=)`: How much saw cuts and drill guides may add to the string round a finished frame, in mm.
+- `largest_frame(perimeter, team=)`: The length and width to build when the season allows this `perimeter`.
 - `swerve_drivetrain(*, length, width, ratio, motor, steer_motor=, wheel=, current_limit_a=, steer_current_limit_a=, wall=, rail_start=, crossmembers=, pan_thickness=, pan_material=, battery=, battery_at=, bumper_rules=, front_bolts=, name=)`: A frame `length` (X) by `width` (Y) over the outside of its rails, with an MK4i in each corner.
 - `drill_at(unit, node, face, point, hole, why, through)`: Drill a made part where a point of the assembly lies on one of its faces.
 
@@ -321,6 +322,7 @@ Bolting and riveting parts together: holes, screws, nuts and washers from one ho
 - `ear(seat, point, direction)`: The material a screw goes through in a boxed device, along a line in the device's coordinates.
 - `declared_hole(leaf, axis, *, within=, wall=)`: The hole that a part says it has on a line: (hole, where it starts, which way it opens).
 - `nearest_hole(leaf, axis, wall)`: How far beside a line the nearest hole is that runs along it through this wall, and that hole.
+- `roomy_hole(screw_thread)`: The clearance hole for a group of screws whose threads somebody else has cut: 7/32 in for a #10.
 - `washer_reach(screw_thread)`: How far from its hole's middle a screw on a printed part needs a flat face, in mm.
 - `fasten(assembly, pattern, through, *, points=, only=, thread=, head=, into=, head_on=, near_wall=, fit=, washers=, nut=, crush=, length=, threadlocker=, only_here=, reason=, name=)`: Screw parts together through a hole pattern.
 - `rivet(assembly, pattern, through, *, points=, only=, diameter=, body=, head_on=, only_here=, name=)`: Rivet parts together through a hole pattern, one wall of each part.
@@ -1807,7 +1809,7 @@ What each made part is for on the robot: where it goes, and what goes into each 
 
 - `HoleUse(words, within=)`: One hole of a part.
 - `Seat(side=, tags=)`: How a part with a card of its own lies on this one.
-- `Through(how, other, groups, then=, hole=, seats=)`: Holes that are drilled through another part, or tried on it, as indexes into `part.holes`.
+- `Through(how, other, groups, then=, hole=, seats=, behind=, loops=)`: Holes that are drilled through another part, or tried on it, as indexes into `part.holes`.
 - `Marked(words, hole)`: Holes that the drawing does not have, because only the part that goes in there shows where they are.
 - `tags_of(part, rows, holes)`: The labels in the hole table of `part`, for indexes into its holes, in the order of the table.
 - `part_key(part)`: Equal for parts that are one package.
@@ -1861,6 +1863,7 @@ Printed drill guides made from a part's own holes.
 - `PlateGuide(thickness, corner, toward, edges, size, pads=, fences=)`: A guide that covers one corner of a plate, with a fence along its two datum edges.
   - `.place(part, setup)`: A plate guide is drawn where it is used, so there is nothing to shift.
   - `.fence`: How far the fence reaches down the plate's edge.
+  - `.line`: Which of `edges` the side marked LINE is parallel to: the longer side.
 - `ShaftGuide(across_flats, span, has_stop, screws, peep, clamp_thread=)`: A V-block with a bushing over it, for drilling across a hex shaft.
   - `.rests_on()`: The V stops the shaft going down or to either side.
   - `.print_frame()`: Standing on its base, with the bushing axis vertical.
@@ -1932,6 +1935,8 @@ Working out which guides a part needs: which faces, how many pieces, and which b
 - `drill_needed(guide, station, depth)`: How much drill must stick out of the chuck: guide, metal, the drill's point and 2 mm more.
 - `error_stack(guide, setup, team)`: What adds to the error of a hole's distance from the start end, in mm, worst case.
 - `place_error(guide, setup, team)`: How far a hole may be from its place, measured from the end or edges that the guide is pushed against.
+- `group_error(part, guides, tags, team)`: How far holes may be from their places among each other, in mm, worst case: what a bolt pattern needs.
+- `turned_error(part, guide, team)`: How far the last hole of a guide with a LINE may be from its place, in mm: the first hole's error, and what turns with a line whose ends are each as far off as a mark made by hand.
 - `far_wall_error(guide, station, depth)`: How far a drill can lean by the far wall: clearance x (1/2 + distance / bushing length).
 - `Point(wall, x, y, hole, tag, pin=)`: A hole on a wall of the guide.
 - `choose_bushings(points, press)`: A bushing for each point, small enough to leave plastic between neighbours.
@@ -1939,6 +1944,7 @@ Working out which guides a part needs: which faces, how many pieces, and which b
 - `split(items, length, room, moves)`: Stretches no longer than `room` from stop to last bushing, for as many of the shots as they reach.
 - `Drilled(bore, chain)`: What is known about a hole once a guide has made it: the next guide may be pinned there.
 - `tube_variation(size)`: How far the outside of extruded tube may be from its nominal size, away from the corners.
+- `group_guides(part, groups, *, skip=, team=, material=)`: Guides for groups of holes in a plate that must fit something bought, wherever they are on the plate.
 
 ### `frccad.fab.printed`
 
@@ -2021,6 +2027,7 @@ The words of a job card: what to fetch, what to do in which order, and what to c
 - `DrilledThrough(rule, places)`: Holes that get their place from another part, because no guide is good enough for their screws.
   - `.later`: The labels of the holes that no guide drills.
 - `drilled_through(part, use, team)`: The holes to drill through a part that is made first.
+- `must_fit(part, use)`: Every bolt pattern that meets threads that a maker has cut: how far each of its holes may be off, the labels of its holes, its rule, and which group of that rule it is.
 - `machines(part, use=)`: What the part has to be taken to, for a list of the work.
 
 ### `frccad.fab.templates`

@@ -90,8 +90,9 @@ length, width = largest_frame(inch(108))  # in mm: these are 26.75 in and 27 in
 | 100 in | 24.75 x 25 in | 99.72 in | 0 errors | does not fit |
 | 96 in | 23.75 x 24 in | 95.72 in | 0 errors | does not fit |
 
-`uv run python tests/test_frame_sizes.py` builds every frame again, runs all checks with the rules of 2026 and this
-perimeter, and prints the table. It takes about a minute.
+`uv run python tests/test_frame_sizes.py` builds every frame again, runs all checks and prints the table. It takes about
+a minute. It uses the rules of 2026 with this perimeter, and without R701, which asks for a roboRIO. "0 errors" does not
+mean that there are no warnings, or that everything could be checked: validate your own robot.
 
 - **Why 26.75 in long.** The battery lies along the robot, between the two crossmembers. That needs a frame 26.6 in
   long. So below 108 in the frame gets narrower, and not shorter.
