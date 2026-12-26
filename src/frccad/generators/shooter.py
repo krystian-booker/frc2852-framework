@@ -151,7 +151,11 @@ class HoodPath:
 
     @property
     def friction_to_draw_in(self) -> float:
-        """The least friction with which the wheels pull a resting ball in. With less, push it in."""
+        """Friction with which the wheels draw a resting ball in, even if the hood is slippery.
+
+        A hood that grips as well as the wheels needs less: the tangent of half the angle. With too little,
+        something must push the ball in.
+        """
         return math.tan(
             math.radians(
                 bite_angle_deg(

@@ -108,6 +108,16 @@ def test_sheet_that_would_crack_when_curved_is_refused() -> None:
     assert hood_sheet(PATH, width=160).tightest >= 100 * inch(1 / 16)
 
 
+def test_the_friction_that_draws_a_ball_in() -> None:
+    """The ball first touches the wheel where their middles are one radius of each apart. There the wheel
+    pushes back with sin and pulls with friction times cos."""
+    down, apart = PATH.radius - BALL / 2, inch(2) + BALL / 2
+    back = math.sqrt(apart**2 - down**2)
+    assert PATH.friction_to_draw_in == pytest.approx(back / down)
+    bigger = HoodPath(wheel_diameter=inch(6), piece_diameter=BALL, squeeze=inch(0.5), launch_deg=60)
+    assert bigger.friction_to_draw_in < PATH.friction_to_draw_in
+
+
 def test_a_flywheel_beside_the_ball_is_out_of_its_reach() -> None:
     """The ball lies against the hood. Beside its middle it is a smaller circle, which just meets the disc."""
     away, ball = PATH.clear_beyond(100), BALL / 2
