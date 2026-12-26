@@ -247,8 +247,9 @@ def travel(
 ) -> Path:
     """Write one PNG that shows a joint at evenly spaced positions, all at the same scale.
 
-    Without a ``view`` it looks along the axis of a joint that turns, and from the side of one that slides.
-    What does not move fades, unless ``highlight`` says otherwise.
+    Without a ``view`` it looks along the axis of a joint that turns, and from the side of one that slides,
+    from whichever end or side shows the movement. What does not move fades, unless ``highlight`` says
+    otherwise. When what moves is small, the picture shows only the space around it.
     """
     studio = _shared_studio()
     with studio.lock:
@@ -257,29 +258,61 @@ def travel(
             raise KeyError(f"no joint named {joint!r}; known: {', '.join(info['joints']) or 'none'}")
         limits, pose = info["joints"][joint], look.get("pose")
         base = info["configurations"].get(pose, {}) if isinstance(pose, str) else dict(pose or {})
-        view = view or _side_to_see(limits)
         count = max(steps, 2)
         values = [
             limits["lower"] + (limits["upper"] - limits["lower"]) * i / (count - 1) for i in range(count)
         ]
         poses = [{**_free(info, base), joint: v} for v in values]
         unit = "°" if limits["kind"] == "revolute" else " mm"
-        tiles = [
-            _tile(
-                view, {**look, "pose": p}, title=f"{joint} = {v:.1f}{unit}", frame_poses=poses, moving=joint
-            )
-            for p, v in zip(poses, values, strict=True)
+        # Tried at uneven steps, because a wheel looks the same after half a turn.
+        tries = [
+            {**_free(info, base), joint: limits["lower"] + (limits["upper"] - limits["lower"]) * part}
+            for part in (0, 0.13, 0.37)
         ]
+        view, note = _side_to_see(studio, joint, limits["kind"], tries, look, view)
+        tiles = [
+            _tile(view, {**look, "pose": p}, title=f"{joint} = {v:.1f}{unit}", frame_poses=poses,
+                  moving=joint, note=note)
+            for p, v in zip(poses, values, strict=True)
+        ]  # fmt: skip
         size, _ = _sheet_size(look, count)
         return studio.draw(tiles, Path(out), size, min(count, 3))
 
 
-def _side_to_see(joint: Mapping[str, Any]) -> str:
-    """The standard view that shows most of a joint's motion."""
-    axis = [abs(joint["frame"][i]) for i in (2, 6, 10)]  # the joint's Z in the robot's frame
-    nearest = axis.index(max(axis))
-    sides = ("front", "right", "top") if joint["kind"] == "revolute" else ("right", "front", "right")
-    return sides[nearest]
+# The views worth trying for a joint along X, Y or Z, the usual one first.
+_ALONG = (("front", "back"), ("right", "left"), ("top", "bottom"))
+_BESIDE = (
+    ("right", "left", "top", "bottom"),
+    ("front", "back", "top", "bottom"),
+    ("right", "left", "front", "back"),
+)
+_STILL = 0.001  # the share of a picture that may change while nobody sees anything move
+
+
+def _side_to_see(
+    studio: _Studio,
+    joint: str,
+    kind: str,
+    poses: list[dict[str, float]],
+    look: Look,
+    asked: str | View | None,
+) -> tuple[str | View, str]:
+    """The view that shows a joint's motion, or the one that was asked for, and what to say about it.
+
+    It draws small pictures and counts what changes, because the axis alone does not tell what is in front.
+    """
+    axis = studio.browser.evaluate(f"frccad.axis({json.dumps(joint)}, {json.dumps(poses[0])})")
+    nearest = max(range(3), key=lambda i: abs(axis[i]))
+    sides = list((_ALONG if kind == "revolute" else _BESIDE)[nearest])
+    choices = sides if asked is None else [asked, *(s for s in sides if s != asked)]
+    rows = [[_tile(c, {**look, "pose": p}, frame_poses=poses, moving=joint) for p in poses] for c in choices]
+    seen = studio.browser.evaluate(f"frccad.motion({json.dumps(rows)})")
+    best = seen.index(max(seen))
+    if seen[best] < _STILL:
+        return choices[0], "what moves looks the same in every position"
+    if seen[best] < 4 * seen[0]:
+        return choices[0], ""
+    return (choices[best], "") if asked is None else (asked, f"the {choices[best]} view shows it better")
 
 
 def close_up(source: Source, problem: Finding | Overlap, out: Path, **look: Unpack[Look]) -> Path:

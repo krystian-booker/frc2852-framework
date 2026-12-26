@@ -192,7 +192,7 @@ def build(target: Target = "", settings: Settings = None, out: Out = None, as_js
         path = write_glb(
             d.assembly,
             _folder(out, target) / f"{d.name}.glb",
-            extras=viewer_extras(overlays=zones(d.assembly), settings=d.settings),
+            extras=viewer_extras(overlays=zones(d.assembly), settings=d.settings, design=d.target),
         )
         shapes = Counter(p.part.representation(LOD.MECHANICAL).value for p in parts)
         guesses = {p.part.description: g for p in parts if (g := list(getattr(p.part, "guesses", list)()))}
@@ -239,7 +239,7 @@ def validate(
         folder = _folder(out, target)
         words = json.dumps(data, indent=2, default=plain, allow_nan=False) + "\n"
         saved = write_whole(folder / "validation.json", words.encode())
-        extras = viewer_extras(report, zones(d.assembly), settings=d.settings)
+        extras = viewer_extras(report, zones(d.assembly), settings=d.settings, design=d.target)
         model = write_glb(d.assembly, folder / f"{d.name}.glb", extras=extras)
         text = summary(report, most=most)
         if said := note_lines(d.assembly):
@@ -282,7 +282,7 @@ def render(
         d = _design(target, settings)
         folder, at = _folder(out, target), _pose(pose)
         warnings = d.assembly.beyond_limits(at)
-        look: Any = {"pose": at, "section": section, "explode": explode, "about": d.changed}
+        look: Any = {"pose": at, "section": section, "explode": explode, "about": d.label}
         if isolate:
             look["isolate"] = isolate
         if hide:
@@ -437,7 +437,7 @@ def export(
             files.append(done.path)
             notes += [*done.lost, *done.notes]
         if "glb" in wanted:
-            extras = viewer_extras(overlays=zones(d.assembly), settings=d.settings)
+            extras = viewer_extras(overlays=zones(d.assembly), settings=d.settings, design=d.target)
             files.append(write_glb(d.assembly, folder / f"{d.name}.glb", pose=at, lod=lod, extras=extras))
             notes += shape_notes((p.part for p in d.assembly.parts()), lod)
         if per_part := {"parts": "step"}.keys() & wanted | wanted & {"stl", "3mf", "dxf"}:

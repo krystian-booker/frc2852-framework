@@ -61,15 +61,19 @@ def viewer_extras(
     overlays: Iterable[Overlay] = (),
     *,
     settings: Mapping[str, str] | None = None,
+    design: str = "",
 ) -> dict[str, Any]:
     """The ``extras`` argument for :func:`frccad.export.glb.write_glb`.
 
     Pass the whole :class:`Report`, so that the page can say which checks ran. Without ``findings`` the page
-    says that the design was not checked. ``settings`` are the parameters that somebody changed.
+    says that the design was not checked. ``settings`` are the parameters that somebody changed. ``design`` is
+    what somebody typed to get it, because two designs can hold an assembly of one name.
     """
     out: dict[str, Any] = {"overlays": [o.to_dict() for o in overlays]}
     if settings is not None:
         out["settings"] = dict(settings)
+    if design:
+        out["design"] = design
     if findings is None:
         return out
     if isinstance(findings, Report):
