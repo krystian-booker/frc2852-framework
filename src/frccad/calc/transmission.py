@@ -179,7 +179,11 @@ class Loop:
 
 
 class LoopError(ValueError):
-    """No belt can run round these wheels as described."""
+    """No belt can run round these wheels as described. ``depth`` is how far it runs into one of them."""
+
+    def __init__(self, message: str, depth: float = math.inf) -> None:
+        super().__init__(message)
+        self.depth = depth
 
 
 NO_LOOP = (
@@ -202,9 +206,9 @@ def wrap_loop(wheels: Sequence[Wheel], length: float | None = None) -> Loop:
         try:
             found.append(wrap_in_order(wheels, order))
         except LoopError as problem:
-            problems.append(str(problem))
-    if not found:
-        raise LoopError(next((p for p in problems if p != NO_LOOP), NO_LOOP))
+            problems.append(problem)
+    if not found:  # say what is wrong with the direction that comes nearest to fitting
+        raise min(problems, key=lambda p: (str(p) == NO_LOOP, p.depth))
     return min(found, key=lambda loop: loop.length if length is None else abs(loop.length - length))
 
 
@@ -222,7 +226,8 @@ def wrap_in_order(wheels: Sequence[Wheel], order: tuple[int, ...]) -> Loop:
         piece = f"on wheel {i + 1}" if i == j else f"between wheels {i + 1} and {j + 1}"
         raise LoopError(
             f"the belt {piece} would run {-worst.gap:.2f} mm into wheel {worst.wheel + 1}, or into the belt "
-            "on it. A belt touches each wheel on one side only: move a wheel, or use a second belt"
+            "on it. A belt touches each wheel on one side only: move a wheel, or use a second belt",
+            depth=-worst.gap,
         )
     return loop
 

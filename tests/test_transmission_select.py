@@ -13,10 +13,19 @@ from frccad.checks.findings import run_checks
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Shaft
+from frccad.inventory import Rank
+from frccad.parts.collars import same_bore
 from frccad.parts.stock import HexShaft
 from frccad.select.transmission import DriveChoice, DriveOption, select_drive
 from frccad.units import inch
 from frccad.values import MissingDataError
+
+
+def forget_pressure_angle(monkeypatch, name: str) -> None:
+    known = catalog()[name]
+    values = {k: v for k, v in known.record.values.items() if k != "pressure_angle"}
+    record = known.record.model_copy(update={"values": values})
+    monkeypatch.setitem(catalog(), name, type(known)(**{**vars(known), "record": record}))
 
 
 def choose(**changes) -> DriveChoice:
@@ -128,6 +137,116 @@ def test_the_load_is_compared_with_the_rating(everything):
     assert all("times the rating" in " ".join(o.problems) for o in over)
 
 
+def test_an_overloaded_short_belt_is_not_the_best_answer():
+    """Gates: 15T, 9 mm carries 9.5 lb-in at 5000 rpm, times 0.8 for length, with a factor of 2."""
+    job: dict = {
+        "ratio": 1,
+        "torque_nm": 2.6,
+        "speed_rpm": 5000,
+        "driver_bore": "8 mm SplineXS",
+        "limit": 200,
+    }
+    belts = select_drive((0, 0), (100, 0), kinds=["belt"], **job)
+    small = [o for o in belts.options if o.driver.teeth == 15 and "9 mm" in str(o.loop)]
+    assert small
+    for o in small:
+        assert o.overloaded
+        assert o.guide == pytest.approx(2.6 / 0.429, rel=0.01)
+        assert "times the most that the Gates table could allow" in " ".join(o.problems)
+    loads = [o.guide or o.utilisation or 0 for o in belts.options if len(o.problems) == 1]
+    assert loads == sorted(loads)  # when all are overloaded, the least overloaded comes first
+    assert select_drive((0, 0), (100, 0), **job).best.overloaded is False
+
+
+def test_a_belt_that_nobody_rates_does_not_win_over_one_that_was_judged(everything):
+    judged = [o.overloaded for o in everything.options if not o.problems]
+    assert None in judged
+    assert judged == sorted(judged, key=lambda v: v is None)
+    heavy = choose(kinds=["belt"], torque_nm=40)
+    rt25 = [o for o in heavy.options if "RT25" in str(o.loop)]
+    assert rt25
+    assert all(o.overloaded and "wider HTD 5M belt" in " ".join(o.problems) for o in rt25)
+
+
+@pytest.mark.parametrize("bore", ["8 mm keyed", "Falcon spline", "3/8 in hex", "8 mm SplineXS"])
+def test_every_common_shaft_gets_an_answer_with_parts_that_can_be_drawn(bore):
+    """Some rows list several bores, such as WCP's "8 mm keyed and 8 mm SplineXS (15T)"."""
+    options = choose(driver_bore=bore, limit=1000).options
+    assert options
+    assert all(same_bore(o.driver.bore, bore) for o in options if o.driver.adapter is None)
+    for o in options[:5]:
+        assert {"bore", "pitch"} <= set(o.driver.part().interfaces())
+
+
+def test_what_cannot_be_had_is_a_problem_and_is_marked_in_the_report():
+    def rank(component_id: str, _: str | None) -> float:
+        if "sprocket" in component_id:
+            return Rank.PROHIBITED
+        return Rank.UNAVAILABLE if "chain" in component_id else Rank.IN_STOCK
+
+    found = choose(availability=rank)
+    assert found.best.kind == "belt"
+    assert "in stock" in found.report()
+    only = choose(availability=rank, kinds=["chain"], limit=1)
+    assert "sprocket" in only.best.problems[0]
+    assert "is not allowed" in only.best.problems[0]
+    assert "cannot be had" in " ".join(only.best.problems)
+    assert ": prohibited" in only.report()
+
+
+def wcp_gears() -> list[DriveOption]:
+    found = select_drive(
+        (0, 0), (inch(1.3), 0), ratio=40 / 12, torque_nm=1, speed_rpm=5000, driver_bore="8 mm SplineXS",
+        kinds=["gear"], max_shift=0.5, availability=lambda c, _: 0 if c.startswith("wcp") else 5,
+    )  # fmt: skip
+    return list(found.options)
+
+
+def test_order_lines_say_which_gear():
+    """WCP gives no numbers for these: the 12T pinion has two spacings and the 40T gear three materials."""
+    lines = {(o.driver.teeth, o.driven.teeth): [str(i) for i in o.shopping] for o in wcp_gears()}
+    pinion, gear = lines[12, 40]
+    assert "spaced as 12T" in pinion  # 12 + 40 teeth are 1.300 in apart
+    assert "aluminum 7075, solid" in gear
+    assert "spaced as 14T" in lines[12, 38][0]  # and so are 14 + 38
+
+
+@pytest.mark.parametrize(
+    ("size", "apart", "rolls", "links"),
+    [("25", 1400, 1, False), ("25", 1600, 2, False), ("35", 1300, 1, True)],
+)
+def test_a_long_chain_needs_more_than_one_roll(size, apart, rolls, links):
+    """Rolls are 10 ft: 480 links of #25 or 320 of #35. REV puts a connecting link with its #25 roll only."""
+    found = select_drive(
+        (0, 0), (apart, 0), ratio=1, torque_nm=1, speed_rpm=900, kinds=["chain"], limit=300,
+        availability=lambda c, p: 0 if c == f"rev.{size}-chain" and p else 5,
+    )  # fmt: skip
+    o = next(o for o in found.options if o.loop and o.loop.component_id == f"rev.{size}-chain")
+    pitch = {"25": 6.35, "35": 9.525}[size]
+    assert o.loop is not None
+    assert o.loop.quantity == rolls == math.ceil(o.loop_teeth * pitch / 3048)
+    assert bool(o.extras) is links
+    assert ("REV-21-3744-PK5" in {i.part_number for i in o.shopping}) is links
+
+
+def test_a_loop_of_exactly_one_roll_needs_one_roll():
+    """480 links of #25 are 10 ft. Two 16T sprockets: (480 - 16) / 2 pitches apart."""
+    found = select_drive(
+        (0, 0), (232 * 6.35, 0), ratio=1, torque_nm=1, speed_rpm=900, kinds=["chain"], limit=300,
+        max_shift=0.5, availability=lambda c, p: 0 if c == "rev.25-chain" and p else 5,
+    )  # fmt: skip
+    o = next(o for o in found.options if (o.driver.teeth, o.driven.teeth, o.loop_teeth) == (16, 16, 480))
+    assert o.loop is not None
+    assert o.loop.quantity == 1
+
+
+def test_gears_of_unknown_pressure_angle_get_a_note(monkeypatch):
+    says = "pressure angle of these gears is not published"
+    assert not any(says in " ".join(o.notes) for o in wcp_gears())
+    forget_pressure_angle(monkeypatch, "wcp.motor-pinion")
+    assert all(says in " ".join(o.notes) for o in wcp_gears())
+
+
 def test_the_room_there_is_limits_the_choice(everything):
     small = choose(max_driven_diameter=60)
     assert 0 < len(small.options) < len(everything.options)
@@ -140,8 +259,10 @@ def test_an_empty_answer_says_why():
     assert not nothing.options
     with pytest.raises(LookupError, match="larger max_shift"):
         _ = nothing.best
-    with pytest.raises(MissingDataError):
+    with pytest.raises(MissingDataError, match=r"The catalog has parts for .*1/2 in hex.*8 mm keyed"):
         choose(driver_bore="SplineXL")
+    with pytest.raises(MissingDataError, match="write it like '1/2 in hex'"):
+        choose(driver_bore="1/2 hex")
     with pytest.raises(ValueError, match="use belt, chain or gear"):
         choose(kinds=["rope"])
 

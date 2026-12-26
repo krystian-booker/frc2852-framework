@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from frccad.calc.transmission import (
+    LoopError,
     belt_center_distance,
     chain_center_distance,
     gear_center_distance,
@@ -16,14 +17,18 @@ from frccad.core.assembly import Assembly, AssemblyError, Node
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Shaft
 from frccad.core.part import Part
+from frccad.export.bom import build_bom
+from frccad.parts.bearings import Bearing
 from frccad.parts.belts import Belt, belt_around
 from frccad.parts.chain import Chain, chain_around
+from frccad.parts.collars import Spacer
 from frccad.parts.gears import Gear, mesh_gears
 from frccad.parts.pulleys import Pulley
 from frccad.parts.rollers import RollerTube
 from frccad.parts.sprockets import Sprocket
 from frccad.parts.stock import HexShaft
 from frccad.units import inch
+from frccad.values import MissingDataError
 
 HEX = "1/2 in hex"
 
@@ -68,6 +73,66 @@ def test_an_ambiguous_pulley_lists_the_choices():
         Pulley(component_id="wcp.htd-5m-pulley", teeth=24, bore=HEX)
     with pytest.raises(CatalogError, match="has no row"):
         htd(25)
+
+
+@pytest.mark.parametrize(
+    ("make", "says"),
+    [
+        (lambda: Sprocket(component_id="andymark.sprocket", teeth=14, bore=HEX), r"chain='#25'.*chain='#35'"),
+        (
+            lambda: Pulley(component_id="rev.rt25-pulley", teeth=16, bore=HEX),
+            r"belt_width=12.7.*belt_width=25.4",
+        ),
+        (
+            lambda: Pulley(component_id="ttb.htd-5m-pulley", teeth=18, bore=HEX),
+            r"belt_width=9.*belt_width=15",
+        ),
+        (lambda: Gear(component_id="wcp.20dp-gear-half-hex", teeth=40, bore=HEX), "Add material.*steel 4140"),
+        (lambda: Spacer(component_id="rev.half-hex-spacer"), "Add width: .*width=6.35"),
+        (
+            lambda: Sprocket(component_id="rev.25-sprocket", teeth=16, bore="1/2 hex"),
+            "write it like '1/2 in hex'",
+        ),
+    ],
+)
+def test_the_error_names_the_field_to_add(make, says):
+    with pytest.raises((CatalogError, MissingDataError), match=says):
+        make()
+
+
+def test_pulleys_without_their_own_number_stay_apart_in_the_buying_list():
+    """The Thrifty Bot's page gives one number, TTB-0435, for a list of eleven different pulleys."""
+    a = Assembly("intake")
+    sizes = ((11, "15T SplineXS", 15), (18, HEX, 9), (18, HEX, 15), (36, HEX, 15))
+    for i, (teeth, bore, wide) in enumerate(sizes):
+        p = Pulley(component_id="ttb.htd-5m-pulley", teeth=teeth, bore=bore, belt_width=wide)
+        a.add(p, f"p{i}", at=Frame.at(200 * i, 0, 0))
+    for i, teeth in enumerate((60, 70)):
+        a.add(Belt(component_id="ttb.htd-5m-belt-9mm", teeth=teeth), f"b{i}", at=Frame.at(0, 200 * i, 0))
+    lines = [
+        line
+        for line in build_bom(a).bought
+        if line.component_id in ("ttb.htd-5m-pulley", "ttb.htd-5m-belt-9mm")
+    ]
+    assert len(lines) == 6
+    assert {line.order_number for line in lines} == {None}
+    assert len({line.variant for line in lines}) == 6
+
+
+def test_what_is_sold_in_one_version_keeps_its_number():
+    assert Bearing(component_id="andymark.fr8zz-hexhd").order_number == "FR8ZZ-HexHD"
+    assert sprocket(24).order_number == "REV-21-2017"
+
+
+def test_the_name_of_a_gear_without_a_number_says_which_gear_it_is():
+    """WCP sells the 12T pinion spaced as 12T and as 14T, and the 40T gear in three materials."""
+    names = {
+        Gear(component_id="wcp.motor-pinion", teeth=12, bore="8 mm keyed", spacing_teeth=n).description
+        for n in (12, 14)
+    }
+    assert {n.split(", ")[-1] for n in names} == {"spaced as 12T", "spaced as 14T"}
+    steel = Gear(component_id="wcp.20dp-gear-half-hex", teeth=40, bore=HEX, material="steel 4140, pocketed")
+    assert "steel 4140, pocketed" in steel.description
 
 
 def test_rt25_pulley_is_the_size_of_revs_cad():
@@ -201,6 +266,26 @@ def test_an_idler_presses_on_the_back_of_the_belt():
     assert loop.distance_to(tube) < 0.01
 
 
+def test_a_belt_that_fits_either_side_of_an_idler_takes_the_side_that_suits_its_length():
+    """The idler is a little above the middle. Over its top the belt would be 0.8 mm longer than 455 mm."""
+    bearing = Bearing(component_id="rev.bearing", part_number="REV-21-1915-PK4")
+    a, (p, idler, q) = on_shafts((htd(24, 9), 0, 0), (bearing, 80, 0.4386), (htd(24, 9), 160, 0))
+    for on in ([p, idler["seat"], q], [q, idler["seat"], p]):
+        belt = belt_around(
+            a, "wcp.htd-5m-belt-9mm", teeth=91, on=on, outside=[idler["seat"]], any_length=True,
+            name=f"from {on[0].name}",
+        )  # fmt: skip
+        assert isinstance(belt.item, Belt)
+        assert belt.item.tightness == pytest.approx(0, abs=0.05)
+
+
+def test_a_belt_cannot_drive_a_pulley_from_both_sides():
+    """One belt round two motors with the flywheel between them."""
+    a, wheels = on_shafts((htd(18), -100, 0), (htd(36), 0, 0), (htd(18), 100, 0))
+    with pytest.raises(LoopError, match=r"into wheel 2.*2 is wheel1"):
+        belt_around(a, "wcp.htd-5m-belt-15mm", teeth=100, on=wheels, any_length=True)
+
+
 def test_belts_refuse_what_they_cannot_run_on():
     a, (p, q) = on_shafts((htd(24), 0, 0), (htd(36), 150, 0))
     with pytest.raises(AssemblyError, match="not in on="):
@@ -264,6 +349,14 @@ def test_meshing_gears_are_quiet_and_wrong_spacing_is_still_seen():
         assert a.claim_error(join)[0] == pytest.approx(expected, abs=1e-6)
         hits = find_overlaps(a.parts(), intended=intended_contacts(a))
         assert [h.intended for h in hits] == ["mesh"]
+
+
+def test_gears_already_placed_may_have_the_clearance_wcp_advises():
+    """WCP: 0.0015 to 0.003 in more than the exact distance."""
+    c = gear_center_distance(38, 42, 20)
+    for extra, wrong in ((0.038, 0.0), (0.0762, 0.0), (0.09, 0.09), (-0.05, 0.05)):
+        a, (one, two) = on_shafts((gear(38), 0, 0), (gear(42), c + extra, 0))
+        assert a.claim_error(mesh_gears(a, one, two))[0] == pytest.approx(wrong, abs=1e-6)
 
 
 def test_mesh_gears_can_place_the_second_gear():

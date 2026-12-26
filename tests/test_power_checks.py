@@ -11,7 +11,14 @@ from collections.abc import Sequence
 import pytest
 
 import frccad.checks.power  # noqa: F401 - registers the checks
-from frccad.calc.transmission import belt_center_distance, chain_center_distance, gear_center_distance
+from frccad.calc.transmission import (
+    Wheel,
+    belt_center_distance,
+    chain_center_distance,
+    fit_loop,
+    gear_center_distance,
+)
+from frccad.catalog.registry import catalog
 from frccad.checks.context import Context
 from frccad.checks.findings import CheckResult, Severity, run_checks
 from frccad.checks.interference import find_overlaps, intended_contacts
@@ -35,8 +42,8 @@ from frccad.units import inch
 CHECKS = [
     f"power.{name}"
     for name in (
-        "coplanar", "belt-length", "chain-length", "wrap", "belt-match", "gear-spacing", "shaft-support",
-        "bore-fit", "retention", "torque-path",
+        "belt-path", "coplanar", "belt-length", "chain-length", "wrap", "belt-match", "gear-spacing",
+        "shaft-support", "bore-fit", "retention", "torque-path",
     )
 ]  # fmt: skip
 HEX = "1/2 in hex"
@@ -291,6 +298,96 @@ def test_a_small_pulley_has_too_few_teeth_in_the_belt():
     assert result.outcome == "warn"
 
 
+def shafts(*wheels: tuple[Part, float, float], size: float = inch(0.5)) -> tuple[Assembly, list[Node]]:
+    """Each wheel on a shaft of its own."""
+    a, nodes = Assembly("wheels"), []
+    for i, (wheel, x, y) in enumerate(wheels):
+        s = a.add(HexShaft(length=60, across_flats=size), f"shaft{i}", at=Frame.at(x, y, 0))
+        nodes.append(a.add(wheel, f"wheel{i}"))
+        a.on_shaft(nodes[-1]["bore"], s["axis"], at=20)
+    return a, nodes
+
+
+def pulley(teeth: int) -> Pulley:
+    return Pulley(component_id="wcp.htd-5m-pulley", teeth=teeth, bore=HEX, belt_width=9)
+
+
+def test_a_belt_through_a_pulley_is_found_in_a_design_that_has_one():
+    """Two motors 100 mm either side of a flywheel. The flywheel is moved after the belt was put on.
+
+    Its pitch radius is 36 x 5 / 2 pi = 28.65 mm, those of the small ones 14.32 mm: with the shafts in one
+    line the lower run would cut 14.32 mm into it.
+    """
+    a, nodes = shafts((pulley(18), -100, 0), (pulley(36), 0, 30), (pulley(18), 100, 0))
+    belt_around(a, "wcp.htd-5m-belt-9mm", teeth=100, on=nodes, any_length=True)
+    assert run(a)["power.belt-path"].outcome == "pass"
+    a.nodes["shaft1"].fixed_at = Frame.at(0, 0, 0)
+    results = run(a)
+    [found] = results["power.belt-path"].findings
+    assert found.severity is Severity.ERROR
+    assert "14.32 mm into wheel" in found.message
+    assert "2 is wheel1" in found.message
+    for check in ("power.coplanar", "power.belt-length", "power.wrap"):
+        assert results[check].outcome == "unresolved"
+
+
+@pytest.mark.parametrize(("gap", "outcome"), [(4.0, "pass"), (2.6, "pass"), (2.2, "fail")])
+def test_belt_teeth_need_room_beside_a_wheel_they_pass(gap, outcome):
+    """Three equal pulleys. The middle one is ``gap`` higher, so it is that far above the lower run.
+
+    An HTD 5M belt is 3.81 mm thick and its back is 3.96 / 2 - 0.5715 mm outside the pitch line, says Gates,
+    so its teeth reach 2.40 mm inside it.
+    """
+    a, nodes = shafts((pulley(18), -100, 0), (pulley(18), 0, gap), (pulley(18), 100, 0))
+    belt_around(a, "wcp.htd-5m-belt-9mm", teeth=100, on=nodes, any_length=True)
+    result = run(a)["power.belt-path"]
+    assert result.outcome == outcome, text(result)
+    assert not result.findings or result.findings[0].measured == pytest.approx(gap)
+
+
+def test_an_idler_may_not_press_one_run_onto_the_other():
+    """A 91T belt with a bearing at y = 0.44 bends the belt down to -15.25. The lower run is at -19.10."""
+    bearing = Bearing(component_id="rev.bearing", part_number="REV-21-1915-PK4")
+    a, (p, idler, q) = shafts((pulley(24), 0, 0), (bearing, 80, 0.4386), (pulley(24), 160, 0))
+    belt_around(
+        a, "wcp.htd-5m-belt-9mm", teeth=91, on=[p, idler["seat"], q], outside=[idler["seat"]], any_length=True
+    )
+    [found] = run(a)["power.belt-path"].findings
+    assert "the part of itself on wheel1" in found.message
+    assert found.measured == pytest.approx(19.10 - 15.25, abs=0.01)
+    assert found.limit == pytest.approx(2 * 2.40, abs=0.01)  # teeth face teeth
+
+
+def idler_drive(**tags) -> Assembly:
+    """The idler touches the belt over 25 degrees, which is enough to guide it."""
+    wheels = [Wheel.pulley(0, 0, 24, 5), Wheel.pulley(163, 0, 24, 5), Wheel.pulley(81.5, 8, 18, 5)]
+    up = fit_loop(wheels, 450, 2, (0, 1))
+    a, nodes = shafts((pulley(24), 0, 0), (pulley(24), 163, 0), (pulley(18), 81.5, 8 + up))
+    nodes[2].tags = frozenset(tags.get("tags", ()))
+    belt_around(a, "wcp.htd-5m-belt-9mm", teeth=90, on=nodes)
+    return a
+
+
+def test_an_idler_needs_no_wrap_but_a_driven_pulley_does():
+    result = run(idler_drive())["power.wrap"]
+    assert result.outcome == "fail"
+    assert "25 degrees of wheel2: 1 teeth" in text(result)
+    assert "tag it 'idle'" in text(result)
+    assert run(idler_drive(tags={"idle"}))["power.wrap"].outcome == "pass"
+
+
+def test_a_tiny_idler_is_still_a_warning():
+    """Gates: an inside idler for HTD 5M has at least 14 grooves."""
+    small = Pulley(component_id="wcp.htd-5m-pulley", teeth=12, bore="8 mm keyed", belt_width=9)
+    a = Assembly("small")
+    nodes = [a.add(pulley(24), "one", at=Frame.identity()), a.add(pulley(24), "two", at=Frame.at(160))]
+    nodes.append(a.add(small, "guide", at=Frame.at(80, 12), tags={"idle"}))
+    belt_around(a, "wcp.htd-5m-belt-9mm", teeth=90, on=nodes, any_length=True)
+    [found] = run(a)["power.wrap"].findings
+    assert found.severity is Severity.WARNING
+    assert "guide has 12 teeth; Gates gives 14 as the smallest idler" in found.message
+
+
 def test_a_bearing_with_only_a_belt_round_it_is_not_fixed():
     """An idler: the shaft has one bearing in a plate, and one that only guides the belt."""
     f = Frames("idler")
@@ -441,6 +538,69 @@ def test_rounded_hex_runs_in_round_bearings_and_sharp_hex_does_not():
         f = Frames("hex")
         f.shaft("s", 0, 0, bearing=round_bearing, corner_diameter=corner)
         assert run(f.a)["power.bore-fit"].outcome == outcome
+
+
+def bore_fit(shaft: Part, *riders: Part) -> CheckResult:
+    a = Assembly("fit")
+    s = a.add(shaft, "shaft", at=Frame.identity())
+    for i, rider in enumerate(riders):
+        node = a.add(rider, f"rider{i}")
+        a.on_shaft(node["bore"], s["axis" if "axis" in shaft.interfaces() else "output"], at=5 + 15 * i)
+    return run(a)["power.bore-fit"]
+
+
+def test_everything_that_holds_or_grips_a_shaft_has_to_be_snug_on_it():
+    """A 3/8 in hex shaft in parts for 1/2 in hex has 3.175 mm of play: it drives nothing and wobbles."""
+    parts = (
+        Sprocket(component_id="rev.25-sprocket", part_number="REV-21-2016"),
+        half_hex_bearing(),
+        collar(),
+    )
+    result = bore_fit(HexShaft(length=80, across_flats=inch(0.375)), *parts)
+    assert {f.parts[0] for f in result.findings if f.severity is Severity.ERROR} >= {
+        "rider0",
+        "rider1",
+        "rider2",
+    }
+    assert bore_fit(HexShaft(length=80), *parts).outcome == "pass"
+    assert bore_fit(HexShaft(length=80), RetainingRing(shaft_diameter=12.7)).outcome == "pass"
+
+
+def test_a_round_bearing_carries_a_keyed_and_a_splined_shaft():
+    """8 mm bearings run on the round part of a NEO's keyed shaft and on SplineXS. 3/8 in ones do not."""
+    for name in ("rev.neo-v1-1", "rev.neo-2-0"):
+        right = Bearing(component_id="rev.bearing", bore="8 mm")
+        assert bore_fit(motor(name), right).outcome == "pass"
+        loose = bore_fit(motor(name), Bearing(component_id="rev.bearing", part_number="REV-21-2386"))
+        assert loose.outcome == "fail", text(loose)
+
+
+@pytest.mark.parametrize(("extra", "outcome"), [(0.0762, "pass"), (0.3, "fail")])
+def test_gears_with_the_clearance_wcp_advises_pass(extra, outcome):
+    """WCP: up to 0.003 in more than the exact distance."""
+    one, two = (Gear(component_id="rev.20dp-gear-half-hex", teeth=n, bore=HEX) for n in (38, 42))
+    a, nodes = shafts((one, 0, 0), (two, inch(80 / 40) + extra, 0))
+    mesh_gears(a, *nodes)
+    assert run(a)["power.gear-spacing"].outcome == outcome
+
+
+def test_gears_whose_pressure_angle_is_not_known_are_not_passed(monkeypatch):
+    def mesh() -> CheckResult:
+        gears = [
+            Gear(component_id=c, teeth=40, bore=HEX) for c in ("andymark.20dp-gear", "rev.20dp-gear-half-hex")
+        ]
+        a, nodes = shafts((gears[0], 0, 0), (gears[1], inch(2), 0))
+        mesh_gears(a, *nodes)
+        return run(a)["power.gear-spacing"]
+
+    assert mesh().outcome == "pass"
+    known = catalog()["andymark.20dp-gear"]
+    values = {k: v for k, v in known.record.values.items() if k != "pressure_angle"}
+    record = known.record.model_copy(update={"values": values})
+    monkeypatch.setitem(catalog(), known.id, type(known)(**{**vars(known), "record": record}))
+    result = mesh()
+    assert result.outcome == "unresolved"
+    assert "add pressure_angle to andymark.20dp-gear" in text(result)
 
 
 def test_a_gearbox_holds_one_end_of_a_shaft_and_turns_a_roller():

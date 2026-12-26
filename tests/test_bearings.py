@@ -133,3 +133,41 @@ def test_collars_and_spacers():
     assert quarter.key == Spacer(component_id="rev.half-hex-spacer", part_number=quarter.part_number).key
     with pytest.raises(CatalogError, match=r"0\.25 in wide"):
         Spacer(component_id="rev.half-hex-spacer", width=5.0)
+
+
+@pytest.mark.parametrize(
+    ("number", "body", "flange"),
+    [
+        ("REV-21-3900-PK8", 19.05, 21.59),
+        ("REV-21-3902-PK8", 25.4, 27.94),
+        ("REV-21-3903-PK8", 28.575, 31.115),
+    ],
+)
+def test_revs_plastic_bushings_have_a_flange(number, body, flange):
+    """Measured on REV's STEP files. The shop page does not mention the flange."""
+    bushing = Bearing(component_id="rev.bearing", part_number=number)
+    low, high = bushing.bounds()
+    assert high[0] - low[0] == pytest.approx(flange, abs=0.01)
+    assert size_of(bushing, "seat") == pytest.approx(body)
+    assert "mount" in bushing.interfaces()
+
+
+def test_a_bearing_sold_in_one_version_still_has_a_bore_and_a_flange():
+    """AndyMark's FR8ZZ-HexHD: "1/2 in Hex ID, 1.125 in OD Shielded Flanged Bearing"."""
+    bearing = Bearing(component_id="andymark.fr8zz-hexhd")
+    assert bearing.flanged
+    assert "mount" in bearing.interfaces()
+    assert (bearing.bore_size.profile, bearing.bore_size.size) == (Profile.HEX, pytest.approx(12.7))
+    assert any("flange diameter" in g for g in bearing.guesses())
+    for wrong in ({"bore": "8 mm"}, {"flanged": False}):
+        with pytest.raises(CatalogError, match="has no row"):
+            Bearing(component_id="andymark.fr8zz-hexhd", **wrong)
+
+
+def test_a_bearing_of_unknown_shape_says_so():
+    """WCP lists X-Contact bearings by inside and outside diameter only."""
+    turret = Bearing(component_id="wcp.x-contact-bearing", outside_diameter=inch(1.375))
+    assert any("does not say whether it has one" in g for g in turret.guesses())
+    assert turret.key == Bearing(component_id="wcp.x-contact-bearing", bore="1 in").key
+    with pytest.raises(CatalogError, match="has no row"):
+        Bearing(component_id="wcp.x-contact-bearing", bore="1 in", outside_diameter=inch(2.125))
