@@ -54,7 +54,8 @@ def design(length: float = inch(20)) -> Assembly:
     plate = Plate(thickness=inch(0.25), size=(inch(6), inch(3)), material="polycarbonate", part_id="X-002")
     top = robot.add(plate, "plate")
     robot.mount(top["bottom"], rail["top"].shifted(x=length / 2))  # places the plate
-    fasten(robot, top["top"], [rail], points=[(-inch(2), 0), (inch(2), 0)], crush="sleeve")  # drills and bolts
+    holes = [(-inch(2), 0), (inch(2), 0)]
+    fasten(robot, top["top"], [rail], points=holes, crush="sleeve")  # drills and bolts
     return robot
 ```
 

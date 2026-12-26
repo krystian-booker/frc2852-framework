@@ -404,6 +404,9 @@ def check_stock(ctx: Context) -> Iterator[Finding]:
         path, part, _ = item
         stock = part.stock()
         form = str(stock.get("form", ""))
+        if form in ROUND and team.stock.round is None:
+            not_said.setdefault(form, []).append((path, part))
+            return
         found, offered = _on_rack(team, part, stock)
         if found is None:
             yield error(
@@ -430,9 +433,16 @@ def check_stock(ctx: Context) -> Iterator[Finding]:
         if not found.confirmed:
             yield info(f"{part.description} relies on stock the team has not confirmed", path)
 
+    not_said: dict[str, list[tuple[str, MadePart]]] = {}
     parts, lost = _made(ctx)
     yield from lost
     yield from _each(ctx.examine(_cut(parts)), lambda i: i[0], look)
+    for form, needed in not_said.items():
+        names = sorted({part.description for _, part in needed})
+        yield unresolved(
+            f"nobody has said which {form} the team has, and {len(names)} parts need it: {'; '.join(names)}",
+            *(path for path, _ in needed), fix="list it under stock: round: in team/profile.yaml",
+        )  # fmt: skip
     for path, part, _ in ctx.examine([i for i in parts if i[1].origin is Origin.PRINTED]):
         if not any(part.material in p.materials for p in team.printers):
             known = sorted({m for p in team.printers for m in p.materials})
@@ -440,6 +450,9 @@ def check_stock(ctx: Context) -> Iterator[Finding]:
                 f"{part.description}: no printer in the team profile prints {part.material}", path,
                 fix=f"use one of {', '.join(known)}; or add it to team/profile.yaml",
             )  # fmt: skip
+
+
+ROUND = {"round bar", "round tube"}
 
 
 def _on_rack(team: TeamProfile, part: MadePart, stock: dict[str, str | float]) -> tuple[Any, str]:
@@ -462,6 +475,15 @@ def _on_rack(team: TeamProfile, part: MadePart, stock: dict[str, str | float]) -
         return (near[0] if near else None), ", ".join(
             f"{s.across_flats_in:g} in hex" for s in team.stock.hex_shaft
         )
+    if form in ROUND:
+        rack = team.stock.round or []
+        outside = float(stock.get("outside_diameter", stock.get("diameter", 0.0)))
+        bore = float(stock["inside_diameter"]) if form == "round tube" else None
+        have = [
+            f"{r.diameter_in:g} in{f' with a {r.bore_in:g} in bore' if r.bore_in else ''}"
+            for r in rack if (r.bore_in is None) == (bore is None)
+        ]  # fmt: skip
+        return team.round_stock(outside, bore), f"{', '.join(have) or 'nothing'} in {form}"
     raise MissingDataError(f"whether the team stocks {form or 'this form'}", part.description)
 
 

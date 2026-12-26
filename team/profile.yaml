@@ -48,6 +48,10 @@ stock:
   hex_shaft:
     - {across_flats_in: 0.5, material: 7075-T6, length_in: 36, confirmed: false,
        note: "Half-inch hex stated by the team. Alloy and length are assumptions."}
+  # round: bar for turned spacers, and tube. Nobody has said what is on the rack, so it is left out. Example:
+  #   round:
+  #     - {diameter_in: 0.75, material: 6061-T6, length_in: 36, confirmed: true}
+  #     - {diameter_in: 0.75, bore_in: 0.625, material: 6061-T6, length_in: 48, confirmed: true}
   aluminum_sheet:
     - {thickness_in: 0.125, confirmed: false}
     - {thickness_in: 0.1875, confirmed: false}

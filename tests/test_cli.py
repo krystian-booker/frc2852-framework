@@ -142,6 +142,17 @@ def test_an_error_in_a_design_names_its_file_and_line(project) -> None:
     assert where.endswith(f"test-shelf.py:{line}")
 
 
+def test_another_projects_designs_do_not_hide_these(project, tmp_path_factory, monkeypatch) -> None:
+    other = tmp_path_factory.mktemp("other")
+    (other / "designs").mkdir()
+    (other / "designs" / "__init__.py").write_text("")
+    (project / "designs" / "bench.py").write_text(SHELF)
+    monkeypatch.setattr(sys, "path", [str(other), *sys.path])
+    for name in [n for n in sys.modules if n.partition(".")[0] == "designs"]:
+        monkeypatch.delitem(sys.modules, name)
+    assert load_design("designs/bench.py").name == "shelf"
+
+
 def test_a_syntax_error_names_the_line_in_the_design(project) -> None:
     (project / "designs" / "typo.py").write_text("x = 1\ndef design(:\n    pass\n")
     error = answer("build", "designs/typo.py")["error"]

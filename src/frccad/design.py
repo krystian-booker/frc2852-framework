@@ -181,6 +181,8 @@ def _import_file(path: Path) -> ModuleType:
             sys.path.insert(0, str(root))
         _forget_other_project(parts[0], root)
         importlib.invalidate_caches()
+        if len(parts) > 1:
+            _claim(parts[0], root)
         return importlib.import_module(".".join(parts))
     spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
     assert spec is not None
@@ -200,6 +202,20 @@ def _forget_other_project(package: str, root: Path) -> None:
         del sys.modules[name]
     sys.path.remove(str(root))
     sys.path.insert(0, str(root))
+
+
+def _claim(package: str, root: Path) -> None:
+    """Make ``package`` mean this project's folder.
+
+    Python prefers a folder with an ``__init__.py``, wherever it is on the path, to one without. So another
+    project's ``designs`` could hide this one.
+    """
+    spec = importlib.util.find_spec(package)
+    if spec is not None and str(root / package) in (spec.submodule_search_locations or ()):
+        return
+    folder = ModuleType(package)
+    folder.__path__ = [str(root / package)]
+    sys.modules[package] = folder
 
 
 def _import_name(name: str) -> ModuleType:

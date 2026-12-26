@@ -20,9 +20,9 @@ from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole, Interface
 from frccad.core.part import LOD, Mirrored, Origin, Part
 from frccad.parts.rollers import RollerTube, find_tubes
-from frccad.parts.spacers import CrushBlock
+from frccad.parts.spacers import CrushBlock, TurnedSpacer
 from frccad.parts.stock import Groove, HexShaft, Plate, RectTube, TappedEnd, TurnedEnd
-from frccad.team.profile import TeamProfile, load_profile
+from frccad.team.profile import RoundStock, TeamProfile, load_profile
 from frccad.units import inch
 from frccad.values import MissingDataError
 
@@ -257,6 +257,23 @@ def test_accuracy_a_hole_needs_against_what_the_shop_can_do() -> None:
 def test_missing_stock_data_is_unresolved_and_not_a_pass() -> None:
     odd = Plate(thickness=6, size=(40, 40), material="Delrin")
     assert "stock" in bad(look(odd), "unresolved")
+
+
+def test_round_stock_is_one_question_until_the_team_answers_it() -> None:
+    wide = TurnedSpacer(length=20, bore=5.0, outside_diameter=16.0)
+    thin = TurnedSpacer(length=30, bore=5.0, outside_diameter=12.0)
+    [asked] = [f for f in look(wide, thin) if f.check == "manufacturing.stock"]
+    assert asked.severity.value == "unresolved"
+    assert len(asked.parts) == 2
+    assert "team/profile.yaml" in asked.fix
+
+    team = load_profile()
+    bar = RoundStock(diameter_in=0.5, material="6061-T6", length_in=36, confirmed=True)
+    answered = team.model_copy(update={"stock": team.stock.model_copy(update={"round": [bar]})})
+    assert "stock" not in bad(look(thin, team=answered)) | bad(look(thin, team=answered), "unresolved")
+    assert "stock" in bad(look(wide, team=answered))  # 16 mm does not come out of a 1/2 in bar
+    none = team.model_copy(update={"stock": team.stock.model_copy(update={"round": []})})
+    assert "stock" in bad(look(thin, team=none))
 
 
 def test_drill_names_and_face_outline() -> None:
