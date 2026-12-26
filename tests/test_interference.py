@@ -58,13 +58,17 @@ def test_part_floating_inside_a_tube_is_not_a_collision() -> None:
     assert overlaps((RectTube(length=200), Frame.identity()), (inner, Frame.looking((50, 0, 0), "+X"))) == []
 
 
-def test_declared_press_fit_is_listed_with_its_reason() -> None:
-    a = Assembly("press")
-    plate = a.add(drilled_plate(11.6), "plate", at=Frame.identity())
-    shaft = a.add(HexShaft(length=60, start_turn=TurnedEnd(12, 30)), "shaft")
-    stop = a.add(Plate(thickness=1, size=(5, 5)), "stop", at=Frame.at(z=-6))
-    a.mount(shaft["axis"], stop["top"].shifted(z=0).turned(180), contact="press")
-    assert intended_contacts(a) == {frozenset(("shaft", "stop")): "press"}
+def test_declared_press_fit_is_listed_with_its_reason_and_not_hidden() -> None:
+    def build(contact):
+        a = Assembly("press")
+        plate = a.add(drilled_plate(11.6), "plate", at=Frame.identity())
+        shaft = a.add(HexShaft(length=60, start_turn=TurnedEnd(12, 30)), "shaft")
+        a.mount(shaft["axis"], plate["top"], contact=contact)
+        return find_overlaps(a.parts(), intended=intended_contacts(a))
+
+    (pressed,), (undeclared,) = build("press"), build("touch")
+    assert (pressed.intended, undeclared.intended) == ("press", "")
+    assert pressed.volume == pytest.approx(undeclared.volume, rel=0.1)  # mesh result against exact
 
 
 def test_near_pairs_matches_brute_force() -> None:
