@@ -160,6 +160,9 @@ class ComponentRecord(Strict):
             raise ValueError(f"id {self.id!r} must look like 'vendor.part-name', in lower case")
         if self.category not in CATEGORIES:
             raise ValueError(f"category {self.category!r} is not one of {', '.join(sorted(CATEGORIES))}")
+        names = [i.name for i in self.interfaces]
+        if twice := sorted({n for n in names if names.count(n) > 1}):
+            raise ValueError(f"interface {', '.join(twice)} is listed twice, so one of them would be ignored")
         records = dict(self.values)
         for interface in self.interfaces:
             records |= {f"{interface.name}.{k}": v for k, v in interface.values.items()}

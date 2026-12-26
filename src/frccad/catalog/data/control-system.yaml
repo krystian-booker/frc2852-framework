@@ -603,15 +603,12 @@
           value: 5, unit: mm, status: manufacturer_verified, source: s1, note: 'typical, with the included magnet'}}, interfaces: [
         {name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: measured_from_cad, source: s3}, hole_diameter: {
               value: 3.4, unit: mm, status: measured_from_cad, source: s3}, offset_x: {value: 0, unit: mm, status: measured_from_cad,
-              source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: M3 clearance}, {
-          name: port, kind: jst_ph_4pin, values: {socket_width: {value: 9.9, unit: mm, status: measured_from_cad, source: s3, note: the
-                JST header; width across the part}, socket_height: {value: 4.8, unit: mm, status: measured_from_cad, source: s3}}},
-        {name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: measured_from_cad, source: s3}, hole_diameter: {
-              value: 3.4, unit: mm, status: measured_from_cad, source: s3}, offset_x: {value: 0, unit: mm, status: measured_from_cad,
               source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad, source: s3}, screw_seat_height: {value: 3.0, unit: mm,
               status: measured_from_cad, source: s3, note: 'top of the ear at every hole, above the mounting face'}, screw_seat_diameter: {
               value: 8.8, unit: mm, status: measured_from_cad, source: s3, note: smallest clear circle round any of the holes}}, count: 2,
-          hole: M3 clearance}], prices: [{value: 17.5, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027
+          hole: M3 clearance}, {name: port, kind: jst_ph_4pin, values: {socket_width: {value: 9.9, unit: mm, status: measured_from_cad,
+              source: s3, note: the JST header; width across the part}, socket_height: {value: 4.8, unit: mm, status: measured_from_cad,
+              source: s3}}}], prices: [{value: 17.5, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027
         legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Senses on three sides. JST-PH 4-pin., cad_files: [
         {url: 'https://www.revrobotics.com/content/cad/REV-31-1462.STEP', bytes: 4443621, sha256: 614834dc196f9c8d32b9206af936bf8ea7328c12ca1d224e8ccca47b0135a966,
           name: REV-31-1462.STEP}]}, {id: rev.touch-sensor, category: sensor, name: Touch Sensor (mechanical limit switch), manufacturer: REV
@@ -625,21 +622,18 @@
             faces +X}}, interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: manufacturer_verified,
               source: s1}, offset_x: {value: 0, unit: mm, status: measured_from_cad, source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad,
               source: s3}, hole_diameter: {value: 3.4, unit: mm, status: measured_from_cad, source: cadw, note: 'tapered: 3.40 at the
-                base, 3.92 at the top'}}, count: 2, hole: M3 clearance}, {name: port, kind: jst_ph_4pin, values: {socket_width: {value: 9.9,
-              unit: mm, status: measured_from_cad, source: s3, note: the JST header; width across the part}, socket_height: {value: 4.8,
-              unit: mm, status: measured_from_cad, source: s3}}}, {name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm,
-              status: manufacturer_verified, source: s1}, offset_x: {value: 0, unit: mm, status: measured_from_cad, source: s3}, offset_y: {
-              value: 0, unit: mm, status: measured_from_cad, source: s3}, hole_diameter: {value: 3.4, unit: mm, status: measured_from_cad,
-              source: cadw, note: 'tapered: 3.40 at the base, 3.92 at the top'}, screw_seat_height: {value: 3.0, unit: mm, status: measured_from_cad,
-              source: cadw, note: 'top of the ear at every hole, above the mounting face'}, screw_seat_diameter: {value: 9.6, unit: mm,
-              status: measured_from_cad, source: cadw, note: smallest clear circle round any of the holes}}, count: 2, hole: M3 clearance}],
-      prices: [{value: 8.75, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass, plunger_travel, actuation_force], notes: '2027
-        legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). A hard stop must take the load, not the switch.',
-      cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', bytes: 2807654, sha256: 7791adf5807288e7274d4f3633adb187838fc00ed15459d9a430afa4eb69d4b2,
-          name: REV-31-1425.STEP}]}, {id: rev.color-sensor-v3, category: sensor, name: Color Sensor V3, manufacturer: REV Robotics,
-      part_number: REV-31-1557, product_url: 'https://www.revrobotics.com/rev-31-1557/', cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1557/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-31-1557-DR.pdf',
-          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', kind: cad, retrieved: 2026-12-25}},
+                base, 3.92 at the top'}, screw_seat_height: {value: 3.0, unit: mm, status: measured_from_cad, source: cadw, note: 'top
+                of the ear at every hole, above the mounting face'}, screw_seat_diameter: {value: 9.6, unit: mm, status: measured_from_cad,
+              source: cadw, note: smallest clear circle round any of the holes}}, count: 2, hole: M3 clearance}, {name: port, kind: jst_ph_4pin,
+          values: {socket_width: {value: 9.9, unit: mm, status: measured_from_cad, source: s3, note: the JST header; width across the
+                part}, socket_height: {value: 4.8, unit: mm, status: measured_from_cad, source: s3}}}], prices: [{value: 8.75, currency: USD,
+          source: s1, retrieved: 2026-12-25}], unknown: [mass, plunger_travel, actuation_force], notes: '2027 legality PROVISIONAL until
+        the game manual is published at Kickoff (2027-01-09). A hard stop must take the load, not the switch.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP',
+          bytes: 2807654, sha256: 7791adf5807288e7274d4f3633adb187838fc00ed15459d9a430afa4eb69d4b2, name: REV-31-1425.STEP}]}, {id: rev.color-sensor-v3,
+      category: sensor, name: Color Sensor V3, manufacturer: REV Robotics, part_number: REV-31-1557, product_url: 'https://www.revrobotics.com/rev-31-1557/',
+      cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1557/',
+          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-31-1557-DR.pdf', kind: drawing,
+          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', kind: cad, retrieved: 2026-12-25}},
       values: {length: {value: 41.7, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 17.0, unit: mm, status: manufacturer_verified,
           source: s1}, height: {value: 15.0, unit: mm, status: manufacturer_verified, source: s1, note: CAD 41.5 x 16.8 x 15.0}, range_min: {
           value: 1, unit: cm, status: manufacturer_verified, source: s1, note: proximity}, range_max: {value: 10, unit: cm, status: manufacturer_verified,

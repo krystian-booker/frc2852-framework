@@ -189,7 +189,13 @@ class Device(FromMakersFile):
         return [*found, *self._shape_guesses()]
 
     def _shape_guesses(self) -> list[str]:
-        return []
+        spec = self.mount_interface().spec
+        if not isinstance(spec, HolePattern):
+            return []
+        seat, width = self._head_pocket(spec.hole.diameter)
+        if seat.value is None:
+            return ["how high the screw heads rest (drawn on top of the part)"]
+        return ["how wide the space for a screw head is"] if width == 2.2 * spec.hole.diameter else []
 
     # Interfaces -------------------------------------------------------------------------------------------
 
@@ -287,7 +293,20 @@ class Device(FromMakersFile):
         drill = [
             Pos(x, -y, height / 2) * Cylinder(spec.hole.diameter / 2, height * 1.2) for x, y in spec.points
         ]
+        seat, width = self._head_pocket(spec.hole.diameter)
+        if seat.value is not None and seat.value < height:  # room for the screw heads above thin ears
+            deep = height - seat.value + 1
+            drill += [Pos(x, -y, seat.value + deep / 2) * Cylinder(width / 2, deep) for x, y in spec.points]
         return body - drill
+
+    def _head_pocket(self, hole: float) -> tuple[Sourced, float]:
+        """How high above the base a screw head rests, and how wide the space for it is."""
+        record = next(i for i in self.component.record.interfaces if _is_mount(i.kind))
+        seat, wide = (
+            interface_value(self.component, record.name, n)
+            for n in ("screw_seat_height", "screw_seat_diameter")
+        )
+        return seat, wide.value or 2.2 * hole  # see guesses()
 
 
 _MOUNTS = ("rectangular_hole_pattern", "diagonal_hole_pair", "hole_row", "hole_list")

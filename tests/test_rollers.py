@@ -150,7 +150,9 @@ def powered(drive: RollerDrive, *, joint: bool = False) -> tuple[Assembly, Node]
     ("motor_at", "ratio", "kind"), [((-100, 60), 1, "belt"), ((90, 0), 1.5, "belt"), ((0, 120), 2, "chain")]
 )
 def test_a_powered_roller_has_no_errors(motor_at, ratio, kind) -> None:
-    drive = plan_drive(speed_rpm=1000, torque_nm=1.2, motor_at=motor_at, ratio=ratio, kinds=[kind])
+    drive = plan_drive(
+        speed_rpm=1000, torque_nm=1.2, motor_at=motor_at, ratio=ratio, kinds=[kind], current_limit_a=40
+    )
     a, _ = powered(drive)
     assert errors(a) == []
     middles = []
@@ -161,6 +163,11 @@ def test_a_powered_roller_has_no_errors(motor_at, ratio, kind) -> None:
     assert middles[0][2] == pytest.approx(middles[1][2])
     assert math.dist(middles[0], middles[1]) == pytest.approx(drive.link.center_distance, abs=1e-6)
     assert math.dist(motor_at, drive.motor_at) <= 6 + 1e-6
+
+
+def test_a_belt_that_a_jam_would_overload_is_not_chosen() -> None:
+    with pytest.raises(LookupError, match=r"1\.9 times .*lower the current limit"):
+        plan_drive(speed_rpm=1000, torque_nm=1.2, motor_at=(90, 0), ratio=1.5, kinds=["belt"])
 
 
 def test_without_the_outer_plate_the_gearbox_shaft_is_reported() -> None:

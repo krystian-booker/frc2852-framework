@@ -49,6 +49,11 @@ def test_values_convert_and_keep_their_source(tmp_path) -> None:
         ("category: motor", "category: engine", "is not one of"),
         ("name: Test motor", "name: Test motor\n    colour: red", "colour"),
         ("id: test.motor", "id: Test Motor", "lower case"),
+        (
+            "    options:",
+            "    interfaces: [{name: mount, kind: face}, {name: mount, kind: bolt_circle}]\n    options:",
+            "mount is listed twice",
+        ),
     ],
 )
 def test_bad_data_is_refused_with_a_clear_message(tmp_path, old, new, message) -> None:

@@ -16,8 +16,8 @@ lips, and cable ties run through slots and a groove under the tray, in line with
 tray itself is held by ``mount``:
 ``fasten(robot, tray["mount"], [pan])``.
 
-Device screws are not added. Their length depends on how thick a device's mounting ears are, which no maker
-publishes, and the simplified shapes here are full-height boxes. Measure an ear before you buy screws.
+Device screws are not added. Their length depends on how thick the device is under its screw heads: see
+screw_seat_height on its mount in the catalog, and measure it when it is unknown.
 """
 
 from __future__ import annotations
