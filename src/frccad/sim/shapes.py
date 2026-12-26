@@ -23,9 +23,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from frccad.core import geometry
+from frccad.core.features import made
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Interface
-from frccad.core.part import LOD, Origin, Part
+from frccad.core.part import LOD, Mirrored, Origin, Part
 from frccad.parts.belts import LoopPart
 from frccad.parts.curved_sheet import Bend, CurvedSheet
 
@@ -137,8 +138,13 @@ def shapes_of(part: Part, *, hollow: float = HOLLOW) -> tuple[Shape, ...]:
     Hollows and notches less than about twice ``hollow`` mm wide are filled in. A belt or chain is taken as
     one solid, with the space inside its loop filled.
     """
-    if isinstance(part, CurvedSheet):
-        return tuple(_boards(part))
+    base = part
+    while isinstance(base, Mirrored):
+        base = base.base
+    if isinstance(base, CurvedSheet):
+        sheet = made(part)  # the other hand of a sheet is a sheet too
+        assert isinstance(sheet, CurvedSheet)
+        return tuple(_boards(sheet))
     m = geometry.mesh(part, LOD.MECHANICAL, MESH)
     solid = _solid(m)
     if solid is None:  # the mesh has gaps, so it cannot be cut: use the shape round all of it
@@ -147,6 +153,12 @@ def shapes_of(part: Part, *, hollow: float = HOLLOW) -> tuple[Shape, ...]:
     if isinstance(part, LoopPart) or not isinstance(simple, Hull) or _emptiest(solid)[0] <= hollow:
         return (simple,)
     return tuple(_simplest(None, _points(piece)) for piece in _split(solid, hollow))
+
+
+def filled(part: Part) -> float:
+    """How far a place inside the one simple shape of a part can be from the real part, in mm, or 0."""
+    solid = _solid(geometry.mesh(part, LOD.MECHANICAL, MESH))
+    return _emptiest(solid)[0] if solid is not None and len(shapes_of(part)) == 1 else 0.0
 
 
 def _boards(sheet: CurvedSheet) -> Iterator[Box]:

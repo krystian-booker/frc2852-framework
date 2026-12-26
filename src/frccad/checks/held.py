@@ -130,7 +130,7 @@ def held(ctx: Context) -> Iterator[Finding]:
         yield info(
             f"{_count(len(said), 'is', 'are')} held by something that is not drawn, so look at the robot: "
             + "; ".join(f"{_short(paths)} ({words})" for words, paths in ways.items()),
-            *tagged,
+            *sorted(tagged),
         )
 
 

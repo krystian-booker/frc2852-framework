@@ -105,6 +105,15 @@ def test_every_file_that_the_checks_read_is_in_the_stamp(project) -> None:
         assert wanted <= files
 
 
+def test_files_beside_a_design_outside_designs_are_in_the_stamp(project) -> None:
+    folder = project / "mech"
+    (folder / "deeper").mkdir(parents=True)
+    beside = [folder / "arm.py", folder / "sizes.csv", folder / "deeper" / "contract.yaml"]
+    for file in beside:
+        file.write_text("")
+    assert {f.resolve() for f in beside} <= {f.resolve() for f in stamp("mech/arm.py")}
+
+
 def test_settings_and_season_reach_the_helpers(project, here) -> None:
     a = said(parallel.validate(load_design("drive_base", {"length": "26in"}), season=2025))
     b = said(load_design("drive_base", {"length": "26in"}).validate(season=2025))

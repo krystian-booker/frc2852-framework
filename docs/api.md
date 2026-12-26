@@ -86,6 +86,7 @@ Parts: the leaves of an assembly.
   - `.parameters()`: The values that define this part.
   - `.key`: A short fingerprint of what the part is.
   - `.bounds()`: Lowest and highest corner in part coordinates.
+- `settled(parts)`: Nobody changes these parts in here, so :meth:`Part.interface` builds the table of each only once.
 - `class_name()`: The class with its module, because two designs may each have their own `SidePlate`.
 - `Mirrored(base, part_id=)`: The mirror-image version of a part, reflected in its own XZ plane (left becomes right).
 
@@ -112,14 +113,16 @@ Parts the team makes, described by the operations that make them.
 A design file: one Python function that returns an assembly, and what the checks need to know about it.
 
 - `DesignError`: The design file, its function or a parameter is wrong.
-- `Design(assembly, season=, circuits=, contract=, subsystem=, confirmed=, motor_limit=, poses=, settings=)`: An assembly with the facts that a solid model cannot show.
+- `Design(assembly, season=, circuits=, contract=, subsystem=, confirmed=, motor_limit=, poses=, settings=, target=, files=)`: An assembly with the facts that a solid model cannot show.
   - `.changed`: The settings in words: `length=12in, wheels=6`.
-  - `.validate(*, only=, season=, team=)`: Run the checks with everything this design declares.
+  - `.label`: What a picture has to say, because two designs can hold an assembly of one name.
+  - `.validate(*, only=, season=, team=, run=)`: Run the checks with everything this design declares.
 - `load_design(target, settings=)`: Import the target, call its function with `settings`, and return the design.
 - `available(root=)`: Every design in the `designs` folder, by the short name the commands accept.
 - `project_root(start=)`: The nearest folder, here or above, that holds `designs` or `team`.
+- `short_name(target)`: The shortest thing to type for this design: `roller` for `/home/me/robots/designs/roller.py`.
 - `output_folder(target)`: `out/<design>` in the project.
-- `source_folder(target)`: The folder whose files a design is written in, for watching.
+- `stamp(target)`: Which version there is now of each file that decides what a design is and what the checks say.
 - `how_to_start(root)`: What to do in a folder without designs.
 - `arguments(function, settings)`: Turn typed text into the arguments of `function`, following its annotations and defaults.
 
@@ -164,15 +167,15 @@ Rollers in a row that move game pieces along a wall, linked so that one motor tu
 - `grip_needed(*, piece, squeeze, wheel, spacing)`: The friction that both the wheels and the still wall need, to draw a ball under the next roller.
 - `hopper_lead_in(*, piece, squeeze, wheel, slope)`: How far the wall must reach back from the first roller to meet a hopper floor that slopes down to it.
 - `wall_stiffness(*, thickness, every, piece, material=)`: Newtons that push a flat wall back by 1 mm, halfway between two tubes that are `every` mm apart.
-- `Link(option)`: A belt or chain between two equal rollers.
+- `Link(option, wide=)`: A belt or chain between two equal rollers.
   - `.lane`: Length of shaft that one belt needs.
   - `.room(lanes)`: Shaft to leave outside the start plate: `roller(start_outboard=link.room(2))`.
-- `plan_link(*, spacing, torque_nm, speed_rpm, kinds=, availability=)`: Choose a belt or chain that makes two rollers turn together, at `spacing` mm or a little closer.
+- `plan_link(*, spacing, torque_nm, speed_rpm, kinds=, beside=, availability=)`: Choose a belt or chain that makes two rollers turn together, at `spacing` mm or a little closer.
 - `link_rollers(assembly, first, second, link, *, lane=, name=)`: Put a pulley on each of two placed rollers, outside the start plate, and run a belt round them.
 - `Row(rollers, belts, centres, headings, link, start, end, gap)`: What :func:`roller_row` built.
   - `.wheel`: Diameter of the biggest thing on the rollers.
   - `.spot(x, y)`: A point on the start plate.
-- `roller_row(assembly, start, end, *, link, headings, carries, at=, drive=, driven=, turn=, name=)`: Hang equal rollers between two plates, one `link.spacing` after the other, and link them all.
+- `roller_row(assembly, start, end, *, link, headings, carries, at=, drive=, driven=, turn=, spare=, name=)`: Hang equal rollers between two plates, one `link.spacing` after the other, and link them all.
 - `Channel(row, piece, squeeze, side=, lead_in=, lead_out=)`: The space between a row and the wall opposite it.
   - `.out`: +1 when the wall is on the left of the row, -1 when it is on the right.
   - `.bends`: How far the row turns at each roller between two others.
@@ -185,8 +188,9 @@ Rollers in a row that move game pieces along a wall, linked so that one motor tu
 - `wall(assembly, channel, *, thickness=, curve_thickness=, name=)`: The wall opposite a row: a flat sheet beside each straight part, and a curved one round each bend.
 - `Hopper(floor, front, path, rest, back=)`: Walls between the side plates.
 - `hopper(assembly, channel, *, slope, height, thickness=, name=)`: The walls of a hopper that feeds a channel whose wall lies level under the first roller.
-- `floor_rollers(assembly, channel, *, slope, torque_nm, speed_rpm, count=, drive=, driven=, availability=, name=)`: Driven rollers under the balls, from the end of a channel's wall up at `slope` degrees.
-- `driven_hopper(assembly, channel, floor, *, length, height, lean=, slope=, thickness=, name=)`: The walls of a hopper that holds a heap of balls over :func:`floor_rollers`.
+- `floor_rollers(assembly, channel, *, slope, torque_nm, speed_rpm, count=, drive=, driven=, front=, availability=, name=)`: Driven rollers under the balls, from the end of a channel's wall up at `slope` degrees.
+- `front_rollers(assembly, channel, floor, *, torque_nm, speed_rpm, lean=, count=, availability=, name=)`: Driven rollers in a hopper's front wall, over the first roller of the channel.
+- `driven_hopper(assembly, channel, floor, *, length, height, front=, lean=, slope=, thickness=, name=)`: The walls of a hopper that holds a heap of balls over :func:`floor_rollers`.
 - `Step(at, wheels, blocked_by)`: What a piece touches at one place: the wheels that drive it, and anything else, which is in its way.
 - `walk(assembly, row, piece, path, *, across)`: Carry a piece along a path and note what it touches.
 - `trouble(steps)`: Where nothing drives the piece, and where something stops it.
@@ -264,7 +268,7 @@ Trays, plates and cradles for the control system, and the cables between the dev
 - `where_in(assembly, ref)`: Where a port or a face is in the assembly, in inches.
 - `WireRun(path, wire, ends=)`: A wire that is drawn, and what each of its ends was put on: a part's path, and its interface there.
 - `wire_runs(assembly)`: Every wire in the tree.
-- `CircuitWires(power=, unclear=)`: The drawn wires of one circuit.
+- `CircuitWires(power=, unclear=, on_data=)`: The drawn wires of one circuit.
 - `circuit_wires(assembly, feeds)`: The drawn wires of each circuit, in order, and the wires from the power hub that no circuit explains.
 - `main_wires(assembly)`: The wires that carry the current of the whole robot: battery, plug, main breaker and hub.
 - `LightBracket(light, drop=, wall=, apart=)`: A printed shelf that holds a robot signal light beside a post, with room for its terminals under it.
@@ -1347,6 +1351,19 @@ The robot as a 3D model for AdvantageScope, with one moving piece for each joint
 - `write_robot(assembly, folder, *, name, lod=)`: Write `Robot_<name>` in a folder and return it.
 - `component_poses(assembly, pose=)`: What to publish for each component, in order, with the joints at `pose`.
 
+### `frccad.sim.flow`
+
+How many pieces came out of a run, how fast, and what held up the others.
+
+- `Stop(start_s, end_s, piece, stood_s, moved_mm, at, touching, moving=, stalled=)`: A time in which nothing came out, because the next piece got nowhere.
+- `Count(fed, passed, per_second, measured_by, seconds, verdict=, longest_wait_s=, wait_from_s=, every_s=, stopped_s=, waiting=, lost=, stops=, stuck=, arch=, arch_n=, next_m_s=, feeder_set_pace=, notes=)`: Pieces that came out, and what became of the others.
+  - `.left`: Pieces that were still inside, or waiting to come in, when the run ended.
+  - `.jammed`: The run ended with pieces left and the next one getting nowhere, and it had not cleared before.
+  - `.look_at_s`: The best moment for a picture: the end of the run or, when it went on, of the longest stop.
+  - `.report(look=)`: The result in words.
+- `count(run)`: How many pieces went out through the scene's `exit`, how fast they came, and what held them up.
+- `across(part)`: The largest distance across a piece, in mm: the diameter of a ball.
+
 ### `frccad.sim.lane`
 
 Rollers that push balls along a wall, and a count of the balls that come out each second.
@@ -1359,10 +1376,6 @@ Rollers that push balls along a wall, and a count of the balls that come out eac
 - `feed(part, *, at, speed_m_s=, count=, every_s=, wander=, seed=)`: Pieces that arrive one after another at `at`.
 - `heap(part, *, low, high, count, wander=, seed=)`: A pile of pieces that all start at once, for example in a hopper.
 - `fence(low, high)`: Four walls round the box of a :func:`heap`, for `Scene(obstacles=...)`.
-- `Count(fed, passed, per_second, longest_wait_s, measured_by, notes=, seconds=, waiting=, lost=, wait_from_s=, stopped_s=, feeder_set_pace=)`: Pieces that came out, and what became of the others.
-  - `.left`: Pieces that were still inside, or waiting to come in, when the run ended.
-  - `.jammed`: Nothing came out for the last second or more, although pieces were left.
-- `count(run)`: How many pieces went out through the scene's `exit`, how fast they came, and whether it jammed.
 - `most_per_second(*, ball, diameter, rpm)`: The most a lane can pass: balls that touch each other, rolling along the wall at half surface speed.
 
 ### `frccad.sim.mechanism`
@@ -1398,17 +1411,22 @@ A scene as an MJCF file, the format of the MuJoCo physics engine.
 Runs a scene in MuJoCo and records what moved.
 
 - `SimulationError`: The simulation could not start, or its result is not physical.
-- `Run(scene, times, where, speed_m_s, values, rates, amps, released, left, lost, notes)`: What happened.
+- `Lost(piece, at_s, touched, touched_s, where, speed_m_s)`: A piece that fell or flew out somewhere else than the exit.
+- `Run(scene, times, where, speed_m_s, values, rates, amps, released, left, lost, notes, pushes=)`: What happened.
+  - `.rows(start_s, end_s)`: The rows of every series from one time to another, at least one.
+  - `.touching(piece, start_s, end_s)`: What a piece pressed on for at least half of that time, and how hard on average, the hardest first.
   - `.picture(assembly=, *, every=, at=)`: The design with the pieces drawn where they were, as in a photograph with a flashing light.
+- `spot(at)`: A place in robot coordinates, for a person to look up in a picture.
 - `engine()`: The `mujoco` module, or an error that says how to install it.
 - `load(scene)`: The scene as MuJoCo's `MjModel` and `MjData`, at its start.
 - `simulate(scene, seconds)`: Run a scene for a time, recording it 100 times a second.
+- `size_of(shapes)`: The largest distance across a piece, in mm: the diameter of a ball.
 
 ### `frccad.sim.scene`
 
 What to simulate: a mechanism, how its joints move, the game pieces, and how those grip and squash.
 
-- `is_measured(measured_by)`: Whether the text says that somebody measured, and when.
+- `Measured(who, how, on)`: Who measured the grip and squash, how, and on what day.
 - `Squash(force_n, mm)`: A push and how much flatter it made the piece.
 - `Surface(friction, squash=)`: One surface that pieces touch.
 - `Feel(squash, bounce, friction, surfaces, measured_by)`: How a game piece grips, squashes and bounces: numbers that a person has measured.
@@ -1436,6 +1454,7 @@ A part as the few simple solids that a physics engine can collide quickly.
 - `corners(shape)`: Points whose convex hull is the shape.
 - `ShapePart(kind, size=, points=)`: A shape as a part, for a picture of what the simulator sees.
 - `shapes_of(part, *, hollow=)`: Simple solids that cover a part, in its own coordinates.
+- `filled(part)`: How far a place inside the one simple shape of a part can be from the real part, in mm, or 0.
 - `depth(part, middles, across)`: How deep a ball `across` mm wide really is in a part, for each place of its middle, in mm.
 
 ### `frccad.sim.trains`
@@ -1562,7 +1581,7 @@ Subsystem contracts: what each part of the robot is promised, so several people 
 Run every check on a design and report the result in words, in JSON and as an exit code.
 
 - `BadRequestError`: The question was wrong, so no check was run: exit code 2.
-- `validate(assembly, team=, season=, poses=, *, only=, contract=, subsystem=, circuits=, motor_limit=, confirmed=, socket_od_mm=)`: Run every registered check, or those named in `only` by id or category.
+- `validate(assembly, team=, season=, poses=, *, only=, contract=, subsystem=, circuits=, motor_limit=, confirmed=, socket_od_mm=, run=)`: Run every registered check, or those named in `only` by id or category.
 - `ranked(report)`: Every finding, the one that matters most first.
 - `exit_code(report)`: 0 clear, 1 problems, 3 nothing wrong found but something was not checked.
 - `not_covered(report)`: What this report does not tell you, by reason.
@@ -1588,7 +1607,8 @@ What a check reports, and how checks are registered and run.
 - `Finding(severity, message, parts=, fix=, measured=, limit=, unit=, at=, pose=, data=, check=, repeats=)`: One result.
 - `Check(id, title, method, assumptions, limitations, run)`: A registered check and the documentation every check must carry.
 - `check(id, title, method, *, assumes=, limits)`: Register a check.
-- `run_checks(context, only=)`: Run every check, or those whose id or category is listed in `only`.
+- `run_each(context, ids)`: Run these checks one after the other.
+- `run_checks(context, only=, run=)`: Run every check, or those whose id or category is listed in `only`.
 - `covers(told, again)`: Whether `told` already reports the fault in `again`: the same parts and holes, and no milder.
 
 ### `frccad.checks.interference`

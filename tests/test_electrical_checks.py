@@ -327,6 +327,34 @@ def test_a_thin_wire_is_found_wherever_on_the_hub_it_starts():
     assert "power is drawn, and will be bought, as 22 AWG, but its circuit says 12 AWG" in told
 
 
+@pytest.mark.parametrize("port", ["power_in", "rio", "ports_end_a"])
+def test_a_wire_from_a_channel_of_the_hub_carries_power_whatever_it_ends_on(port):
+    asm = Assembly("wired")
+    hub = asm.add(PDH(), "hub", at=Frame.identity())
+    radio = asm.add(Radio(), "radio", at=Frame.at(0, 700))
+    ends = hub["wires_left"], radio[port]
+    (a, up), (b, back) = ((f.origin, f.z_axis) for f in (asm.locate(r.node) @ r.frame for r in ends))
+    p, q = ([o + 90 * z for o, z in zip(*x, strict=True)] for x in ((a, up), (b, back)))
+    lead(asm, *ends, 22, "thin", tuple(p), (p[0], p[1], p[2] + 200), (q[0], q[1], q[2] + 200), tuple(q))
+    circuits = [Circuit(breaker_a=10, wire_awg=18, feeds={"radio": []})]
+    outcome_, said = judged(asm, circuits)
+    assert outcome_ == "fail"
+    assert "as drawn in thin, uses 22 AWG wire on a 10 A breaker, which needs 18 AWG" in said
+    told = texts(run(asm, "wire-sizes", circuits=circuits), Severity.WARNING)
+    assert ("thin brings power from the hub to a port of radio that is for data" in told) is (
+        port != "power_in"
+    )
+
+
+def test_a_thin_wire_beside_a_thick_one_is_not_left_out():
+    asm, hub, spark = hub_and_spark()
+    lead(asm, hub["wires_left"], spark["leads_a"], 12, "red", (150, 200, 60), (150, 500, 60))
+    lead(asm, hub["top"].shifted(y=50), spark["leads_a"], 22, "black", (150, 50, 200), (150, 500, 60))
+    outcome_, said = judged(asm, [SPARK])
+    assert outcome_ == "unresolved"
+    assert "has black drawn on it, and nothing says where that comes from" in said
+
+
 def test_a_thin_wire_from_a_module_that_passes_power_on_is_found():
     asm = Assembly("wired")
     hub = asm.add(PDH(), "hub", at=Frame.at(0, -500))

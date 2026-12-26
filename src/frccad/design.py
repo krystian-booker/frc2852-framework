@@ -195,8 +195,9 @@ def output_folder(target: str) -> Path:
         name = _name_of(path, Path(inside))
     near = path is None or path.is_relative_to(root)
     folder = _plain(name if near else name.rpartition("/")[2])
-    others = {_name_of(f, home) for f in home.rglob("*.py")} - {name} if folder != name else set()
-    if folder in map(_plain, others) or (path is not None and not path.is_relative_to(home)):
+    others = {_name_of(f, home) for f in home.rglob("*.py")} - {name}
+    same = {_plain(o).casefold() for o in others}  # a Mac and Windows do not tell capitals from small letters
+    if folder.casefold() in same or (path is not None and not path.is_relative_to(home)):
         folder += f"-{hashlib.sha256(name.encode()).hexdigest()[:6]}"
     if function and function != DEFAULT_FUNCTION:
         folder += f"@{function}"  # a mark that a plain name never has
@@ -219,7 +220,7 @@ def stamp(target: str) -> dict[Path, tuple[int, ...]]:
     found = [f.rglob for f in (root / "designs", root / "team", root / "seasons", Path(__file__).parent)]
     kinds = [look(kind) for kind in ("*.py", "*.yaml", "*.csv") for look in found]
     if path is not None:  # its own folder, but no deeper, because that may be somebody's home folder
-        kinds += [path.parent.glob("*.py"), path.parent.glob("*/*.py")]
+        kinds += [path.parent.glob(f"{d}*.{kind}") for d in ("", "*/") for kind in ("py", "yaml", "csv")]
     out = {}
     for file in chain(*kinds):
         with contextlib.suppress(OSError):  # an editor may replace it at this moment

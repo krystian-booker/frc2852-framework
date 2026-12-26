@@ -46,6 +46,7 @@ ACCEPT_IN = 0.015  # over 6 in: a quarter of one percent, or a third of a hand l
 TILE = (inch(9), inch(5.5))
 ToPage = Callable[[float, float], Point]
 GUTTER = 13.0  # mm between two strips on one page, for the labels
+AIR = 5.0  # mm between the edge of a page and a hole, when the holes leave room for it
 ROUND = {"round tube", "silicone tube"}
 
 
@@ -164,23 +165,31 @@ def _points_along(e: Line | Circle) -> list[Point]:
 def _cuts(
     low: float, high: float, room: float, holes: Sequence[tuple[float, float]], way: int
 ) -> list[tuple[float, float]]:
-    """Stretches of at most ``room``, measured from the low end, or from the high end when ``way`` is -1."""
+    """Stretches of at most ``room``, measured from the low end, or from the high end when ``way`` is -1.
+
+    Every cut is a whole number of eighths of an inch from there, which is easy to measure. It is the furthest
+    one with :data:`AIR` round every hole. Holes can leave no such place. Then it is the one with the most
+    air, and may cross a hole. That does no harm: a hole is drawn whole on the page that has its centre. Each
+    stretch takes at least a quarter of the room, so this always ends.
+    """
     if way < 0:
         back = _cuts(-high, -low, room, [(-x, r) for x, r in holes], 1)
         return [(-b, -a) for a, b in back]
-    out, at = [], low
-    while high - at > room:
-        cut = at + room
-        for _ in holes:
-            for x, r in holes:
-                if abs(x - cut) < r + 5:
-                    cut = x - r - 5
-        if cut <= at + 1:
-            raise FabError("the holes are too close together to cut this template into pages")
-        cut = low + inch(int(to_inch(cut - low) * 8) / 8)  # an even eighth of an inch is easy to measure
-        out.append((at, cut))
+    most, at = int(to_inch(room) * 8 + 1e-6), 0  # in eighths of an inch
+
+    def place(k: int) -> float:
+        return low + inch(k / 8)
+
+    def air(k: int) -> tuple[float, int]:
+        """Between this place and the nearest hole, up to what is needed. Of equal ones, the further."""
+        return min([AIR, *(abs(x - place(k)) - r for x, r in holes)]), k
+
+    out = []
+    while high - place(at) > room + 1e-6:
+        cut = max(range(at + most // 4, at + most + 1), key=air)
+        out.append((place(at), place(cut)))
         at = cut
-    return [*out, (at, high)]
+    return [*out, (place(at), high)]
 
 
 def _pages(items: Sequence[Piece]) -> list[list[Piece]]:

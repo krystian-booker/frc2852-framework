@@ -1,9 +1,10 @@
 """Demonstration: an indexer that empties a hopper full of balls up a tower, for 2026 FUEL.
 
-A heap of balls lies on three floor rollers, which carry it to the channel. Three rollers above the balls
-carry them on along a flat wall, the last one turns them up round a curved wall, and a fourth lifts them out
-at the top. The front wall leans over the heap and the floor under it moves, so that no arch of balls stands.
-One motor turns the four rollers of the channel. A second one turns the floor rollers, the other way.
+A heap of balls lies on six floor rollers, which carry it to the channel. Three rollers above the balls carry
+them on along a flat wall, the last one turns them up round a curved wall, and a fourth lifts them out at the
+top. The front wall leans over the heap, and three rollers in it lift the balls that press on it. So the
+floor and the front wall both move, and no arch of balls finds two still feet there. One motor turns the four
+rollers of the channel. A second one turns the floor and the front wall, the other way.
 Robot axes: x is forward, and the channel's wall lies ``WALL`` mm above the floor.
 """
 
@@ -17,6 +18,7 @@ from frccad.generators.conveyor import (
     Hopper,
     driven_hopper,
     floor_rollers,
+    front_rollers,
     grip_needed,
     hopper_lead_in,
     longest_spacing,
@@ -41,6 +43,7 @@ WALL = inch(5)
 # balls: the 2 in wheels stand only 5/8 in proud of the spacers between them.
 SQUEEZE = inch(0.55)
 SLOPE = 29.0  # degrees, of the line over the floor rollers. Steeper jams more: docs/guides/simulation.md
+FLOOR, FRONT = 6, 3  # driven rollers under the heap, and in the front wall
 LENGTH = 480.0  # mm from the channel to the hopper's back wall
 LEAN = 15.0  # degrees, of the front wall over the heap
 BESIDE = 5.0  # mm of air on each side of a ball
@@ -77,7 +80,7 @@ def indexer(
 
     speed = surface_speed_for(pieces_per_second=most_per_second, piece=piece, lanes=lanes)
     rpm = rpm_for_surface_speed(diameter=wheel.diameter, speed_m_s=speed)
-    # The floor's surface is as fast as the channel's. Slower floors jam more often in simulation.
+    # The floor's surface is as fast as the channel's.
     floor_roller = Drum(length=lane, sleeve=True).touch_diameter
     floor_rpm = rpm_for_surface_speed(diameter=floor_roller, speed_m_s=speed)
     drive, under = (
@@ -109,9 +112,13 @@ def indexer(
     sheets = wall(robot, channel)
     floor = floor_rollers(
         robot, channel, slope=SLOPE, torque_nm=under.peak_torque_nm * under.link.ratio, speed_rpm=floor_rpm,
-        drive=under, driven=3, availability=availability,
+        count=FLOOR, drive=under, driven=FLOOR, front=True, availability=availability,
     )  # fmt: skip
-    feed = driven_hopper(robot, channel, floor, length=LENGTH, height=height, lean=LEAN)
+    front = front_rollers(
+        robot, channel, floor, torque_nm=under.peak_torque_nm * under.link.ratio, speed_rpm=floor_rpm,
+        lean=LEAN, count=FRONT, availability=availability,
+    )  # fmt: skip
+    feed = driven_hopper(robot, channel, floor, front=front, length=LENGTH, height=height, lean=LEAN)
     for number, sheet in enumerate([*sheets, *feed.sheets], 3):
         assert isinstance(sheet.item, MadePart)
         sheet.item.part_id = f"DMG-{number:03}"
@@ -127,9 +134,12 @@ def indexer(
         f"1 mm for each {push:.0f} N",
         f"the wheels and the still wall both need a grip (friction) of about {grip:.2f} on the ball, or a "
         "ball that stops between two rollers stays there. Nobody has measured the grip. Keep the wall clean",
-        "the floor rollers must turn the other way from the channel's rollers. If they stand still, a heap "
-        "of balls jams in simulation. With them turning, about 1 heap in 50 did, for grip that was made up: "
-        "see docs/guides/simulation.md",
+        "the rollers of the floor and of the front wall must turn the other way from the channel's. In "
+        "simulation every heap of balls jams when both stand still, and most do when the front ones turn the "
+        "wrong way",
+        "two lanes, in simulation: all 40 heaps of 16 balls and all 120 of 24 emptied, and 118 of 120 heaps "
+        "of 32. In a hopper 28 in high, 77 of 80 heaps of 32 or 40 balls did. The grip and squash were made "
+        "up, and nobody has built it: see docs/guides/simulation.md",
     ]
     return robot, channel, feed
 

@@ -102,7 +102,7 @@ class _Writer:
             *(f"not known: {t}" for t in (*self.robot.unweighed, *self.robot.problems)),
         ]
         if self.scene.feel is not None:
-            notes.append(f"grip and squash: {self.scene.feel.measured_by}")
+            notes.append(f"grip and squash: {self.scene.feel.measured_by or 'NOT MEASURED'}")
         head = "".join(f"<!-- {n.replace('--', '- -')} -->\n" for n in notes)
         return head + ET.tostring(self.root, encoding="unicode") + "\n"
 

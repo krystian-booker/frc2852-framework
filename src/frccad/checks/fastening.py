@@ -21,7 +21,7 @@ import math
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from itertools import pairwise
+from itertools import islice, pairwise
 from typing import Any
 from weakref import WeakKeyDictionary
 
@@ -261,6 +261,8 @@ class _Study:
         self.fasteners = [self._study(p, p.part) for p in self.parts if isinstance(p.part, kinds)]
         self.screws = [f for f in self.fasteners if not isinstance(f.item, BlindRivet)]
         self.rivets = [f for f in self.fasteners if isinstance(f.item, BlindRivet)]
+        self._inside: dict[tuple[str, str], float] = {}
+        self._blocks: dict[tuple[str, str, Vec3], bool] = {}
 
     def near(self, low: Vec3 | NDArray[Any], high: Vec3 | NDArray[Any]) -> list[Placed]:
         """Parts whose box overlaps a world box."""
@@ -268,6 +270,19 @@ class _Study:
             return []
         hit = np.all((self.boxes[:, :3] <= np.asarray(high)) & (self.boxes[:, 3:] >= np.asarray(low)), axis=1)
         return [self.parts[i] for i in np.flatnonzero(hit)]
+
+    def blocks(self, one: Placed, other: Placed, step: Vec3) -> bool:
+        """Whether ``one`` is in the way of ``other`` when that has moved by ``step``."""
+        pair = one.path, other.path
+        if (*pair, step) not in self._blocks:
+            fixed, solid = self.scene._manifold(one), self.scene._manifold(other)
+            if fixed is not None and pair not in self._inside:
+                self._inside[pair] = (solid ^ fixed).volume()
+            self._blocks[*pair, step] = (
+                fixed is None
+                or (solid.translate(step) ^ fixed).volume() > self._inside[pair] + BLOCKED_VOLUME
+            )
+        return self._blocks[*pair, step]
 
     def _study(self, placed: Placed, item: Screw | ShoulderScrew | BlindRivet) -> _Fastener:
         out = _Fastener(placed, item)
@@ -954,7 +969,7 @@ def access(ctx: Context) -> Iterator[Finding]:
             unsure.append(f)
             if not problem[1] & held:
                 stuck[f.path] = problem[1]
-                for path in problem[1]:
+                for path in sorted(problem[1]):
                     tight[path].append(f)
     loose, off = _come_out(study, stuck)
     yield from _report_blocked(blocked, loose)
@@ -1087,28 +1102,22 @@ def _comes_off(study: _Study, part: Placed, left: list[Placed]) -> set[str]:
         ways.append(
             (np.flatnonzero(np.all((boxes[:, :3] <= swept[1]) & (boxes[:, 3:] >= swept[0]), axis=1)), way)
         )
-    bodies: dict[int, Any] = {}
-    inside: dict[int, float] = {}
     hollow = solid.volume() < 0.5 * solid.hull().volume()  # its walls can jump over a small part inside it
     stops: set[str] = set()
     for ahead, way in sorted(ways, key=lambda w: len(w[0])):  # the emptiest way first
         whole = (solid + solid.translate(tuple(way * size))).hull()  # at least all that it passes through
-        there = [(i, scene._manifold(others[i])) for i in ahead.tolist()]
-        meets = [i for i, b in there if b is None or (whole ^ b).volume() > BLOCKED_VOLUME]
+        there = ((i, scene._manifold(others[i])) for i in ahead.tolist())
+        met = (i for i, b in there if b is None or (whole ^ b).volume() > BLOCKED_VOLUME)
+        meets = list(met) if hollow else [*islice(met, 1)]  # one is enough to look closer
         thick = float(np.abs(way) @ (high - low))
         if hollow and meets:
             thick = min(thick, float(((boxes[meets, 3:] - boxes[meets, :3]) @ np.abs(way)).min()))
         moved, hit = 0.0 if meets else size, set()
         while not hit and moved < size:
-            here, box = solid.translate(tuple(way * moved)), (low + way * moved, high + way * moved)
-            for i in ahead[
-                np.all((boxes[ahead, :3] <= box[1]) & (boxes[ahead, 3:] >= box[0]), axis=1)
-            ].tolist():
-                if i not in bodies:
-                    bodies[i] = scene._manifold(others[i])
-                    inside[i] = 0.0 if bodies[i] is None else (solid ^ bodies[i]).volume()
-                if bodies[i] is None or (here ^ bodies[i]).volume() > inside[i] + BLOCKED_VOLUME:
-                    hit.add(others[i].path)
+            step = tuple((way * moved).tolist())
+            box = low + way * moved, high + way * moved
+            near = np.all((boxes[ahead, :3] <= box[1]) & (boxes[ahead, 3:] >= box[0]), axis=1)
+            hit |= {others[i].path for i in ahead[near].tolist() if study.blocks(others[i], part, step)}
             moved += max(1.0, thick / 3)
         if not hit:
             return set()

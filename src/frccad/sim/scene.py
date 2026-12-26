@@ -1,6 +1,8 @@
 """What to simulate: a mechanism, how its joints move, the game pieces, and how those grip and squash.
 
-    from frccad.sim.scene import Feel, Piece, Scene, Squash, Surface
+    from datetime import date
+
+    from frccad.sim.scene import Feel, Measured, Piece, Scene, Squash, Surface
 
     feel = Feel(
         squash=Squash(force_n=20, mm=6),            # between two flat boards
@@ -10,7 +12,7 @@
             "arm/roller/wheel*": Surface(friction=1.1, squash=Squash(force_n=20, mm=9)),
             "*": Surface(friction=0.35),            # everything else: hard, and smooth plastic
         },
-        measured_by="Sam and Ada, luggage scale, 3 balls, 9 January 2027",
+        measured_by=Measured(who="Sam and Ada", how="luggage scale, 3 balls", on=date(2027, 1, 9)),
     )
     scene = Scene(mechanism(robot), feel=feel, pose="extended", speeds={"arm/roller/shaft": 1300},
                   pieces=[Piece(game_piece(2026, "FUEL"), at=(330, 0, 76))])
@@ -24,9 +26,9 @@ before that, write ``measured_by=NOT_MEASURED``. Every result then says that it 
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from fnmatch import fnmatchcase
 
 from frccad.calc.motors import NOMINAL_VOLTAGE
@@ -36,24 +38,35 @@ from frccad.sim.mechanism import Actuator, Mass, Mechanism, mass_of
 from frccad.sim.shapes import Shape, shapes_of
 from frccad.values import MissingDataError
 
-NOT_MEASURED = "NOT MEASURED"
 RECORD = 0.01  # s between recorded moments
 LONGEST_STEP = 0.0005  # s
 STEPS_IN_CONTACT = 40  # at least this many while a piece bounces once, so that it bounces as measured
 
-# Words that people write when nobody measured. A record also needs a date, so text without a digit is none.
-INVENTED = re.compile(
-    r"\b(not|never|isn'?t|wasn'?t|to be) (yet )?(been )?measured|\bunmeasured|\bguess|\bmade[ -]up\b|\binvent"
-    r"|\bassum|\bestimat|\btrial\b|\bunknown\b|\bplaceholder\b|\btbd\b|\btodo\b|\?",
-    re.IGNORECASE,
-)
-
 Control = Callable[[float, float, float], float]  # (seconds, deg or mm, rpm or mm/s) -> volts
 
 
-def is_measured(measured_by: str) -> bool:
-    """Whether the text says that somebody measured, and when. "Not measured yet" and "guess" do not."""
-    return bool(re.search(r"\d", measured_by)) and not INVENTED.search(measured_by)
+@dataclass(frozen=True, slots=True)
+class Measured:
+    """Who measured the grip and squash, how, and on what day. It is printed with every result."""
+
+    who: str
+    how: str
+    on: date
+
+    def __post_init__(self) -> None:
+        for name, words in (("who has", self.who), ("how it was", self.how)):
+            if not isinstance(words, str) or not any(c.isalpha() for c in words):
+                raise ValueError(f"say in words {name} measured. If nobody did, use NOT_MEASURED")
+        if not isinstance(self.on, date):
+            raise TypeError("on must be the day of the measurement, such as date(2027, 1, 12)")
+        if self.on > date.today():
+            raise ValueError(f"{self.on} is still to come. Until somebody has measured, use NOT_MEASURED")
+
+    def __str__(self) -> str:
+        return f"{self.who}, {self.how}, {self.on}"
+
+
+NOT_MEASURED = None  # for Feel(measured_by=...): the numbers are made up, and every result says TRIAL
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,28 +107,30 @@ class Feel:
 
     ``surfaces`` maps a pattern for part paths to a :class:`Surface`. The first pattern that matches counts,
     so put ``"*"`` last. A pattern that no part gets is an error: the wheels that you measured would then have
-    some other grip. ``measured_by`` says who measured, with what and on what date, or :data:`NOT_MEASURED`.
+    some other grip. ``measured_by`` is a :class:`Measured`, or :data:`NOT_MEASURED` for numbers to try.
     """
 
     squash: Squash
     bounce: float
     friction: float
     surfaces: Mapping[str, Surface]
-    measured_by: str
+    measured_by: Measured | None
 
     def __post_init__(self) -> None:
         if not 0 < self.bounce < 1:
             raise ValueError("bounce is the height after a drop over the height before it: between 0 and 1")
         if not self.surfaces:
             raise ValueError('name at least one surface, such as {"*": Surface(friction=...)}')
-        if not self.measured_by.strip():
-            raise ValueError("measured_by must say who measured, how and when, or be NOT_MEASURED")
+        if not isinstance(self.measured_by, Measured | None):
+            raise TypeError(
+                "measured_by must be Measured(who=..., how=..., on=date(...)), or NOT_MEASURED for a trial"
+            )
         for name, s in self.surfaces.items():
             self.stiffness(s, name)
 
     @property
     def is_measured(self) -> bool:
-        return is_measured(self.measured_by)
+        return self.measured_by is not None
 
     def pattern(self, part: str) -> str | None:
         """The first pattern that a part's path matches."""

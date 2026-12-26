@@ -59,6 +59,7 @@ function framing(tile) {
   const around = new Box3();
   const points = tile.frame_poses.flatMap((pose) => {
     model.setPose(pose);
+    stage.spread(stage.visibleParts());  // an exploded view moves the parts by where they are in this pose
     if (moving.length) around.union(stage.bounds(moving));
     return stage.everything();
   });

@@ -26,6 +26,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from fractions import Fraction
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Literal
 
 from frccad.calc.transmission import belt_center_distance
@@ -61,6 +62,14 @@ Role = Literal["drive", "steer"]
 # SDS's file has its origin at the outer frame corner on the floor, +Y up, with the module in -X and -Z.
 _CORNER = component(MODULE).get("steering_axis_offset")
 place_cad(MODULE, origin=(_CORNER, _CORNER, 0), z="+X", x="+Y")
+
+
+@lru_cache
+def _output_of(motor: str) -> Shaft:
+    """The shaft of a motor. A module asks for it each time that anybody looks at one of its interfaces."""
+    shaft = make_motor(motor).interface("output").spec
+    assert isinstance(shaft, Shaft)
+    return shaft
 
 
 # Gearing --------------------------------------------------------------------------------------------------
@@ -333,8 +342,7 @@ class MK4iBody(BoughtPart):
             pattern = HolePattern(tuple((r * math.cos(a), r * math.sin(a)) for a in angles), hole)
             out[f"{role}_motor"] = Interface(f"{role}_motor", seat, pattern)
             motor = self.drive_motor if role == "drive" else self.steer_motor
-            shaft = make_motor(motor).interface("output").spec
-            assert isinstance(shaft, Shaft)
+            shaft = _output_of(motor)
             pinion = Bore(shaft.profile, shaft.size, shaft.length, standard=shaft.standard, drives=True)
             out[f"{role}_pinion"] = Interface(
                 f"{role}_pinion", Frame.at(x, y, self.motor_face(role)), pinion, "starts at the motor's face"

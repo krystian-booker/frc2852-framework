@@ -76,8 +76,10 @@ class Frame:
         if float(np.linalg.norm(x_axis)) < 1e-6:
             raise ValueError("x and z cannot be parallel")
         x_axis = _unit(x_axis)
+        (a, b, c), (d, e, f) = z_axis.tolist(), x_axis.tolist()
+        y_axis = b * f - c * e, c * d - a * f, a * e - b * d  # np.cross, which is slow for one pair
         m = np.eye(4)
-        m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = x_axis, np.cross(z_axis, x_axis), z_axis, origin
+        m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = x_axis, y_axis, z_axis, origin
         return cls(m)
 
     @classmethod

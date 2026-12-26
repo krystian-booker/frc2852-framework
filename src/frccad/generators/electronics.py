@@ -533,6 +533,7 @@ class CircuitWires:
 
     power: tuple[WireRun, ...] = ()  # they carry its current: from the power hub, or on to its motor
     unclear: tuple[WireRun, ...] = ()  # they end on a device that it feeds, but not on anything we know
+    on_data: tuple[WireRun, ...] = ()  # some of ``power`` that end only on ports for data
 
 
 def circuit_wires(
@@ -550,7 +551,8 @@ def circuit_wires(
     nobody: list[WireRun] = []
     for s in strings:
         givers = _givers(parts, s)
-        takers = {p for p, port in s.ends if p not in givers and not _is_signal(parts[p], port)}
+        on_channel = _on_channel(parts, s, givers)
+        takers = {p for p, at in s.ends if p not in givers and (on_channel or not _is_signal(parts[p], at))}
         if givers and takers and not takers & named:
             nobody += s.runs
     return out, nobody
@@ -593,23 +595,39 @@ def _wires_of(
     mine = {path for device, motors in feeds.items() for path in (device, *motors)}
     to_motor: list[WireRun] = []
     from_hub: list[WireRun] = []
-    likely: list[WireRun] = []  # from a face of the hub, so this could also be its CAN wire
+    likely: list[_String] = []  # from a face of the hub, so this could also be its CAN wire
+    powered: set[tuple[str, str]] = set()  # where the wires in ``from_hub`` end
     unclear: list[WireRun] = []
+    on_data: list[WireRun] = []
     for s in strings:
         paths = {p for p, _ in s.ends}
-        ends = [(p, port) for p, port in s.ends if p in mine and not _is_signal(parts[p], port)]
         givers = _givers(parts, s)
-        if ends and givers - mine:
-            named = any(
-                p in givers and (port.startswith("wires_") or parts[p].catalog_id in PASSES_ON)
-                for p, port in s.ends
-            )
-            (from_hub if named else likely).extend(s.runs)
+        here = [(p, port) for p, port in s.ends if p in mine - givers]
+        ends = [end for end in here if not _is_signal(parts[end[0]], end[1])]
+        if here and _on_channel(parts, s, givers):
+            from_hub += s.runs
+            powered |= {*here}
+            if not ends:
+                on_data += s.runs
+        elif ends and givers - mine:
+            likely.append(s)
         elif any(d in paths and m in paths for d, motors in feeds.items() for m in motors):
             to_motor += s.runs
         elif ends and (len(s.ends) == 1 or not all(_only_takes(parts[p], port) for p, port in s.ends)):
             unclear += s.runs
-    return CircuitWires((*(from_hub or likely), *to_motor), tuple(unclear))
+    for s in likely:
+        if not powered:
+            from_hub += s.runs
+        elif powered & {*s.ends}:  # beside the wire that brings the power. On another port it is CAN
+            unclear += s.runs
+    return CircuitWires((*from_hub, *to_motor), tuple(unclear), tuple(on_data))
+
+
+def _on_channel(parts: Mapping[str, Part], s: _String, givers: set[str]) -> bool:
+    """Whether these wires start where only power comes out, so that they carry it whatever they end on."""
+    return any(
+        p in givers and (port.startswith("wires_") or parts[p].catalog_id in PASSES_ON) for p, port in s.ends
+    )
 
 
 def _givers(parts: Mapping[str, Part], s: _String) -> set[str]:

@@ -14,7 +14,9 @@ import dataclasses
 import hashlib
 import inspect
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
 from pathlib import Path
@@ -141,12 +143,30 @@ class Part:
         return ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2)
 
     def interface(self, name: str) -> Interface:
-        table = self.interfaces()
+        tables = _settled.get()
+        table = tables.get(id(self))
+        if table is None:
+            table = self.interfaces()
+            if id(self) in tables:
+                tables[id(self)] = table
         if name not in table:
             raise KeyError(
                 f"{self.description} has no interface {name!r}; it has: {', '.join(sorted(table))}"
             )
         return table[name]
+
+
+_settled: ContextVar[dict[int, Mapping[str, Interface] | None]] = ContextVar("settled", default={})  # noqa: B039
+
+
+@contextmanager
+def settled(parts: Iterable[Part]) -> Iterator[None]:
+    """Nobody changes these parts in here, so :meth:`Part.interface` builds the table of each only once."""
+    before = _settled.set({id(p): None for p in parts})
+    try:
+        yield
+    finally:
+        _settled.reset(before)
 
 
 def _canonical(value: Any) -> Any:  # noqa: PLR0911 - one return per kind of value

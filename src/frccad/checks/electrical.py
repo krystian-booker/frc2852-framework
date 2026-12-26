@@ -449,6 +449,12 @@ def _as_described(ctx: Context, circuits: list[Any]) -> Iterator[Finding]:
                 run.path, *circuit.feeds, measured=awg, limit=circuit.wire_awg, unit="AWG",
                 fix="draw the wire that you will use, and write the same size in its Circuit",
             )  # fmt: skip
+        if wrong := [run.path for run in wires.on_data]:
+            yield warning(
+                f"{listed(wrong)} {'brings' if len(wrong) == 1 else 'bring'} power from the hub to a port of "
+                f"{listed(list(circuit.feeds))} that is for data",
+                *wrong, *circuit.feeds, fix="end it on the port for power, such as power_in",
+            )  # fmt: skip
     if nobody and circuits:
         yield unresolved(
             f"no Circuit names what is at the other end of {listed(nobody)}, so the size of "

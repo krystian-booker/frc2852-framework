@@ -592,6 +592,12 @@ def test_two_designs_inside_designs_never_share_a_folder(project) -> None:
     assert len(set(folders)) == len(targets)
     assert {f.parent for f in folders} == {project / "out"}
     assert [f.name for f in folders[:3]] == ["claw", "claw@lift", "claw-lift"]
+    (home / "claw" / "Wide-Jaw2.py").write_text(SHELF)
+    (home / "claw" / "wide").mkdir(exist_ok=True)
+    (home / "claw" / "wide" / "jaw2.py").write_text(SHELF)
+    # A Mac and Windows would put both in one folder.
+    alike = [output_folder(t).name.casefold() for t in ("claw/Wide-Jaw2", "claw/wide/jaw2")]
+    assert len(set(alike)) == 2
     (home / "claw.py").write_text(SHELF)
     assert output_folder("claw.py") != output_folder("claw") == output_folder("claw/design.py")
     assert {"claw", "claw.py"} <= set(available(project))

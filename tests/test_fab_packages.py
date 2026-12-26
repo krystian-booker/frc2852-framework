@@ -6,6 +6,7 @@ import base64
 import importlib.util
 import json
 import math
+import random
 import re
 import sys
 import zlib
@@ -21,10 +22,11 @@ from test_winch import between_plates
 from frccad.checks.context import Context
 from frccad.checks.findings import Severity
 from frccad.core.assembly import Assembly
-from frccad.core.features import Process
+from frccad.core.features import Process, made
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole
-from frccad.core.part import LOD, Mirrored
+from frccad.core.part import LOD, Mirrored, Origin
+from frccad.design import load_design
 from frccad.export.reports import write_part_files
 from frccad.fab import (
     FabError,
@@ -43,7 +45,7 @@ from frccad.fab.packages import PackagesError, next_letter, on_short_stock
 from frccad.fab.sheets import Sheet, spread, wrap
 from frccad.fab.shop import bushing_choices, datum, is_shaped, place_list, tag_list
 from frccad.fab.steps import plan_work
-from frccad.fab.templates import pieces
+from frccad.fab.templates import AIR, TILE, _cuts, _marks, has_template, pieces
 from frccad.generators.fastening import fasten
 from frccad.generators.winch import plan_winch
 from frccad.parts.elevator import StopPuck
@@ -55,6 +57,7 @@ from frccad.units import inch
 
 NINE = Hole(inch(0.196), for_fastener="10-32")
 POINTS = 72  # PDF points in an inch
+DESIGNS = Path(__file__).parents[1] / "designs"
 
 
 def pages(path: Path) -> list[str]:
@@ -220,6 +223,47 @@ def test_every_page_of_a_large_plate_says_where_it_goes(tmp_path: Path) -> None:
     assert all(f" {n} " in first for n in range(2, 8))
     assert all(tag in first for tag in ("A1", "A9"))
     assert "must measure 6.000" not in first
+
+
+def test_a_template_is_always_cut_into_pages_whatever_the_holes() -> None:
+    """The cutter once moved a cut back by nothing, for ever. Here are 3000 rows of holes."""
+    chance, crossed = random.Random(1), 0
+    for _ in range(3000):
+        room, way = chance.choice(TILE), chance.choice((1, -1))
+        low = chance.uniform(-900, 100)
+        high = low + chance.uniform(1, 1500)
+        biggest = chance.choice((3, 10, 60, 200))
+        holes = [
+            (chance.uniform(low, high), chance.uniform(1, biggest)) for _ in range(chance.randrange(0, 80))
+        ]
+        found = sorted(_cuts(low, high, room, holes, way))  # they start at the datum
+        assert (found[0][0], found[-1][1]) == pytest.approx((low, high))
+        assert all(a[1] == b[0] for a, b in pairwise(found))
+        assert all(0 < b - a <= room + 1e-6 for a, b in found)
+        inner = found[:-1] if way > 0 else found[1:]
+        assert all(b - a >= room / 4 - inch(1 / 8) for a, b in inner)
+        for a, b in inner:
+            start, cut = (a, b) if way > 0 else (b, a)
+            eighths = abs(cut - (low if way > 0 else high)) / inch(1 / 8)
+            assert eighths == pytest.approx(round(eighths), abs=1e-6)
+            if any(abs(x - cut) - r < AIR - 1e-6 for x, r in holes):  # only when no place was free
+                crossed += 1
+                for k in range(int(room / 4 / inch(1 / 8)) + 1, int(room / inch(1 / 8)) + 1):
+                    other = start + way * inch(k / 8)
+                    assert any(abs(x - other) - r < AIR for x, r in holes)
+    assert crossed > 100
+
+
+@pytest.mark.parametrize("name", [d.stem for d in sorted(DESIGNS.glob("*.py")) if d.stem != "__init__"])
+def test_every_part_of_every_design_gets_its_pages(name: str) -> None:
+    """Each hole is on a page, and the pages lie side by side."""
+    parts = {m.key: m for p in load_design(name).assembly.parts() if (m := made(p.part))}
+    for part in (m.as_cut() for m in parts.values() if m.origin is not Origin.PRINTED and has_template(m)):
+        for face, marks in _marks(part).items():
+            found = pieces(part, face, marks)
+            for m in marks:
+                assert any(p.x[0] <= m.x <= p.x[1] and p.y[0] <= m.y <= p.y[1] for p in found), (part, m)
+            assert len({(p.x[0], p.y[0]) for p in found}) == len(found)
 
 
 def test_template_marks_holes_that_are_not_drilled(tmp_path: Path) -> None:

@@ -6,8 +6,10 @@
                      carries=[wheel] * 3)                                # drive=... turns them
     lane = Channel(row, piece=150, squeeze=14, lead_in=hopper_lead_in(**ball, slope=29), lead_out=45)
     wall(a, lane)                                                        # flat, and curved at the bend
-    under = floor_rollers(a, lane, slope=29, torque_nm=3.6, speed_rpm=900)   # these turn the other way
-    driven_hopper(a, lane, under, length=480, height=420)                # walls that hold a heap of balls
+    turning = {"torque_nm": 3.6, "speed_rpm": 900}                       # the other way from the row above
+    under = floor_rollers(a, lane, slope=29, front=True, **turning)      # they carry a heap to the channel
+    front = front_rollers(a, lane, under, **turning)                     # they lift it, against arches
+    driven_hopper(a, lane, under, front=front, length=480, height=500)   # the walls round the heap
     print(piece_flow(surface_speed_m_s=2.4, piece=150, lanes=2).text())  # the most that can pass
 
 **Directions.** Positions are x and y on the start plate's inside face, from the first roller's axis. A
@@ -65,8 +67,11 @@ FLAT = inch(1)  # of a curved sheet, where a screw pulls it flat against its tub
 JOINT = 1.0  # mm between two sheets that follow each other
 CURVE_STEP = 45.0  # degrees between the tubes behind a curved wall
 OVER_ROLLER = 6.0  # mm between the first roller and the front wall of a hopper
-FLOOR_APART = 80.0  # mm between two rollers under a heap, at most. Tried in simulation only.
+# mm between two rollers beside a heap, at most. At 80, a few balls were drawn through them in simulation.
+FLOOR_APART = 65.0
 FLOOR_FIRST = 30.0  # mm from the end of the channel's wall to the first of them: room for its bearing
+FRONT_FIRST = 45.0  # mm up the front wall of a hopper to its first roller, at most
+FRONT_PROUD = 20.0  # mm that the front rollers stand out of that wall. Both were tried in simulation only
 SHEET_BEHIND = 4.0  # mm of air between the last of them and the still sheet that follows
 SHEET_BELOW = 8.0  # mm that this sheet lies lower than the rollers, so that no ball stops against its edge
 TUBE_DEEP = inch(2)  # the tubes behind a wall stand on edge
@@ -198,6 +203,7 @@ class Link:
     """A belt or chain between two equal rollers. ``spacing`` is the exact distance between their shafts."""
 
     option: DriveOption
+    wide: float = 0.0  # give it at least this much shaft
 
     @property
     def spacing(self) -> float:
@@ -206,7 +212,7 @@ class Link:
     @property
     def lane(self) -> float:
         """Length of shaft that one belt needs. A roller between two others carries two of them."""
-        return max(self.option.width, along_shaft(self.option.driver.part())) + SHIM
+        return max(self.option.width + SHIM, along_shaft(self.option.driver.part()) + SHIM, self.wide)
 
     def room(self, lanes: int) -> float:
         """Shaft to leave outside the start plate: ``roller(start_outboard=link.room(2))``."""
@@ -219,13 +225,15 @@ def plan_link(
     torque_nm: float,
     speed_rpm: float,
     kinds: Sequence[Kind] = ("belt", "chain"),
+    beside: Link | None = None,
     availability: Availability | None = None,
 ) -> Link:
     """Choose a belt or chain that makes two rollers turn together, at ``spacing`` mm or a little closer.
 
     Belts come in fixed lengths, so read the exact distance from the result. ``torque_nm`` is the most that
     can pass through it. When a piece jams under the last roller that is all the torque of the motor:
-    ``drive.peak_torque_nm * drive.link.ratio``.
+    ``drive.peak_torque_nm * drive.link.ratio``. ``beside`` is a link that will share a roller with this one:
+    then it needs no more shaft than that one, so that the lanes match.
     """
     found = select_drive(
         (0.0, 0.0), (spacing, 0.0), ratio=1.0, torque_nm=torque_nm, speed_rpm=speed_rpm, kinds=kinds,
@@ -235,8 +243,10 @@ def plan_link(
     closer = [
         o for o in found.options
         if o.shift <= 1e-6 and o.driver.adapter is None and o.driven.adapter is None
+        and (beside is None or Link(o).lane <= beside.lane + 1e-6)
     ]  # fmt: skip
-    return Link(pick_link(found, closer, f"{' or '.join(kinds)} for rollers {spacing:.1f} mm apart or less"))
+    option = pick_link(found, closer, f"{' or '.join(kinds)} for rollers {spacing:.1f} mm apart or less")
+    return Link(option, beside.lane if beside else 0.0)
 
 
 def link_rollers(
@@ -342,6 +352,7 @@ def roller_row(
     drive: RollerDrive | None = None,
     driven: int = 1,
     turn: float = 0.0,
+    spare: bool = False,
     name: str = "roller",
 ) -> Row:
     """Hang equal rollers between two plates, one ``link.spacing`` after the other, and link them all.
@@ -351,7 +362,8 @@ def roller_row(
     rollers, three in line and the last one round a corner. ``carries`` and ``at`` are as in
     :func:`~frccad.generators.rollers.roller`, and the same for every roller. ``drive`` turns roller number
     ``driven``, counted from 1; its ``motor_at`` is measured from that roller. The belts between the rollers
-    run outside the start plate and the drive outside the end plate.
+    run outside the start plate and the drive outside the end plate. ``spare`` leaves room on the first roller
+    for one more belt in lane 2, which you must then put there with :func:`link_rollers`.
     """
     if not headings:
         raise ValueError("headings needs one direction for each roller after the first")
@@ -373,7 +385,7 @@ def roller_row(
     for i, (x, y) in enumerate(centres):
         unit = roller(
             gap=gap, carries=carries, at=at, plate=plate, name=f"{name} {i + 1}",
-            start_outboard=link.room(max(lanes[max(i - 1, 0) : i + 1])),
+            start_outboard=link.room(2 if spare and i == 0 else max(lanes[max(i - 1, 0) : i + 1])),
             outboard=drive.width if drive and i == driven - 1 else 0.0,
         )  # fmt: skip
         nodes.append(assembly.add(unit, f"{name}{i + 1}"))
@@ -728,6 +740,7 @@ def floor_rollers(
     count: int = 3,
     drive: RollerDrive | None = None,
     driven: int = 2,
+    front: bool = False,
     availability: Availability | None = None,
     name: str = "floor",
 ) -> Row:
@@ -736,7 +749,8 @@ def floor_rollers(
     They are the lower part of a hopper's floor, and carry the heap to the first roller of the channel. Each
     is a tube with a silicone sleeve, as wide as the space between the plates. **They must turn the other way
     from the channel's rollers**, because the balls lie on top of them, so they need their own motor. Finish
-    the hopper with :func:`driven_hopper`. ``drive`` and ``driven`` are as in :func:`roller_row`.
+    the hopper with :func:`driven_hopper`. ``drive`` and ``driven`` are as in :func:`roller_row`. ``front``
+    leaves room on the first roller for the chain to :func:`front_rollers`, which you must then add.
     """
     gap, a = channel.row.gap, math.radians(slope)
     drum = Drum(length=gap - 2 * (flange_thickness() + END_ROOM), sleeve=True)
@@ -750,8 +764,75 @@ def floor_rollers(
     back = channel.row.headings[0] + 180 + channel.out * slope
     return roller_row(
         assembly, channel.row.spot(x, y), channel.row.end, link=link, headings=[back] * (count - 1),
-        carries=[drum], drive=drive, driven=driven, name=name,
+        carries=[drum], drive=drive, driven=driven, spare=front, name=name,
     )  # fmt: skip
+
+
+def front_rollers(
+    assembly: Assembly,
+    channel: Channel,
+    floor: Row,
+    *,
+    torque_nm: float,
+    speed_rpm: float,
+    lean: float = 15.0,
+    count: int = 3,
+    availability: Availability | None = None,
+    name: str = "front",
+) -> Row:
+    """Driven rollers in a hopper's front wall, over the first roller of the channel.
+
+    A long chain from the first of the :func:`floor_rollers` turns them, so make those with ``front=True``.
+    They turn the same way as the floor's, so their side toward the heap **moves up**. An arch over the
+    entrance has one foot on this wall, and that foot is lifted away. Do not turn them the other way: in
+    simulation, rollers that pressed the heap down into the entrance jammed it more often than none at all.
+
+    ``lean`` is how far the wall leans over the heap, in degrees, and must be the same in
+    :func:`driven_hopper`, which puts a still sheet above them. With an upright wall the chain touches the end
+    of the channel's first roller, as the interference check then says.
+    """
+    first_under = floor.rollers[0].item
+    assert isinstance(first_under, Roller)
+    if first_under.start_outboard < floor.link.room(2) - 1e-6:
+        raise ValueError("make the floor_rollers(...) with front=True, so that the chain has room on them")
+    if channel.row.link.lane > floor.link.lane + 0.05:
+        raise ValueError(
+            f"the chain to the front rollers would rub on the channel's {channel.row.link.option.kind}: that "
+            f"takes {channel.row.link.lane:.1f} mm of shaft, and the floor's {floor.link.lane:.1f} mm. Link "
+            'the channel with plan_link(..., kinds=["chain"])'
+        )
+    r, a, heading = floor.wheel / 2, math.radians(lean), channel.row.headings[0]
+    up, out = (
+        (-math.sin(a), math.cos(a)),
+        (math.cos(a), math.sin(a)),
+    )  # along the wall, and away from the heap
+    foot = 0.0, channel.reach + channel.row.wheel / 2 + OVER_ROLLER
+    base = [f + FRONT_FIRST * u + (r - FRONT_PROUD) * o for f, u, o in zip(foot, up, out, strict=True)]
+    slope = math.radians(abs((floor.headings[0] - heading) % 360 - 180))
+    under = (
+        -channel.lead_in - FLOOR_FIRST * math.cos(slope) - r * math.sin(slope),
+        FLOOR_FIRST * math.sin(slope) - r * math.cos(slope),
+    )
+    # The chain has a fixed length: slide the first roller down the wall until it is tight.
+    chain = plan_link(
+        spacing=math.dist(base, under), torque_nm=torque_nm, speed_rpm=speed_rpm, beside=floor.link,
+        availability=availability,
+    )  # fmt: skip
+    away = [b - u for b, u in zip(base, under, strict=True)]
+    along = away[0] * up[0] + away[1] * up[1]
+    down = along - math.sqrt(along**2 - away[0] ** 2 - away[1] ** 2 + chain.spacing**2)
+    first, second = (
+        channel.beside(0, heading, base[0] + s * up[0], channel.reach - base[1] - s * up[1])
+        for s in (-down, -down + 1.0)
+    )
+    rising = math.degrees(math.atan2(second[1] - first[1], second[0] - first[0]))
+    row = roller_row(
+        assembly, channel.row.spot(*first), channel.row.end, link=floor.link, headings=[rising] * (count - 1),
+        carries=[Drum(length=channel.row.gap - 2 * (flange_thickness() + END_ROOM), sleeve=True)], spare=True,
+        name=name,
+    )  # fmt: skip
+    link_rollers(assembly, floor.rollers[0], row.rollers[0], chain, lane=2, name=f"{name}_chain")
+    return row
 
 
 def driven_hopper(
@@ -761,6 +842,7 @@ def driven_hopper(
     *,
     length: float,
     height: float,
+    front: Row | None = None,
     lean: float = 15.0,
     slope: float = 35.0,
     thickness: float = inch(0.125),
@@ -771,10 +853,12 @@ def driven_hopper(
     ``length`` is from the end of the channel's wall to the back wall, and ``height`` is above the channel's
     wall. Behind the last floor roller a still sheet rises at ``slope`` degrees to the back wall. The front
     wall leans ``lean`` degrees over the heap, so the hopper gets wider on the way down. The side plates are
-    the other two walls.
+    the other two walls. ``front`` is what :func:`front_rollers` made: the still sheet then starts above them.
 
-    Both things are there against arches. An arch needs two still feet, and here one of them turns. Whether it
-    is enough depends on grip that nobody has measured: simulate it, as docs/guides/simulation.md shows.
+    All of this is there against arches. An arch needs two still feet. Under it the floor moves, and with
+    ``front`` the wall before it moves as well. Without those it holds only a few balls: a deep heap jams.
+    Whether it is enough depends on grip that nobody has measured: simulate it, as docs/guides/simulation.md
+    shows.
     """
     heading, r = channel.row.headings[0], channel.piece / 2
     last, first = floor.centres[-1], floor.centres[0]
@@ -788,15 +872,17 @@ def driven_hopper(
         raise ValueError(
             f"give the channel lead_in={need:.1f} for floor rollers that slope {math.degrees(a):g} degrees"
         )
-    over = channel.reach + channel.row.wheel / 2 + OVER_ROLLER
+    over, tilt = channel.reach + channel.row.wheel / 2 + OVER_ROLLER, math.radians(lean)
+    lowest = _above(channel, front, over, tilt) if front else 0.0  # end of the front sheet, along the wall
     s, rise = FLOOR_FIRST + run + floor.wheel / 2 + SHEET_BEHIND, math.radians(slope)
     foot = -need - s * math.cos(a), s * math.sin(a) - SHEET_BELOW
     top = -need - length, foot[1] + (foot[0] + need + length) * math.tan(rise)
     shortest = 2 * SHEET_END + TUBES_APART
-    if foot[0] - top[0] < shortest * math.cos(rise) or height < max(over, top[1]) + shortest:
+    high = shortest + max(over + lowest * math.cos(tilt), top[1])
+    if foot[0] - top[0] < shortest * math.cos(rise) or height < high:
         raise ValueError(
             f"this hopper needs length={s * math.cos(a) + shortest * math.cos(rise):.0f} or more, "
-            f"and height={max(over, top[1]) + shortest:.0f} or more"
+            f"and height={high:.0f} or more"
         )
 
     def sheet(label: str, p: Point, q: Point) -> Node:
@@ -804,14 +890,27 @@ def driven_hopper(
 
     still = sheet("floor", (top[0], top[1]), foot)
     back = sheet("back", (top[0], height), (top[0], top[1] + SHEET_BELOW))
-    front = sheet("front", (0.0, over), (-(height - over) * math.tan(math.radians(lean)), height))
+    low = -lowest * math.sin(tilt), over + lowest * math.cos(tilt)
+    over_front = sheet("front", low, (-(height - over) * math.tan(tilt), height))
     rest = -need + r * math.tan(a / 2)
     up = s - r * math.tan(a / 2)
     ends = [
         channel.beside(0, heading, rest - d * math.cos(a), channel.reach - r - d * math.sin(a))
         for d in (up, 0.0)
     ]
-    return Hopper(still, front, tuple(_line_of(ends[0], ends[1], 5.0)), -rest, back)
+    return Hopper(still, over_front, tuple(_line_of(ends[0], ends[1], 5.0)), -rest, back)
+
+
+def _above(channel: Channel, front: Row, over: float, tilt: float) -> float:
+    """How far up a front wall the sheet over its rollers starts. The wall goes up from ``over``."""
+    x0, y0, _ = channel.row.start.frame.inverse().point(front.start.frame.origin)
+    x, y = x0 + front.centres[-1][0], y0 + front.centres[-1][1]
+    a = math.radians(channel.row.headings[0])
+    u = x * math.cos(a) + y * math.sin(a)
+    v = channel.reach - channel.out * (y * math.cos(a) - x * math.sin(a)) - over
+    if abs(u * math.cos(tilt) + v * math.sin(tilt) - front.wheel / 2 + FRONT_PROUD) > 0.5:
+        raise ValueError(f"make front_rollers(...) with the same lean={math.degrees(tilt):g} as this wall")
+    return v * math.cos(tilt) - u * math.sin(tilt) + front.wheel / 2 + SHEET_BEHIND
 
 
 # Trying it with a piece ------------------------------------------------------------------------------------

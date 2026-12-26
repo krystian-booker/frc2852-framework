@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from frccad.core.part import settled
 from frccad.values import MissingDataError
 
 if TYPE_CHECKING:
@@ -222,7 +223,8 @@ def run_checks(context: Context, only: Iterable[str] = (), run: Runner = run_eac
     if unknown := wanted - set(REGISTRY) - {c.category for c in REGISTRY.values()}:
         raise KeyError(f"no check or category named {', '.join(sorted(unknown))}")
     ids = sorted(i for i, c in REGISTRY.items() if not wanted or wanted & {i, c.category})
-    return Report(context.subject, _settle_repeats(run(context, ids)))
+    with settled(p.part for p in context.parts):
+        return Report(context.subject, _settle_repeats(run(context, ids)))
 
 
 def _settle_repeats(results: list[CheckResult]) -> tuple[CheckResult, ...]:
