@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from functools import partial
+from typing import Any, Literal
 
 import numpy as np
 
@@ -19,6 +20,7 @@ from frccad.checks.manufacturing import (
     has_metal,
     is_outside,
     point_length,
+    wall_at,
 )
 from frccad.core.features import DrilledHole, MadePart
 from frccad.core.frames import Frame
@@ -29,6 +31,8 @@ from frccad.fab.guides import (
     LEDGE,
     MIN_WEB,
     PAD,
+    SCREW_DOWN,
+    SCREW_TIP,
     SIDE,
     STOP,
     DrillGuide,
@@ -44,6 +48,7 @@ from frccad.fab.shop import (
     DrillBushing,
     FabError,
     HolesTooCloseError,
+    HoleWithoutBushingError,
     bushing_choices,
     datum,
     hole_table,
@@ -55,6 +60,10 @@ from frccad.units import inch, to_inch
 from frccad.values import MissingDataError
 
 LEAD = 14.0  # mm from a guide's own start to its first bushing, when it has no end stop
+TIP = 6.0  # mm: a clamp screw keeps this far from the end of the work
+FOOT = PAD / 2 - 2.5  # mm: radius of a clamp foot
+FOOT_OVER = 5.0  # mm of work round the middle of a clamp foot
+NUT_ROOM = 8.5  # mm from a clamp screw to a bushing's body: half a 10-32 nut, and plastic between
 OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 
 
@@ -67,6 +76,7 @@ class Shot:
     x: float
     y: float
     hole: DrilledHole
+    both: bool = False  # the drill goes on through the far wall of the tube
 
 
 def drill_guides(
@@ -87,6 +97,9 @@ def drill_guides(
 
     A long part gets several guides: one at each end, then guides that are moved along with a pin through
     a hole already drilled. When a repeated pattern allows it, the same guide is moved along again.
+
+    A hole through both walls of a tube is drilled in one go when a normal drill reaches the far wall. If it
+    does not, or the hole is large, each wall gets a bushing of its own.
     """
     team = team or load_profile()
     printer = max(team.printers, key=lambda p: math.prod(p.build_mm))
@@ -102,12 +115,16 @@ def drill_guides(
     _refuse_missing_metal(part, skip)
     job = _Job(part, printer, material, style, frozenset(skip))
     if form == "rectangular tube":
-        return _tube(job, faces, together)
+        while True:
+            guides = _tube(job, faces, together)
+            if not (short := _too_deep(part, guides)):
+                return guides
+            job = replace(job, each_wall=job.each_wall | short)
     if form == "sheet":
         return _plate(job, faces)
     if "across_flats" in part.stock():
         return _shaft(job, faces)
-    raise FabError(f"no drill guide for {form or 'this stock'}; print a paper template instead")
+    raise FabError(f"no guide fits {form or 'this stock'}; mark the holes with a rule and a center punch")
 
 
 def _refuse_missing_metal(part: MadePart, skip: Sequence[str]) -> None:
@@ -127,9 +144,25 @@ class _Job:
     material: str
     style: Style
     skip: frozenset[str]
+    each_wall: frozenset[str] = frozenset()  # holes that no drill takes through both walls in one go
 
     def shots(self) -> list[Shot]:
-        return [s for s in shots(self.part) if s.tag not in self.skip]
+        """The holes that guides are for. One shot goes through both walls where it can.
+
+        A step drill or hole saw makes one wall at a time, and a sleeve has plastic behind the far wall.
+        """
+        out = []
+        for s in shots(self.part):
+            if s.tag in self.skip or not is_drilled_with_guide(s.hole):
+                continue
+            h, one_go = s.hole, False
+            if goes_through_both(self.part, h):
+                one_go = not (
+                    h.hole.diameter > LARGE_HOLE or self.style == "slip_on" or s.tag in self.each_wall
+                )
+            if s.face == h.face or not one_go:
+                out.append(replace(s, both=one_go))
+        return out
 
     @property
     def length(self) -> float:
@@ -145,36 +178,83 @@ class _Job:
 # Which holes, from which face -------------------------------------------------------------------------
 
 
-def shots(part: MadePart) -> list[Shot]:
-    """Every hole, once for each face it must be drilled from.
+def goes_through_both(part: MadePart, hole: DrilledHole) -> bool:
+    """Whether a hole goes through both walls of a rectangular tube."""
+    tube = part.stock().get("form") == "rectangular tube"
+    return tube and hole.through == "all" and hole.hole.depth is None
 
-    A hole through both walls of a tube is drilled from both faces, unless a normal drill is known to
-    reach the far wall through the guide. The drill's lean then never reaches the far wall. A large hole is
-    always cut from both faces, because a step drill or hole saw makes one wall at a time.
-    """
+
+def shots(part: MadePart) -> list[Shot]:
+    """Every hole, as it is seen on each face where it comes out of a tube."""
     out = []
     for row in hole_table(part):
         h = row.hole
-        if not is_drilled_with_guide(h):
-            continue
         out.append(Shot(row.tag, h.face, h.x, h.y, h))
-        if part.stock().get("form") == "rectangular tube" and h.through == "all" and h.hole.depth is None:
-            depth = float(part.stock()["height" if h.face in {"top", "bottom"} else "width"])
-            if h.hole.diameter > LARGE_HOLE or not _reaches(h.hole.diameter, depth):
-                far = part.faces()[h.face].shifted(h.x, h.y, -depth)
-                other = OPPOSITE[h.face]
-                x, y, _ = part.faces()[other].inverse().point(far.origin)
-                out.append(Shot(row.tag, other, round(x, 6), round(y, 6), h))
+        if goes_through_both(part, h):
+            far = part.faces()[h.face].shifted(h.x, h.y, -wall_at(part, h)[1])
+            other = OPPOSITE[h.face]
+            x, y, _ = part.faces()[other].inverse().point(far.origin)
+            out.append(Shot(row.tag, other, round(x, 6), round(y, 6), h))
     return out
 
 
-def _reaches(diameter: float, depth: float) -> bool:
+def drilled_by(
+    part: MadePart, guide: DrillGuide, setup: Setup, at: Frame | None = None
+) -> set[tuple[str, str]]:
+    """What one setup drills: (hole label, the face of each wall that the drill goes through)."""
+    out = set()
+    at = at or guide.place(part, setup)
+    for station, tag in zip(guide.stations, setup.tags, strict=True):
+        if station.use != "pin":
+            face = guide.face_under(part, at, station)
+            out |= {(tag, face), (tag, OPPOSITE[face])} if station.both else {(tag, face)}
+    return out
+
+
+def not_drilled(part: MadePart, done: Collection[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The holes that are left, as (label, face). The face is ``""`` when every wall of the hole is left."""
+    walls: dict[str, list[str]] = {}
+    for s in shots(part):
+        walls.setdefault(s.tag, []).append(s.face)
+    out = []
+    for tag, faces in walls.items():
+        left = [f for f in faces if (tag, f) not in done]
+        out += [(tag, "")] if left == faces else [(tag, f) for f in left]
+    return sorted(out, key=lambda i: i[1] != "")  # whole holes first
+
+
+def work_depth(part: MadePart, hole: DrilledHole, *, both: bool) -> float:
+    """How far the drill goes below the surface: the hole's depth, one wall, or right through."""
+    wall, far = wall_at(part, hole)
+    return hole.hole.depth or (far if both else wall)
+
+
+def drill_needed(guide: DrillGuide, station: Station, depth: float) -> float:
+    """How much drill must stick out of the chuck: guide, metal, the drill's point and 2 mm more."""
+    head = (station.part.head or (0, 0))[1]
+    return guide.top + head + depth + point_length(station.part.bore) + 2
+
+
+def _too_deep(part: MadePart, guides: Sequence[DrillGuide]) -> frozenset[str]:
+    """Holes through both walls whose drill is too short for its guide, or of unknown length."""
+    out = set()
+    holes = {r.tag: r.hole for r in hole_table(part)}
+    for g in guides:
+        for i, s in enumerate(g.stations):
+            tags = [setup.tags[i] for setup in g.setups]
+            if not s.both:
+                continue
+            needed = drill_needed(g, s, work_depth(part, holes[tags[0]], both=True))
+            if not _reaches(s.part.bore, needed):
+                out.update(tags)
+    return frozenset(out)
+
+
+def _reaches(diameter: float, needed: float) -> bool:
     try:
-        reach = drill_reach(diameter)
+        return needed <= drill_reach(diameter)
     except MissingDataError:
         return False
-    guide = inch(0.5) + LEDGE + 2 * diameter
-    return guide + depth + point_length(diameter) + 2 <= reach
 
 
 # Bushings ---------------------------------------------------------------------------------------------
@@ -182,19 +262,35 @@ def _reaches(diameter: float, depth: float) -> bool:
 Choice = tuple[DrillBushing, Use]
 
 
-def choose_bushings(
-    points: Sequence[tuple[str, float, float, DrilledHole]], press: float, tags: Sequence[str]
-) -> list[Choice]:
-    """A bushing for each point (wall, x, y, hole), small enough to leave plastic between neighbours."""
+@dataclass(frozen=True, slots=True)
+class Point:
+    """A hole on a wall of the guide. ``pin`` is the drill that already made it, when it takes the pin."""
+
+    wall: str
+    x: float
+    y: float
+    hole: DrilledHole
+    tag: str
+    pin: float | None = None
+
+    def choices(self) -> list[Choice]:
+        if self.pin is not None:
+            return [(b, "pin") for b in bushing_choices(self.pin) if abs(b.bore - self.pin) < 0.01]
+        exact: list[Choice] = [(b, "drill") for b in bushing_choices(self.hole.hole.diameter)]
+        return exact + [(b, "pilot") for b in pilot_choices(self.hole)]
+
+
+def choose_bushings(points: Sequence[Point], press: float) -> list[Choice]:
+    """A bushing for each point, small enough to leave plastic between neighbours."""
     options: list[list[Choice]] = []
-    for _, _, _, h in points:
-        exact: list[Choice] = [(b, "drill") for b in bushing_choices(h.hole.diameter)]
-        found = exact + [(b, "pilot") for b in pilot_choices(h)]
+    for p in points:
+        found = p.choices()
         longest = max((b.length for b, _ in found if b.length <= inch(0.5) + 0.01), default=0.0)
         found = [c for c in found if abs(c[0].length - longest) < 0.01]
         if not found:
-            raise FabError(
-                f"no drill bushing in the catalog suits a {h.hole.diameter:.2f} mm hole or its pilot"
+            size = f"{p.hole.hole.diameter:.2f} mm"
+            raise HoleWithoutBushingError(
+                p.tag, f"no drill bushing in the catalog suits hole {p.tag} of {size}, or a pilot for it"
             )
         options.append(found)
     pick = [0] * len(points)
@@ -202,16 +298,20 @@ def choose_bushings(
         (i, j)
         for i in range(len(points))
         for j in range(i)
-        if points[i][0] == points[j][0] and math.dist(points[i][1:3], points[j][1:3]) < inch(1.25)
+        if points[i].wall == points[j].wall and _between(points[i], points[j]) < inch(1.25)
     ]
     for i, j in pairs:
-        distance = math.dist(points[i][1:3], points[j][1:3])
+        distance = _between(points[i], points[j])
         while not _apart(options[i][pick[i]][0], options[j][pick[j]][0], distance, press):
             big, other = (i, j) if options[i][pick[i]][0].body >= options[j][pick[j]][0].body else (j, i)
             if not (_smaller(options, pick, big) or _smaller(options, pick, other)):
-                raise HolesTooCloseError(tags[j], tags[i], distance)
+                raise HolesTooCloseError(points[j].tag, points[i].tag, distance)
     # A choice made late can only shrink a bushing, so pairs that passed earlier still pass.
     return [o[k] for o, k in zip(options, pick, strict=True)]
+
+
+def _between(a: Point, b: Point) -> float:
+    return math.hypot(a.x - b.x, a.y - b.y)
 
 
 def _apart(a: DrillBushing, b: DrillBushing, distance: float, press: float) -> bool:
@@ -249,12 +349,17 @@ def _heights(chosen: Sequence[DrillBushing], press: float) -> tuple[float, float
 class Window:
     """A stretch of the part drilled in one setup. ``origin`` is the guide's X=0 from ``end``."""
 
-    end: str
-    origin: float
-    locate: str
-    chain: int
+    end: Literal["start", "end"]
+    locate: Literal["stop", "pin", "line"]
     shots: tuple[Shot, ...]
-    pin: Shot | None = None
+    pins: tuple[Shot, ...] = ()  # drilled holes that could take the pin, best first
+
+    @property
+    def origin(self) -> float:
+        if self.locate == "stop":
+            return 0.0
+        first = self.pins[0].x if self.pins else min(s.x for s in self.shots)
+        return first - LEAD
 
 
 def split(items: Sequence[Shot], length: float, room: float) -> list[Window]:
@@ -265,9 +370,9 @@ def split(items: Sequence[Shot], length: float, room: float) -> list[Window]:
     middle = sorted((s for s in rest if length - s.x > room), key=lambda s: (s.x, s.y))
     out = []
     if near:
-        out.append(Window("start", 0.0, "stop", 0, tuple(near)))
+        out.append(Window("start", "stop", tuple(near)))
     if far:
-        out.append(Window("end", 0.0, "stop", 0, tuple(far)))
+        out.append(Window("end", "stop", tuple(far)))
     if middle:
         out += _along(near, middle, room)
     return out
@@ -289,18 +394,16 @@ def _along(near: Sequence[Shot], middle: Sequence[Shot], room: float) -> list[Wi
 def _chain(
     near: Sequence[Shot], middle: Sequence[Shot], chunks: Sequence[Sequence[float]], room: float
 ) -> list[Window] | None:
-    drilled, chain, out = list(near), 0, []
+    drilled, out = list(near), []
     for chunk in chunks:
         mine = tuple(s for s in middle if chunk[0] - 0.01 <= s.x <= chunk[-1] + 0.01)
-        last = max((s.x for s in drilled), default=-math.inf)
-        choices = [s for s in drilled if s.x > last - 0.01 and s.hole.hole.diameter <= LARGE_HOLE]
-        pin = min(choices, key=lambda s: abs(s.y), default=None)
-        if pin is not None and chunk[-1] - pin.x + LEAD <= room:
-            chain += 1
-            out.append(Window("start", pin.x - LEAD, "pin", chain, mine, pin))
+        near_enough = [s for s in drilled if chunk[-1] - s.x + LEAD <= room]
+        pins = [s for s in near_enough if s.hole.hole.diameter <= LARGE_HOLE]
+        if pins:
+            pins.sort(key=lambda s: (-round(s.x, 2), abs(s.y)))
+            out.append(Window("start", "pin", mine, tuple(pins)))
         elif chunk[-1] - chunk[0] + LEAD <= room:
-            chain = 0
-            out.append(Window("start", chunk[0] - LEAD, "line", 0, mine))
+            out.append(Window("start", "line", mine))
         else:
             return None
         drilled += mine
@@ -309,8 +412,86 @@ def _chain(
 
 def _pattern(w: Window) -> tuple[Any, ...]:
     items = [(round(s.x - w.origin, 3), round(s.y, 3), s.hole.hole.diameter) for s in w.shots]
-    pin = (round(w.pin.y, 3), w.pin.hole.hole.diameter) if w.pin else None
+    pin = (round(w.pins[0].y, 3), w.pins[0].hole.hole.diameter) if w.pins else None
     return w.locate, pin, tuple(items)
+
+
+@dataclass(frozen=True, slots=True)
+class Drilled:
+    """What is known about a hole once a guide has made it: the next guide may be pinned there."""
+
+    bore: float  # the drill that made it, which is smaller than the finished hole for a pilot
+    chain: int  # moves along by a pin from the first guide to the one that drilled it
+    from_line: bool  # whether that first guide was set to a scribed line
+
+
+Make = Callable[[Window, Drilled | None], DrillGuide]
+
+
+def _in_turn(windows: Sequence[Window], make: Make) -> list[DrillGuide]:
+    """One guide after the other, so that each pin has the size of its hole at that moment."""
+    drilled: dict[tuple[str, str], Drilled] = {}
+    out = []
+    for w in windows:
+        guide = _pinned(w, drilled, make)
+        setup = guide.setups[0]
+        for shot, station in zip(w.shots, guide.stations[-len(w.shots) :], strict=True):
+            drilled[shot.tag, shot.face] = Drilled(station.part.bore, setup.chain, setup.from_line)
+        out.append(guide)
+    return out
+
+
+def _pinned(w: Window, drilled: dict[tuple[str, str], Drilled], make: Make) -> DrillGuide:
+    """The guide with its pin in the best hole that leaves room for it. With none, it is set to a line."""
+    for pin in w.pins:
+        try:
+            return make(replace(w, pins=(pin,)), drilled[pin.tag, pin.face])
+        except HolesTooCloseError:
+            continue
+    return make(replace(w, pins=(), locate="line") if w.pins else w, None)
+
+
+# Clamping ---------------------------------------------------------------------------------------------
+
+
+def _span(stations: Sequence[Station], press: float, reach: float) -> float:
+    """How long the guide is: past its last bushing, with room for a clamp where there is work under it."""
+    edge = max(s.x + (s.part.body + press) / 2 + EDGE for s in stations)
+    return round(max(edge, min(edge + PAD, reach)), 2)
+
+
+def _screws(part: MadePart, guide: TubeGuide, reach: float) -> tuple[float, ...]:
+    """Where the clamp screws of a tube guide push: on the tube, and not into a hole in its side."""
+    last = min(guide.span - PAD / 2, reach - TIP)
+    if last < TIP:
+        raise FabError(
+            f"{part.description} is too short to clamp in a guide; drill it while it is still part of a "
+            "longer tube, then cut it off"
+        )
+    out_of = guide.place(part, guide.setups[0]).inverse()
+    y = -guide.across / 2 if guide.datum_wall == "+Y" else guide.across / 2
+    holes = []
+    for s in shots(part):
+        at = out_of.point(part.faces()[s.face].shifted(s.x, s.y).origin)
+        if abs(at[1] - y) < 0.01:
+            holes.append((at[0], at[2], s.hole.hole.diameter / 2 + SCREW_TIP))
+    places = [round(last - i, 2) for i in range(int(last - TIP) + 1)]
+    free = [x for x in places if all(math.hypot(x - a, -SCREW_DOWN - b) >= r for a, b, r in holes)]
+    far = (free or places)[0]
+    near = min((x for x in free if x >= EAR / 2), default=far)
+    return (far,) if far - near < EAR + 15 else (near, far)
+
+
+def _feet(stations: Sequence[Station], span: float, reach: float) -> tuple[tuple[float, float], ...]:
+    """Up to two places on the roof of a tube guide for a clamp foot, clear of bushings and over the tube."""
+    last = min(span, reach) - PAD / 2
+    places = [last - 2.0 * i for i in range(int((last - PAD / 2) // 2) + 1)] if last >= PAD / 2 else []
+    top = [(s, (s.part.head or (s.part.body, 0.0))[0] / 2) for s in stations if s.wall == "+Z"]
+    clear = [round(x, 2) for x in places if all(math.hypot(s.x - x, s.y) >= r + FOOT for s, r in top)]
+    if not clear:
+        return ()
+    near, far = min(clear), max(clear)
+    return ((near, 0.0), (far, 0.0)) if far - near > PAD else ((far, 0.0),)
 
 
 # Tube -------------------------------------------------------------------------------------------------
@@ -336,7 +517,8 @@ def _tube(job: _Job, faces: Sequence[str] | None, together: bool) -> list[DrillG
     for group in groups:
         main, wall = _main_face(job, group)
         items = [s for s in todo if s.face in group]
-        out += _merge([_tube_guide(job, main, wall, w) for w in split(items, job.length, _tube_room(job))])
+        windows = split(items, job.length, _tube_room(job))
+        out += _merge(_in_turn(windows, partial(_tube_guide, job, main, wall)))
     return out
 
 
@@ -374,7 +556,7 @@ def tube_variation(size: float) -> float:
     return table.get(f"width_{round(inches)}in_mid_face")
 
 
-def _tube_guide(job: _Job, main: str, wall: str, window: Window) -> TubeGuide:
+def _tube_guide(job: _Job, main: str, wall: str, window: Window, pinned: Drilled | None) -> TubeGuide:
     part, faces = job.part, job.part.faces()
     stock = part.stock()
     upright = main in {"top", "bottom"}
@@ -390,48 +572,46 @@ def _tube_guide(job: _Job, main: str, wall: str, window: Window) -> TubeGuide:
         **job.common(), stations=(), setups=(), chip_gap=0, roof=0, style=job.style, across=across,
         depth=depth,
         datum_wall="+Y" if side > 0 else "-Y", datum_face=wall, span=0, has_stop=has_stop,
-        slack=round(max(tube_variation(across), tube_variation(depth)) + inch(0.010), 3),
+        slack=_slack(job.style, across, depth),
     )  # fmt: skip
-    setup = _setup(main, window)
-    items = ([window.pin] if window.pin else []) + list(window.shots)
-    stations, tags = _stations(job, blank, setup, items, pins=1 if window.pin else 0)
+    setup, stations = _stations(job, blank, main, window, pinned)
     gap, roof = _heights([s.part for s in stations], blank.press)
-    edge = max(s.x + (s.part.body + blank.press) / 2 + EDGE for s in stations)
-    span = round(edge + PAD, 2)
-    ears: tuple[float, ...] = ()
-    if job.style != "corner":
-        ears = (span - PAD / 2,) if span < 2 * EAR + 14 else (EAR / 2, span - PAD / 2)
-    return replace(
-        blank, stations=stations, setups=(replace(setup, tags=tags),), chip_gap=gap, roof=roof, span=span,
-        screws=ears,
+    reach = job.length - setup.shift
+    span = _span(stations, blank.press, reach)
+    guide = replace(
+        blank, stations=stations, setups=(setup,), chip_gap=gap, roof=roof, span=span,
+        pads=_feet(stations, span, reach),
     )  # fmt: skip
+    return guide if job.style == "corner" else replace(guide, screws=_screws(part, guide, reach))
 
 
-def _setup(face: str, w: Window) -> Setup:
-    end, locate = w.end, w.locate
-    assert end in {"start", "end"}
-    assert locate in {"stop", "pin", "line"}
-    return Setup(face, end, round(w.origin, 6), locate, w.chain)  # type: ignore[arg-type]
+def _slack(style: Style, across: float, depth: float) -> float:
+    """Room for the biggest tube. A corner guide has no clamp side, so it fits a tube of any size."""
+    if style == "corner":
+        return 0.0
+    return round(max(tube_variation(across), tube_variation(depth)) + inch(0.010), 3)
 
 
 def _stations(
-    job: _Job, guide: DrillGuide, setup: Setup, items: Sequence[Shot], pins: int
-) -> tuple[tuple[Station, ...], tuple[str, ...]]:
+    job: _Job, guide: DrillGuide, face: str, w: Window, pinned: Drilled | None
+) -> tuple[Setup, tuple[Station, ...]]:
     """Turn holes on the part into bushing positions in the guide, through frames and not by hand."""
+    items = [*w.pins, *w.shots] if pinned else list(w.shots)
+    setup = Setup(
+        face, w.end, round(w.origin, 6), w.locate, chain=pinned.chain + 1 if pinned else 0,
+        from_line=pinned.from_line if pinned else w.locate == "line", tags=tuple(s.tag for s in items),
+    )  # fmt: skip
     into = guide.place(job.part, setup)
     points = []
-    for s in items:
-        hole = job.part.faces()[s.face].shifted(s.x, s.y)
-        points.append((*_on_wall(guide, into, hole), s.hole))
-    tags = tuple(s.tag for s in items)
-    chosen = choose_bushings(points, guide.press, tags)
-    stations = [
-        Station(
-            wall, round(x, 6), round(y, 6), h.hole.diameter, b.part_number or "", "pin" if i < pins else use
-        )
-        for i, ((wall, x, y, h), (b, use)) in enumerate(zip(points, chosen, strict=True))
-    ]
-    return tuple(stations), tags
+    for i, s in enumerate(items):
+        wall, x, y = _on_wall(guide, into, job.part.faces()[s.face].shifted(s.x, s.y))
+        points.append(Point(wall, x, y, s.hole, s.tag, pinned.bore if pinned and i == 0 else None))
+    chosen = choose_bushings(points, guide.press)
+    stations = tuple(
+        Station(p.wall, round(p.x, 6), round(p.y, 6), p.hole.hole.diameter, b.part_number or "", use, s.both)
+        for s, p, (b, use) in zip(items, points, chosen, strict=True)
+    )
+    return setup, stations
 
 
 def _on_wall(guide: DrillGuide, into: Frame, hole: Frame) -> tuple[str, float, float]:
@@ -456,6 +636,8 @@ def _merge(guides: Sequence[DrillGuide]) -> list[DrillGuide]:
             g.top,
             getattr(g, "peep", 0.0),
             getattr(g, "span", 0.0),
+            getattr(g, "screws", ()),
+            g.clamp_pads(),
         )
         if kind in out:
             out[kind] = replace(out[kind], setups=out[kind].setups + g.setups)
@@ -474,29 +656,44 @@ def _shaft(job: _Job, faces: Sequence[str] | None) -> list[DrillGuide]:
     room = max(job.printer.build_mm[:2]) - 6 - STOP - PAD - EDGE - 7.0
     out: list[DrillGuide] = []
     for face in dict.fromkeys(s.face for s in todo):
-        for w in split([s for s in todo if s.face == face], job.length, room):
-            out.append(_shaft_guide(job, face, w))
+        windows = split([s for s in todo if s.face == face], job.length, room)
+        out += _in_turn(windows, partial(_shaft_guide, job, face))
     return _merge(out)
 
 
-def _shaft_guide(job: _Job, face: str, window: Window) -> ShaftGuide:
+def _shaft_guide(job: _Job, face: str, window: Window, pinned: Drilled | None) -> ShaftGuide:
     flats = float(job.part.stock()["across_flats"])
-    turned = getattr(job.part, f"{window.end}_turn", None)
+    turns = [getattr(job.part, f"{end}_turn", None) for end in ("start", "end")]
+    here, there = turns if window.end == "start" else turns[::-1]
     blank = ShaftGuide(
         **job.common(), stations=(), setups=(), chip_gap=0, roof=0, across_flats=flats, span=0,
         has_stop=window.locate == "stop", screws=(),
-        peep=round(0.55 * (turned.diameter if turned else flats), 2),
+        peep=round(0.55 * (here.diameter if here else flats), 2),
     )  # fmt: skip
-    setup = _setup(face, window)
-    items = ([window.pin] if window.pin else []) + list(window.shots)
-    stations, tags = _stations(job, blank, setup, items, pins=1 if window.pin else 0)
+    setup, stations = _stations(job, blank, face, window, pinned)
     gap, roof = _heights([s.part for s in stations], blank.press)
-    clear = (turned.length if turned and blank.has_stop else 0.0) + 2 * PAD
+    clear = (here.length if here and blank.has_stop else 0.0) + 2 * PAD
     edge = max(s.x + (s.part.body + blank.press) / 2 + EDGE for s in stations)
     span = round(max(edge + PAD, clear), 2)
+    # The screw presses on the hex part, which lies between the turned ends.
+    low = max(0.0, (here.length if here else 0.0) - setup.shift) + TIP
+    high = min(span - PAD / 2, job.length - (there.length if there else 0.0) - setup.shift - TIP)
+    places = [round(high - i, 2) for i in range(int(high - low) + 1)] if high >= low else []
+    free = [x for x in places if all(abs(s.x - x) >= s.part.body / 2 + NUT_ROOM for s in stations)]
+    if not free:
+        raise FabError(
+            f"{job.part.description} has no room for a clamp screw beside its holes on {face}; hold it in a "
+            "V-block in the drill press"
+        )
+    # Better still where no other guide has made a hole.
+    ends = [h.x if window.end == "start" else job.length - h.x for h in job.part.holes]
+    rooms = [
+        (e - setup.shift, h.hole.diameter / 2 + SCREW_TIP) for e, h in zip(ends, job.part.holes, strict=True)
+    ]
+    clear = [x for x in free if all(abs(x - at) >= room for at, room in rooms)]
     return replace(
-        blank, stations=stations, setups=(replace(setup, tags=tags),), chip_gap=gap, roof=roof, span=span,
-        screws=(span - PAD / 2,),
+        blank, stations=stations, setups=(setup,), chip_gap=gap, roof=roof, span=span,
+        screws=((clear or free)[0],),
     )  # fmt: skip
 
 
@@ -516,14 +713,19 @@ def _plate(job: _Job, faces: Sequence[str] | None) -> list[DrillGuide]:
 
 
 def _plate_guide(job: _Job, face: str, items: Sequence[Shot]) -> PlateGuide:
-    corner, toward = _datum_corner(job.part, face, items)
+    d = datum(job.part, face)
+    if not d.firm:
+        raise FabError(
+            f"{job.part.description} has no two straight edges at a right angle to push a guide against; "
+            "use a paper template"
+        )
+    corner, toward = (d.x0, d.y0), (d.way, d.side)
     blank = PlateGuide(
         **job.common(), stations=(), setups=(), chip_gap=0, roof=0, corner=corner, toward=toward, size=(0, 0),
+        edges=(d.end, d.edge),
         thickness=float(job.part.stock()["thickness"]),
     )  # fmt: skip
-    setup = Setup(face)
-    points = [("+Z", s.x, s.y, s.hole) for s in items]
-    chosen = choose_bushings(points, blank.press, [s.tag for s in items])
+    chosen = choose_bushings([Point("+Z", s.x, s.y, s.hole, s.tag) for s in items], blank.press)
     stations = tuple(
         Station("+Z", s.x, s.y, s.hole.hole.diameter, b.part_number or "", use)
         for s, (b, use) in zip(items, chosen, strict=True)
@@ -543,35 +745,9 @@ def _plate_guide(job: _Job, face: str, items: Sequence[Shot]) -> PlateGuide:
             f"{job.printer.name}; use a paper template, or split the plate"
         )
     return replace(
-        blank, stations=stations, setups=(replace(setup, tags=tuple(s.tag for s in items)),), chip_gap=gap,
+        blank, stations=stations, setups=(Setup(face, tags=tuple(s.tag for s in items)),), chip_gap=gap,
         roof=roof, size=size, pads=pads,
     )  # fmt: skip
-
-
-def _datum_corner(
-    part: MadePart, face: str, items: Sequence[Shot]
-) -> tuple[tuple[float, float], tuple[int, int]]:
-    """The corner whose two edges are longest, preferring the one the drawing measures from."""
-    lines = [e for e in face_outline(part, face) if isinstance(e, Line)]
-    xs = [p[0] for e in lines for p in (e.a, e.b)]
-    ys = [p[1] for e in lines for p in (e.a, e.b)]
-    usual = datum(part, face)
-    best: tuple[float, tuple[float, float], tuple[int, int]] | None = None
-    for x, i in ((min(xs), 1), (max(xs), -1)):
-        for y, j in ((min(ys), 1), (max(ys), -1)):
-            along_x = sum(abs(e.a[0] - e.b[0]) for e in lines if max(abs(e.a[1] - y), abs(e.b[1] - y)) < 0.01)
-            along_y = sum(abs(e.a[1] - e.b[1]) for e in lines if max(abs(e.a[0] - x), abs(e.b[0] - x)) < 0.01)
-            score = min(along_x, along_y)
-            if score >= 15 and (x, y) == (usual.x0, usual.y0):
-                score = math.inf  # one datum on the drawing and on the guide
-            if best is None or score > best[0]:
-                best = (score, (x, y), (i, j))
-    if best is None or best[0] < 15:
-        raise FabError(
-            f"{part.description} has no two straight edges at a right angle to push a guide against; "
-            "use a paper template"
-        )
-    return best[1], best[2]
 
 
 def _pads(
@@ -596,7 +772,7 @@ def _pads(
             solid = not is_outside(lines, x, y) and all(
                 math.hypot(c.center[0] - x, c.center[1] - y) > c.radius for c in circles
             )
-            if room >= foot and solid:
+            if room >= foot and solid and min(e.distance(x, y) for e in lines) >= FOOT_OVER:
                 spots.append((room, x, y))
     if not spots:
         return ()
@@ -606,4 +782,7 @@ def _pads(
     return tuple((round(x, 2), round(y, 2)) for _, x, y in chosen)
 
 
-__all__ = ["Shot", "Window", "choose_bushings", "drill_guides", "shots", "split", "tube_variation"]
+__all__ = [
+    "OPPOSITE", "Shot", "Window", "drill_guides", "drill_needed", "drilled_by", "goes_through_both",
+    "not_drilled", "shots", "split", "tube_variation", "work_depth",
+]  # fmt: skip

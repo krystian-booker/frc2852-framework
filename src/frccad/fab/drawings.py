@@ -4,19 +4,21 @@
 
     drawing(tube, Path("out/INT-003-drawing.pdf"), name="Left intake support")
 
-Each drilled face is drawn from outside with the datum end at the left, so what is on the paper is what
-lies on the bench. Every hole is measured from the same two edges, never from the hole before it. The
+Each drilled face is drawn from outside, so what is on the paper is what lies on the bench. Every hole is
+measured from the same two edges, never from the hole before it, and so is every corner of a shaped plate. The
 tolerances are what the team profile says this shop can hold, not a drafting default.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from frccad.checks.manufacturing import drill_for, position_needed
 from frccad.core.features import MadePart
+from frccad.core.frames import Frame
 from frccad.fab.sheets import (
     GREY,
     MARGIN,
@@ -27,8 +29,10 @@ from frccad.fab.sheets import (
     look,
     spread,
 )
-from frccad.fab.shop import HoleRow, datum, hole_table, stamp
-from frccad.parts.stock import HexShaft, RectTube
+from frccad.fab.shop import Datum, HoleRow, datum, hole_table, is_shaped, stamp, tag_words
+from frccad.parts.rollers import SiliconeSleeve
+from frccad.parts.spacers import TurnedSpacer
+from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.team.profile import Accuracy, TeamProfile, load_profile
 from frccad.units import to_inch
 
@@ -55,11 +59,11 @@ def drawing(
     rows = hole_table(part)
     label = part.part_id or part.description
     sheet = Sheet(path, f"{label} drawing, {stamp(part)}", landscape=True, foot="Break all sharp edges.")
-    faces = list(dict.fromkeys(r.face for r in rows))
-    if isinstance(part, RectTube):  # an angled cut is drawn on the face that shows its angle
-        faces += [c.face for c in (part.start_cut, part.end_cut) if c and c.angle and c.face not in faces]
-    faces = [f for f in part.faces() if f in faces] or [next(iter(part.faces()))]
-    views = {f: _face_view(part, f) for f in faces}
+    if _seen_from_the_side(part):
+        view = view_frame(part)
+        views = {"": look(part, view.z_axis, view.y_axis, view.origin)}
+    else:
+        views = {f: _face_view(part, f) for f in _faces(part, rows)}
     scale, text = _scale(views, sheet)
     _title(sheet, part, team, name or part.description, revision, quantity, text)
     y = sheet.top - TITLE - 9
@@ -74,9 +78,31 @@ def drawing(
         _face(sheet, part, face, view, at, scale, [r for r in rows if r.face == face])
         y -= tall + BELOW + 9
     y = _notes(sheet, part, team, rows, y + 5)
+    if isinstance(part, Plate) and is_shaped(part):
+        y = _corner_table(sheet, part, y)
     if rows:
         _table(sheet, part, rows, y)
     return sheet.save()
+
+
+def _faces(part: MadePart, rows: Sequence[HoleRow]) -> list[str]:
+    """The faces to draw: those with holes or with an angled cut, or the first one."""
+    faces = list(dict.fromkeys(r.face for r in rows))
+    if isinstance(part, RectTube):  # an angled cut is drawn on the face that shows its angle
+        faces += [c.face for c in (part.start_cut, part.end_cut) if c and c.angle and c.face not in faces]
+    return [f for f in part.faces() if f in faces] or [next(iter(part.faces()))]
+
+
+def _seen_from_the_side(part: MadePart) -> bool:
+    """Round parts whose named faces, if any, are only their ends."""
+    return str(part.stock().get("form")) in {"round bar", "silicone tube"} or not part.faces()
+
+
+def view_frame(part: MadePart) -> Frame:
+    """Where to look at a part from: Z towards the eye, and X along the part."""
+    if _seen_from_the_side(part):
+        return Frame.looking((0, 0, 0), "+X", "+Z")
+    return next(iter(part.faces().values()))
 
 
 def _face_view(part: MadePart, face: str) -> Drawing2:
@@ -125,54 +151,50 @@ def _face(
 ) -> None:  # fmt: skip
     to_page = sheet.draw(view, at, scale)
     left, low, right, high = view.limits()
-    d = datum(part, face)
+    d = datum(part, face) if face else Datum("start", "centreline", 0.0, 0.0, 1)
     (x0, y0), (x1, y1) = to_page(left, low), to_page(right, high)
-    sheet.text(x0, y1 + 2.5, f"{face.upper()} FACE", size=10, bold=True)
+    sheet.text(x0, y1 + 2.5, f"{face.upper()} FACE" if face else "SIDE VIEW", size=10, bold=True)
     for r in rows:
         x, y = to_page(r.hole.x, r.hole.y)
         reach = scale * r.hole.hole.diameter / 2 + 1.2
         sheet.line([(x - reach, y), (x + reach, y)], width=0.1, color=GREY)
         sheet.line([(x, y - reach), (x, y + reach)], width=0.1, color=GREY)
-    _along(sheet, part, rows, to_page, (x0, x1, y0), d.end, right - left)
-    _across(sheet, rows, to_page, (x0, y0, y1), d.y0, d.edge)
+    if face and isinstance(part, Plate) and is_shaped(part):
+        _corner_labels(sheet, part, face, to_page)
+    _along(sheet, part, rows, (x0, y0, x1, y1), d, right - left)
+    _across(sheet, rows, to_page, (x0, y0, y1), d)
+    if d.edge != "centreline":  # the two datum edges are heavy lines, on the paper as on the metal
+        here = to_page(0, d.y0)[1]
+        sheet.line([(x0, here), (x0 + 14, here)] if d.way > 0 else [(x1 - 14, here), (x1, here)], width=0.7)
 
 
 def _along(
-    sheet: Sheet, part: MadePart, rows: Sequence[HoleRow], to_page: Any, box: tuple[float, float, float],
-    end: str, length: float,
+    sheet: Sheet, part: MadePart, rows: Sequence[HoleRow], box: tuple[float, float, float, float], d: Datum,
+    length: float,
 ) -> None:  # fmt: skip
     """Distances from the datum end, on upright labels under the view."""
-    x0, x1, y0 = box
+    x0, y0, x1, y1 = box
     marks: dict[float, list[str]] = {}
     for r in rows:
         marks.setdefault(round(r.from_end, 3), []).append(r.tag)
     items = [
         (0.0, "0"),
-        *((v, f"{inches(v)}  {_tags(t)}") for v, t in marks.items()),
+        *((v, f"{inches(v)}  {tag_words(t)}") for v, t in marks.items()),
         (length, inches(length)),
     ]
     items += [(v, words) for v, words in _shaft_steps(part) if all(abs(v - i[0]) > 0.01 for i in items)]
     items.sort()
-    where = [x0 + (x1 - x0) * v / length for v, _ in items]
+    zero, one = (x0, x1) if d.way > 0 else (x1, x0)
+    where = [zero + (one - zero) * v / length for v, _ in items]
     place = spread(where, 3.4, x0 - 3, sheet.right - 2)
     for (v, words), x, label in zip(items, where, place, strict=True):
         sheet.line([(x, y0 - 0.8), (x, y0 - 2.6), (label, y0 - 5.0)], width=0.12)
         bold = v in (0.0, length)
         sheet.text(label + 1.0, y0 - 5.6, words, size=7.5, turn=90, align="right", bold=bold)
-    sheet.text(x0 - 5.5, y0 - 5.6, end.upper(), size=8, bold=True, turn=90, align="right")
-    # The datum end is a heavy line, on the paper as on the metal.
-    top = to_page(0, 0)[1] * 2 - y0
-    sheet.line([(x0 - 0.3, y0), (x0 - 0.3, max(top, y0 + 1))], width=0.7)
-
-
-def _tags(tags: Sequence[str]) -> str:
-    return " ".join(tags) if len(tags) <= 2 else f"{tags[0]} to {tags[-1]}" if _run(tags) else " ".join(tags)
-
-
-def _run(tags: Sequence[str]) -> bool:
-    letters = {t.rstrip("0123456789") for t in tags}
-    numbers = [int(t[len(t.rstrip("0123456789")) :]) for t in tags]
-    return len(letters) == 1 and numbers == list(range(numbers[0], numbers[0] + len(numbers)))
+    beside = min(place) - 2.5 if d.way > 0 else max(place) + 5.5
+    sheet.text(beside, y0 - 5.6, d.end.upper(), size=8, bold=True, turn=90, align="right")
+    x = zero - 0.3 * d.way
+    sheet.line([(x, y0), (x, y1)], width=0.7)
 
 
 def _shaft_steps(part: MadePart) -> list[tuple[float, str]]:
@@ -190,11 +212,11 @@ def _shaft_steps(part: MadePart) -> list[tuple[float, str]]:
 
 
 def _across(
-    sheet: Sheet, rows: Sequence[HoleRow], to_page: Any, box: tuple[float, float, float], zero: float,
-    edge: str,
-) -> None:  # fmt: skip
+    sheet: Sheet, rows: Sequence[HoleRow], to_page: Any, box: tuple[float, float, float], d: Datum
+) -> None:
     """Distances from the datum edge, at the left of the view."""
     x0, y0, y1 = box
+    edge, zero = d.edge, d.y0
     values = {round(r.from_edge, 3): r.hole.y for r in rows}
     if edge == "centreline":
         values = {k: v for k, v in values.items() if abs(k) > 0.001}
@@ -208,17 +230,52 @@ def _across(
     for (y, words), label in zip(items, place, strict=True):
         sheet.line([(x0 - 1.2, y), (x0 - 3.0, y), (x0 - 6.0, label)], width=0.12)
         sheet.text(x0 - 6.8, label - 0.9, words, size=7.5, align="right", bold=words == "0")
-    here = to_page(0, zero)[1]
-    if edge != "centreline":
-        sheet.line([(x0, here), (x0 + 14, here)], width=0.7)
     side = "" if "edge" in edge or edge == "centreline" else " side"
     sheet.text(x0 - 17.5, middle, f"from {edge}{side}", size=7, turn=90, align="center", color=GREY)
+
+
+def _loops(part: Plate) -> list[tuple[str, tuple[tuple[float, float], ...]]]:
+    """The outline and the windows of the top face, each with the first part of its corners' names."""
+    return [("c", part.outline), *((f"w{k}-", w) for k, w in enumerate(part.cutouts, 1))]
+
+
+def _corner_labels(sheet: Sheet, part: Plate, face: str, to_page: Any) -> None:
+    """Each corner's name, a little towards the middle."""
+    up = 1 if face == "top" else -1
+    for name, loop in _loops(part):
+        middle = [sum(p[k] for p in loop) / len(loop) for k in (0, 1)]
+        for i, p in enumerate(loop, 1):
+            away = math.dist(p, middle) or 1.0
+            u, v = ((m - q) / away for m, q in zip(middle, p, strict=True))
+            x, y = to_page(p[0], up * p[1])
+            sheet.text(x + 4 * u, y + 4 * up * v - 1, f"{name}{i}", size=7, align="center", color=GREY)
+
+
+def _corner_table(sheet: Sheet, part: Plate, y: float) -> float:
+    """Where to cut: every corner measured from the two datum edges."""
+    d = datum(part, "top")
+    rows = [
+        [f"{name}{i}", *map(both, d.measure(*p))]
+        for name, loop in _loops(part)
+        for i, p in enumerate(loop, 1)
+    ]
+    if y - 18 - 6 * min(len(rows), 4) < MARGIN + 6:
+        sheet.next_page()
+        y = sheet.top - 14
+    words = "Corners of the outline"
+    if part.corner_radius:
+        words += f", before they are rounded to a radius of {both(part.corner_radius)}"
+    if part.cutouts:
+        words += "; w1-1 is corner 1 of window 1"
+    sheet.text(MARGIN, y - 4, words, size=10, bold=True)
+    heads = ["Corner", f"From {d.end}", f"From {d.edge}"]
+    return sheet.table(MARGIN, y - 6.5, heads, rows, [20, 48, 48], size=8) - 4
 
 
 def _notes(sheet: Sheet, part: MadePart, team: TeamProfile, rows: Sequence[HoleRow], y: float) -> float:
     """Stock, end cuts, lathe work and tolerances."""
     lines = stock_lines(part) + tolerance_lines(part, team, rows)
-    key = part.stock().get("form") != "sheet"
+    key = part.stock().get("form") != "sheet" and not _seen_from_the_side(part)
     wide = sheet.right - MARGIN - 36 - (KEY if key else 0)
     need = max(5 * len(lines) + 10, KEY if key else 0)
     if y - need < MARGIN + 4:
@@ -269,8 +326,23 @@ def stock_lines(part: MadePart) -> list[tuple[str, str]]:
     elif form == "sheet":
         out.append(("Stock", f"{to_inch(float(s['thickness'])):g} in sheet, {part.material}"))
         out.append(("Blank size", f"{both(length)} x {both(float(s['width']))}"))
-    elif "across_flats" in s:
-        out.append(("Stock", f"{to_inch(float(s['across_flats'])):g} in {form}, {part.material}"))
+        if isinstance(part, Plate) and part.corner_radius:
+            out.append(("Corners", f"rounded to a radius of {both(part.corner_radius)}"))
+    elif isinstance(part, TurnedSpacer):
+        out.append(("Stock", f"round bar, {to_inch(part.outside_diameter):g} in or larger, {part.material}"))
+        out.append(("Outside", f"{both(part.outside_diameter)} diameter"))
+        out.append(("Length", both(length)))
+        out.append(("Hole", f"{drill_for(part.bore)}, right through"))
+    elif isinstance(part, SiliconeSleeve):
+        out.append(("Stock", f"silicone tube, {to_inch(part.free_inside):g} in inside diameter"))
+        out.append(("Cut length", both(length)))
+        out.append(("On the roller", f"{both(part.length)} long. The tube gets shorter as it stretches"))
+    else:
+        size = f"{to_inch(float(s['across_flats'])):g} in " if "across_flats" in s else ""
+        if form == "round tube":
+            sizes = (to_inch(float(s[k])) for k in ("outside_diameter", "inside_diameter"))
+            size = "{:g} in OD x {:g} in ID ".format(*sizes)
+        out.append(("Stock", f"{size}{form}, {part.material}"))
         out.append(("Cut length", both(length)))
     if isinstance(part, RectTube):
         for end, cut in (("start", part.start_cut), ("end", part.end_cut)):
@@ -312,7 +384,8 @@ def _lathe_lines(part: HexShaft) -> list[tuple[str, str]]:
 def tolerance_lines(part: MadePart, team: TeamProfile, rows: Sequence[HoleRow]) -> list[tuple[str, str]]:
     """What the shop can hold, what the screws need, and which of those numbers is still a guess."""
     a = team.accuracy
-    keys = [Accuracy.SAW] + ([Accuracy.GUIDE, Accuracy.HAND] if rows else [])
+    keys = [Accuracy.LATHE if isinstance(part, TurnedSpacer) else Accuracy.SAW]
+    keys += [Accuracy.GUIDE, Accuracy.HAND] if rows else []
     if isinstance(part, HexShaft):
         keys.append(Accuracy.LATHE)
     words = {
@@ -362,4 +435,4 @@ def hole_cells(rows: Sequence[HoleRow], end: str) -> tuple[list[str], list[list[
     return heads, body, [13.0, 16.0, 39.0, 54.0, 72.0, 63.0]
 
 
-__all__ = ["drawing", "hole_cells", "miter_words", "stock_lines", "tolerance_lines"]
+__all__ = ["drawing", "hole_cells", "miter_words", "stock_lines", "tolerance_lines", "view_frame"]

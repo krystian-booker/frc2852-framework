@@ -29,9 +29,11 @@ from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
 from frccad.core import geometry
 from frccad.core.assembly import Placed
-from frccad.core.features import DrilledHole, MadePart, Process
+from frccad.core.features import DrilledHole, MadePart, Process, made
 from frccad.core.frames import Frame
 from frccad.core.part import Origin, Part
+from frccad.parts.fasteners import row_value
+from frccad.parts.stock import HexShaft, TappedEnd
 from frccad.team.profile import Accuracy, TeamProfile
 from frccad.units import format_length, inch, lbf, to_inch
 from frccad.values import MissingDataError
@@ -40,6 +42,8 @@ LARGE_HOLE = 13.0  # mm: above this a hole saw or step drill is used, as in Made
 SAME_DRILL = 0.08  # mm: closer than this is the same drill; a drill press scatters about 0.13 mm in size
 CHUCK_GRIP = 25.0  # mm of drill shank inside the chuck; a shop estimate
 TARGET_THREADS, FEWEST_THREADS = 5, 3  # docs/research/07 rule FAS-06: aim for five, four at low load
+TAP_DRILL_OFF = 0.1  # mm: a tapped hole this close to the listed tap drill is that drill
+THIN = 1.5  # mm: the least metal between two holes, or between a hole and the outside of a shaft (estimate)
 
 
 # Threads and drills -----------------------------------------------------------------------------------
@@ -239,6 +243,9 @@ def wall_at(part: MadePart, hole: DrilledHole) -> tuple[float, float]:
         return float(stock["thickness"]), float(stock["thickness"])
     if "across_flats" in stock:
         return float(stock["across_flats"]), float(stock["across_flats"])
+    if form == "round tube":
+        outside = float(stock["outside_diameter"])
+        return (outside - float(stock["inside_diameter"])) / 2, outside
     raise MissingDataError(f"the wall thickness under a hole in {form or 'this stock'}", part.description)
 
 
@@ -276,13 +283,34 @@ def position_needed(hole: DrilledHole) -> float | None:
 # Checks -----------------------------------------------------------------------------------------------
 
 
-def _made(ctx: Context) -> Iterator[tuple[str, MadePart, int]]:
-    """Each different made part once: (path of the first one, the part, how many there are)."""
+Item = tuple[str, MadePart, int]
+
+
+def _made(ctx: Context) -> tuple[list[Item], list[Finding]]:
+    """Each different made part once as (path of the first one, the part, how many), and what is left out.
+
+    A mirrored part is judged as the part that the shop makes. When that part cannot be worked out, there is
+    an unresolved finding for it, which every check must pass on.
+    """
     seen: dict[str, list[Any]] = {}
+    lost: dict[str, Finding] = {}
     for p in ctx.parts:
-        if isinstance(p.part, MadePart):
-            seen.setdefault(p.part.key, [p.path, p.part, 0])[2] += 1
-    yield from ((a, b, c) for a, b, c in seen.values())
+        try:
+            part = made(p.part)
+        except MissingDataError as missing:
+            lost.setdefault(p.part.key, unresolved(
+                f"{p.part.description} was not checked: {missing}", p.path,
+                fix="make the other hand as a part of its own, or correct other_hand() in the part's class",
+            ))  # fmt: skip
+            continue
+        if part is not None:
+            seen.setdefault(part.key, [p.path, part, 0])[2] += 1
+    return [(a, b, c) for a, b, c in seen.values()], list(lost.values())
+
+
+def _cut(items: Sequence[Item]) -> list[Item]:
+    """Only the parts whose holes the shop drills. The holes of a printed part are printed."""
+    return [i for i in items if i[1].origin is not Origin.PRINTED]
 
 
 def _printed(ctx: Context) -> Iterator[Placed]:
@@ -328,7 +356,9 @@ def hole_name(hole: DrilledHole) -> str:
 )  # fmt: skip
 def check_process(ctx: Context) -> Iterator[Finding]:
     team = _team(ctx)
-    jobs = [(path, part.processes(), part.description) for path, part, _ in _made(ctx)]
+    parts, lost = _made(ctx)
+    yield from lost
+    jobs = [(path, part.processes(), part.description) for path, part, _ in parts]
     jobs += [(p.path, {Process.PRINT_3D}, p.part.description) for p in _printed(ctx)]
     for path, processes, name in ctx.examine(jobs):
         for process in sorted(processes):
@@ -349,7 +379,9 @@ def check_process(ctx: Context) -> Iterator[Finding]:
 )  # fmt: skip
 def check_part_names(ctx: Context) -> Iterator[Finding]:
     named: dict[str, list[str]] = {}
-    for path, part, _ in ctx.examine(_made(ctx)):
+    parts, lost = _made(ctx)
+    yield from lost
+    for path, part, _ in ctx.examine(parts):
         named.setdefault((part.part_id or part.description).casefold(), []).append(path)
     for name, paths in named.items():
         if len(paths) > 1:
@@ -398,7 +430,16 @@ def check_stock(ctx: Context) -> Iterator[Finding]:
         if not found.confirmed:
             yield info(f"{part.description} relies on stock the team has not confirmed", path)
 
-    yield from _each(ctx.examine(_made(ctx)), lambda i: i[0], look)
+    parts, lost = _made(ctx)
+    yield from lost
+    yield from _each(ctx.examine(_cut(parts)), lambda i: i[0], look)
+    for path, part, _ in ctx.examine([i for i in parts if i[1].origin is Origin.PRINTED]):
+        if not any(part.material in p.materials for p in team.printers):
+            known = sorted({m for p in team.printers for m in p.materials})
+            yield error(
+                f"{part.description}: no printer in the team profile prints {part.material}", path,
+                fix=f"use one of {', '.join(known)}; or add it to team/profile.yaml",
+            )  # fmt: skip
 
 
 def _on_rack(team: TeamProfile, part: MadePart, stock: dict[str, str | float]) -> tuple[Any, str]:
@@ -435,7 +476,9 @@ def _on_rack(team: TeamProfile, part: MadePart, stock: dict[str, str | float]) -
     limits=["Looks at the drilled face only, not at the far wall of a tube.", "Does not calculate stress."],
 )  # fmt: skip
 def check_hole_edges(ctx: Context) -> Iterator[Finding]:
-    items = [(path, part, h) for path, part, _ in _made(ctx) for h in part.holes]
+    parts, lost = _made(ctx)
+    yield from lost
+    items = [(path, part, h) for path, part, _ in parts for h in part.holes]
 
     def look(item: tuple[str, MadePart, DrilledHole]) -> Iterator[Finding]:
         yield from _hole_room(*item)
@@ -446,8 +489,10 @@ def check_hole_edges(ctx: Context) -> Iterator[Finding]:
 
 def _hole_room(path: str, part: MadePart, hole: DrilledHole) -> Iterator[Finding]:
     """Room to the free edges of the face, to the corners of a tube, and to the other holes."""
-    form = str(part.stock().get("form", ""))
-    shaft, tube = "across_flats" in part.stock(), form == "rectangular tube"
+    if _is_rod(part):
+        yield from _rod_room(path, part, hole)
+        return
+    tube = part.stock().get("form") == "rectangular tube"
     free: list[Line] = []
     corners: list[Line] = []  # the long edges of a tube, where the side wall carries on from the face
     circles: list[Circle] = []
@@ -455,10 +500,10 @@ def _hole_room(path: str, part: MadePart, hole: DrilledHole) -> Iterator[Finding
         if isinstance(item, Circle):
             if math.hypot(item.center[0] - hole.x, item.center[1] - hole.y) > 0.02:
                 circles.append(item)
-        elif abs(item.a[1] - item.b[1]) > 0.01 or not (shaft or tube):
+        elif abs(item.a[1] - item.b[1]) > 0.01 or not tube:
             free.append(item)
-        elif tube:
-            corners.append(item)  # on a shaft the metal carries on past the edge of a flat
+        else:
+            corners.append(item)
     if not free:
         yield unresolved(f"{part.description}: could not find the edges of face {hole.face}", path)
         return
@@ -467,6 +512,45 @@ def _hole_room(path: str, part: MadePart, hole: DrilledHole) -> Iterator[Finding
     if corners and not outside:
         yield from _corner_room(path, part, hole, corners)
     yield from _hole_gaps(path, part, hole, circles)
+
+
+def _is_rod(part: MadePart) -> bool:
+    return "across_flats" in part.stock() or part.stock().get("form") == "round tube"
+
+
+def width_at(part: MadePart, x: float) -> float:
+    """How thick a shaft or a round tube is at a distance from its start, with its turned ends and grooves."""
+    stock = part.stock()
+    sizes = [float(stock.get("across_flats") or stock["outside_diameter"])]
+    if isinstance(part, HexShaft):
+        for turn, from_end in ((part.start_turn, x), (part.end_turn, part.length - x)):
+            if turn and from_end < turn.length:
+                sizes.append(turn.diameter)
+        sizes += [g.diameter for g in part.grooves if g.at < x < g.at + g.width]
+    return min(sizes)
+
+
+def _rod_room(path: str, part: MadePart, hole: DrilledHole) -> Iterator[Finding]:
+    """The metal runs on round a shaft past the edge of a flat, so the ends and the two sides count."""
+    width, length, r = width_at(part, hole.x), float(part.stock()["length"]), hole.hole.diameter / 2
+    outside = not has_metal(part, hole)
+    seen = face_outline(part, hole.face)
+    circles = [c for c in seen if isinstance(c, Circle)]
+    edges = [e for e in seen if isinstance(e, Line) and abs(e.a[1] - e.b[1]) > 0.01]
+    if not edges or width < float(part.stock().get("across_flats", 0.0)):
+        # A round surface has no edges of its own: it ends where the part ends.
+        edges = [Line((x, -width), (x, width)) for x in (0.0, length)]
+        circles = [Circle((h.x, h.y), h.hole.diameter / 2) for h in part.holes if h.face == hole.face]
+    yield from _edge_room(path, part, hole, edges, outside)
+    apart = [c for c in circles if math.hypot(c.center[0] - hole.x, c.center[1] - hole.y) > 0.02]
+    yield from _hole_gaps(path, part, hole, apart)
+    side = width / 2 - abs(hole.y) - r
+    if side < THIN and not outside:
+        yield error(
+            f"{part.description}: {hole_name(hole)} leaves {format_length(max(side, 0.0))} beside it, where "
+            f"the part is {format_length(width)} thick", path,
+            measured=side, limit=THIN, unit="mm", fix="use a smaller hole, or a thicker place on the part",
+        )  # fmt: skip
 
 
 def _edge_room(
@@ -523,10 +607,10 @@ def _hole_gaps(path: str, part: MadePart, hole: DrilledHole, circles: Sequence[C
         web = math.hypot(c.center[0] - hole.x, c.center[1] - hole.y) - r - c.radius
         first = (hole.x, hole.y) < c.center  # report each pair once
         if first and web < min(d, 2 * c.radius):
-            bad = web < 1.5
+            bad = web < THIN
             yield (error if bad else warning)(
                 f"{part.description}: {hole_name(hole)} leaves {format_length(web)} to the next hole", path,
-                measured=web, limit=1.5 if bad else min(d, 2 * c.radius), unit="mm",
+                measured=web, limit=THIN if bad else min(d, 2 * c.radius), unit="mm",
                 fix="space the holes further apart",
             )  # fmt: skip
 
@@ -561,8 +645,8 @@ def has_metal(part: MadePart, hole: DrilledHole) -> bool:
 
     False when the hole is past an edge or an angled end, or inside another hole.
     """
-    if "across_flats" in part.stock():
-        return 0 < hole.x < float(part.stock()["length"])
+    if _is_rod(part):
+        return 0 < hole.x < float(part.stock()["length"]) and abs(hole.y) < width_at(part, hole.x) / 2
     outline = face_outline(part, hole.face)
     larger = [c for c in outline if isinstance(c, Circle) and c.radius > hole.hole.diameter / 2 + 0.01]
     if any(math.hypot(c.center[0] - hole.x, c.center[1] - hole.y) < c.radius for c in larger):
@@ -577,7 +661,9 @@ def has_metal(part: MadePart, hole: DrilledHole) -> bool:
 )  # fmt: skip
 def check_plate_size(ctx: Context) -> Iterator[Finding]:
     team = _team(ctx)
-    sheets = [(p, part) for p, part, _ in _made(ctx) if part.stock().get("form") == "sheet"]
+    parts, lost = _made(ctx)
+    yield from lost
+    sheets = [(p, part) for p, part, _ in parts if part.stock().get("form") == "sheet"]
     for path, part in ctx.examine(sheets):
         limit = team.limits.get(f"{family(part.material)}_plate_max_mm")
         size = float(part.stock()["length"])
@@ -698,7 +784,9 @@ def _ray_hits(
             "Does not check room for the drill press head."],
 )  # fmt: skip
 def check_drill_reach(ctx: Context) -> Iterator[Finding]:
-    items = [(path, part, h) for path, part, _ in _made(ctx) for h in part.holes]
+    parts, lost = _made(ctx)
+    yield from lost
+    items = [(path, part, h) for path, part, _ in _cut(parts) for h in part.holes]
 
     def look(item: tuple[str, MadePart, DrilledHole]) -> Iterator[Finding]:
         path, part, hole = item
@@ -734,35 +822,150 @@ def point_length(diameter: float) -> float:
     return diameter / 2 / math.tan(math.radians(59))
 
 
+def _end_taps(part: MadePart) -> Iterator[tuple[str, TappedEnd, float]]:
+    """Threads in the ends of a shaft: (end, the tapped hole, how thin the shaft gets round it)."""
+    if not isinstance(part, HexShaft):
+        return
+    ends = (("start", part.start_turn, part.start_tap), ("end", part.end_turn, part.end_tap))
+    for end, turn, tap in ends:
+        if tap:
+            sizes = [turn.diameter if turn else part.across_flats]
+            for g in part.grooves:
+                if (g.at if end == "start" else part.length - g.at - g.width) < tap.depth:
+                    sizes.append(g.diameter)
+            yield end, tap, min(sizes)
+
+
+@check(
+    "manufacturing.hole-size", "Holes are the right size for their threads and screws", Method.CALCULATION,
+    assumes=["The tap drill is the one in the catalog's thread table. Another size is an error when it "
+             "leaves under half the thread's height, or over all of it (1.0825 x pitch, ISO 68-1)."],
+    limits=["Does not know how the hole is really drilled; a worn drill cuts large."],
+)  # fmt: skip
+def check_hole_size(ctx: Context) -> Iterator[Finding]:
+    parts, lost = _made(ctx)
+    yield from lost
+    holes = [(path, part, h) for path, part, _ in _cut(parts) for h in part.holes]
+    taps = [(path, part, t) for path, part, _ in _cut(parts) for t in _end_taps(part)]
+
+    def look(item: tuple[str, MadePart, DrilledHole]) -> Iterator[Finding]:
+        path, part, h = item
+        name, d = f"{part.description}: {hole_name(h)}", h.hole.diameter
+        if h.hole.thread:
+            yield from _tap_drill(path, name, h.hole.thread, d)
+        elif h.hole.for_fastener:
+            yield from _screw_hole(path, name, h, h.hole.for_fastener)
+
+    yield from _each(ctx.examine(holes), lambda i: i[0], look)
+    yield from _each(
+        ctx.examine(taps),
+        lambda i: i[0],
+        lambda i: _tap_drill(
+            i[0], f"{i[1].description}: the tapped hole in its {i[2][0]}", i[2][1].thread, i[2][1].diameter
+        ),
+    )
+
+
+def _tap_drill(path: str, name: str, wanted: str, diameter: float) -> Iterator[Finding]:
+    t = thread(wanted)
+    if abs(diameter - t.tap_drill) <= TAP_DRILL_OFF:
+        return
+    height = (t.major - diameter) / (1.0825 * t.pitch)
+    if height < 0.5:
+        what = "is too large for a {} thread: less than half a thread is left"
+    elif height > 1:
+        what = "is too small for a {} thread: the tap will break"
+    else:
+        what = "is not the usual tap drill for a {} thread"
+    yield (warning if 0.5 <= height <= 1 else error)(
+        f"{name} {what.format(t.name)}", path, measured=diameter, limit=t.tap_drill, unit="mm",
+        fix=f"drill it {drill_for(t.tap_drill)}, or leave the thread out if a screw only passes through",
+    )  # fmt: skip
+
+
+def _screw_hole(path: str, name: str, hole: DrilledHole, screw: str) -> Iterator[Finding]:
+    d, room = hole.hole.diameter, position_needed(hole)
+    listed = _drill_of_part(screw) if room is None else None
+    if room is not None and room <= 0:
+        yield error(
+            f"{name} is no larger than the {screw} fastener that goes through it", path,
+            measured=d, limit=d - room, unit="mm", fix="use a clearance hole for that fastener",
+        )  # fmt: skip
+    elif listed is not None and abs(d - listed) > TAP_DRILL_OFF:
+        yield error(
+            f"{name} is the wrong size for {screw}, which needs {format_length(listed)}", path,
+            measured=d, limit=listed, unit="mm", fix="use the hole size its maker lists",
+        )  # fmt: skip
+    elif room is None and listed is None:
+        yield unresolved(
+            f"{name} is for {screw!r}, which is not in the catalog, so nobody checked that it fits", path,
+            fix="name the thread, such as for_fastener='10-32'",
+        )  # fmt: skip
+
+
+def _drill_of_part(number: str) -> float | None:
+    """The hole that a catalog part, such as a rivet nut, asks for. None when it is not listed."""
+    for item in catalog().values():
+        for row in item.record.options:
+            if row.get("part_number") == number:
+                try:
+                    return row_value(row, item.id, "drill")
+                except MissingDataError:
+                    return None
+    return None
+
+
 @check(
     "manufacturing.tapped-wall", "Threads have enough metal to hold", Method.CALCULATION,
-    assumes=["Pull-out = pi x pitch diameter x shear strength x length / 3 (NASA RP-1228), in 6061-T6."],
+    assumes=["Pull-out = pi x pitch diameter x shear strength x length / 3 (NASA RP-1228), in 6061-T6.",
+             f"A shaft end needs {THIN:g} mm of metal round its thread (estimate)."],
     limits=["Counts full threads through the wall; chamfers and burrs are ignored.",
             "Does not know the load on the screw."],
 )  # fmt: skip
 def check_tapped_walls(ctx: Context) -> Iterator[Finding]:
-    items = [(path, part, h) for path, part, _ in _made(ctx) for h in part.holes if h.hole.thread]
+    parts, lost = _made(ctx)
+    yield from lost
+    holes = [(path, part, h) for path, part, _ in _cut(parts) for h in part.holes if h.hole.thread]
+    taps = [(path, part, t) for path, part, _ in _cut(parts) for t in _end_taps(part)]
 
     def look(item: tuple[str, MadePart, DrilledHole]) -> Iterator[Finding]:
         path, part, hole = item
-        t = thread(hole.hole.thread or "")
         wall, _ = wall_at(part, hole)
+        where = f"on {hole.face} at x={to_inch(hole.x):.3f} in"
         length = min(wall, hole.hole.depth or wall)
-        count = length / t.pitch
-        pull = ""
-        if t.pullout_6061 and part.material == "6061-T6":
-            newtons = t.pullout_6061 * length
-            pull = f" It pulls out at about {newtons:.0f} N ({newtons / lbf(1):.0f} lb)."
-        if count < TARGET_THREADS:
-            bad = count < FEWEST_THREADS
-            yield (error if bad else warning)(
-                f"{part.description}: {t.name} on {hole.face} at x={to_inch(hole.x):.3f} in has only "
-                f"{count:.1f} threads in a {format_length(length)} wall.{pull}", path,
-                measured=count, limit=float(FEWEST_THREADS if bad else TARGET_THREADS), unit="threads",
-                fix="use a through bolt and nut, a rivet nut, or a nut strip inside the tube",
+        fix = "use a through bolt and nut, a rivet nut, or a nut strip inside the tube"
+        yield from _threads_in(path, part, thread(hole.hole.thread or ""), where, length, fix)
+
+    def look_at_end(item: tuple[str, MadePart, tuple[str, TappedEnd, float]]) -> Iterator[Finding]:
+        path, part, (end, tap, width) = item
+        t = thread(tap.thread)
+        yield from _threads_in(path, part, t, f"in its {end}", tap.depth, "drill and tap deeper")
+        left = (width - max(t.major, tap.diameter)) / 2
+        if left < THIN:
+            yield error(
+                f"{part.description}: a {t.name} thread in its {end} leaves {format_length(max(left, 0.0))} "
+                f"round it, where the shaft is {format_length(width)} thick", path,
+                measured=left, limit=THIN, unit="mm", fix="use a smaller screw, or turn less off that end",
             )  # fmt: skip
 
-    yield from _each(ctx.examine(items), lambda i: i[0], look)
+    yield from _each(ctx.examine(holes), lambda i: i[0], look)
+    yield from _each(ctx.examine(taps), lambda i: i[0], look_at_end)
+
+
+def _threads_in(
+    path: str, part: MadePart, t: Thread, where: str, length: float, fix: str
+) -> Iterator[Finding]:
+    count, pull = length / t.pitch, ""
+    if t.pullout_6061 and part.material == "6061-T6":
+        newtons = t.pullout_6061 * length
+        pull = f" It pulls out at about {newtons:.0f} N ({newtons / lbf(1):.0f} lb)."
+    if count < TARGET_THREADS:
+        bad = count < FEWEST_THREADS
+        yield (error if bad else warning)(
+            f"{part.description}: {t.name} {where} has only {count:.1f} threads in "
+            f"{format_length(length)} of metal.{pull}", path,
+            measured=count, limit=float(FEWEST_THREADS if bad else TARGET_THREADS), unit="threads", fix=fix,
+        )  # fmt: skip
 
 
 @check(
@@ -776,14 +979,16 @@ def check_hole_accuracy(ctx: Context) -> Iterator[Finding]:
     team = _team(ctx)
     hand, guide = team.accuracy[Accuracy.HAND], team.accuracy[Accuracy.GUIDE]
 
-    for path, part, _ in ctx.examine(_made(ctx)):
+    parts, lost = _made(ctx)
+    yield from lost
+    for path, part, _ in ctx.examine(_cut(parts)):
         tight: dict[tuple[float, str], list[DrilledHole]] = {}
         silent = 0
         for h in part.holes:
             need = position_needed(h)
             if need is None:
                 silent += not h.hole.thread and h.hole.diameter <= LARGE_HOLE
-            else:
+            elif need > 0:  # otherwise the screw does not go in at all, which manufacturing.hole-size says
                 tight.setdefault((round(need, 3), h.hole.for_fastener or ""), []).append(h)
         for (need, screw), holes in sorted(tight.items()):
             some = f"{len(holes)} {screw} hole{'s' * (len(holes) > 1)}"
@@ -817,5 +1022,5 @@ def check_hole_accuracy(ctx: Context) -> Iterator[Finding]:
 __all__ = [
     "Circle", "DrillSize", "Line", "Thread", "drill_for", "drill_lengths",
     "drill_reach", "face_outline", "family", "fits_printer", "hole_depth", "is_outside", "point_length",
-    "position_needed", "printed_size", "thinnest_wall", "thread", "threads", "wall_at",
+    "position_needed", "printed_size", "thinnest_wall", "thread", "threads", "wall_at", "width_at",
 ]  # fmt: skip

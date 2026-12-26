@@ -10,7 +10,7 @@ here, so hole "A3" is the same hole on every sheet and on the printed guide::
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -27,6 +27,7 @@ from frccad.checks.manufacturing import (
 from frccad.core.features import DrilledHole, MadePart, Process
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Interface, Profile, Shaft
+from frccad.fab.sheets import both
 from frccad.parts.bought import BoughtPart
 from frccad.units import inch
 from frccad.values import MissingDataError
@@ -40,21 +41,31 @@ BUSHINGS = "mcmaster.press-fit-drill-bushing"
 # The three pocket sizes and the one length that docs/research/09 section 4.1 recommends keeping in stock.
 STOCKED_OD_IN = (0.3125, 0.375, 0.5)
 STOCKED_LENGTH_IN = 0.5
+STRAIGHT = 15.0  # mm: the shortest edge of a plate that a guide can be pushed against
 
 
 class FabError(ValueError):
     """A guide, template or sheet cannot be made for this part. The message says what to do instead."""
 
 
-class HolesTooCloseError(FabError):
-    """Two holes leave no room for two bushings. ``tag`` is the hole to leave out of the guide."""
+class HoleWithoutBushingError(FabError):
+    """One hole cannot have a bushing. ``tag`` is the hole to leave out, so that the others get a guide."""
 
-    def __init__(self, first: str, tag: str, distance: float) -> None:
+    def __init__(self, tag: str, problem: str, fix: str = "") -> None:
         self.tag = tag
         super().__init__(
-            f"holes {first} and {tag} are {distance:.1f} mm apart, too close for two bushings; space them "
-            f"further apart, or drill {tag} from a paper template and call drill_guides with skip=[{tag!r}]"
+            f"{problem}; {fix}drill {tag} from a paper template and call drill_guides with skip=[{tag!r}]"
         )
+
+
+class HolesTooCloseError(HoleWithoutBushingError):
+    """Two holes leave no room for two bushings."""
+
+    def __init__(self, first: str, tag: str, distance: float) -> None:
+        super().__init__(
+            tag, f"holes {first} and {tag} are {distance:.1f} mm apart, too close for two bushings",
+            fix="space them further apart, or ",
+        )  # fmt: skip
 
 
 def stamp(part: MadePart) -> str:
@@ -69,8 +80,9 @@ def stamp(part: MadePart) -> str:
 class Datum:
     """The two edges that a face is measured from.
 
-    ``x0`` is the datum end, and ``y0`` the datum edge, in the face's own X and Y. ``side`` is +1 when the
-    part lies on the +Y side of the datum edge.
+    ``x0`` is the datum end, and ``y0`` the datum edge, in the face's own X and Y. ``way`` is +1 when the part
+    lies on the +X side of the datum end, and ``side`` when it lies on the +Y side of the datum edge. A plate
+    without two straight edges is measured from the edges of its blank, and then ``firm`` is False.
     """
 
     end: str
@@ -78,18 +90,20 @@ class Datum:
     x0: float
     y0: float
     side: int
+    way: int = 1
+    firm: bool = True
 
     def measure(self, x: float, y: float) -> tuple[float, float]:
         """Distances from the datum end and from the datum edge, both positive on the part."""
-        return x - self.x0, self.side * (y - self.y0)
+        return self.way * (x - self.x0), self.side * (y - self.y0)
 
 
 def datum(part: MadePart, face: str) -> Datum:
     """Where to measure a face from.
 
     Tubes use the start end, and the ``right`` or ``bottom`` face beside the drilled one. The same corner
-    of the tube serves all four faces, so holes drilled from opposite sides still meet. Plates use the
-    lowest X and lowest Y edges of the ``top`` face.
+    of the tube serves all four faces, so holes drilled from opposite sides still meet. Plates use the left
+    and lower edges of the ``top`` face, or the other pair when the finished plate has no such edge.
     """
     faces = part.faces()
     if face not in faces:
@@ -102,10 +116,51 @@ def datum(part: MadePart, face: str) -> Datum:
         side = -1 if towards > 0 else 1
         return Datum("start", edge, 0.0, -side * half, side)
     if form == "sheet":
-        xs, ys = zip(*outline_corners(part, face), strict=True)
-        side = 1 if face == "top" else -1
-        return Datum("left edge", "lower edge", min(xs), min(ys) if side > 0 else max(ys), side)
+        (x, way), (y, side), firm = _plate_corner(part)
+        names = ("left edge" if way > 0 else "right edge", "lower edge" if side > 0 else "upper edge")
+        seen = 1 if face == "top" else -1  # Y reads mirrored on the bottom
+        return Datum(*names, x, seen * y, seen * side, way, firm)
     return Datum("start", "centreline", 0.0, 0.0, 1)
+
+
+def _plate_corner(part: MadePart) -> tuple[tuple[float, int], tuple[float, int], bool]:
+    """(x, way), (y, side) of the two outermost edges of the top face to measure from.
+
+    The left and lower edges, when both are straight for at least 15 mm. Otherwise the pair with the longest
+    straight edges. False at the end means that no pair is good enough.
+    """
+    lines = [e for e in face_outline(part, "top") if not isinstance(e, Circle)]
+    xs, ys = zip(*outline_corners(part, "top"), strict=True)
+    pairs = []
+    for x, way in ((min(xs), 1), (max(xs), -1)):
+        for y, side in ((min(ys), 1), (max(ys), -1)):
+            level = sum(abs(e.a[0] - e.b[0]) for e in lines if max(abs(e.a[1] - y), abs(e.b[1] - y)) < 0.01)
+            upright = sum(abs(e.a[1] - e.b[1]) for e in lines if max(abs(e.a[0] - x), abs(e.b[0] - x)) < 0.01)
+            pairs.append((min(level, upright), (x, way), (y, side)))
+    best = max(pairs, key=lambda p: p[0])
+    first = pairs[0]
+    use = first if first[0] >= STRAIGHT or best[0] < STRAIGHT else best
+    return use[1], use[2], use[0] >= STRAIGHT
+
+
+def is_shaped(part: MadePart) -> bool:
+    """Whether a plate is more than a rectangle, so that its outline must be cut from a drawing."""
+    if part.stock().get("form") != "sheet":
+        return False
+    ends = [(e.a, e.b) for e in face_outline(part, "top") if not isinstance(e, Circle)]
+    limits = [(f(p[k] for e in ends for p in e), k) for k in (0, 1) for f in (min, max)]
+    return not all(any(abs(a[k] - v) < 0.01 and abs(b[k] - v) < 0.01 for v, k in limits) for a, b in ends)
+
+
+def tag_words(tags: Sequence[str], to: str = " to ") -> str:
+    """Hole labels in short: ``A1 to A4`` when none is left out between them, else every one of them."""
+    letter = tags[0].rstrip("0123456789")
+    first = tags[0][len(letter) :]
+    for step in (1, -1):
+        row = [f"{letter}{int(first) + step * i}" for i in range(len(tags))] if first else []
+        if len(tags) > 2 and list(tags) == row:
+            return f"{tags[0]}{to}{tags[-1]}"
+    return " ".join(dict.fromkeys(tags))
 
 
 def outline_corners(part: MadePart, face: str) -> list[tuple[float, float]]:
@@ -117,7 +172,7 @@ def outline_corners(part: MadePart, face: str) -> list[tuple[float, float]]:
 class HoleRow:
     """One line of the hole table. Distances are from the datum end and the datum edge."""
 
-    tag: str  # "A3": the letter is the hole size, the number counts along the part
+    tag: str  # "A3": the letter is the size and kind of hole, the number counts along the part
     face: str
     from_end: float
     from_edge: float
@@ -133,18 +188,26 @@ class HoleRow:
     @property
     def action(self) -> str:
         """What to do, in the words a student sees."""
+        return f"{self.work}, {self.how_deep}"
+
+    @property
+    def work(self) -> str:
         h = self.hole.hole
+        if not is_drilled_with_guide(self.hole):
+            return f"{self.hole.process.value.replace('_', ' ')} to {both(h.diameter)}"
         if h.thread:
-            out = f"drill {self.drill}, tap {h.thread}"
-        elif h.diameter > LARGE_HOLE:
-            out = f"step drill or hole saw to {self.drill.name}"
-        else:
-            out = f"drill {self.drill}"
-        if h.depth is not None:
-            return f"{out}, {h.depth:.1f} mm deep"
+            return f"drill {self.drill}, tap {h.thread}"
+        if h.diameter > LARGE_HOLE:
+            return f"step drill or hole saw to {self.drill.name}"
+        return f"drill {self.drill}"
+
+    @property
+    def how_deep(self) -> str:
+        if self.hole.hole.depth is not None:
+            return f"{both(self.hole.hole.depth)} deep"
         if self.hollow:
-            return f"{out}, {'both walls' if self.hole.through == 'all' else 'this wall only'}"
-        return f"{out}, through"
+            return "both walls" if self.hole.through == "all" else "this wall only"
+        return "through"
 
 
 def _seen_from_top(part: MadePart, h: DrilledHole) -> DrilledHole:
@@ -159,12 +222,12 @@ def hole_table(part: MadePart) -> list[HoleRow]:
     order = list(part.faces())
     holes = [_seen_from_top(part, h) for h in part.holes]
     holes.sort(key=lambda h: (order.index(h.face), round(h.x, 2), round(h.y, 2)))
-    letters: dict[tuple[float, str | None, float | None], str] = {}
+    letters: dict[tuple[float, str | None, float | None, Process], str] = {}
     counts: dict[str, int] = {}
     out = []
-    hollow = part.stock().get("form") == "rectangular tube"
+    hollow = part.stock().get("form") in {"rectangular tube", "round tube"}
     for h in holes:
-        kind = (round(h.hole.diameter, 2), h.hole.thread, h.hole.depth)
+        kind = (round(h.hole.diameter, 2), h.hole.thread, h.hole.depth, h.process)
         letter = letters.setdefault(kind, _letter(len(letters)))
         counts[letter] = counts.get(letter, 0) + 1
         d = datum(part, h.face)

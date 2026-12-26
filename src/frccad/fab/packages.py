@@ -20,6 +20,9 @@ The folder ``out/parts/INT-003`` then holds::
 
 A package is written again only when the part, the team profile, the catalog or this code has changed. A
 changed part gets the next revision letter, and files of the old revision are removed.
+
+A mirrored part gets a package of its own, with ``-M`` after the id of the part it mirrors. Printed parts get
+none, because there is nothing to cut: ``frc-cad export --to stl`` writes them.
 """
 
 from __future__ import annotations
@@ -40,19 +43,21 @@ from frccad.checks.context import Context
 from frccad.checks.findings import Severity, run_checks
 from frccad.checks.manufacturing import hole_name
 from frccad.core.assembly import Assembly
-from frccad.core.features import MadePart
+from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame
-from frccad.fab.drawings import drawing, hole_cells, stock_lines
+from frccad.core.part import Origin, Part
+from frccad.fab.drawings import drawing, hole_cells, stock_lines, view_frame
 from frccad.fab.fixtures import MiterGuide, miter_guide
 from frccad.fab.guides import DrillGuide, Setup, ShaftGuide, Style, TubeGuide
 from frccad.fab.planning import drill_guides
 from frccad.fab.sheets import GREY, MARGIN, Sheet, line_step, look, wrap
-from frccad.fab.shop import FabError, HolesTooCloseError, datum, hole_table, is_drilled_with_guide, stamp
+from frccad.fab.shop import FabError, HoleWithoutBushingError, datum, hole_table, is_drilled_with_guide, stamp
 from frccad.fab.steps import Step, WorkPlan, plan_work
-from frccad.fab.templates import paper_template
+from frccad.fab.templates import has_template, paper_template
 from frccad.fab.validate import as_drilled, check_guides
 from frccad.parts.stock import HexShaft, RectTube
 from frccad.team.profile import TeamProfile, load_profile
+from frccad.values import MissingDataError
 
 MANIFEST = "package.json"
 Tool = DrillGuide | MiterGuide
@@ -71,8 +76,17 @@ class PartPackage:
     notes: tuple[str, ...] = field(default=())  # problems and things that were not checked
 
 
+class PackagesError(FabError):
+    """Some parts have no package. The others were written, and are in ``packages``."""
+
+    def __init__(self, packages: list[PartPackage], failed: dict[str, str]) -> None:
+        self.packages, self.failed = packages, failed
+        words = "\n".join(f"  {label}: {why}" for label, why in failed.items())
+        super().__init__(f"packages written: {len(packages)}, but these parts have none:\n{words}")
+
+
 def part_package(
-    part: MadePart,
+    part: Part,
     folder: Path,
     *,
     name: str = "",
@@ -90,6 +104,7 @@ def part_package(
     but not open. ``pictures=False`` skips the rendered PNG files; the card then uses line drawings.
     """
     team = team or load_profile()
+    part = _shop_part(part)
     name = name or part.name or part.description
     label = part.part_id or _slug(part.description)
     home = folder / _slug(label)
@@ -122,22 +137,58 @@ def part_package(
 def part_packages(
     assembly: Assembly, folder: Path, *, team: TeamProfile | None = None, **options: Any
 ) -> list[PartPackage]:
-    """A package for every different made part in an assembly, each with the number to make."""
+    """A package for every different made part in an assembly, each with the number to make.
+
+    Bought and printed parts have none. A part that fails does not stop the others: they are written first,
+    and then :class:`PackagesError` says what went wrong with each part that has no package.
+    """
+    failed: dict[str, str] = {}
     counts: dict[tuple[str, str], list[Any]] = {}
     for p in assembly.parts():
-        if isinstance(p.part, MadePart):
-            counts.setdefault((p.part.part_id, p.part.key), [p.part, 0])[1] += 1
-    ids = [_slug(part.part_id or part.description) for part, _ in counts.values()]
-    if twice := sorted({i for i in ids if ids.count(i) > 1}):
-        raise FabError(f"different parts share the id {', '.join(twice)}; give each its own part_id")
-    return [part_package(part, folder, quantity=n, team=team, **options) for part, n in counts.values()]
+        try:
+            part = made(p.part)
+        except MissingDataError as missing:
+            failed[p.path] = str(missing)
+            continue
+        if part is not None and part.origin is not Origin.PRINTED:
+            counts.setdefault((part.part_id, part.key), [part, 0])[1] += 1
+    folders = [_clean(part.part_id or part.description) for part, _ in counts.values()]
+    out = []
+    for place, (part, n) in zip(folders, counts.values(), strict=True):
+        try:
+            if folders.count(place) > 1:
+                raise FabError("different parts share this id; give each its own part_id")
+            out.append(part_package(part, folder, quantity=n, team=team, **options))
+        except Exception as problem:  # whatever is wrong with one part, the others go on
+            old = " (an old package is still there)" if (folder / place / MANIFEST).exists() else ""
+            failed[part.part_id or part.description] = f"{problem or type(problem).__name__}{old}"
+    if failed:
+        raise PackagesError(out, failed)
+    return out
+
+
+def _shop_part(part: Part) -> MadePart:
+    """The part to make: a mirrored part becomes the real part of the other hand."""
+    try:
+        out = made(part)
+    except MissingDataError as missing:
+        raise FabError(f"{part.description} cannot be mirrored for the shop: {missing}") from missing
+    if out is None:
+        raise FabError(f"{part.description} is bought, not made, so it has no package")
+    if out.origin is Origin.PRINTED:
+        raise FabError(f"{part.description} is printed; write its STL file with: frc-cad export --to stl")
+    return out
 
 
 # Versions ---------------------------------------------------------------------------------------------
 
 
+def _clean(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-.")
+
+
 def _slug(text: str) -> str:
-    out = re.sub(r"[^A-Za-z0-9._-]+", "-", text).strip("-.")
+    out = _clean(text)
     if not out:
         raise FabError("the part needs a part_id, such as 'INT-003'")
     return out
@@ -149,7 +200,7 @@ def _code() -> str:
     root = Path(frccad.__file__).parent
     digest = hashlib.sha256()
     files = [*root.glob("fab/*.py"), *root.glob("core/*.py"), *root.glob("catalog/data/*.yaml")]
-    files += [root / "checks/manufacturing.py", root / "parts/stock.py", root / "units.py"]
+    files += [*root.glob("parts/*.py"), root / "checks/manufacturing.py", root / "units.py"]
     for path in sorted(files):
         digest.update(path.read_bytes())
     return digest.hexdigest()
@@ -232,7 +283,7 @@ class _Writer:
         drawing(
             self.part, path, name=self.name, revision=self.revision, quantity=self.quantity, team=self.team
         )
-        if any(is_drilled_with_guide(h) for h in self.part.holes):
+        if has_template(self.part):
             paper_template(self.part, self.folder / f"{self.stem}-template.pdf")
         if self.pictures:
             self._render()
@@ -267,20 +318,28 @@ class _Writer:
 
     def _make_tools(self) -> None:
         """Guides that pass their own checks. A guide with an error never leaves this function."""
-        found: list[Tool] = []
+        drills, saws = [], []
         if any(is_drilled_with_guide(h) for h in self.part.holes):
-            found += self._drill_guides()
+            drills = self._drill_guides()
         if isinstance(self.part, RectTube):
             for end, cut in (("start", self.part.start_cut), ("end", self.part.end_cut)):
                 if cut and cut.angle:
-                    found.append(miter_guide(self.part, end))
-        if not found:
-            return
-        report = check_guides(self.part, found, self.team)
+                    saws.append(miter_guide(self.part, end))
+        names: dict[str, int] = {}
+        for tool in [*self._good("drill guide", drills), *self._good("saw guide", saws)]:
+            base = _tool_name(tool)
+            names[base] = names.get(base, 0) + 1
+            self.tools.append((base if names[base] == 1 else f"{base}-{names[base]}", tool))
+
+    def _good(self, kind: str, tools: Sequence[Tool]) -> list[Tool]:
+        """These tools, or none when one fails its checks, because guides are pinned to each other's holes."""
+        if not tools:
+            return []
         said: dict[str, tuple[float, str]] = {}  # the worst case of each thing there is to say
-        for f in report.findings():
+        for f in check_guides(self.part, tools, self.team).findings():
             if f.severity is Severity.ERROR:
-                raise FabError(f"a guide for {self.label} failed its own check {f.check}: {f.message}")
+                self.notes.append(f"No {kind}: it failed its own check {f.check}: {f.message}")
+                return []
             if f.severity in {Severity.WARNING, Severity.UNRESOLVED}:
                 about, size = f.message.partition(";")[0], f.measured or 0.0
                 if f.check == "fixture.accuracy":
@@ -288,19 +347,24 @@ class _Writer:
                 if about not in said or size > said[about][0]:
                     said[about] = (size, f"Guides: {f.message}")
         self.notes += [text for _, text in said.values()]
-        names: dict[str, int] = {}
-        for tool in found:
-            base = _tool_name(tool)
-            names[base] = names.get(base, 0) + 1
-            self.tools.append((base if names[base] == 1 else f"{base}-{names[base]}", tool))
+        return list(tools)
 
     def _drill_guides(self) -> list[DrillGuide]:
-        """Guides for as many holes as possible. A hole with no room for a bushing is marked from paper."""
+        """Guides for as many holes as possible. A hole that no bushing suits is marked from paper."""
         skip: list[str] = []
+        style = self.style
         while True:
             try:
-                return drill_guides(self.part, skip=skip, style=self.style, team=self.team)
-            except HolesTooCloseError as problem:
+                return drill_guides(self.part, skip=skip, style=style, team=self.team)
+            except MissingDataError as missing:
+                if style == "corner" or self.part.stock().get("form") != "rectangular tube":
+                    self.notes.append(f"No drill guide: {missing}")
+                    return []
+                style = "corner"  # it has no clamp side, so it fits a tube of any size
+                self.notes.append(
+                    f"The guides have no clamp screws, because one number is missing: {missing}"
+                )
+            except HoleWithoutBushingError as problem:
                 self.notes.append(f"Not in a guide: {str(problem).partition(';')[0]}")
                 skip.append(problem.tag)
             except FabError as problem:
@@ -313,8 +377,7 @@ class _Writer:
 
         try:
             scene = Assembly(self.label)
-            first = next(iter(self.part.faces()))
-            scene.add(self.part, "part", at=self.part.faces()[first].inverse())
+            scene.add(self.part, "part", at=view_frame(self.part).inverse())
             made = render(scene, ["iso"], self.folder, size=(1000, 620))
             made[0].replace(self.folder / f"{self.stem}.png")
             for n, tool in self.tools:
@@ -450,7 +513,8 @@ class _JobCard:
         s.text(MARGIN, s.top - 10, j.label, size=26 if len(j.label) < 16 else 16, bold=True)
         y = s.paragraph(MARGIN, s.top - 18, j.name, s.right - MARGIN - size - 6, size=13)
         s.text(MARGIN, y - 1, f"Revision {j.revision}", size=11, bold=True)
-        s.text(MARGIN + 28, y - 1, f"version {stamp(j.part)}, engraved on every guide", size=10)
+        on = ", engraved on every guide" if j.tools else ""
+        s.text(MARGIN + 28, y - 1, f"version {stamp(j.part)}{on}", size=10)
         data = f"{_slug(j.label)}/{self.path.name}"
         data = f"{j.base_url.rstrip('/')}/{data}" if j.base_url else data
         s.qr(data, s.right - size, s.top - size, size)
@@ -624,7 +688,7 @@ class _JobCard:
 
 def _sketch(s: Sheet, part: MadePart, at: tuple[float, float], room: tuple[float, float]) -> None:
     """A line drawing of the part, for when no picture could be rendered."""
-    first = next(iter(part.faces().values()))
+    first = view_frame(part)
     eye = first.direction((0.45, -0.7, 0.6))
     view = look(part, eye, first.z_axis)
     left, low, right, high = view.limits()
@@ -634,4 +698,4 @@ def _sketch(s: Sheet, part: MadePart, at: tuple[float, float], room: tuple[float
     s.draw(view, (x, y), scale, hidden=False, width=0.3)
 
 
-__all__ = ["PartPackage", "next_letter", "on_short_stock", "part_package", "part_packages"]
+__all__ = ["PackagesError", "PartPackage", "next_letter", "on_short_stock", "part_package", "part_packages"]

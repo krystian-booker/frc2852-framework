@@ -28,7 +28,9 @@ from frccad.fab import (
     punch_template,
     put_on,
 )
+from frccad.fab import guides as guides_module
 from frccad.fab.fixtures import MiterGuide
+from frccad.fab.guides import ShaftGuide
 from frccad.fab.planning import split
 from frccad.fab.printed import box, join
 from frccad.fab.shop import bushing_choices, datum
@@ -303,6 +305,226 @@ def test_crowded_holes_shrink_their_bushings_until_there_is_room_or_stop() -> No
     small.drill("top", 7, 0, NINE)  # 7 - 6.35 leaves 0.65 mm
     with pytest.raises(fab.HolesTooCloseError):
         drill_guides(small)
+
+
+# Holes through both walls -----------------------------------------------------------------------------
+
+
+def side_bolt(size: float = 0.196) -> RectTube:
+    """A bolt through the 1 in side of 1 x 2 in tube: both walls."""
+    t = RectTube(length=inch(6), part_id="BW-1")
+    t.drill("left", inch(3), inch(0.3), inch(size))
+    return t
+
+
+def messages(report: Report, severity: str) -> str:
+    return " / ".join(f.message for f in report.findings() if f.severity.value == severity)
+
+
+def test_hole_through_both_walls_is_drilled_in_one_go_when_the_drill_reaches() -> None:
+    t = side_bolt()
+    (guide,) = drill_guides(t)
+    (bushing,) = guide.stations
+    assert bushing.both
+    report = check_guides(t, guide)
+    assert report.ok, messages(report, "error")
+    assert not messages(report, "warning")
+    # Clearance 0.0014 in over a 0.5 in bushing, and the far wall is 1 in further than the near one's top.
+    assert "lean to the far wall 0.1" in messages(report, "info")
+    # The same guide used through one wall only leaves the other wall whole, and says so.
+    near = replace(guide, stations=(replace(bushing, both=False),))
+    assert "no guide here drills A1 in the right wall" in messages(check_guides(t, near), "warning")
+
+
+@pytest.mark.parametrize("lengths", [(inch(1), inch(2.5)), None])
+def test_hole_through_both_walls_gets_two_guides_when_the_drill_is_short_or_of_unknown_length(
+    lengths: tuple[float, float] | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def table(d: float) -> tuple[float, float]:
+        if lengths is None:
+            raise MissingDataError("the length of jobber drills")
+        return lengths
+
+    # 2.5 in less 1 in in the chuck leaves 1.5 in. The guide takes 0.6 in, and the tube is 1 in across.
+    monkeypatch.setattr(manufacturing, "drill_lengths", table)
+    t = side_bolt()
+    guides = drill_guides(t)
+    assert [(g.setups[0].face, g.stations[0].both) for g in guides] == [("left", False), ("right", False)]
+    report = check_guides(t, guides)
+    assert not messages(report, "error")
+    assert "no guide here drills" not in messages(report, "warning")
+    alone = check_guides(t, guides[0])
+    assert "no guide here drills A1 in the right wall" in messages(alone, "warning")
+
+
+def test_reach_is_measured_to_the_wall_that_the_drill_must_get_through() -> None:
+    t = side_bolt()
+    (guide,) = drill_guides(t)
+    # Guide 0.65 in, tube 1 in, drill point and 2 mm more: 1.8 in. A drill with 1.5 in below the chuck is
+    # long enough for one wall and not for two.
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(manufacturing, "drill_lengths", lambda d: (inch(1), inch(2.5)))
+        assert failed(check_guides(t, guide)) == {"fixture.drill-reach"}
+
+
+def test_large_hole_and_sleeve_drill_each_wall_from_its_own_side() -> None:
+    big = side_bolt(1.125)
+    big.holes[0] = replace(big.holes[0], y=0)
+    assert [(g.setups[0].face, g.stations[0].both) for g in drill_guides(big)] == [
+        ("left", False),
+        ("right", False),
+    ]
+    (sleeve,) = drill_guides(side_bolt(), style="slip_on")  # there is plastic behind the far wall
+    assert [s.both for s in sleeve.stations] == [False, False]
+
+
+# Guides that are moved along with a pin ---------------------------------------------------------------
+
+
+def pinned_tube(*holes: tuple[float, float, float], length: float = 30) -> RectTube:
+    t = RectTube(length=inch(length), part_id="PIN-1")
+    for x, y, d in holes:
+        t.drill("left", inch(x), inch(y), inch(d), through="wall")
+    return t
+
+
+MIXED = [
+    # A 0.257 in hole close to a smaller one gets only a pilot, and the next guide is pinned there.
+    pinned_tube((2.5, -0.5, 0.257), (4.75, -0.5, 0.196), (5.25, -0.5, 0.257), (10.75, -0.5, 0.257)),
+    pinned_tube((5.75, 0.5, 0.257), (6.25, 0.5, 0.196), (8.5, 0.5, 0.196), (18, 0, 0.257),
+                (18.5, 0, 0.196), (28.5, 0.5, 0.257)),
+    # A mix of sizes in the last column, and a bearing hole that no pin can fill.
+    pinned_tube((6, 0.6, 0.196), (6, -0.6, 0.257), (7, 0, 1.125), (12, 0, 0.196)),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("t", MIXED)
+def test_pin_is_the_drill_that_made_its_hole(t: RectTube) -> None:
+    guides = drill_guides(t)
+    made: dict[str, float] = {}
+    pins = 0
+    for guide in guides:
+        for setup in guide.setups:
+            for station, tag in zip(guide.stations, setup.tags, strict=True):
+                if station.use == "pin":
+                    assert station.part.bore == pytest.approx(made[tag])
+                    pins += 1
+                else:
+                    made[tag] = station.part.bore
+    assert pins
+    report = check_guides(t, guides)
+    assert report.ok, messages(report, "error")
+
+
+def test_pin_of_the_wrong_size_or_in_an_unknown_hole_is_found() -> None:
+    t = MIXED[0]
+    first, moved = drill_guides(t)
+    k = next(i for i, s in enumerate(moved.stations) if s.use == "pin")
+    # A2 is drilled to 0.201 in as a pilot. A pin of its finished size, 0.257 in, does not go in.
+    big = next(b for b in bushing_choices(inch(0.257)) if b.length == moved.stations[k].part.length)
+    wrong = replace(moved.stations[k], bushing=big.part_number or "")
+    swapped = replace(moved, stations=tuple(wrong if i == k else s for i, s in enumerate(moved.stations)))
+    report = check_guides(t, [first, swapped])
+    assert "fixture.pins" in failed(report)
+    assert "A2 was drilled" in messages(report, "error")
+    alone = check_guides(t, moved)
+    assert "size of the hole for the pin is not known" in messages(alone, "unresolved")
+
+
+def test_error_of_a_scribed_line_goes_along_with_the_pins() -> None:
+    """The first guide is set to a line by hand, so every guide pinned to its holes starts from there."""
+    t = pinned_tube((18, 0, 0.257), (24, 0, 0.257), (30, 0, 0.257), length=60)
+    line, pin = drill_guides(t)
+    assert (line.setups[0].locate, pin.setups[0].locate) == ("line", "pin")
+    text = messages(check_guides(t, [line, pin]), "info")
+    assert text.count("setting to a scribed line 0.80") == 2
+
+
+# Clamps -----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("long", [0.75, 1.0, 1.5, 2.0, 3.0])
+def test_clamps_of_a_short_tube_are_over_the_tube(long: float) -> None:
+    t = RectTube(length=inch(long), part_id="SHORT")
+    t.drill("top", inch(long / 2), 0, NINE, through="wall")
+    (guide,) = drill_guides(t)
+    assert isinstance(guide, TubeGuide)
+    assert guide.screws
+    assert all(3 < x < inch(long) - 3 for x in guide.screws)
+    assert all(12 <= x <= inch(long) - 12 for x, _ in guide.clamp_pads())  # half a clamp foot
+    assert not failed(check_guides(t, guide))
+
+
+def test_clamp_in_the_air_or_in_a_hole_is_found() -> None:
+    t = RectTube(length=inch(1.5), part_id="SHORT")
+    t.drill("top", inch(0.75), 0, NINE, through="wall")
+    (guide,) = drill_guides(t)
+    assert isinstance(guide, TubeGuide)
+    for moved in (replace(guide, screws=(inch(1.6),)), replace(guide, pads=((inch(1.6), 0.0),))):
+        assert "fixture.clamps" in failed(check_guides(t, moved))
+    # A 0.5 in hole in the 1 in side is where the far screw would push: 6 mm below the top face.
+    side = RectTube(length=inch(6), width=inch(2), height=inch(1), part_id="SIDE")
+    side.drill("top", inch(3), 0, NINE, through="wall")
+    side.drill("left", inch(3) + 22, 0, inch(0.5), through="wall")
+    guide = next(g for g in drill_guides(side) if g.setups[0].face == "top")
+    assert isinstance(guide, TubeGuide)
+    apart = [math.hypot(x - inch(3) - 22, inch(0.5) - 6) for x in guide.screws]
+    assert min(apart) > inch(0.25) + 2.5  # the hole's radius and half a 10-32 screw
+    there = replace(guide, screws=(inch(3) + 22,))
+    assert "pushes where the part has a hole" in messages(check_guides(side, there), "warning")
+    stub = RectTube(length=10, part_id="STUB")
+    stub.drill("top", 5, 0, NINE, through="wall")
+    with pytest.raises(FabError, match="too short to clamp"):
+        drill_guides(stub)
+
+
+def test_clamp_screw_of_a_shaft_guide_presses_on_a_flat() -> None:
+    s = HexShaft(
+        length=inch(3), part_id="S-3", start_turn=TurnedEnd(inch(0.375), inch(1)),
+        end_turn=TurnedEnd(inch(0.375), inch(0.75)),
+    )  # fmt: skip
+    s.drill("flat0", inch(0.4), 0, NINE)
+    (guide,) = drill_guides(s)
+    assert isinstance(guide, ShaftGuide)
+    assert all(inch(1) < x < inch(2.25) for x in guide.screws)  # between the two turned ends
+    assert not failed(check_guides(s, guide))  # the hole is in the turned end, below the flats
+    assert "fixture.clamps" in failed(check_guides(s, replace(guide, screws=(inch(2.5),))))
+
+
+# Engraving --------------------------------------------------------------------------------------------
+
+
+def engraved(guide: fab.DrillGuide, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    said: list[str] = []
+    monkeypatch.setattr(guides_module, "engrave", lambda lines, *a, **k: said.extend(lines) or [])
+    guide._labels()
+    return said
+
+
+def test_engraving_names_every_hole_and_every_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    t = RectTube(length=inch(12), part_id="COL")
+    t.drill("left", inch(3), inch(-0.5), inch(0.257), through="wall")
+    t.drill("left", inch(3), inch(0.4), inch(0.196), through="wall")
+    text = engraved(drill_guides(t)[0], monkeypatch)
+    # Y of the left face points down, so B1 is nearer to the bottom, which is the datum wall.
+    assert "B1 A1" in text
+    row = RectTube(length=inch(8), part_id="ROW")
+    for y in (-0.6, 0, 0.6):
+        row.drill("left", inch(3), inch(y), inch(0.196), through="wall")
+    assert "A3-A1" in engraved(drill_guides(row)[0], monkeypatch)
+    shaft = HexShaft(length=inch(12), part_id="SHF")
+    for x in (1, 11):
+        shaft.drill("flat0", inch(x), 0, inch(0.196))
+    (guide,) = drill_guides(shaft)
+    assert [s.end for s in guide.setups] == ["start", "end"]
+    text = engraved(guide, monkeypatch)
+    assert "START FLAT0 / END FLAT0" in text
+    assert text.count("#9") == 2  # the legend, and beside the bushing, because the hole's name differs
+
+
+def test_legend_tells_apart_two_drills_for_one_letter(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = " ".join(engraved(drill_guides(MIXED[0])[0], monkeypatch))
+    assert "A1=F A2=#7 B=#9" in text  # A2 has no room for a bushing of its full size, so it gets a pilot
 
 
 def test_hole_that_an_angled_end_cuts_away_is_refused() -> None:
