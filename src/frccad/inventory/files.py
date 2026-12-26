@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from collections.abc import Iterable, Mapping
 from functools import cache
 from pathlib import Path
@@ -33,9 +34,19 @@ def find_inventory(start: Path | None = None) -> Path:
 def load_inventory(path: Path | None = None) -> Inventory:
     """Read a ``.csv`` or ``.json`` inventory. Bad rows raise one error that lists them all by line."""
     path = path or find_inventory()
-    text = path.read_text(encoding="utf-8-sig")  # spreadsheets add a byte order mark
+    text = _text(path)
     rows = _json_rows(text, path.name) if _is_json(path) else _csv_rows(text, path.name)
     return checked(rows, path.name)
+
+
+def _text(path: Path) -> str:
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8-sig")  # spreadsheets add a byte order mark
+    except UnicodeDecodeError as bad:
+        line = data.count(b"\n", 0, bad.start) + 1
+        problem = "this is not UTF-8 text; in the spreadsheet, save it again as 'CSV UTF-8 (comma delimited)'"
+        raise InventoryError(path.name, [f"line {line}: {problem}"]) from None
 
 
 @cache
@@ -100,6 +111,9 @@ def _filled(row: Mapping[str, Any]) -> dict[str, Any]:
 def _csv_rows(text: str, name: str) -> list[tuple[str, dict[str, Any]]]:
     reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     header = [h.strip().lower() for h in next(reader, [])]
+    if len(header) == 1 and (other := re.search(r"[;\t|]", header[0])):
+        mark = "tabs" if other[0] == "\t" else repr(other[0])
+        raise InventoryError(name, [f"line 1: the columns are split by {mark}; save it again with commas"])
     problems = [f"line 1: unknown column {h!r}; use {', '.join(FIELDS)}" for h in header if h not in FIELDS]
     if "state" not in header:
         problems.append("line 1: there is no 'state' column")
@@ -177,6 +191,4 @@ def _explain(error: Any) -> str:
 
 
 def _with_places(problem: str, places: list[str]) -> str:
-    import re
-
     return re.sub(r"\brow (\d+)", lambda m: places[int(m[1]) - 1], problem)

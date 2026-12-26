@@ -11,7 +11,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-RAW_STOCK = "stock."  # ids for uncut bars and sheets, such as "stock.tube-1x2x0.125-6061-t6"
+from frccad.inventory.sizes import RAW_STOCK, facts, stock_key, stock_problem, variant_problem
+
 CATEGORY = "category:"  # "category:belt" covers every catalog belt that has no row of its own
 
 
@@ -79,7 +80,7 @@ class Item(BaseModel):
 
     component_id: str = ""  # a catalog id, "category:belt", or "stock...." for raw bars; may be empty
     part_number: str = ""  # one row of the component's options; empty covers every option
-    variants: tuple[str, ...] = ()  # sizes covered, for items with no part number, such as ("10-32",)
+    variants: tuple[str, ...] = ()  # sizes covered, for items with no part number: ("10-32 x 1 in",)
     description: str = ""
     manufacturer: str = ""
     state: State
@@ -154,6 +155,12 @@ class Stock:
         return sum(free) if free else None
 
     @property
+    def at_most(self) -> int | None:
+        """The most there can be of this part: every free piece of its family. None unless all are counted."""
+        free = [row.free for row in self.rows]
+        return None if not free or None in free else sum(n or 0 for n in free)
+
+    @property
     def min_spares(self) -> int | None:
         return max((r.min_spares for r in self.rows if r.min_spares is not None), default=None)
 
@@ -164,21 +171,28 @@ class Stock:
             return Rank.PROHIBITED
         if self.counted is not None:
             ranks.append(Rank.IN_STOCK if self.counted >= quantity else Rank.PURCHASE)
-        elif any(row.free for row in self.rows):
-            ranks.append(Rank.COMMON)  # some of the family are here, but maybe not this one
+        elif not self.exact:  # some of the family are here, but maybe not this one
+            ranks = [Rank.COMMON if rank is Rank.LIKELY else rank for rank in ranks]
+            if any(row.free is not None for row in self.rows):
+                enough = self.at_most is None or self.at_most >= quantity
+                ranks.append(Rank.COMMON if enough else Rank.PURCHASE)
         return min(ranks, default=Rank.UNKNOWN)
 
-    def explain(self, quantity: int = 1) -> str:
-        """One plain sentence for a report."""
-        rank = self.rank(quantity)
+    def explain(self, quantity: int | None = 1) -> str:
+        """One plain sentence for a report. ``None`` means that the number of pieces needed is not known."""
+        rank = self.rank(quantity or 1)
         notes = "; ".join(dict.fromkeys(r.note for r in self.rows if r.note))
+        needed = "" if quantity is None else f", {quantity} needed"
+        family = f"{self.at_most} counted without saying which size{needed}; look which ones they are"
         said = {
-            Rank.IN_STOCK: f"{self.counted} free, {quantity} needed",
+            Rank.IN_STOCK: f"{self.counted} free{needed}",
             Rank.LIKELY: "in stock, but nobody has counted them",
-            Rank.COMMON: "the team keeps this kind of part; check that it has this exact one",
+            Rank.COMMON: "the team keeps this kind of part; check that it has this exact one"
+            if self.at_most is None
+            else family,
             Rank.PURCHASE: "must be bought"
-            if self.counted is None
-            else f"only {self.counted} free, {quantity} needed",
+            if self.at_most is None
+            else f"{'only' if self.exact else 'at most'} {self.at_most} free{needed}",
             Rank.SPECIAL_ORDER: "special order, so allow extra time",
             Rank.UNKNOWN: "no inventory record; look for it before ordering",
             Rank.UNAVAILABLE: "marked unavailable; choose another part",
@@ -201,12 +215,13 @@ class Inventory:
         seen: dict[tuple[Any, ...], int] = {}
         repeats = []
         for n, item in enumerate(self.items, 1):
-            what = item.component_id or item.description
-            key = (what.lower(), plain_number(item.part_number), item.variants, item.location, item.condition)
+            what = stock_key(item.component_id) or item.description.lower()
+            sizes = tuple(sorted(str(sorted(facts(v).items())) for v in item.variants))
+            key = (what, plain_number(item.part_number), sizes, item.location, item.condition)
             if key in seen:
                 repeats.append(f"row {n} ({item}) repeats row {seen[key]}; merge them or give a location")
             seen.setdefault(key, n)
-            self._by_component.setdefault(item.component_id.lower(), []).append(item)
+            self._by_component.setdefault(stock_key(item.component_id), []).append(item)
             if item.part_number:
                 self._by_number.setdefault(plain_number(item.part_number), []).append(item)
         if repeats:
@@ -221,55 +236,104 @@ class Inventory:
     def look_up(self, component_id: str, part_number: str | None = None, *, variant: str = "") -> Stock:
         """What the team has of one part.
 
-        The most specific rows win: this part number, then the whole component, then its category.
-        ``variant`` describes a size that has no part number, such as ``"10-32 x 1 in"``. A row that lists
-        variants answers only for those.
+        The most specific rows win: this part number, then this size, then the whole component, then its
+        category. ``variant`` is the size of a part that has no number of its own, such as
+        ``"10-32 x 1 in"``. A row that lists variants answers only for those.
         """
-        category, only, has_options = _catalog_facts(component_id)
-        rows = self._by_component.get(component_id.lower(), [])
-        wanted = plain_number(part_number or ("" if has_options else only))
-        family = [r for r in rows if not r.part_number and _covers(r, f"{variant} {part_number or ''}")]
-        exact = [r for r in rows if r.part_number and plain_number(r.part_number) == wanted]
-        if not exact and wanted:  # the same product may be filed under another component
-            exact = self._by_number.get(wanted, [])
-        if exact:
-            banned = [r for r in family if r.state is State.PROHIBITED]
-            return Stock(component_id, part_number, (*exact, *banned), True)
+        kind = _kind(component_id)
+        own = kind.number if kind.is_one_product(kind.number) else ""
+        wanted = plain_number(part_number or own)
+        if wanted and not kind.is_shared(wanted) and part_number:
+            variant = ""  # the number says it all
+        rows = self._by_component.get(stock_key(component_id), [])
+        numbered = [r for r in rows if r.part_number and plain_number(r.part_number) == wanted]
+        if not numbered and wanted:  # the same product may be filed under another component
+            numbered = self._by_number.get(wanted, [])
+        general = [r for r in rows if not r.part_number]
+
+        def names(row: Item) -> bool:
+            """Whether the row can only mean this very part."""
+            if row.variants:
+                return len(row.variants) == 1 and _is_size(row.variants[0], variant, wanted)
+            if variant:
+                return False
+            return not kind.is_shared(wanted) if row.part_number else kind.is_one_product(wanted)
+
+        sized = [r for r in general if r.variants]
+        whole = [r for r in general if not r.variants]
+        for tier in (numbered, sized, whole):
+            if exact := [r for r in tier if names(r)]:
+                banned = [r for r in general if r.state is State.PROHIBITED and _covers(r, variant, wanted)]
+                return Stock(component_id, part_number, tuple(dict.fromkeys([*exact, *banned])), True)
+        # A count of a whole component with its own number is a count of that product, not of its extras.
+        other = kind.is_one_product(kind.number) and wanted not in {"", kind.number}
+        family = [
+            r
+            for r in (*numbered, *general)
+            if _covers(r, variant, wanted) and not (other and r.quantity is not None and not r.variants)
+        ]
         if family:
-            named = any(variant.strip().lower() == v.lower() for r in family for v in r.variants)
-            return Stock(component_id, part_number, tuple(family), named or not has_options)
-        kind = self._by_component.get(CATEGORY + category, []) if category else []
-        kind = [r for r in kind if _covers(r, variant)]
-        return Stock(component_id, part_number, tuple(kind), False)
+            return Stock(component_id, part_number, tuple(family), False)
+        same_kind = self._by_component.get(CATEGORY + kind.category, []) if kind.category else []
+        same_kind = [r for r in same_kind if _covers(r, variant, wanted)]
+        return Stock(component_id, part_number, tuple(same_kind), False)
 
     def problems(self) -> list[str]:
-        """Rows that can never match a part, or that promise more than there is."""
-        import difflib
-
-        from frccad.catalog.registry import catalog
-        from frccad.catalog.schema import CATEGORIES
-
-        known, out = catalog(), []
+        """Rows that can never match a part, counts that cannot be used, and too many reserved."""
+        out = []
         for n, item in enumerate(self.items, 1):
-            where = f"row {n} ({item})"
-            if item.component_id.startswith(CATEGORY):
-                if item.component_id.removeprefix(CATEGORY) not in CATEGORIES:
-                    out.append(f"{where}: no such category; use one of {', '.join(sorted(CATEGORIES))}")
-            elif item.component_id and not item.component_id.startswith(RAW_STOCK):
-                found = known.get(item.component_id)
-                if found is None:
-                    near = difflib.get_close_matches(item.component_id, known, n=1, cutoff=0.6)
-                    hint = f"; did you mean {near[0]}?" if near else "; leave it empty and use description"
-                    out.append(f"{where}: the catalog has no {item.component_id!r}{hint}")
-                    continue
-                numbers = {str(o["part_number"]) for o in found.record.options if o.get("part_number")}
-                numbers |= {found.record.part_number} if found.record.part_number else set()
-                plain = {plain_number(number) for number in numbers}
-                if item.part_number and plain and plain_number(item.part_number) not in plain:
-                    out.append(f"{where}: {item.component_id} has no part number {item.part_number}")
+            out += [f"row {n} ({item}): {problem}" for problem in _problems(item)]
             if item.quantity is not None and item.reserved > item.quantity:
-                out.append(f"{where}: {item.reserved} are reserved but only {item.quantity} are in stock")
+                out.append(
+                    f"row {n} ({item}): {item.reserved} are reserved but only {item.quantity} are in stock"
+                )
         return out
+
+
+def _problems(item: Item) -> Iterator[str]:
+    """What is wrong with the way a row names its part."""
+    import difflib
+
+    from frccad.catalog.registry import catalog
+    from frccad.catalog.schema import CATEGORIES
+
+    id, counted = item.component_id, item.quantity is not None
+    if not id:
+        return
+    if id.startswith(CATEGORY):
+        if id.removeprefix(CATEGORY) not in CATEGORIES:
+            yield f"no such category; use one of {', '.join(sorted(CATEGORIES))}"
+        elif counted:
+            yield "a count for a whole category says nothing about one part; count each part in its own row"
+        return
+    if id.startswith(RAW_STOCK):
+        if problem := stock_problem(id):
+            yield problem
+        return
+    found = catalog().get(id)
+    if found is None:
+        near = difflib.get_close_matches(id, catalog(), n=1, cutoff=0.6)
+        hint = f"; did you mean {near[0]}?" if near else "; leave it empty and use description"
+        yield f"the catalog has no {id!r}{hint}"
+        return
+    kind = _kind(id)
+    number = plain_number(item.part_number)
+    numbers = kind.numbers | ({kind.number} if kind.number else set())
+    if number and numbers and number not in numbers:
+        yield f"{id} has no part number {item.part_number}"
+    for variant in item.variants:
+        if plain_number(variant) not in numbers and (
+            problem := variant_problem(variant, found.record, counted=counted)
+        ):
+            yield problem
+    if counted and len(item.variants) > 1:
+        yield "one count cannot be shared by several sizes; give each size its own row"
+    unclear = kind.is_shared(number) if number else not kind.is_one_product(kind.number)
+    if counted and unclear and not item.variants:
+        yield (
+            f"this was counted, but {id} comes in {kind.sizes} sizes; put the part_number or the size in "
+            f"variants (the procurement report prints the size to write)"
+        )
 
 
 def plain_number(part_number: str) -> str:
@@ -277,23 +341,53 @@ def plain_number(part_number: str) -> str:
     return re.sub(r"-pk\d+$", "", part_number.strip().lower())
 
 
-def _covers(row: Item, wanted: str) -> bool:
-    """Whether a row with variants covers the wanted size. "10-32" matches "10-32 x 1 in", not "110-32"."""
-    if not row.variants:
-        return True
-    return any(
-        re.search(rf"(?<![\w./-]){re.escape(v.lower())}(?![\w./-])", wanted.lower()) for v in row.variants
+def _covers(row: Item, variant: str, number: str) -> bool:
+    """Whether a row with variants covers the wanted size. "10-32" covers "10-32 x 1 in", not "110-32"."""
+    size = facts(variant)
+    return not row.variants or any(
+        facts(v) <= size or (number and plain_number(v) == number) for v in row.variants
     )
 
 
-def _catalog_facts(component_id: str) -> tuple[str, str, bool]:
-    """(category, the component's own part number, whether it comes in several options)."""
+def _is_size(written: str, variant: str, number: str) -> bool:
+    if variant:
+        return facts(written) == facts(variant)
+    return bool(number) and plain_number(written) == number
+
+
+# Option rows with one of these describe ways to set up one product, not products to choose from.
+_SETUPS = frozenset({"configuration", "stages", "cartridges_including_brake"})
+
+
+@dataclass(frozen=True, slots=True)
+class _Kind:
+    """What the catalog says about telling the products of one component apart."""
+
+    category: str = ""
+    number: str = ""  # the component's own part number
+    numbers: frozenset[str] = frozenset()  # the part numbers of its options
+    sizes: int = 0  # how many options there are
+
+    def is_one_product(self, number: str) -> bool:
+        """Whether a row for the whole component can only mean the part with this number."""
+        extras = bool(self.numbers) and number not in self.numbers  # such as the shafts sold for a motor
+        return self.sizes <= 1 or (bool(number) and number == self.number and extras)
+
+    def is_shared(self, number: str) -> bool:
+        """Whether several sizes are sold under this one number."""
+        return self.sizes > 1 and not self.numbers and number == self.number
+
+
+def _kind(component_id: str) -> _Kind:
     from frccad.catalog.registry import catalog
 
     found = catalog().get(component_id)
     if found is None:
-        return "", "", False
-    return found.category, found.record.part_number or "", len(found.record.options) > 1
+        return _Kind()
+    rows = [row for row in found.record.options if not _SETUPS & set(row)]
+    numbers = frozenset(plain_number(str(row["part_number"])) for row in rows if row.get("part_number"))
+    number = plain_number(found.record.part_number or (next(iter(numbers), "") if len(rows) == 1 else ""))
+    return _Kind(found.category, number, numbers, len(rows))
 
 
 def availability(
