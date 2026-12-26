@@ -1,7 +1,7 @@
 // The assembly as data: reading the GLB, finding CAD edges, posing joints, naming parts and adding mass.
 // Nothing here draws. Lengths are millimetres in robot axes (+X forward, +Y left, +Z up).
 
-import { Matrix4, Vector3 } from "three";
+import { Box3, Matrix4, Vector3 } from "three";
 
 const MAGIC = 0x46546c67; // "glTF"
 const MM_PER_INCH = 25.4;
@@ -204,6 +204,29 @@ export class Part {
       new Vector3(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).applyMatrix4(matrix));
   }
 
+  /** The space the part really fills, along the robot's axes. The turned box of a turned part is larger. */
+  extent(matrix = this.matrix) {
+    const m = matrix.elements;
+    const rows = [0, 1, 2].map((k) => [m[k], m[k + 4], m[k + 8]]);
+    if (rows.every((row) => row.some((v) => Math.abs(v) > 1 - 1e-9))) return new Box3().setFromPoints(this.corners(matrix));
+    const turn = rows.join();
+    if (this.turned?.turn !== turn) { // kept, because most parts do not turn from one drawing to the next
+      const { position } = this.shape;
+      const ends = rows.map(([x, y, z]) => {
+        let [low, high] = [Infinity, -Infinity];
+        for (let i = 0; i < position.length; i += 3) {
+          const v = x * position[i] + y * position[i + 1] + z * position[i + 2];
+          if (v < low) low = v;
+          if (v > high) high = v;
+        }
+        return [low, high];
+      });
+      this.turned = { turn, low: new Vector3(...ends.map((e) => e[0])), high: new Vector3(...ends.map((e) => e[1])) };
+    }
+    const place = new Vector3().setFromMatrixPosition(matrix);
+    return new Box3(this.turned.low.clone().add(place), this.turned.high.clone().add(place));
+  }
+
   center(matrix = this.matrix) {
     return this.shape.min.clone().add(this.shape.max).multiplyScalar(0.5).applyMatrix4(matrix);
   }
@@ -232,17 +255,42 @@ export class Shape {
       this.min.min(p);
       this.max.max(p);
     }
-    Object.assign(this, findLines(position, normal, index)); // edges and bends
+    Object.assign(this, findLines(position, normal, index)); // edges, bends, and which vertices are curved
   }
 
   vertex(i, out = new Vector3()) {
     return out.fromArray(this.position, i * 3);
   }
 
-  /** Points worth snapping to: sharp corners, and the centres of circular edges. */
+  /** Points worth snapping to: those on sharp edges, and the centres of round edges. */
   get snaps() {
-    this._snaps ??= snapPoints(this.edges);
+    this._snaps ??= snapPoints(this);
     return this._snaps;
+  }
+
+  /**
+   * The size along the part's own X, Y and Z, each with whether it is `exact`. A curved surface can bulge a
+   * little beyond the triangles that draw it.
+   */
+  get size() {
+    this._size ??= ["x", "y", "z"].map((k, axis) => ({
+      mm: this.max[k] - this.min[k],
+      exact: [this.min[k], this.max[k]].every((end) => this.reaches(axis, end)),
+    }));
+    return this._size;
+  }
+
+  /** Whether the real surface ends at this value too: at a corner, or where it is square to the axis. */
+  reaches(axis, end) {
+    const places = new Map(); // place -> the sum of the curved normals there; a seam has two that differ
+    for (let i = 0; i < this.position.length / 3; i++) {
+      if (Math.abs(this.position[i * 3 + axis] - end) > 1e-4) continue;
+      const n = new Vector3().fromArray(this.normal, i * 3);
+      if (Math.abs(n.getComponent(axis)) > 0.9999) return true;
+      const sum = getOrAdd(places, spot(this.vertex(i)), () => new Vector3());
+      if (this.curved[i]) sum.add(n);
+    }
+    return [...places.values()].some((sum) => !sum.lengthSq() || Math.abs(sum.normalize().getComponent(axis)) > 0.9999);
   }
 
   /** For each triangle, the CAD face it belongs to. The kernel meshes each face with its own vertices. */
@@ -262,17 +310,21 @@ export class Shape {
     return this._faces;
   }
 
-  /** The outward normal of a triangle's CAD face when that face is flat, otherwise null. */
-  flatNormal(triangle) {
-    const first = new Vector3().fromArray(this.normal, this.index[triangle * 3] * 3);
-    const n = new Vector3();
-    for (let t = 0; t < this.faces.length; t++) {
-      if (this.faces[t] !== this.faces[triangle]) continue;
-      for (let k = 0; k < 3; k++) {
-        if (n.fromArray(this.normal, this.index[t * 3 + k] * 3).dot(first) < 0.99999) return null;
+  /** A triangle's CAD face: its outward `normal` when it is flat, otherwise null, and the `spots` of its corners. */
+  faceOf(triangle) {
+    this._faceOf ??= new Map();
+    return getOrAdd(this._faceOf, this.faces[triangle], () => {
+      const first = new Vector3().fromArray(this.normal, this.index[triangle * 3] * 3);
+      const n = new Vector3();
+      const spots = new Set();
+      let flat = true;
+      for (let i = 0; i < this.index.length; i++) {
+        if (this.faces[Math.floor(i / 3)] !== this.faces[triangle]) continue;
+        spots.add(spot(this.vertex(this.index[i], n)));
+        if (n.fromArray(this.normal, this.index[i] * 3).dot(first) < 0.99999) flat = false;
       }
-    }
-    return first;
+      return { normal: flat ? first : null, spots };
+    });
   }
 }
 
@@ -318,7 +370,7 @@ function findLines(position, normal, index) {
     for (const v of [a, b]) bends.push(position[v * 3], position[v * 3 + 1], position[v * 3 + 2]);
     for (const k of [i, j]) bends.push(facet[k], facet[k + 1], facet[k + 2]);
   };
-  const point = (i) => `${Math.round(position[i * 3] * 1e3)},${Math.round(position[i * 3 + 1] * 1e3)},${Math.round(position[i * 3 + 2] * 1e3)}`;
+  const point = (i) => spot(p.fromArray(position, i * 3));
   const boundary = new Map(); // the edge's position in space -> [vertex a, vertex b, triangle side, sharp]
   for (let v = 0; v < vertices; v++) {
     const partner = new Map(); // higher vertex -> triangle side
@@ -347,16 +399,33 @@ function findLines(position, normal, index) {
   for (const [a, b, , sharp] of boundary.values()) {
     if (sharp) for (const v of [a, b]) edges.push(position[v * 3], position[v * 3 + 1], position[v * 3 + 2]);
   }
-  return { edges: new Float32Array(edges), bends: new Float32Array(bends) };
+  return { edges: new Float32Array(edges), bends: new Float32Array(bends), curved };
 }
 
-function snapPoints(edges) {
+/**
+ * A place as text, to the nearest 0.001 mm, so that points of different faces can be compared. The 0.3 keeps the
+ * usual sizes, such as 1/16 in = 1.5875 mm, off the limit between two numbers.
+ */
+export const spot = (p) => `${Math.round(p.x * 1e3 + 0.3)},${Math.round(p.y * 1e3 + 0.3)},${Math.round(p.z * 1e3 + 0.3)}`;
+
+function getOrAdd(map, key, make) {
+  if (!map.has(key)) map.set(key, make());
+  return map.get(key);
+}
+
+/**
+ * `points` are the ends of all sharp edges that are not on a circle, each with whether it is a `corner`: a place
+ * where three or more edges meet. `circles` are the round edges, each with its `center`, `radius`, `axis` and `rim`,
+ * whether it is a `hole`, and the outward normal of the `face` that it lies in, or null when no flat face has it.
+ */
+function snapPoints(shape) {
+  const { edges, position, normal } = shape;
   const ids = new Map();
   const points = [];
   const links = [];
   const idOf = (i) => {
     const p = new Vector3().fromArray(edges, i);
-    const key = p.toArray().map((v) => Math.round(v * 1e3)).join(",");
+    const key = spot(p);
     if (!ids.has(key)) {
       ids.set(key, points.length);
       points.push(p);
@@ -387,7 +456,21 @@ function snapPoints(edges) {
       loop.forEach((i) => onCircle.add(i));
     }
   });
-  return { circles, corners: points.filter((_, i) => !onCircle.has(i)) };
+  // What the surfaces do at one point of each rim tells a hole from the end of a shaft.
+  const rims = new Map(circles.map((c) => [spot(c.rim[0]), c]));
+  const n = new Vector3();
+  for (let i = 0; i < position.length / 3; i++) {
+    const circle = rims.get(spot(shape.vertex(i, n)));
+    if (!circle) continue;
+    const inward = circle.center.clone().sub(n).normalize();
+    n.fromArray(normal, i * 3);
+    if (Math.abs(n.dot(circle.axis)) > 0.9999) circle.face = n.clone();
+    else if (n.dot(inward) > 0.05) circle.hole = true;
+  }
+  return {
+    circles,
+    points: points.map((at, i) => ({ at, corner: links[i].length !== 2 })).filter((_, i) => !onCircle.has(i)),
+  };
 }
 
 function fitCircle(points) {
@@ -401,7 +484,7 @@ function fitCircle(points) {
     .divideScalar(2 * n.lengthSq()).add(a);
   const radius = center.distanceTo(a);
   const round = points.every((p) => Math.abs(p.distanceTo(center) - radius) < 0.01);
-  return round ? { center, radius, normal: n.normalize(), rim: points } : null;
+  return round ? { center, radius, axis: n.normalize(), rim: points, hole: false, face: null } : null;
 }
 
 /** A row-major 3x4 list, as the GLB stores frames. */

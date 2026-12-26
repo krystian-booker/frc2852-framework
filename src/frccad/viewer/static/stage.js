@@ -6,7 +6,7 @@ import {
   Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry, Ray, Scene, ShapeUtils,
   Vector2, Vector3, WebGLRenderer,
 } from "three";
-import { matrixOf } from "./model.js";
+import { matrixOf, spot } from "./model.js";
 import { capMaterial, faceMaterial, lineMaterial, overlapMaterial, sharedUniforms } from "./shaders.js";
 
 // Robot axes: +X forward, +Y left, +Z up. `from` points from the robot to the viewer's eye.
@@ -80,7 +80,7 @@ export class Stage {
     this.style = "shaded"; // shaded, xray or lines
     this.cut = null; // {axis: "x" | "y" | "z", at: mm, flip: boolean}; flip keeps the far side
     this.explode = 0;
-    this.show = { edges: true, boxes: false, overlays: true };
+    this.show = { edges: true, boxes: false, zones: true, limits: true };
   }
 
   setTheme(name) {
@@ -155,6 +155,7 @@ export class Stage {
     this.rebuildExtras(visible);
     const box = this.bounds(visible);
     this.sphere = { center: box.getCenter(new Vector3()), radius: Math.max(box.getSize(new Vector3()).length() / 2, 1) };
+    this.refreshDepth(); // picking starts at the near plane, so this may not wait for the next drawing
   }
 
   faceTint(part) {
@@ -217,6 +218,7 @@ export class Stage {
       material.needsUpdate = true;
     }
     this.clearLayer("caps");
+    this.cuts = new Map(); // part -> where the plane crosses it
     this.overlap.visible = Boolean(plane);
     if (!plane) return;
     this.shared.cut.value.set(...plane.normal.toArray(), plane.constant);
@@ -227,8 +229,9 @@ export class Stage {
     const outline = [];
     const faces = { position: [], tint: [], slant: [] };
     for (const part of visible) {
-      const segments = cutOutline(part, plane);
+      const { segments, bent } = cutOutline(part, plane);
       if (!segments.length) continue;
+      this.cuts.set(part, { segments, bent });
       for (const v of segments) outline.push(v.x, v.y, v.z);
       const corners = fillOutline(segments, plane.normal);
       const tint = this.faceTint(part);
@@ -248,6 +251,13 @@ export class Stage {
       this.layers.caps.add(mesh);
     }
     if (outline.length) this.layers.caps.add(this.lines(outline, this.style === "shaded" ? "#10161c" : this.theme.ink, 1, this.materials.outline));
+  }
+
+  /** Corners of a part's section face. One is `rough` beside a curved surface, because triangles only come near to it. */
+  cutCorners(part) {
+    const cut = this.cuts.get(part);
+    if (cut) cut.corners ??= outlineCorners(cut);
+    return cut?.corners ?? [];
   }
 
   /** One set of line segments, given as a flat list of coordinates. */
@@ -281,8 +291,8 @@ export class Stage {
 
   /** The boxes to draw. One that belongs to a part goes with that part when it is hidden. */
   shownOverlays() {
-    if (!this.show.overlays) return [];
-    return this.model.overlays.filter(({ part }) => !part || !this.model.byPath.has(part) || this.isVisible(this.model.byPath.get(part)));
+    return this.model.overlays.filter(({ kind, part }) => (kind === "keep_out" ? this.show.zones : this.show.limits)
+      && (!part || !this.model.byPath.has(part) || this.isVisible(this.model.byPath.get(part))));
   }
 
   overlayBox(overlay) {
@@ -322,6 +332,7 @@ export class Stage {
 
   /** Look at the target from `direction`, showing `height` mm of it from top to bottom. */
   aim(direction, up, height) {
+    if (![...direction.toArray(), ...this.target.toArray(), height].every(Number.isFinite)) throw new Error("the camera has no place to look from");
     const d = direction.clone().normalize();
     // The ortho camera uses the same distance, so that switching projection keeps the depth range sensible.
     const distance = height / 2 / Math.tan((FOV * Math.PI) / 360);
@@ -353,9 +364,10 @@ export class Stage {
 
   /**
    * Move the camera so `points` fill the space inside `inset` (fractions of the picture kept free on each
-   * side). Direction and projection stay the same.
+   * side). Direction and projection stay the same. Without points it stays where it is.
    */
   fit(points, inset = { top: 0.06, right: 0.06, bottom: 0.06, left: 0.06 }, smallest = 10) {
+    if (!points.length) return;
     const room = { x: 2 - 2 * (inset.left + inset.right), y: 2 - 2 * (inset.top + inset.bottom) };
     const middle = { x: inset.left - inset.right, y: inset.bottom - inset.top };
     let { direction, up, height } = this.pointOfView();
@@ -382,6 +394,11 @@ export class Stage {
       height = next;
       this.aim(direction, up, height);
     }
+  }
+
+  /** The space that parts really fill, assembled or as they are drawn now. */
+  extent(parts, matrixFor = (p) => p.matrix) {
+    return parts.reduce((box, p) => box.union(p.extent(matrixFor(p))), new Box3());
   }
 
   /** Points to fit to see everything that is shown. */
@@ -427,6 +444,13 @@ export class Stage {
     return this.pointOfView().height / this.height;
   }
 
+  /** Millimetres covered by one page pixel at any place. */
+  pixelAt(point) {
+    if (!this.perspective) return this.pixelSize;
+    const ahead = (p) => p.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new Vector3()));
+    return (this.pixelSize * ahead(point)) / ahead(this.target);
+  }
+
   draw() {
     this.refreshDepth();
     this.camera.updateMatrixWorld();
@@ -445,23 +469,27 @@ export class Stage {
     return new Ray(a, b.sub(a).normalize());
   }
 
+  /** The visible parts whose box a ray goes through, each with the ray as the part sees it. */
+  partsAlong(ray) {
+    const box = new Box3();
+    return this.visibleParts().flatMap((part) => {
+      const matrix = part.drawn();
+      const local = ray.clone().applyMatrix4(matrix.clone().invert());
+      return local.intersectsBox(box.set(part.shape.min, part.shape.max)) ? [{ part, matrix, local }] : [];
+    });
+  }
+
   /**
-   * The first visible surface under a page position: {part, point, triangle}, or null. `triangle` is -1 on a
+   * The first visible surface under a page position: {part, point, distance, triangle}, or null. `triangle` is -1 on a
    * section face.
    */
   pick(x, y) {
     const ray = this.rayAt(x, y);
     const plane = this.cutPlane();
     const toPlane = plane?.distanceToPoint(ray.origin) > 0 ? ray.distanceToPlane(plane) : null;
-    const local = new Ray();
-    const box = new Box3();
     const [a, b, c, hit] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
     let best = null;
-    for (const part of this.model.parts) {
-      if (!this.isVisible(part)) continue;
-      const matrix = part.drawn();
-      local.copy(ray).applyMatrix4(matrix.clone().invert());
-      if (!local.intersectsBox(box.set(part.shape.min, part.shape.max))) continue;
+    for (const { part, matrix, local } of this.partsAlong(ray)) {
       const { index } = part.shape;
       let crossings = 0;
       for (let t = 0; t < index.length; t += 3) {
@@ -484,15 +512,15 @@ export class Stage {
 
 // Section faces -----------------------------------------------------------------------------------------
 
-/** Where the plane crosses a part's surface: pairs of world points. */
+/** Where the plane crosses a part's surface: `segments` holds pairs of world points, and `bent` says which are on a curved face. */
 function cutOutline(part, plane) {
   const matrix = part.drawn();
   const sides = part.corners(matrix).map((c) => plane.distanceToPoint(c));
-  if (Math.min(...sides) > 0 || Math.max(...sides) < 0) return [];
+  if (Math.min(...sides) > 0 || Math.max(...sides) < 0) return { segments: [], bent: [] };
   const local = plane.clone().applyMatrix4(matrix.clone().invert());
-  const { position, index } = part.shape;
+  const { position, index, curved } = part.shape;
   const height = (i) => local.normal.x * position[i * 3] + local.normal.y * position[i * 3 + 1] + local.normal.z * position[i * 3 + 2] + local.constant;
-  const out = [];
+  const [segments, bent] = [[], []];
   for (let t = 0; t < index.length; t += 3) {
     const h = [height(index[t]), height(index[t + 1]), height(index[t + 2])];
     if (h[0] > 0 === h[1] > 0 && h[1] > 0 === h[2] > 0) continue;
@@ -502,9 +530,22 @@ function cutOutline(part, plane) {
       if (h[k] > 0 === h[j] > 0) continue;
       ends.push(part.shape.vertex(index[t + k]).lerp(part.shape.vertex(index[t + j]), h[k] / (h[k] - h[j])).applyMatrix4(matrix));
     }
-    if (ends[0].distanceToSquared(ends[1]) > 1e-10) out.push(...ends);
+    if (ends[0].distanceToSquared(ends[1]) > 1e-10) {
+      segments.push(...ends);
+      bent.push(Boolean(curved[index[t]]));
+    }
   }
-  return out;
+  return { segments, bent };
+}
+
+/** The places where an outline turns. A curve turns by 15 degrees at most from one triangle to the next. */
+function outlineCorners({ segments, bent }) {
+  const ends = Map.groupBy(segments.keys(), (i) => spot(segments[i]));
+  return [...ends.values()].flatMap((at) => {
+    const [a, b] = at.map((i) => segments[i ^ 1].clone().sub(segments[i]).normalize());
+    if (!b || (at.length === 2 && a.dot(b) < -Math.cos((20 * Math.PI) / 180))) return [];
+    return [{ point: segments[at[0]], rough: at.some((i) => bent[i >> 1]) }];
+  });
 }
 
 /** Fill a closed outline with triangles. Returns their corners, or nothing when the part's surface has gaps. */
@@ -512,8 +553,7 @@ function fillOutline(segments, normal) {
   const u = new Vector3(normal.y, normal.z, normal.x); // the plane is always square to an axis
   const v = normal.clone().cross(u);
   const links = new Map(); // place -> the segments that end there
-  const place = (p) => `${Math.round(p.dot(u) * 1e3)},${Math.round(p.dot(v) * 1e3)}`;
-  const names = segments.map(place);
+  const names = segments.map(spot);
   names.forEach((name, i) => links.set(name, [...(links.get(name) ?? []), i]));
   const used = new Set();
   const loops = [];

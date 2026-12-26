@@ -128,7 +128,7 @@ dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .slider .beyond { color: var(--error); font-weight: 600; }
 .finding {
   display: block; width: 100%; text-align: left; white-space: normal; margin-bottom: 6px; padding: 7px 10px;
-  border-left: 4px solid var(--severity);
+  border-left: 4px solid var(--severity); overflow-wrap: anywhere;
 }
 .finding[aria-pressed="true"] { background: var(--chosen); color: var(--text); border-color: var(--accent); border-left-color: var(--severity); }
 .finding b { color: var(--severity); text-transform: capitalize; }

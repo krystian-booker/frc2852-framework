@@ -3,7 +3,7 @@
 import { Vector3 } from "three";
 import { OrbitControls } from "./vendor/three/OrbitControls.js";
 import { Ink, markColor, massCaption } from "./annotate.js";
-import { describePick, measure, snap, worldPoint } from "./measure.js";
+import { describePick, isShown, measure, snap, worldPoint } from "./measure.js";
 import { inches, jointValue, length, loadModel, mass, outsideLimits } from "./model.js";
 import { boxCorners, SEVERITY, Stage, VIEWS } from "./stage.js";
 import { Tree } from "./tree.js";
@@ -17,6 +17,7 @@ const stage = new Stage($("gl"));
 const ink = new Ink($("ink").getContext("2d"), stage);
 matchSize();
 stage.aim(directionOf("iso"), UP, 1000);
+stage.show.limits = false; // they are larger than the robot, so they are drawn only when somebody asks
 const controls = new OrbitControls(stage.camera, $("gl"));
 controls.target = stage.target;
 controls.zoomToCursor = true;
@@ -24,7 +25,7 @@ controls.enableDamping = false;
 controls.addEventListener("change", redraw);
 
 const extra = { axes: false, mass: false, interfaces: false }; // drawn by the ink layer
-const measuring = { on: false, picks: [], hover: null };
+const measuring = { on: false, picks: [], hover: null, note: "" };
 let model = null;
 let finding = null; // the one being looked at
 let flight = 0;
@@ -80,7 +81,7 @@ function draw(sharpness = 2) {
   }
   ink.overlayNames();
   if (extra.mass) ink.centerOfMass();
-  if (finding && !stage.explode) ink.marker(stage.closeUp(finding.at, finding.found).getCenter(new Vector3()), SEVERITY[finding.severity], finding.severity);
+  if (finding && !stage.explode && isPosed(finding.pose)) ink.marker(stage.closeUp(finding.at, finding.found).getCenter(new Vector3()), SEVERITY[finding.severity], finding.severity);
   if (measuring.picks.length === 2) ink.measurement(measure(...measuring.picks));
   else if (measuring.picks.length) ink.measurement({ ends: measuring.picks.map(worldPoint) });
   if (measuring.on && measuring.hover) {
@@ -96,6 +97,8 @@ function refresh() {
   stage.update();
   tree.draw();
   showDetails();
+  measuring.hover = null;
+  if (measuring.picks.some((p) => !isShown(stage, p))) dropPicks("something that it went to is no longer in the picture");
   showMeasurement();
   showCut();
   const any = stage.selected.size > 0;
@@ -222,7 +225,12 @@ function list(pairs) {
   return el("dl", {}, ...pairs.filter(([, v]) => v !== null && v !== undefined && v !== "").flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
 }
 
-const sizeOf = ({ min, max }) => `${max.clone().sub(min).toArray().map((v) => (v / 25.4).toFixed(3)).join(" × ")} in`;
+/** Lengths in inches. One that is not `exact` comes from triangles, which are up to 0.1 mm inside a curved surface. */
+function sizeOf(lengths) {
+  const rough = lengths.every(({ exact }) => !exact);
+  const words = lengths.map(({ mm, exact }) => (exact || rough ? "" : "about ") + (mm / 25.4).toFixed(exact ? 3 : 2));
+  return `${rough ? "about " : ""}${words.join(" × ")} in`;
+}
 
 const REPRESENTATION = {
   exact: "Exact",
@@ -240,7 +248,7 @@ function showDetails() {
   }
   const m = model.massOf(parts);
   if (parts.length > 1) {
-    const size = stage.bounds(parts, (p) => p.matrix);
+    const size = stage.extent(parts).getSize(new Vector3()).toArray().map((mm) => ({ mm, exact: false }));
     $("details").replaceChildren(
       el("p", { class: "part-name" }, `${parts.length} parts`),
       list([
@@ -267,7 +275,7 @@ function showDetails() {
       ["Material", data.material],
       ["Mass", massText],
       ["Geometry", badge(REPRESENTATION[data.representation] ?? data.representation, !parts[0].approximate)],
-      ["Size", sizeOf(shape)],
+      ["Size", sizeOf(shape.size)],
       ["Moves with", data.moves_with.join(", ")],
       ["Interfaces", data.interfaces.map((i) => i.name).join(", ")],
       ["Tags", data.tags.join(", ")],
@@ -275,19 +283,22 @@ function showDetails() {
   );
 }
 
+/** Whether every joint is at the value given here. */
+const isPosed = (pose) => Object.keys(pose).every((k) => Math.abs(pose[k] - model.pose[k]) < 1e-6);
+
 function showJoints() {
   const joints = Object.entries(model.joints);
   $("motion").hidden = !joints.length;
   const names = ["home", ...Object.keys(model.configurations).filter((n) => n !== "home")];
   $("configurations").replaceChildren(...names.map((name) => {
-    const target = model.resolvePose(name);
-    const active = Object.keys(target).every((k) => Math.abs(target[k] - model.pose[k]) < 1e-6);
-    return el("button", { "aria-pressed": String(active), onclick: () => setPose(name) }, words(name));
+    return el("button", { "aria-pressed": String(isPosed(model.resolvePose(name))), onclick: () => setPose(name) }, words(name));
   }));
   $("joints").replaceChildren(...joints.map(([path, joint]) => {
+    const step = joint.kind === "revolute" ? 0.5 : 0.25;
     const input = el("input", {
-      type: "range", min: joint.lower, max: joint.upper, step: joint.kind === "revolute" ? 0.5 : 0.25, disabled: Boolean(joint.follows), "aria-label": path,
-      oninput: () => setPose({ ...model.freeOnly(model.pose), [path]: Number(input.value) }),
+      // A slider moves in whole steps from its start, so it goes one step past a limit that lies between two.
+      type: "range", min: joint.lower, max: joint.lower + Math.ceil((joint.upper - joint.lower) / step - 1e-6) * step, step, disabled: Boolean(joint.follows), "aria-label": path,
+      oninput: () => setPose({ ...model.freeOnly(model.pose), [path]: Math.min(Number(input.value), joint.upper) }),
     });
     const follows = joint.follows ? ` · follows ${joint.follows} × ${joint.ratio}` : "";
     return el("label", { class: "slider", "data-joint": path },
@@ -314,8 +325,7 @@ function setPose(values) {
   updateJoints();
   const chips = [...$("configurations").children];
   ["home", ...Object.keys(model.configurations).filter((n) => n !== "home")].forEach((name, i) => {
-    const target = model.resolvePose(name);
-    chips[i].setAttribute("aria-pressed", String(Object.keys(target).every((k) => Math.abs(target[k] - model.pose[k]) < 1e-6)));
+    chips[i].setAttribute("aria-pressed", String(isPosed(model.resolvePose(name))));
   });
   refresh();
 }
@@ -410,7 +420,7 @@ function look(f, button) {
   if (again) return refresh();
   const found = (f.parts ?? []).map((path) => model.byPath.get(path)).filter(Boolean);
   if (stage.explode) setExplode(0); // the place of a finding is on the assembled robot
-  if (f.pose) setPose(model.freeOnly(f.pose));
+  setPose(f.pose ? model.freeOnly(f.pose) : "home"); // one without a pose is about the robot at home
   found.forEach((p, i) => {
     stage.marked.set(p, markColor(i));
     stage.hidden.delete(p);
@@ -420,7 +430,7 @@ function look(f, button) {
   stage.selected.clear();
   button.setAttribute("aria-pressed", "true");
   if (f.at || found.length) {
-    finding = { ...f, found, source: f };
+    finding = { ...f, found, source: f, pose: model.pose }; // its place means nothing in another pose
     refresh();
     fit(stage.closeUp(f.at, found));
   } else refresh();
@@ -436,11 +446,17 @@ function leaveFinding() {
 // Measuring -----------------------------------------------------------------------------------------------
 
 function setMeasuring(on) {
-  Object.assign(measuring, { on, picks: [], hover: null });
+  Object.assign(measuring, { on, picks: [], hover: null, note: "" });
   $("measure").setAttribute("aria-pressed", String(on));
   $("stage").classList.toggle("measuring", on);
   showMeasurement();
   redraw();
+}
+
+/** Forget the picks. A length that is no longer true must not stay on the page. */
+function dropPicks(why) {
+  measuring.note = `The measurement was cleared: ${why}.`;
+  measuring.picks = [];
 }
 
 function showMeasurement() {
@@ -449,13 +465,17 @@ function showMeasurement() {
   const { picks } = measuring;
   const lines = picks.map((p, i) => el("p", { class: "quiet" }, `${i + 1}. ${describePick(p)}`));
   if (picks.length < 2) {
+    if (measuring.note) lines.push(el("p", { class: "note" }, measuring.note));
     lines.push(el("p", {}, picks.length ? "Click the second point." : "Click the first point. Corners and hole centres snap."));
   } else {
     const m = measure(...picks);
+    const slanted = m.faces > 0.005 && m.along > 0.005;
     lines.unshift(
-      el("p", { class: "big", id: "distance" }, length(m.distance)),
+      el("p", { class: "big", id: "distance" }, (m.rough ? "about " : "") + length(m.distance)),
+      slanted ? el("p", { class: "note" }, "The two places are in different faces, so this is the slanted distance.") : "",
       list([
         ["Between faces", m.faces === null ? null : length(m.faces)],
+        ["Along the faces", slanted ? length(m.along) : null],
         ["Along X", length(m.delta.x)],
         ["Along Y", length(m.delta.y)],
         ["Along Z", length(m.delta.z)],
@@ -483,9 +503,10 @@ $("gl").addEventListener("pointerup", (e) => {
   if (!pressed || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 4) return;
   pressed = null;
   if (measuring.on) {
-    const pick = snap(stage, ...position(e), measuring.hover?.part);
+    const pick = snap(stage, ...position(e));
     if (!pick) return;
     measuring.picks = [...(measuring.picks.length === 2 ? [] : measuring.picks), pick];
+    measuring.note = "";
     showMeasurement();
     redraw();
     return;
@@ -512,7 +533,7 @@ $("gl").addEventListener("pointermove", (e) => {
     const at = moved;
     moved = null;
     if (measuring.on) {
-      measuring.hover = snap(stage, ...at, measuring.hover?.part);
+      measuring.hover = snap(stage, ...at);
       $("hover").textContent = measuring.hover ? describePick(measuring.hover) : "";
       redraw();
     } else {
@@ -608,15 +629,15 @@ async function load() {
   const keep = (parts) => new Set([...parts].map((p) => fresh.byPath.get(p.path)).filter(Boolean));
   const pose = fresh.freeOnly(model ? model.pose : fresh.start);
   const first = !model;
-  const picks = measuring.picks.map((p) => ({ ...p, part: fresh.byPath.get(p.part.path) }));
   leaveFinding();
   stage.hidden = keep(stage.hidden);
   stage.selected = keep(stage.selected);
   stage.ghosted = keep(stage.ghosted);
   if (stage.only) stage.only = keep(stage.only);
   if (!stage.only?.size) stage.only = null;
-  measuring.picks = picks.every((p) => p.part) ? picks : [];
-  measuring.hover = null;
+  const other = measuring.picks.find((p) => fresh.byPath.get(p.part.path)?.shape.key !== p.part.shape.key);
+  if (other) dropPicks(`${other.part.path} has changed`);
+  measuring.picks = measuring.picks.map((p) => ({ ...p, part: fresh.byPath.get(p.part.path) }));
   model = fresh;
   stage.setModel(model);
   model.setPose(pose);
@@ -626,6 +647,9 @@ async function load() {
   $("settings").title = `Changed with --set: ${settings || "nothing"}`;
   $("settings").hidden = settings === null;
   document.title = [model.name, model.design, settings].filter(Boolean).join(", ");
+  const limits = model.overlays.some((o) => o.kind !== "keep_out");
+  $("limits").disabled = !limits;
+  $("limits").nextSibling.textContent = limits ? " Size limits" : " Size limits: none in this model";
   tree.setModel(model);
   showJoints();
   showNotes();

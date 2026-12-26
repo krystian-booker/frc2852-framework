@@ -12,8 +12,10 @@ Every command except ``viewer`` takes ``--json``. ``docs/guides/command-line.md`
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
+import math
 import os
 import re
 import signal
@@ -75,16 +77,32 @@ def _numbers(option: str, pairs: Sequence[str] | None, how: str) -> dict[str, fl
 
     out = {}
     for name, _, value in (p.partition("=") for p in pairs or ()):
-        try:
+        with contextlib.suppress(ValueError):
             out[name.strip()] = float(value)
-        except ValueError:
-            raise DesignError(f"cannot read {option} {name}={value}; write {option} {how}") from None
+        if not math.isfinite(out.get(name.strip(), math.nan)):
+            raise DesignError(f"cannot read {option} {name}={value}; write {option} {how}")
     return out
 
 
 def _about(d: Any) -> dict[str, Any]:
     """Which design an answer is about, and what was changed in it."""
     return {"design": d.name, "settings": d.settings}
+
+
+def _boxes(d: Any, season: int | None = None) -> list[Any]:
+    """What the viewer draws round a design: its keep-out zones, and the size limits when it names a season."""
+    from frccad.rules.overlays import season_overlays
+    from frccad.rules.registry import SeasonDataError
+    from frccad.values import MissingDataError
+    from frccad.viewer.overlays import zones
+
+    year = d.season if season is None else season
+    limits = []
+    if year is not None and d.subsystem is None:
+        # What does not stand on the floor has no limits to draw. The checks say so, and why.
+        with contextlib.suppress(MissingDataError, SeasonDataError, FileNotFoundError):
+            limits = season_overlays(d.assembly, year)
+    return [*zones(d.assembly), *limits]
 
 
 def _without_maker_cad(d: Any, target: str) -> list[str]:
@@ -185,7 +203,7 @@ def build(target: Target = "", settings: Settings = None, out: Out = None, as_js
         from frccad.core import geometry
         from frccad.core.part import LOD
         from frccad.export.glb import write_glb
-        from frccad.viewer.overlays import viewer_extras, zones
+        from frccad.viewer.overlays import viewer_extras
 
         start = time.perf_counter()
         d = _design(target, settings)
@@ -193,7 +211,7 @@ def build(target: Target = "", settings: Settings = None, out: Out = None, as_js
         path = write_glb(
             d.assembly,
             _folder(out, target) / f"{d.name}.glb",
-            extras=viewer_extras(overlays=zones(d.assembly), settings=d.settings, design=d.target),
+            extras=viewer_extras(overlays=_boxes(d), settings=d.settings, design=d.target),
         )
         shapes = Counter(p.part.representation(LOD.MECHANICAL).value for p in parts)
         guesses = {p.part.description: g for p in parts if (g := list(getattr(p.part, "guesses", list)()))}
@@ -233,7 +251,7 @@ def validate(
         from frccad.checks import parallel
         from frccad.checks.suite import exit_code, summary, to_dict
         from frccad.export.glb import write_glb, write_whole
-        from frccad.viewer.overlays import viewer_extras, zones
+        from frccad.viewer.overlays import viewer_extras
 
         d = _design(target, settings)
         report = parallel.validate(d, only=only or (), season=season)
@@ -241,7 +259,7 @@ def validate(
         folder = _folder(out, target)
         words = json.dumps(data, indent=2, default=plain, allow_nan=False) + "\n"
         saved = write_whole(folder / "validation.json", words.encode())
-        extras = viewer_extras(report, zones(d.assembly), settings=d.settings, design=d.target)
+        extras = viewer_extras(report, _boxes(d, season), settings=d.settings, design=d.target)
         model = write_glb(d.assembly, folder / f"{d.name}.glb", extras=extras)
         text = summary(report, most=most)
         if said := note_lines(d.assembly):
@@ -263,9 +281,11 @@ def render(
     section: Annotated[str | None, typer.Option("--section", help="cut open, such as y=25 or x")] = None,
     isolate: Annotated[list[str] | None, typer.Option("--isolate", help="show only these parts")] = None,
     hide: Annotated[list[str] | None, typer.Option("--hide", help="leave these parts out")] = None,
-    explode: Annotated[float, typer.Option("--explode", help="0 is assembled, 1 is far apart")] = 0.0,
+    explode: Annotated[float, typer.Option("--explode", min=0, help="0 is assembled, 1 is far apart")] = 0.0,
     travel: Annotated[str | None, typer.Option("--travel", help="show this joint in six places")] = None,
-    problems: Annotated[int, typer.Option("--problems", help="close-ups of the N worst findings")] = 0,
+    problems: Annotated[
+        int, typer.Option("--problems", min=0, help="close-ups of the N worst findings")
+    ] = 0,
     maker_cad: MakerCad = False,
     out: Out = None,
     as_json: Json = False,
@@ -302,9 +322,16 @@ def render(
         if problems:
             found = [f for f in ranked(parallel.validate(d)) if f.severity is not Severity.INFO and f.parts]
             # The finding decides the pose and the cuts of its own pictures.
-            near = {k: v for k, v in look.items() if k not in {"pose", "section", "explode"}}
+            own = {"pose", "section", "explode"}
+            if ignored := [f"--{k}" for k in look if k in own and look[k]]:
+                warnings.append(f"close-ups have a pose and cuts of their own, without {', '.join(ignored)}")
+            near = {k: v for k, v in look.items() if k not in own}
             for n, f in enumerate(found[:problems], 1):
-                files.append(headless.close_up(d.assembly, f, folder / f"problem-{n}-{f.check}.png", **near))
+                file = folder / f"problem-{n}-{f.check}.png"
+                try:
+                    files.append(headless.close_up(d.assembly, f, file, **near))
+                except headless.NotShownError as why:
+                    warnings.append(f"no picture of problem {n} with this --isolate and --hide: {why}")
         if view and not travel:
             files += headless.render(d.assembly, view, folder, **look)
         elif not files:
@@ -812,6 +839,8 @@ def main() -> None:
     from frccad.rules.__main__ import app as rules
 
     app.add_typer(rules, name="rules")
+    # A program that stops this one gets the same tidy end as Ctrl+C: helpers stop, and temporary files go.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     app()
 
 

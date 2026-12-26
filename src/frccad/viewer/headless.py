@@ -20,7 +20,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypedDict, Unpack
+from typing import Any, Literal, TypedDict, Unpack, get_args
 
 from frccad.checks.findings import Finding
 from frccad.checks.interference import Overlap
@@ -34,6 +34,8 @@ from frccad.viewer.server import ViewerServer
 
 VIEWS = ("iso", "front", "back", "left", "right", "top", "bottom", "iso_back")
 Axis = Literal["x", "y", "z"]
+Style = Literal["shaded", "xray", "lines"]
+Extra = Literal["axes", "boxes", "interfaces", "mass"]
 Pose = str | Mapping[str, float]
 Source = Assembly | Path | str
 
@@ -46,6 +48,10 @@ class View:
     eye: Vec3
     up: Vec3 = (0, 0, 1)
 
+    def __post_init__(self) -> None:
+        if not any(self.eye) or not all(map(math.isfinite, (*self.eye, *self.up))):
+            raise ValueError(f"view {self.name!r}: eye={self.eye}, up={self.up} is no direction to look from")
+
 
 @dataclass(frozen=True, slots=True)
 class Section:
@@ -57,6 +63,12 @@ class Section:
     axis: Axis
     at: float | None = None
     remove: Literal["+", "-"] | None = None
+
+    def __post_init__(self) -> None:
+        _one_of("section axis", self.axis, get_args(Axis))
+        _one_of("side to remove", self.remove, ("+", "-", None))
+        if self.at is not None and not math.isfinite(self.at):
+            raise ValueError(f"a section needs a position in mm, not {self.at}")
 
     @classmethod
     def parse(cls, text: str) -> Section:
@@ -83,18 +95,38 @@ class Look(TypedDict, total=False):
     explode: float  # 0 is assembled; 1 doubles every part's distance from the middle
     highlight: Sequence[str]  # each entry gets its own colour, and everything else fades
     overlays: Sequence[Overlay] | None  # replaces the overlays stored in the GLB
-    style: Literal["shaded", "xray", "lines"]
-    show: Sequence[Literal["axes", "boxes", "interfaces", "mass"]]
+    style: Style
+    show: Sequence[Extra]
     perspective: bool  # off by default, because the scale bar is exact only without it
     dark: bool
     about: str  # more for the first line of the heading, such as the settings of the design
     lod: LOD  # MECHANICAL, or DETAILED for the maker's own CAD; only when ``source`` is an assembly
 
 
+class NotShownError(ValueError):
+    """``isolate`` and ``hide`` leave out what the picture is about."""
+
+
+def _one_of(what: str, value: object, known: Sequence[object]) -> None:
+    if value not in known:
+        raise ValueError(f"no {what} {value!r}; use one of {', '.join(map(str, known))}")
+
+
 def _checked(look: Look) -> Look:
     """A misspelled option would otherwise be ignored, and the picture would show something else."""
     if wrong := set(look) - set(Look.__annotations__):
         raise TypeError(f"no option {', '.join(sorted(wrong))}; use {', '.join(Look.__annotations__)}")
+    _one_of("style", look.get("style", "shaded"), get_args(Style))
+    for extra in look.get("show", ()):
+        _one_of("extra to show", extra, get_args(Extra))
+    if min(size := look.get("size", (1, 1))) < 1:
+        raise ValueError(f"a picture needs a width and a height in pixels, not {size}")
+    if not 0 <= look.get("explode", 0) < math.inf:
+        raise ValueError(f"explode is 0 or more, not {look.get('explode')}")
+    if isinstance(pose := look.get("pose"), Mapping) and (
+        wrong := [j for j, v in pose.items() if not math.isfinite(v)]
+    ):
+        raise ValueError(f"joint {', '.join(wrong)} needs a number")
     return look
 
 
@@ -257,7 +289,11 @@ def travel(
         if joint not in info["joints"]:
             raise KeyError(f"no joint named {joint!r}; known: {', '.join(info['joints']) or 'none'}")
         limits, pose = info["joints"][joint], look.get("pose")
-        base = info["configurations"].get(pose, {}) if isinstance(pose, str) else dict(pose or {})
+        if isinstance(pose, str):
+            _one_of("configuration", pose, ("home", *info["configurations"]))
+            base = info["configurations"].get(pose, {})
+        else:
+            base = dict(pose or {})
         count = max(steps, 2)
         values = [
             limits["lower"] + (limits["upper"] - limits["lower"]) * i / (count - 1) for i in range(count)
@@ -319,6 +355,7 @@ def close_up(source: Source, problem: Finding | Overlap, out: Path, **look: Unpa
     """Write one PNG of a finding or an overlap: from outside, then cut open along X, Y and Z.
 
     The parts involved are coloured and the rest fade. A finding's own pose is used unless ``pose`` is given.
+    When ``isolate`` or ``hide`` leaves all of them out, it raises :class:`NotShownError`.
     """
     studio = _shared_studio()
     with studio.lock:
@@ -330,6 +367,9 @@ def close_up(source: Source, problem: Finding | Overlap, out: Path, **look: Unpa
             parts, label, note = problem.parts, problem.severity.value, problem.message
             if problem.pose and look.get("pose") is None:
                 look["pose"] = _free(info, problem.pose)
+        about = [list(parts), list(look.get("isolate", ())), list(look.get("hide", ()))]
+        if parts and not studio.browser.evaluate(f"frccad.shown(...{json.dumps(about)})"):
+            raise NotShownError(f"{' and '.join(parts[:3])} would not be in the picture")
         look = {"highlight": parts, **look}
         focus = {"at": problem.at, "label": label, "parts": list(parts)}
         tiles = [_tile("iso", look, focus=focus, title="CLOSE-UP", note=note)]
