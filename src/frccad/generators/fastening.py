@@ -620,11 +620,11 @@ def _plan_threaded(
         clamped += [(f, w) for w in reach]
     if want.head == "shaft_end" and not clamped:
         if others:
+            names = " and ".join(f.name for f in others)
             raise FastenError(
-                f"{' and '.join(f.name for f in others)} end{'s' if len(others) == 1 else ''} below the end of "
-                f"{target.name}, so the head of "
-                f"the screw would hold only the shaft. Move the hub outwards, shorten the shaft, or name a "
-                f"spacer that stands on the hub in through"
+                f"the end of {target.name} stands out past {names}, so the head of the screw would hold only "
+                f"the shaft. Move the hub outwards, shorten the shaft, or name a spacer that stands on the "
+                f"hub in through"
             )
         clamped = [(target, (start, start))]  # the head sits on the shaft itself
     plan = _layered(index, axis, side, sorted(clamped, key=lambda c: c[1]), start, target,
@@ -1471,18 +1471,21 @@ def _line(made: MadePart, face: str, x: float, y: float) -> Frame:
 
 
 def _merge(cuts: list[_Cut]) -> None:
-    """A hole right through a part is one hole, whichever side each copy of the part is drilled from."""
+    """Measure holes right through a part from one side of it, so that copies facing both ways share them."""
+    sides: dict[int, str] = {}
     for i, cut in enumerate(cuts):
         made = _made(cut.leaf.part)
         assert made is not None
+        if cut.through != "all":
+            continue
+        side = sides.setdefault(id(made), cut.face)
+        line, face = _line(made, cut.face, cut.x, cut.y), made.faces()[side]
+        if side != cut.face and abs(_dot(face.z_axis, line.z_axis)) > 0.9999:
+            cut.face, (cut.x, cut.y, _) = side, face.inverse().point(line.origin)
         for other in cuts[:i]:
-            if _made(other.leaf.part) is not made or not cut.through == other.through == "all":
-                continue
-            line = _line(made, other.face, other.x, other.y)
-            offset, tilt = _line(made, cut.face, cut.x, cut.y).axis_offset(line)
-            if offset < SAME_HOLE and tilt < 0.1 and cut.hole == other.hole:
-                cut.face, cut.x, cut.y = other.face, other.x, other.y
-                break
+            here = _made(other.leaf.part) is made and (other.face, other.hole) == (cut.face, cut.hole)
+            if here and math.hypot(other.x - cut.x, other.y - cut.y) < SAME_HOLE:
+                cut.x, cut.y = other.x, other.y
 
 
 def _refuse_clashes(cuts: list[_Cut]) -> None:

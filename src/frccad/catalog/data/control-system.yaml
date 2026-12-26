@@ -223,14 +223,12 @@
             the SPARK MAX rule}}, interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {value: 50.8, unit: mm, status: manufacturer_verified,
               source: s2, note: 2.00 x 1.00 in}, spacing_y: {value: 25.4, unit: mm, status: manufacturer_verified, source: s2}, hole_diameter: {
               value: 5.0, unit: mm, status: manufacturer_verified, source: s2}, diagonal: {value: +x-y, unit: text, status: measured_from_cad,
-              source: s3}, screw_seat_height: {value: 19.43, unit: mm, status: measured_from_cad, source: s3, note: top of the case
-                at both holes; it is rounded for 1 mm round the hole}, screw_seat_diameter: {value: 10.4, unit: mm, status: measured_from_cad,
-              source: s3, note: smallest clear circle round any of the holes}}, count: 2, hole: '#10 clearance, two holes on the diagonal'}],
-      prices: [{value: 60.0, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [center_of_mass], notes: '2027 legality PROVISIONAL
-        until the game manual is published at Kickoff (2027-01-09). Page said coming soon, ahead of Kickoff; FIRST announced it as newly
-        legal (s4). The team does not own it; outside the allowed controller list.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-3350.STEP',
-          bytes: 4487684, sha256: 77270dd526b93b67c7ea299c5697babe2879ff8fbaa1eebe22bc78deca20a9d3, name: REV-11-3350.STEP}]}, {id: ctre.pdp-2,
-      category: electrical, name: Power Distribution Panel 2.0, manufacturer: CTR Electronics, part_number: 24-806880, datasheet_url: 'https://ctre.download/files/user-manual/PDP%202.0%20User''s%20Guide.pdf',
+              source: s3}}, count: 2, hole: '#10 clearance, two holes on the diagonal'}], prices: [{value: 60.0, currency: USD, source: s1,
+          retrieved: 2026-12-25}], unknown: [center_of_mass], notes: '2027 legality PROVISIONAL until the game manual is published at
+        Kickoff (2027-01-09). Page said coming soon, ahead of Kickoff; FIRST announced it as newly legal (s4). The team does not own
+        it; outside the allowed controller list.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-3350.STEP', bytes: 4487684,
+          sha256: 77270dd526b93b67c7ea299c5697babe2879ff8fbaa1eebe22bc78deca20a9d3, name: REV-11-3350.STEP}]}, {id: ctre.pdp-2, category: electrical,
+      name: Power Distribution Panel 2.0, manufacturer: CTR Electronics, part_number: 24-806880, datasheet_url: 'https://ctre.download/files/user-manual/PDP%202.0%20User''s%20Guide.pdf',
       sources: {s1: {url: 'https://ctre.download/files/user-manual/PDP%202.0%20User''s%20Guide.pdf', kind: manual, retrieved: 2026-12-25},
         s2: {url: 'https://frcdocs.readthedocs.io/en/latest/docs/controls-overviews/control-system-hardware.html', kind: manual, retrieved: 2026-12-25},
         s3: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf', kind: manual, retrieved: 2026-12-25}},

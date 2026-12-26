@@ -6,6 +6,7 @@ Expected numbers come from outside the code: ASME B18.3 and B1.1 tables, drill c
 from __future__ import annotations
 
 import math
+import re
 
 import pytest
 
@@ -27,6 +28,7 @@ from frccad.parts.fasteners import (
 )
 from frccad.parts.spacers import CrushBlock, Spacer, Standoff, TurnedSpacer, spacer
 from frccad.parts.stock import HexShaft, RectTube
+from frccad.select.fasteners import choose_rivet_nut
 from frccad.units import inch
 from frccad.values import MissingDataError
 
@@ -104,6 +106,55 @@ def test_a_length_in_mm_and_in_inches_is_one_part() -> None:
 def test_long_screws_are_not_threaded_to_the_head() -> None:
     assert Screw(length=inch(0.5)).thread_start == 0
     assert Screw(length=inch(2)).thread_start == pytest.approx(inch(2 - 0.875))  # Unbrako LT
+
+
+@pytest.mark.parametrize(
+    ("size", "head", "length", "start"),
+    [
+        ("M5", "socket", 25, 0),  # Unbrako US Product Guide p. 19: threaded to the head
+        ("M5", "socket", 30, 8),  # p. 18: LG 8
+        ("M6", "socket", 35, 11),
+        ("M3", "socket", 25, 7),  # p. 18 says 7 and p. 19 says fully threaded: the worse one counts
+        ("M8", "socket", 40, 12),
+        ("M4", "flat", 30, 0),  # p. 42
+        ("M4", "flat", 35, 15),  # p. 41: LG 15
+        ("10-32", "flat", inch(1.5), inch(0.62)),  # p. 44
+        ("M8", "button", 40, 0),  # p. 49: all supplied with full thread
+        ("10-32", "shaft_end", inch(3.75), inch(2.75)),  # REV-21-3741.STEP: 1 in of thread
+    ],
+)
+def test_where_the_thread_starts(size, head, length, start) -> None:
+    s = Screw(thread=size, head=head, length=length)
+    assert s.thread_start == pytest.approx(start, abs=0.15)
+    assert s.shank_end == s.thread_start
+
+
+def test_a_neck_is_not_a_shank() -> None:
+    s = Screw(head="shaft_end", length=inch(0.5))  # REV-21-2805.STEP: thread from 2.1 mm, 3.81 mm neck above
+    assert s.thread_start == pytest.approx(2.1)
+    assert s.shank_end == 0
+
+
+def test_unknown_thread_length_is_not_called_full() -> None:
+    with pytest.raises(MissingDataError, match="thread_length"):
+        _ = Screw(head="shaft_end", length=inch(1.25)).thread_start  # REV's file shows no start
+
+
+def test_the_rivet_nut_docstring_runs() -> None:
+    call = re.search(r"``(frccad\.select\.fasteners\.)(choose_rivet_nut\(.*?\))``", RivetNut.__doc__ or "")
+    assert call is not None
+    nut = eval(call[2], {"choose_rivet_nut": choose_rivet_nut, "wall": inch(0.125)})
+    assert isinstance(nut, RivetNut)
+    assert nut.thread == "10-32"
+
+
+def test_holes_of_a_crush_block_are_bores() -> None:
+    block = CrushBlock(length=30, width=20, height=40)
+    block.drill("left", 10, 5, thread("10-32").hole("close"))
+    bore = block.interface("bore_1")
+    assert bore.frame.origin == pytest.approx((10, 10, -5))  # y on the left face points down
+    assert bore.frame.z_axis == pytest.approx((0, -1, 0))
+    assert bore.spec.length == 20
 
 
 def test_instructions_do_not_change_what_is_ordered() -> None:
