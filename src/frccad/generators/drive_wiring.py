@@ -40,12 +40,23 @@ SMALLEST = 27.0  # length and width that this layout fits in
 HUB_Y = -1.1  # middle of the hub: off centre, so that its battery cables have room to turn into it
 BREAKER = (-2.45, 5.42)
 PLUG = (2.64, 4.55)
+MODULE = 7.43  # from the side of the frame to the nearest motor controller of a module
+BESIDE_TUBE = 1.96  # from a crossmember to the breaker, so that its nut goes on beside the tube
 SYSTEMCORE = (-0.6, -8.2)
 MAIN_Y = (5.36, 5.95)  # where the negative and the positive battery cable turn into the hub
 LUG = (2.6, 0.9)  # X and Y of the battery's terminals from its middle (assumed: no drawing gives them)
 CONTACT = 0.345  # from the middle of an SB50 to each contact: a quarter of its width (estimated)
 CAPTIVE = 450.0  # mm of power wire that comes on a SPARK Flex: power_wire in the catalog, from REV
 TERMINAL = 7.5  # mm from the middle of the hub's battery input to each terminal: they are 15 mm apart
+
+
+def _up(base: SwerveDrivetrain) -> float:
+    """How far the panel moves to the left in a narrow frame, where the right modules are near the hub."""
+    return max(0.0, MODULE + 4.46 - to_inch(base.width / 2) - HUB_Y)
+
+
+def refuse(base: SwerveDrivetrain) -> None:
+    pass
 
 
 def crossmembers(base: SwerveDrivetrain) -> tuple[float, float]:
@@ -63,12 +74,7 @@ def power_panel(base: SwerveDrivetrain) -> Node:
     It is an L. The long leg lies across both crossmembers, beside the battery. The hub is between the back
     crossmember and the back rail. The corners are cut away over a bumper screw and beside a module.
     """
-    if min(base.length, base.width) < inch(SMALLEST) - 0.01:
-        raise ValueError(
-            f"this layout needs a frame at least {SMALLEST:g} in long and wide, not "
-            f"{to_inch(base.length):g} x {to_inch(base.width):g} in: the hub and its battery "
-            "cables have to fit between the modules"
-        )
+    refuse(base)
     x, y, _ = where_in(base, base.nodes["battery"]["mount"])
     if math.hypot(x, y) > 0.01:
         raise ValueError(
@@ -77,18 +83,22 @@ def power_panel(base: SwerveDrivetrain) -> Node:
             "your own with generators.electronics"
         )
     front, back = crossmembers(base)
-    x, rail = back - 3.2, to_inch(-base.length / 2)
+    up = _up(base)
+    x, y, rail = back - 3.2, HUB_Y + up, to_inch(-base.length / 2)
     west, east, near, far = rail + 0.06, front + 0.52, back + 0.52, x - 2.6
+    high = max(4.1, y + 4.65)
     outline = [
-        (far, HUB_Y - 4.85), (back - 0.7, HUB_Y - 4.85), (back - 0.7, -6.35), (near, -6.35), (near, 3.75),
-        (east, 3.75), (east, 6.75), (back - 0.52, 6.75), (back - 0.52, 4.1), (west, 4.1), (west, -4.4),
-        (far, -4.4),
+        (far, y - 4.85), (back - 0.7, y - 4.85), (back - 0.7, -6.35), (near, -6.35), (near, 3.75 + up),
+        (east, 3.75 + up), (east, 6.75 + up), (back - 0.52, 6.75 + up), (back - 0.52, high),
+        *([(far, high), (far, 4.1)] if high > 4.1 else []), (west, 4.1), (west, -4.4), (far, -4.4),
     ]  # fmt: skip
     plate = electronics_plate(
         {
-            "pdh": Spot(PDH(), inch(x), inch(HUB_Y), turn=-90),
-            "breaker": Spot(MainBreaker(), inch(BREAKER[0]), inch(BREAKER[1]), turn=180),
-            "plug": Spot(BatteryConnector(mated=True), inch(PLUG[0]), inch(PLUG[1])),
+            "pdh": Spot(PDH(), inch(x), inch(y), turn=-90),
+            "breaker": Spot(
+                MainBreaker(), inch(max(BREAKER[0], back + BESIDE_TUBE)), inch(BREAKER[1] + up), turn=180
+            ),
+            "plug": Spot(BatteryConnector(mated=True), inch(PLUG[0]), inch(PLUG[1] + up)),
         },
         outline=[(inch(a), inch(b)) for a, b in outline],
         name="power panel",
@@ -97,8 +107,8 @@ def power_panel(base: SwerveDrivetrain) -> Node:
     node = base.add(plate, "power", at=Frame.at(z=base.interface("front_top").frame.origin[2]))
     rivets = {
         "back_rail": [(rail + 0.62, y) for y in (-3.9, -0.1, 3.6)],
-        "crossmember_back": [(back, y) for y in (-5.8, 3.6, 6.25)],  # clear of the hub's wires
-        "crossmember_front": [(front, y) for y in (5.6, 6.25)],
+        "crossmember_back": [(back, y) for y in (-5.8, 3.6 + up, 6.25 + up)],  # clear of the hub's wires
+        "crossmember_front": [(front, y) for y in (5.6 + up, 6.25 + up)],
     }
     for name, places in rivets.items():
         points = [(inch(a), inch(b)) for a, b in places]
@@ -127,7 +137,7 @@ def battery_cables(base: SwerveDrivetrain, panel: Node) -> None:
     terminals = [panel["pdh_battery_input"].shifted(x=s * TERMINAL) for s in (1, -1)]
     outer, inner = sorted(terminals, key=lambda r: where_in(base, r)[0])
     (x_plus, _, z), (x_minus, _, _) = where_in(base, outer), where_in(base, inner)
-    minus, plus = MAIN_Y
+    minus, plus = (y + _up(base) for y in MAIN_Y)
     cable(
         base, panel["breaker_load_stud"], outer, gauge_awg=6, straight=inch(0.45), name="breaker_to_hub",
         via=[point_in(back - 1.2, plus, z), point_in(x_plus, plus, z), point_in(x_plus, plus - 1.95, z)],
@@ -187,17 +197,23 @@ def motor_leads(base: SwerveDrivetrain, panel: Node) -> None:
     level = where_in(base, hub_channel(base, panel, "left", 0))[2]
     ahead, over = front + 0.95, back + 0.38  # in front of one crossmember, and on top of the other
     behind = back - 3.2 - 2.22 - 1.0  # between the hub and the back rail
+    up, out = _up(base), to_inch(base.width / 2) - 13.75  # how much further out the modules are
+    ends, beside = to_inch(base.length / 2) - 2.925, min(out, 0.0)
     routes: dict[str, tuple[str, float, list[tuple[float, float, float]]]] = {
         # lead: (side of the hub, Y of its channel, the way there)
-        "fl_drive": ("left", 2.2, [(10.7, 2.2, 4.3)]),
-        "fl_steer": ("left", 2.55, [(ahead, 8.5, 2.5), (ahead, 2.55, 2.5), (ahead, 2.55, 4.35)]),
-        "fr_steer": ("left", -2.2, [(10.7, -2.2, 4.3)]),
-        "fr_drive": ("left", -2.55, [(ahead, -9.6, 4.1), (ahead, -2.55, 4.3)]),
-        "bl_drive": ("left", 2.9, [(over, 9.6, 4.1), (over, 6.4, 5), (over, 4, 5), (over, 2.9, level)]),
-        "br_steer": ("left", -4.6, [(over, -9.6, 4.1), (over, -6.3, 4.1), (over, -4.6, level)]),
-        "bl_steer": ("right", 2.5, [(behind, 4.2, 4.4), (behind, 2.5, level)]),
-        "br_drive": ("right", -3.2, [(behind, -4.9, 4.4), (behind, -3.2, level)]),
-    }
+        "fl_drive": ("left", 2.2, [(ends, 2.2, 4.3)]),
+        "fl_steer": ("left", 2.55, [(ahead, 8.5 + out, 2.5), (ahead, 2.55, 2.5), (ahead, 2.55, 4.35)]),
+        "fr_steer": ("left", -2.2, [(ends, -2.2, 4.3)]),
+        "fr_drive": ("left", -2.55, [(ahead, -9.6 - out, 4.1), (ahead, -2.55, 4.3)]),
+        "bl_drive": ("left", 2.9 + up, [
+            *([(over, 9.6 + out, 4.1)] if 9.6 + out > 8 + up else []), (over, 6.4 + up, 5), (over, 4 + up, 5), (over, 2.9 + up, level),
+        ]),
+        "br_steer": ("left", -4.6 + up, [
+            (over, -9.6 - out, 4.1), (over, -6.3 + up, 4.1), (over, -4.6 + up, level),
+        ]),
+        "bl_steer": ("right", 2.5 + beside, [(behind, 4.2 + out, 4.4), (behind, 2.5 + beside, level)]),
+        "br_drive": ("right", -3.2 - beside, [(behind, -4.9 - out, 4.4), (behind, -3.2 - beside, level)]),
+    }  # fmt: skip
     short = []
     for name, (side, y, way) in routes.items():
         corner, _, job = name.partition("_")
