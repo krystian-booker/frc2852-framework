@@ -793,10 +793,10 @@ def _hangs_low(fixed: Stage) -> Iterator[str]:
     assert isinstance(node.item, Plate)
     assert node.item.size is not None
     low = fixed.locate(node).origin[2] - node.item.size[1] / 2
-    if low < 0:
+    if low < -0.01:
         yield (
-            f"the gearbox plate reaches {-low:.0f} mm below the lower end of the uprights: keep that place "
-            "clear, or make legs that much longer"
+            f"the gearbox plate reaches {math.ceil(-low - 0.01)} mm below the lower end of the uprights: "
+            "keep that place clear, or make legs that much longer"
         )
 
 
