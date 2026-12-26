@@ -104,3 +104,7 @@ has looked at those results yet.
 
 - `ASSEMBLY.pdf` finds an order in which each part can get to its place. It does not know what is easiest for a person,
   and nobody has put a mechanism together with it yet. Write on the sheet what you did in another order.
+- Two rollers with rubber sleeves on one shaft: the sheet puts both sleeves on in one step, and one of them then has to
+  go over the other roller. Put each sleeve on its own tube before the tubes go on the shaft.
+- The sleeves for the bumper screws are listed on the bench, long before they are needed. They go in through the inside
+  wall of the frame, so put them in when you put the bumpers on.
