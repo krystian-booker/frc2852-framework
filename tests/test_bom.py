@@ -539,6 +539,20 @@ def test_the_parts_list_has_the_current_limit_of_every_motor():
     assert limit_lines(bom.current_limits, bom.no_limit)[-1].endswith("Ask a mentor before it runs")
 
 
+def test_a_mirrored_motor_has_its_current_limit_too():
+    """The other side of a robot is often the mirror image of the first, with a limit of its own."""
+    left, right = (motor("rev.neo-v1-1", current_limit_a=amps) for amps in (25, 30))
+    robot = assembly(
+        "robot", left=left, right=Mirrored(base=right), spare=Mirrored(base=motor("rev.neo-v1-1"))
+    )
+    bom = build_bom(robot)
+    assert bom.current_limits == (("left", 25), ("right", 30))
+    assert bom.no_limit == ("spare",)
+    notes = " ".join(note for line in bom.bought for note in line.notes)
+    assert "robot code: 25 A, left" in notes
+    assert "robot code: 30 A, right" in notes
+
+
 def test_the_lists_say_which_settings_were_changed(team, tmp_path):
     robot = assembly("robot", a=tube(500))
     bom = build_bom(robot, settings="length=12in")
