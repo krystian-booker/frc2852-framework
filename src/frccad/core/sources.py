@@ -29,7 +29,8 @@ from pathlib import Path
 
 import psutil
 
-START = int(psutil.Process().create_time() * 1e9)  # ns: everything was read after this
+# In ns. Everything was read after this. Linux may say it up to a second too early, which only costs time.
+START = int(psutil.Process().create_time() * 1e9)
 FRAMEWORK = Path(__file__).resolve().parent.parent
 _OF_A_DESIGN = frozenset({
     ".py", ".yaml", ".yml", ".csv", ".json", ".toml", ".txt",
