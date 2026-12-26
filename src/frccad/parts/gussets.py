@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from frccad.catalog.materials import density
 from frccad.catalog.registry import catalog, component
@@ -220,6 +220,10 @@ class TubePlug(BoughtPart):
 
     component_id: str = _PLUGS
     part_number: str | None = None
+
+    # Interfaces that put a face of this part in one plane with another, looking into this part. The faces end
+    # up side by side, so nothing presses on them.
+    lines_up: ClassVar[frozenset[str]] = frozenset({"flush"})
 
     def __post_init__(self) -> None:
         if not self.part_number:

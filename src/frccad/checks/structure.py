@@ -41,7 +41,9 @@ from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Profile, Shaft
 from frccad.core.part import LOD, Mirrored, Origin, Part, Representation
-from frccad.parts.fasteners import Thread, thread
+from frccad.parts.fasteners import Screw, ShoulderScrew, Thread, Washer, thread
+from frccad.parts.rollers import TubeSpacer
+from frccad.parts.spacers import Spacer, TurnedSpacer
 from frccad.units import inch
 from frccad.values import MissingDataError
 
@@ -50,6 +52,7 @@ SAME_ANGLE = 0.1  # degrees
 LOOSE = 0.5  # mm of diametral play before a shaft is not located. Estimated: printed slip fits use 0.3 mm
 PRESS_RANGE = (-0.15, 0.1)  # mm of diametral clearance that still counts as a press fit. Estimated.
 UNKNOWN_SCREW_PLAY = 0.25  # mm: used only when neither hole says which screw it is for
+HANGS = 0.5  # share of its rim that a washer or spacer keeps pressed when it hangs to one side. Estimated.
 SAME_SIZE = 0.1  # mm between the diameters of a rivet and a screw that suit the same hole. Estimated.
 HIDDEN_BEARING = 1.5  # mm: a bought part drawn without its inner bearing may be this far from its shaft
 WIDER = 1.6  # times a bearing's diameter: a wider hole is not there to hold it
@@ -167,13 +170,19 @@ def claims(ctx: Context) -> Iterator[Finding]:
 FLAT = 0.02  # mm: flat faces are exact in a mesh, so this only absorbs rounding
 
 
+def _lines_up(end: End) -> bool:
+    """Whether an interface only puts two faces in one plane, such as the end of a plug and of its tube."""
+    return end.interface.name in getattr(_plain(end.part), "lines_up", ())
+
+
 def _off_surface(model: Model, end: End) -> float | None:
     """How far an interface is above the nearest flat face that looks the same way; None without one."""
     m = model.mesh(end.part)
     local = end.frame.inverse().points(m.vertices)[m.faces]
     normal = np.cross(local[:, 1] - local[:, 0], local[:, 2] - local[:, 0])
     area = np.linalg.norm(normal, axis=1)
-    level = local[(area > 1e-6) & (normal[:, 2] > 0.9999 * area)][:, 0, 2]
+    way = -1 if _lines_up(end) else 1  # that one looks into its own part
+    level = local[(area > 1e-6) & (way * normal[:, 2] > 0.9999 * area)][:, 0, 2]
     return None if not len(level) else -float(level[np.argmin(np.abs(level))])
 
 
@@ -185,6 +194,7 @@ def _off_surface(model: Model, end: End) -> float | None:
     limits=[
         "one point of contact is enough; it does not measure how much of the faces meet",
         "joins with a gap, joins that slide, and joins marked clear are not looked at",
+        "a part that only lines up with another, such as a plug with its tube end, need not touch it",
     ],
 )
 def contact(ctx: Context) -> Iterator[Finding]:
@@ -223,7 +233,8 @@ def contact(ctx: Context) -> Iterator[Finding]:
                     )
                 wrong.add(key)
         a, b = placed[first.path], placed[second.path]
-        if not off and not model.touching(a, b, FLAT):
+        side_by_side = _lines_up(first) or _lines_up(second)
+        if not off and not side_by_side and not model.touching(a, b, FLAT):
             gap = model.distance(a, b)
             yield warning(
                 f"{label}: the join says these faces touch, but the parts are {gap:.2f} mm apart",
@@ -248,10 +259,13 @@ def contact(ctx: Context) -> Iterator[Finding]:
     assumes=[
         f"more than {LOOSE:g} mm of play means the bore does not locate the shaft (estimated)",
         "a join marked clear is meant to be loose",
+        f"a washer or spacer may be loose, while {HANGS:.0%} of its rim still presses when it hangs to one "
+        "side (estimated)",
     ],
     limits=[
         "uses the sizes the parts declare, not machining tolerances",
         "does not check that a shaft is held along its length",
+        "how far a screw goes into its thread is judged by fastening.engagement",
     ],
 )
 def fits(ctx: Context) -> Iterator[Finding]:
@@ -259,6 +273,7 @@ def fits(ctx: Context) -> Iterator[Finding]:
     axial = [j for j in axial if {type(e.interface.spec) for e in j[2:]} == {Shaft, Bore}]
     for label, join, moving, fixed in ctx.examine(axial):
         paths, fit = (moving.path, fixed.path), join.fit()
+        same: dict[str, Any] = {"unit": "mm", "repeats": ("power.bore-fit", *paths)}
         specs = [e.interface.spec for e in (moving, fixed)]
         shaft = next(s for s in specs if isinstance(s, Shaft))
         bore = next(s for s in specs if isinstance(s, Bore))
@@ -266,6 +281,8 @@ def fits(ctx: Context) -> Iterator[Finding]:
         round_bore = bore.profile is Profile.ROUND  # structure.bearing-holes judges bearings in these
         seated = round_bore and any(_is_seat(e) for e in (moving, fixed))
         pressed = join.contact == "press" and gap is not None and shaft.profile is bore.profile
+        on_shaft, around = (moving, fixed) if moving.interface.spec is shaft else (fixed, moving)
+        rim = _rim(around.part, on_shaft.part)
         if seated:
             pass  # only its place along the shaft is judged here
         elif pressed and gap is not None and not PRESS_RANGE[0] <= gap <= PRESS_RANGE[1]:
@@ -276,7 +293,7 @@ def fits(ctx: Context) -> Iterator[Finding]:
                 fix="choose a bore or bearing of the right size",
                 measured=gap,
                 limit=PRESS_RANGE[gap > 0],
-                unit="mm",
+                **same,
             )
         elif not fit.ok and not pressed:
             yield error(
@@ -285,8 +302,19 @@ def fits(ctx: Context) -> Iterator[Finding]:
                 fix="choose a bearing, hub or shaft with a matching profile and size",
                 measured=gap,
                 limit=0.0,
-                unit="mm",
+                **same,
             )
+        elif gap is not None and rim is not None and join.contact != "clear":
+            if gap / 2 > (1 - HANGS) * rim:
+                yield warning(
+                    f"{label}: with {gap:.2f} mm of play {around.path} can hang to one side, where "
+                    f"{max(rim - gap / 2, 0.0):.2f} mm of its {rim:.2f} mm rim still presses ({fit.reason})",
+                    *paths,
+                    fix="use the washer for this screw, or a spacer with a closer bore or a thicker wall",
+                    measured=gap,
+                    limit=2 * (1 - HANGS) * rim,
+                    **same,
+                )
         elif gap is not None and gap > LOOSE and join.contact == "touch" and shaft.profile != Profile.SPLINE:
             yield warning(
                 f"{label}: {gap:.2f} mm of play, so this bore does not locate the shaft ({fit.reason})",
@@ -294,9 +322,11 @@ def fits(ctx: Context) -> Iterator[Finding]:
                 fix='use a closer bore, or write contact="clear" if the shaft only passes through',
                 measured=gap,
                 limit=LOOSE,
-                unit="mm",
+                **same,
             )
         engaged = moving.interface.is_axial and _engagement(ctx, moving, fixed)
+        if join.contact == "thread" and isinstance(on_shaft.part, (Screw, ShoulderScrew)) and engaged:
+            continue  # part of an insert or nut is enough
         if isinstance(engaged, float) and engaged < min(bore.length, shaft.length) - SAME_PLACE:
             report = error if engaged <= SAME_PLACE else warning
             yield report(
@@ -305,8 +335,27 @@ def fits(ctx: Context) -> Iterator[Finding]:
                 fix="lengthen the shaft, or change at= so the bore sits fully on it",
                 measured=engaged,
                 limit=min(bore.length, shaft.length),
-                unit="mm",
+                **same,
             )
+
+
+def _rim(part: Part, shaft: Part) -> float | None:
+    """How wide the rim of a washer or spacer is that something presses on. None for any other part.
+
+    A washer is pressed only as far out as the head of its screw. What is beside a spacer is taken to be as
+    wide as the spacer.
+    """
+    part = _plain(part)
+    if isinstance(part, Washer):
+        outside, inside = part.outer_diameter, part.inner_diameter
+        if isinstance(shaft, (Screw, ShoulderScrew)):
+            outside = min(outside, shaft.bearing_diameter)
+    elif isinstance(part, (Spacer, TurnedSpacer, TubeSpacer)):
+        outside = part.outside_diameter
+        inside = part.bore if isinstance(part, TurnedSpacer) else part.inside_diameter
+    else:
+        return None
+    return (outside - inside) / 2
 
 
 def _engagement(ctx: Context, first: End, second: End) -> float:

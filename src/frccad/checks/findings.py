@@ -9,6 +9,12 @@ Four outcomes matter:
 
 A check that finds nothing wrong still records what it examined. "0 problems in 14 shafts" and "0
 problems because there were no shafts" are different results, and the report shows which one it was.
+
+Two checks can find the same fault. The less exact one then says so, and the report lists the fault once::
+
+    yield warning(..., repeats=("structure.empty-holes", plate.path))
+
+That finding is left out only when the named check did report those parts, just as severely or worse.
 """
 
 from __future__ import annotations
@@ -16,7 +22,7 @@ from __future__ import annotations
 import time
 import traceback
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -58,6 +64,9 @@ class Finding:
     pose: dict[str, float] | None = None
     data: dict[str, Any] = field(default_factory=dict)
     check: str = ""  # filled in by the runner
+    # The id of a check that may report this same fault, then the parts it has to name. The runner empties
+    # this when that check did not.
+    repeats: tuple[str, ...] = ()
 
 
 def error(message: str, *parts: str, **more: Any) -> Finding:
@@ -122,7 +131,7 @@ class CheckResult:
     method: Method
     examined: int  # how many things the check looked at; 0 means it did not apply
     seconds: float
-    findings: tuple[Finding, ...]
+    findings: tuple[Finding, ...]  # with those that repeat another check, which Report.findings leaves out
 
     @property
     def outcome(self) -> str:
@@ -143,7 +152,12 @@ class Report:
     results: tuple[CheckResult, ...]
 
     def findings(self, *severities: Severity) -> list[Finding]:
-        return [f for r in self.results for f in r.findings if not severities or f.severity in severities]
+        """Every fault once. :meth:`repeats` has what other checks said about the same ones."""
+        found = [f for r in self.results for f in r.findings if not f.repeats]
+        return [f for f in found if not severities or f.severity in severities]
+
+    def repeats(self) -> list[Finding]:
+        return [f for r in self.results for f in r.findings if f.repeats]
 
     @property
     def ok(self) -> bool:
@@ -196,7 +210,29 @@ def run_checks(context: Context, only: Iterable[str] = ()) -> Report:
         results.append(
             CheckResult(c.id, c.title, c.method, context.examined, time.perf_counter() - started, named)
         )
-    return Report(context.subject, tuple(results))
+    return Report(context.subject, _settle_repeats(results))
+
+
+def _settle_repeats(results: list[CheckResult]) -> tuple[CheckResult, ...]:
+    """Take the ``repeats`` mark off every finding that no other finding covers."""
+    first = [f for r in results for f in r.findings if not f.repeats]
+    return tuple(
+        replace(
+            r,
+            findings=tuple(
+                f if not f.repeats or any(covers(g, f) for g in first) else replace(f, repeats=())
+                for f in r.findings
+            ),
+        )
+        for r in results
+    )
+
+
+def covers(told: Finding, again: Finding) -> bool:
+    """Whether ``told`` already reports the fault in ``again``: the same parts, and no milder."""
+    if not again.repeats or told.check != again.repeats[0] or not {*again.repeats[1:]} <= {*told.parts}:
+        return False
+    return told.severity in (again.severity, Severity.ERROR) or again.severity is Severity.INFO
 
 
 def _fields(finding: Finding) -> dict[str, Any]:
