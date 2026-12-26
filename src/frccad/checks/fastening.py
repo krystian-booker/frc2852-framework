@@ -45,7 +45,7 @@ from frccad.core.assembly import Placed
 from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Hole
-from frccad.core.part import LOD, Mirrored, Part
+from frccad.core.part import LOD, Mirrored, Origin, Part
 from frccad.generators.fastening import (
     SMALL_HOLE,
     crossings,
@@ -60,6 +60,7 @@ from frccad.generators.fastening import (
 from frccad.parts.battery import BatteryStrap
 from frccad.parts.belts import Belt
 from frccad.parts.chain import Chain
+from frccad.parts.electrical import Wire
 from frccad.parts.fasteners import (
     HARDWARE,
     BlindRivet,
@@ -93,6 +94,7 @@ HOLDS_NUT = (
 )
 BLOCKED_VOLUME = 5.0  # mm^3: less is two faces touching
 PROBE = 0.3  # mm outside the hole
+SOFT = (Belt, Chain, BatteryStrap, Wire)  # these bend out of the way of a rigid part
 
 
 # Measuring ---------------------------------------------------------------------------------------------
@@ -226,11 +228,12 @@ def _spot(part: Part, index: int) -> str:
 
 
 class _Scene(Scene):
-    """A scene that looks parts up by identity, which is much faster than hashing their parameters."""
+    """A scene of parts that stay where they are, so it keeps each solid in its place."""
 
     def __init__(self) -> None:
         super().__init__()
         self._meshes: dict[int, geometry.Mesh] = {}
+        self._placed: dict[Placed, Any] = {}
 
     def mesh(self, placed: Placed) -> geometry.Mesh:
         found = self._meshes.get(id(placed.part))
@@ -238,12 +241,20 @@ class _Scene(Scene):
             found = self._meshes[id(placed.part)] = super().mesh(placed)
         return found
 
+    def _manifold(self, placed: Placed) -> Any:
+        if placed not in self._placed:
+            solid = super()._manifold(placed)
+            if solid is not None:
+                solid.num_tri()  # place it now, and not again in every question about it
+            self._placed[placed] = solid
+        return self._placed[placed]
+
 
 class _Study:
     """Every fastener of an assembly with what surrounds it. Built once and shared by the checks."""
 
     def __init__(self, ctx: Context) -> None:
-        self.parts = ctx.parts
+        self.parts = [p for p in ctx.parts if p.part.origin is not Origin.REFERENCE]  # no game pieces
         self.scene = _Scene()
         self.boxes = self.scene.boxes(self.parts) if self.parts else np.empty((0, 6))
         kinds = (Screw, ShoulderScrew, BlindRivet)
@@ -992,9 +1003,11 @@ def _come_out(study: _Study, stuck: dict[str, set[str]]) -> tuple[set[str], set[
     line. What comes apart can be built in the opposite order.
     """
     parts, left = {p.path: p for p in study.parts}, {f.path: f for f in study.fasteners}
-    goal: set[str] = set()  # what is over the screws, and in the way of the tool
-    for f in (left[path] for path, over in stuck.items() if not over & _held(left[path])):
-        goal.update(_in_the_way(study, f, _head(f)[1], -_head(f)[0] - STRAIGHT_TOOL, -0.02), stuck[f.path])
+    over: set[str] = set()  # the parts that cover a screw
+    goal: set[str] = set()  # and those in the way of its tool
+    for f in (left[path] for path, found in stuck.items() if not found & _held(left[path])):
+        over |= stuck[f.path]
+        goal.update(_in_the_way(study, f, _head(f)[1], -_head(f)[0] - STRAIGHT_TOOL, -0.02), over)
     gone: set[str] = set()
     covers = {path: {path} for path in goal}  # what stopped each part when it was last tried
     before = -1
@@ -1007,25 +1020,25 @@ def _come_out(study: _Study, stuck: dict[str, set[str]]) -> tuple[set[str], set[
             if covers[path] == {path} or covers[path] & gone:
                 covers[path] = _comes_off(study, parts[path], [p for p in study.parts if p.path not in gone])
                 gone |= set() if covers[path] else {path}
-        for path in set().union(*covers.values()) - covers.keys():
-            covers[path] = {path}
-    return {path for path, over in stuck.items() if over <= gone}, gone
+        if not over <= gone:  # what is only in the way of a tool is not worth taking more apart for
+            covers |= {path: {path} for path in set().union(*covers.values()) - covers.keys()}
+    return {path for path, found in stuck.items() if found <= gone}, gone
 
 
 def _comes_off(study: _Study, part: Placed, left: list[Placed]) -> set[str]:
     """What stops a part from moving away in a straight line, or nothing when some way is free.
 
-    A chain opens at its master link and a strap at its buckle. A belt comes off with one of its pulleys. None
-    of them stops a rigid part.
+    A chain opens at its master link, a strap at its buckle, and a wire at its connector. A belt comes off
+    with one of its pulleys. None of them stops a rigid part.
     """
-    if isinstance(part.part, (Chain, BatteryStrap)):
+    if isinstance(part.part, (Chain, BatteryStrap, Wire)):
         return set()
     scene = study.scene
     low, high = scene.boxes([part])[0].reshape(2, 3)
     if isinstance(part.part, Belt):
         pulleys = {p.path for p in study.near(low, high) if isinstance(p.part, Pulley)}
         return set() if pulleys - {p.path for p in left} else pulleys
-    others = [p for p in left if p.path != part.path and not isinstance(p.part, (Belt, Chain, BatteryStrap))]
+    others = [p for p in left if p.path != part.path and not isinstance(p.part, SOFT)]
     solid = scene._manifold(part)
     if solid is None:
         return {part.path}
@@ -1044,8 +1057,11 @@ def _comes_off(study: _Study, part: Placed, left: list[Placed]) -> set[str]:
     inside: dict[int, float] = {}
     stops: set[str] = set()
     for ahead, way in sorted(ways, key=lambda w: len(w[0])):  # the emptiest way first
+        whole = (solid + solid.translate(tuple(way * size))).hull()  # at least all that it passes through
+        near = [scene._manifold(others[i]) for i in ahead.tolist()]
+        free = all(b is not None and (whole ^ b).volume() <= BLOCKED_VOLUME for b in near)
         thick = float(np.abs(way) @ (high - low))
-        moved, hit = 0.0, set()
+        moved, hit = size if free else 0.0, set()
         while not hit and moved < size:
             here, box = solid.translate(tuple(way * moved)), (low + way * moved, high + way * moved)
             for i in ahead[

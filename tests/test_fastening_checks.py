@@ -15,10 +15,10 @@ from frccad.core.assembly import Assembly, Node
 from frccad.core.features import made
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole, HolePattern, Interface
-from frccad.core.part import LOD, Mirrored, Part
+from frccad.core.part import LOD, Mirrored, Origin, Part
 from frccad.generators.electronics import Spot, electronics_tray, fasten_devices
 from frccad.generators.fastening import Fastening, fasten, rivet
-from frccad.parts.electrical import device
+from frccad.parts.electrical import Wire, device
 from frccad.parts.fasteners import BlindRivet, Nut, Screw, ShoulderScrew, TeeNut, hex_key_reach, thread
 from frccad.parts.gussets import Gusset
 from frccad.parts.motors import motor
@@ -306,6 +306,36 @@ def test_screw_that_cannot_go_in() -> None:
     (f,) = found(a, "access", W)
     assert "lid is in the way" in f.message
     assert {n.name for n in r.fasteners} <= set(f.parts)
+
+
+class Ball(Plate):
+    """A flat game piece."""
+
+    default_origin = Origin.REFERENCE
+
+
+@pytest.mark.parametrize(("kind", "notes"), [(Plate, 1), (Ball, 0)])
+def test_a_game_piece_is_not_in_the_way_of_a_screw(kind, notes) -> None:
+    a, _, plate, _ = joint(face="top", thick=0.125, crush=None, into="tapped")
+    a.mount(a.add(kind(thickness=5, size=(80, 60)), "over")["bottom"], plate["top"], gap=8)
+    assert len(found(a, "access", I)) == notes
+    assert not found(a, "access", W)
+
+
+def test_a_wire_through_a_plate_stops_nothing() -> None:
+    """It has a corner on both sides of the hole, and comes out all the same: it bends."""
+    a = Assembly("t")
+    plate = Plate(thickness=6, size=(80, 60))
+    plate.drill("top", 0, 0, 10)
+    a.add(plate, "plate", at=Frame.identity())
+    a.add(
+        Wire(gauge_awg=12, path=((-60, 0, 40), (0, 0, 40), (0, 0, -40), (60, 0, -40))),
+        "wire",
+        at=Frame.identity(),
+    )
+    study = fastening._study(Context(a))
+    for part in study.parts:
+        assert fastening._comes_off(study, part, study.parts) == set()
 
 
 def test_a_plate_that_only_moves_about_in_a_room_is_not_off() -> None:
