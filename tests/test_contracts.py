@@ -13,7 +13,7 @@ from frccad.core.assembly import Assembly, Joint
 from frccad.core.contracts import EXAMPLE, Breach, Contract, ContractError, load_contract, parse_contract
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Interface, Profile, Shaft
-from frccad.core.part import LOD, MassProperties, Part
+from frccad.core.part import LOD, MassProperties, Mirrored, Part
 from frccad.parts.controllers import SparkMax
 from frccad.parts.motors import motor
 from frccad.parts.stock import Plate, RectTube
@@ -402,3 +402,70 @@ def test_a_face_with_no_holes_is_told_to_drill_them() -> None:
     [found] = [b for b in wide().check("base", a) if b.known]
     assert "must be a HolePattern" in found.message
     assert "drill the holes" in found.fix
+
+
+WRIST = """
+robot: r
+revision: 1
+limits: {mass: 50 kg, current: 10 A, motors: 1}
+subsystems:
+  arm:
+    owner: a
+    space: [{min: [-500, -500, 0], max: [500, 500, 1000]}]
+    mass: 5 kg
+    current: 0
+    motors: 0
+    can_ids: []
+  claw:
+    owner: b
+    space: [{min: [-500, -500, 0], max: [500, 500, 1000]}]
+    shares_space_with: [arm]
+    mass: 5 kg
+    current: 0
+    motors: 0
+    can_ids: []
+mounts:
+  wrist: {host: arm, guest: claw, at: [0, 0, 500], z: +Y, KIND: {profile: round, size: 12 mm, length: 60}}
+"""
+
+
+@pytest.mark.parametrize("kind", ["shaft", "bore"])
+@pytest.mark.parametrize("way", ["+Y", "-Y"])
+@pytest.mark.parametrize(
+    ("start", "minor", "says"),
+    [
+        (0.0, None, ""),
+        (20.0, None, ""),
+        (200.0, False, "no part of its"),
+        (-300.0, False, "no part of its"),
+        (56.0, True, "only 4.0 mm of its"),
+        (-6.0, True, "of its"),
+    ],
+)
+def test_a_guest_must_reach_the_agreed_shaft_or_bore(
+    kind: str, way: str, start: float, minor: bool | None, says: str
+) -> None:
+    """The mount runs from y = 0 to 60. The guest's bore is 10 mm long and its pin 30 mm, from y = start."""
+    terms = parse_contract(WRIST.replace("KIND", kind))
+    name, length = ("eye", 10.0) if kind == "shaft" else ("pin", 30.0)
+    claw = Assembly("claw")
+    at = Frame.looking((0, start if way == "+Y" else start + length, 500), way)
+    claw.expose("wrist", claw.add(Slab(size=(10, 10, 10)), "hub", at=at)[name])
+    found = terms.check("claw", claw)
+    if minor is None:
+        assert not found
+        return
+    breach = said(found, says)
+    assert breach.minor is minor
+    assert breach.measured == pytest.approx(max(0.0, min(start + length, 60) - max(start, 0)))
+
+
+def test_a_mirrored_plate_offers_its_holes() -> None:
+    """Holes at y = 8 are at y = -8 once the plate is mirrored, which is where this mount has them."""
+    terms = parse_contract(SMALL.replace("[[-20, 0], [20, 0], [20, 10]]", "[[-20, -8], [20, -8]]"))
+    plate = Plate(thickness=6, size=(100, 50))
+    for x in (-20, 20):
+        plate.drill("top", x, 8, Hole(5.0, for_fastener="10-32"))
+    base = Assembly("base")
+    base.expose("foot", base.add(Mirrored(base=plate), "plate", at=Frame.at(50, 0, 94))["top"])
+    assert not [b for b in terms.check("base", base) if "mount" in b.message]
