@@ -10,13 +10,16 @@ from frccad.units import inch
 
 
 def design(
-    length: float = inch(27.5),
-    width: float = inch(27.5),
+    length: float = inch(27.25),
+    width: float = inch(27.25),
     ratio: str = "L2",
     motor: Literal["rev.neo-vortex", "rev.neo-v1-1"] = "rev.neo-vortex",
     season: int = 2026,
 ) -> Design:
     """A square swerve base. Length runs front to back, width side to side, both without bumpers.
+
+    A string round it is 109 in, and 2026 allows 110. Saw cuts and drill guides may add 0.22 in
+    (``generators.drivetrain.perimeter_margin``), so do not make it 27.5 in square.
 
     Until a season's manual is out, its bumpers are planning estimates and the boards are marked DO NOT CUT.
     """

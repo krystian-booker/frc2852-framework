@@ -37,7 +37,10 @@ measures it.
 **Names.** Both results expose what each device has, as ``<device>_<interface>``: ``pdh_battery_input``.
 
 **Cables.** :func:`cable` leaves each connector straight, bends no tighter than the wire allows, and says
-which corner to move when there is no room. It does not find the way by itself: ``via`` is yours.
+which corner to move when there is no room. It does not find the way by itself: ``via`` is yours. In inches,
+``where_in(robot, port)`` says where a port is, and ``point_in(x, y, z)`` is a point for ``via``. A wire is
+bought in the gauge that you draw, so give it the gauge that its ``Circuit`` has. The checks compare them.
+``generators.drive_wiring`` has a power panel and the main wires for the standard drivetrain.
 """
 
 from __future__ import annotations
@@ -451,6 +454,17 @@ def cable(
                 node[mine], zone.shifted(*place), contact="clear", note="the space is for this wire"
             )
     return node
+
+
+def point_in(x: float, y: float, z: float) -> Vec3:
+    """A point given in inches, for ``via``."""
+    return inch(x), inch(y), inch(z)
+
+
+def where_in(assembly: Assembly, ref: Ref) -> Vec3:
+    """Where a port or a face is in the assembly, in inches."""
+    x, y, z = (assembly.locate(ref.node) @ ref.frame).origin
+    return to_inch(x), to_inch(y), to_inch(z)
 
 
 def _wire_zones(ref: Ref) -> list[Ref]:

@@ -1,13 +1,20 @@
 """A swerve drivetrain from its outside size: frame, belly pan, four modules, battery and bumpers.
 
     from frccad.generators.drivetrain import swerve_drivetrain
+    from frccad.generators.fastening import rivet
     from frccad.units import inch
 
-    drive = swerve_drivetrain(length=inch(28), width=inch(28), ratio="L2", motor="rev.neo-vortex")
+    drive = swerve_drivetrain(length=inch(27.25), width=inch(27.25), ratio="L2", motor="rev.neo-vortex")
     drive.wheelbase, drive.track                       # mm between wheel centres, along X and across Y
     drive.areas["left"].size                           # free belly pan beside the battery
     drive_node = robot.add(drive, "drive", at=Frame.identity())
-    robot.mount(robot.add(bracket, "bracket")["bottom"], drive_node["left_top"].shifted(150))
+    plate = robot.add(bracket, "bracket")              # a flat Plate, 4 x 1 in
+    robot.mount(plate["bottom"], drive_node["left_top"].shifted(inch(9.5)))
+    rivet(robot, plate["top"], [drive_node["left_top"]], points=[(-inch(1), 0), (inch(1), 0)])
+
+**How large.** Stay below the perimeter that the season allows by at least :func:`perimeter_margin`, because
+saw cuts are not perfect: 0.22 in with the numbers in our team profile. In 2026 the limit was 110 in, so a
+square frame may be 27.4 in at most. The demonstrations use 27.25 in.
 
 **Coordinates.** +X is forward, +Y is left, and the origin is on the floor in the middle of the frame.
 
@@ -26,8 +33,9 @@ on, where it is, and which stretches of it are free. ``drive.free("left_top")`` 
 design. Holes elsewhere would meet a module screw, a sleeve or a gusset rivet.
 
 The pan covers the underside of the rails and crossmembers, so a nut does not go there. Use ``rivet(...)`` on
-a rail's top, or bolt through its sides. A rivet nut (``near_wall=True, into="rivet_nut"``) also works, if the
-part is mounted with the small gap that ``fasten`` asks for.
+a rail's top, as above, or bolt through its sides. In ``through``, name the one tube by its face. A rivet nut
+(``near_wall=True, into="rivet_nut"``) also works, if the part is mounted with the small gap that ``fasten``
+asks for.
 
 **Wiring it.** ``drive.circuits("drive")`` gives the eight motor circuits for ``Design(circuits=...)``, where
 "drive" is the name of the node you added it as. ``fl_drive_leads`` and so on are where the leads leave each
@@ -68,6 +76,7 @@ from frccad.units import inch, to_inch
 
 if TYPE_CHECKING:
     from frccad.rules.robot import Circuit
+    from frccad.team.profile import TeamProfile
 
 CORNERS: dict[str, tuple[int, int, float]] = {  # name: side along X, side along Y, turn of the module
     "fl": (1, 1, 0.0),
@@ -184,6 +193,8 @@ class SwerveDrivetrain(Assembly):
         lines = [
             f"Frame {_inches(self.length, self.width)}. All sizes are in inches. Front is +X, left is +Y, "
             "and z=0 is the floor.",
+            f"A string round it is {_inches(2 * (self.length + self.width))} as drawn. Saw cuts and drill "
+            f"guides may add {_inches(perimeter_margin())}, so stay that far below the season's limit.",
             "Faces to mount on, by the name they are exposed as. Free stretches are measured along the face,",
             "from where it starts, for .shifted(x=...). They have 1 in of room above and 1/2 in in the tube.",
         ]
@@ -239,6 +250,21 @@ class SwerveDrivetrain(Assembly):
 
 
 TOUCHING = 0.05  # mm: parts that only meet a face are not in its way
+
+
+def perimeter_margin(team: TeamProfile | None = None) -> float:
+    """How much longer than drawn the string round a finished frame may be, in mm, in the worst case.
+
+    Each side of the frame is a rail with a module on both ends. The rail may be too long by the accuracy of
+    the saw, and each module by the accuracy of the drill guide for its holes. For four sides that is
+    4 x (0.8 + 2 x 0.3) = 5.6 mm, or 0.22 in, with the numbers in ``team/profile.yaml``. Nobody has measured
+    those yet. A tube that is wider than its nominal size is not counted, so put a string round the real
+    frame before the bumpers go on.
+    """
+    from frccad.team.profile import Accuracy, load_profile
+
+    accuracy = (team or load_profile()).accuracy
+    return 4 * (accuracy[Accuracy.SAW].value + 2 * accuracy[Accuracy.GUIDE].value)
 
 
 def _crosses(low: float, high: float, half: float) -> bool:

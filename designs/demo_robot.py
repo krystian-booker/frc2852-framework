@@ -15,26 +15,32 @@ the battery.
 Not drawn: the wires of the intake's two motors, the CAN wires, and all that demonstration D does not draw.
 """
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from designs import demo_drivetrain, demo_intake
+from designs import demo_intake
+from designs.demo_drivetrain import PLUG_TOP
 from frccad.core.assembly import Assembly, Node, Ref
 from frccad.core.contracts import Contract, load_contract
 from frccad.core.frames import Frame
 from frccad.design import Design
 from frccad.generators.bumpers import BumperRules
+from frccad.generators.drive_wiring import (
+    battery_cables,
+    hub_channel,
+    motor_leads,
+    power_panel,
+    systemcore_on_pan,
+)
 from frccad.generators.drivetrain import SwerveDrivetrain, swerve_drivetrain
-from frccad.generators.electronics import LightBracket, cable
+from frccad.generators.electronics import LightBracket, cable, point_in, where_in
 from frccad.generators.fastening import fasten, rivet
 from frccad.parts.electrical import Radio, SignalLight
 from frccad.parts.spacers import CrushBlock
 from frccad.parts.stock import Plate, RectTube
 from frccad.rules import load_season
 from frccad.rules.robot import Circuit
-from frccad.units import inch, to_inch
+from frccad.units import inch
 
 CONTRACT = Path(__file__).with_name("demo_robot_contract.yaml")
 DRIVE_A, STEER_A = 60.0, 30.0  # current limits of the swerve's motors. Our choice, inside the contract
@@ -67,14 +73,14 @@ def design(season: int = 2027) -> Design:
         robot.mount(intake[f"mount_{side}"], base[f"intake_{side}"], gap=FLANGE)
     for corner in CORNERS:
         robot.mount(hopper[f"foot_{corner}"], base[f"hopper_{corner}"], gap=FLANGE)
-    for side in ("right", "left"):
-        with only(base.item, f"{side}_rail"):
-            demo_intake.bolt_on(robot, {intake[f"mount_{side}"]: base})
+    rails = {intake[f"mount_{side}"]: base[f"intake_{side}"] for side in ("right", "left")}
+    demo_intake.bolt_on(robot, rails)
     # Long screws through the hopper's floor and its posts. Their heads stand on the floor, but no higher than
     # the bumper that a ball has just crossed.
-    with only(base.item, "front_rail", "crossmember_front"):
-        points = _hopper_screws(contract)
-        fasten(robot, hopper["floor"], [hopper, base], points=points, into="rivet_nut", reason="hopper")
+    # Each foot stands on a tube, and the contract's name for the place names that tube.
+    tubes = [base[f"hopper_{corner}"] for corner in ("front_right", "back_right")]
+    points = _hopper_screws(contract)
+    fasten(robot, hopper["floor"], [hopper, *tubes], points=points, into="rivet_nut", reason="hopper")
 
     for pose, joints in intake.item.configurations.items():
         robot.configure(pose, **{f"intake/{joint}": angle for joint, angle in joints.items()})
@@ -91,17 +97,6 @@ def design(season: int = 2027) -> Design:
     return Design(robot, season=season, circuits=circuits, contract=contract)
 
 
-@contextmanager
-def only(assembly: Assembly, *names: str) -> Iterator[None]:
-    """Hide all other parts of a subsystem, so that a screw goes into these and not on through the robot."""
-    everything = assembly.nodes
-    assembly.nodes = {name: everything[name] for name in names}
-    try:
-        yield
-    finally:
-        assembly.nodes = everything
-
-
 def agreed(assembly: Assembly, face: Ref, contract: Contract, name: str) -> None:
     """Expose the place on ``face`` where the contract puts this mount. A guest's looks at its host."""
     mount, here = contract.mount(name), assembly.locate(face.node) @ face.interface.frame
@@ -114,18 +109,17 @@ def agreed(assembly: Assembly, face: Ref, contract: Contract, name: str) -> None
 
 def drivetrain(contract: Contract, season: int) -> SwerveDrivetrain:
     """Demonstration D with its mast behind the battery, and with the six places where the others bolt on."""
-    size = contract.value("frame_width")
     rules = BumperRules.from_season(load_season(season), allow_estimates=True)
     base = swerve_drivetrain(
-        length=size, width=size, ratio="L2", motor="rev.neo-vortex", bumper_rules=rules,
+        length=contract.value("frame_length"), width=contract.value("frame_width"),
+        ratio="L2", motor="rev.neo-vortex", bumper_rules=rules,
         current_limit_a=DRIVE_A, steer_current_limit_a=STEER_A,
     )  # fmt: skip
-    front, back = (to_inch(base.interface(f"crossmember_{n}_top").frame.origin[0]) for n in ("front", "back"))
-    panel = demo_drivetrain._power_panel(base, front, back)
-    brain = demo_drivetrain._systemcore(base)
+    panel = power_panel(base)
+    brain = systemcore_on_pan(base)
     _mast(base)
-    demo_drivetrain._battery_cables(base, panel, back)
-    demo_drivetrain._motor_leads(base, panel, front, back)
+    battery_cables(base, panel)
+    motor_leads(base, panel)
     _small_wires(base, panel, brain)
 
     for side in ("right", "left"):
@@ -179,27 +173,26 @@ def _mast(base: SwerveDrivetrain) -> None:
 
 def _small_wires(base: SwerveDrivetrain, panel: Node, brain: Node) -> None:
     """Power for Systemcore and the radio, and the signal light's wire."""
-    where, at, channel = demo_drivetrain._where, demo_drivetrain._at, demo_drivetrain._channel
-    to_brain, to_radio = channel(base, panel, "left", BRAIN_Y), channel(base, panel, "left", -3.4)
-    level = where(base, to_brain)[2]
-    socket, light = (brain[n].shifted(z=demo_drivetrain.PLUG_TOP) for n in ("power_bridge", "rsl"))
-    x, y, _ = where(base, socket)
+    to_brain, to_radio = hub_channel(base, panel, "left", BRAIN_Y), hub_channel(base, panel, "left", -3.4)
+    level = where_in(base, to_brain)[2]
+    socket, light = (brain[n].shifted(z=PLUG_TOP) for n in ("power_bridge", "rsl"))
+    x, y, _ = where_in(base, socket)
     cable(
         base, socket, to_brain, gauge_awg=18, conductors=2, straight=inch(0.9),
-        via=[at(x, y, level), at(x - 1.3, BRAIN_Y, level)], name="systemcore_power",
+        via=[point_in(x, y, level), point_in(x - 1.3, BRAIN_Y, level)], name="systemcore_power",
     )  # fmt: skip
     radio = base.nodes["mast_radio"]["ports_end_b"].shifted(x=12)
-    x, y, _ = where(base, radio)
+    x, y, _ = where_in(base, radio)
     cable(
         base, radio, to_radio, gauge_awg=18, conductors=2, name="radio_power",
-        via=[at(x, y, 8), at(x, -3.4, level)],
+        via=[point_in(x, y, 8), point_in(x, -3.4, level)],
     )  # fmt: skip
-    x, y, _ = where(base, light)
+    x, y, _ = where_in(base, light)
     lamp = base.nodes["mast_light"]["terminals"]
-    lx, ly, _ = where(base, lamp)
+    lx, ly, _ = where_in(base, lamp)
     cable(
         base, light, lamp, gauge_awg=22, conductors=2, straight=inch(0.9),
-        via=[at(x, y, 5), at(lx, ly, 8)], name="signal_light_wire",
+        via=[point_in(x, y, 5), point_in(lx, ly, 8)], name="signal_light_wire",
     )  # fmt: skip
 
 

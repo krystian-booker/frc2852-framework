@@ -5,7 +5,7 @@
     from frccad.units import inch
 
     rules = BumperRules.from_season(load_season(2026))
-    pair = bumpers(length=inch(28), width=inch(28), rules=rules, bolt_height=inch(2.75),
+    pair = bumpers(length=inch(27.25), width=inch(27.25), rules=rules, bolt_height=inch(2.75),
                    front_bolts=[-inch(5), inch(5)], side_bolts=[inch(5.5)])
     robot.add(pair, "bumpers", at=Frame.identity())
 
