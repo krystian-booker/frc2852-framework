@@ -29,12 +29,18 @@ Run it inside the repository, so that the team profile is found.
 
 | Paper | What it answers |
 |---|---|
-| `READ-FIRST.pdf` | Every part with its picture, number, quantity and machines, and which part must be finished before it. Then what the design says to do, and the parts that nobody should make yet |
+| `READ-FIRST.pdf` | Every part with its picture, number, quantity and machines, and which part must be finished before it. Then the current limits to set in the robot code, what the design says to do, and the parts that nobody should make yet |
 | `ASSEMBLY.pdf` | How the robot goes together: what to collect, then pictures of each step with shop numbers, screws and reasons |
 
 - The software finds the order of assembly itself: it takes the robot apart with straight pulls, and turns that
   round. **Nobody has tried it with real parts.** A mentor should read it before students start. Where no order
   was found, the sheet says so and shows those parts together.
+- A sentence is on the sheet only when the solids prove it: what a screw goes through in order, the end from which
+  a part slides on, what a part touches when it goes on. Left, right, front and back are those of the robot.
+  Where the software cannot know, the sheet says "ask a mentor". A test measures every sentence of every
+  demonstration again.
+- A sentence proves that the parts fit that way, not that the way is easy. The plugs of a tube are put in on the
+  bench. What stays loose, and until which step, is said where it is put on.
 - The order knows rigid parts only. A belt or a wire that you must bend, and a tool that must reach a screw, are
   yours to think about.
 - Changed settings, such as `length=12in`, are printed on the cards, on both papers and on every list.
@@ -47,8 +53,13 @@ Some rules for the parts:
 - Bought and printed parts get none. Write the STL files of printed parts with `frc-cad export --to stl`.
 - A part that fails does not stop the others. At the end `PackagesError` says what is wrong with each part that
   has no package (`.failed`), and holds the packages that were written (`.packages`).
-- A part whose name says `DO NOT CUT`, because its size is only an estimate, gets no card. `READ-FIRST.pdf` and
-  the cut list name it as a part to settle first.
+- A part whose size is only an estimate gets no card. Its class has a field `estimate=True`, as `BumperBoard`
+  does, or its name says `DO NOT CUT`. `READ-FIRST.pdf` and the cut list name it as a part to settle first.
+- A made part can have lines for its own card, under "What the designer says about this part". Give its class a method:
+  `def shop_notes(self) -> list[str]`. For a whole design use `robot.notes.append("...")`.
+- An electrical part is never a drill template. Mark its holes with a pen, take it away, and then drill.
+- The hubs of a roller tube are screwed through holes that no maker gives a place for. So the card says to mark
+  them from the hubs, and with which screws. In a winch drum these are shorter than those in the hub's kit.
 
 ## One part
 

@@ -14,7 +14,7 @@ always the one that is easier to drill well: a bought part that has its holes, t
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -213,7 +213,8 @@ def _hole_use(
             what += f", on {names[shaft]}"
         first = f"{what}, for " if pressed and fasteners else ""
         for f in fasteners:
-            others = [names[m.placed.path] for m in _mates(f) if m.placed.path != p.path]
+            held = Counter(names[m.placed.path] for m in _mates(f) if m.placed.path != p.path)
+            others = [f"{n} x {name}" if n > 1 else name for name, n in held.items()]
             size = "rivet" if isinstance(f.item, BlindRivet) else f.item.description
             words.append(f"{first}{size}, holds {' and '.join(others)}" if others else f"{first}{size}")
             within += _needs(f)
