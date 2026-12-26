@@ -69,6 +69,7 @@ from frccad.parts.fasteners import (
     RivetNut,
     Screw,
     ShoulderScrew,
+    TeeNut,
     Washer,
     hex_key_reach,
 )
@@ -123,7 +124,7 @@ class _Holder:
     thread: str
     start: float
     end: float
-    kind: str  # "nut", "insert", "rivet nut" or "tapped"
+    kind: str  # "nut", "insert", "rivet nut", "tee nut" or "tapped"
     material: str = "steel"  # "plastic" for anything that is not metal
     bottom: float | None = None  # deepest place the tip may reach
     depth_unknown: bool = False
@@ -283,16 +284,17 @@ class _Study:
     @staticmethod
     def _add_hardware(out: _Fastener, other: Placed) -> None:
         part = other.part
-        if not isinstance(part, (Nut, Washer, RivetNut, HeatSetInsert)):
+        if not isinstance(part, (Nut, Washer, RivetNut, TeeNut, HeatSetInsert)):
             return
-        bore = other.frame @ part.interface("bore").frame
+        tee = isinstance(part, TeeNut)
+        bore = other.frame @ part.interface("thread" if tee else "bore").frame
         offset, tilt = out.placed.frame.axis_offset(bore)
         if offset > COAXIAL or min(tilt, 180 - tilt) > 1:
             return
         local = out.placed.frame.inverse() @ other.frame
         way = local.z_axis[2]
         length = part.thickness if isinstance(part, Washer) else (
-            part.height if isinstance(part, Nut) else part.length
+            part.height if isinstance(part, Nut) else part.barrel if tee else part.length
         )  # fmt: skip
         a, b = sorted((local.origin[2], local.origin[2] + way * length))
         if b < -0.5 or a > out.tip + 0.5:
@@ -301,12 +303,14 @@ class _Study:
         if isinstance(part, Washer):
             out.washers.append((other, (a, b)))
             return
-        kind = "nut" if isinstance(part, Nut) else "rivet nut" if isinstance(part, RivetNut) else "insert"
-        holder = _Holder(other.path, part.thread, a, b, kind)
+        kinds = {Nut: "nut", RivetNut: "rivet nut", TeeNut: "tee nut"}
+        holder = _Holder(other.path, part.thread, a, b, kinds.get(type(part), "insert"))
         if isinstance(part, Nut):
             holder.width = part.bearing_diameter
         elif isinstance(part, RivetNut):
             holder.width, holder.flange = part.flange_diameter, part.flange_thickness
+        elif isinstance(part, TeeNut):
+            holder.width, holder.bottom = part.dim("flange_diameter"), b  # foam lies behind it
         out.holders.append(holder)
 
 
@@ -792,6 +796,7 @@ def _pulls_through(f: _Fastener) -> Iterator[Finding]:
         ]
     bearing += [(h.path, h.path, h.width, h.start, -1) for h in f.holders if h.kind == "nut"]
     bearing += [(h.path, h.path, h.width, h.start, 1) for h in f.holders if h.kind == "rivet nut"]
+    bearing += [(h.path, h.path, h.width, h.end, -1) for h in f.holders if h.kind == "tee nut"]
     walls = [_Slice(n.placed.path, a, b, n) for n in f.layers for a, b in n.walls]
     rings = [_Slice(p.path, a, b, hole=p.part.inner_diameter) for p, (a, b) in f.washers
              if isinstance(p.part, Washer)]  # fmt: skip
@@ -831,7 +836,7 @@ def _holds(f: _Fastener, s: _Slice, width: float, way: int) -> bool:
 def _orphans(study: _Study) -> Iterator[Finding]:
     used = {path for f in study.screws for path in f.own}
     for p in study.parts:
-        if isinstance(p.part, (Nut, HeatSetInsert, RivetNut, Washer)) and p.path not in used:
+        if isinstance(p.part, (Nut, HeatSetInsert, RivetNut, TeeNut, Washer)) and p.path not in used:
             make = error if isinstance(p.part, Nut) else warning
             yield make(
                 f"no screw goes into {p.path}", p.path, at=p.frame.origin, fix="add the screw or remove it"
@@ -844,8 +849,8 @@ def _empty_holes(ctx: Context, study: _Study) -> Iterator[Finding]:
     for f in study.fasteners:
         for n in f.layers:
             filled[n.placed.path].append(f.placed.frame)
-    for p in study.parts:  # rivet nuts and inserts fill their hole even before a screw does
-        if isinstance(p.part, (RivetNut, HeatSetInsert)):
+    for p in study.parts:  # these fill their hole even before a screw does
+        if isinstance(p.part, (RivetNut, TeeNut, HeatSetInsert)):
             for other in study.near(p.frame.origin, p.frame.origin):
                 filled[other.path].append(p.frame)
     empty: dict[str, tuple[MadePart, list[int], int]] = {}

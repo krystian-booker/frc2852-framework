@@ -27,14 +27,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING
 
-from frccad.catalog.registry import component
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Face, Hole, HolePattern, Interface
 from frccad.core.part import LOD
 from frccad.parts.battery import PrintedPart
 from frccad.parts.bought import BoughtPart
-from frccad.parts.fasteners import _rod, _steel_mass, row_value, thread
+from frccad.parts.fasteners import TeeNut, thread
 from frccad.parts.spacers import printed_slip
 from frccad.parts.stock import Plate
 from frccad.units import inch, to_inch, to_internal
@@ -195,67 +194,6 @@ class GapPad(PrintedPart):
 
         t = self.thickness
         return Pos(0, 0, t / 2) * (Box(self.size, self.size, t) - Cylinder(self.hole / 2, t + 2))
-
-
-@dataclass(eq=False, kw_only=True)
-class TeeNut(BoughtPart):
-    """A tee nut pressed into wood. Its flange lies on z=0, outside the wood, and its barrel goes in along +Z.
-
-    The screw comes from the far side of the wood and pulls the flange against it.
-    """
-
-    component_id: str = "generic.tee-nut-1-4-20"
-    part_number: str | None = "1409NT4"
-
-    @classmethod
-    def for_board(cls, thickness: float) -> TeeNut:
-        """The longest one that leaves 1/8 in of wood in front of its barrel."""
-        rows = component(cls.component_id).record.options
-        fits = [
-            (row_value(r, cls.component_id, "barrel_height"), r["part_number"])
-            for r in rows
-            if row_value(r, cls.component_id, "barrel_height") <= thickness - inch(0.125) + 1e-6
-        ]
-        if not fits:
-            raise ValueError(f"no listed tee nut is short enough for a {to_inch(thickness):.2f} in board")
-        return cls(part_number=max(fits)[1])
-
-    @property
-    def material(self) -> str:
-        return "steel"
-
-    @property
-    def barrel(self) -> float:
-        """Length of thread, from the wood's surface inwards."""
-        return row_value(self.option, self.component_id, "barrel_height")
-
-    @property
-    def hole(self) -> Hole:
-        """What to drill through the wood."""
-        return Hole(self.dim("drill"), for_fastener=self.description)
-
-    @property
-    def description(self) -> str:
-        return self.name or f"{self.component.name}, {self.part_number}"
-
-    def interfaces(self) -> Mapping[str, Interface]:
-        flange = Face(self.dim("flange_diameter"), self.dim("flange_diameter"))
-        size = thread("1/4-20")
-        mouth = Hole(size.tap_drill or size.pitch_diameter, depth=self.barrel, thread=size.name)
-        return {
-            "mount": Interface("mount", Frame.identity(), flange),
-            "top": Interface("top", Frame.looking((0, 0, -self.dim("flange_thickness")), "-Z"), flange),
-            "thread": Interface("thread", Frame.at(z=self.barrel), HolePattern(((0.0, 0.0),), mouth)),
-        }
-
-    def model(self) -> Body:
-        size, t = thread("1/4-20"), self.dim("flange_thickness")
-        body = _rod(self.dim("flange_diameter"), -t, 0) + _rod(self.dim("barrel_diameter"), 0, self.barrel)
-        return body - _rod(size.tap_drill or size.pitch_diameter, -t - 1, self.barrel + 1)
-
-    def mass(self) -> Sourced:
-        """From its drawn shape, without the four small prongs."""
-        return _steel_mass(self.shape().volume)
 
 
 def bumpers(

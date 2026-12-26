@@ -19,7 +19,7 @@ from frccad.core.part import LOD, Mirrored, Part
 from frccad.generators.electronics import Spot, electronics_tray, fasten_devices
 from frccad.generators.fastening import Fastening, fasten, rivet
 from frccad.parts.electrical import device
-from frccad.parts.fasteners import BlindRivet, Nut, Screw, ShoulderScrew, hex_key_reach, thread
+from frccad.parts.fasteners import BlindRivet, Nut, Screw, ShoulderScrew, TeeNut, hex_key_reach, thread
 from frccad.parts.gussets import Gusset
 from frccad.parts.motors import motor
 from frccad.parts.spacers import TurnedSpacer
@@ -541,6 +541,32 @@ def test_rivet_outside_its_grip_range() -> None:
     node.item = BlindRivet(part_number="M50345", stack=inch(0.125))  # grips 0.020 to 0.125 in
     (f,) = found(a, "rivets", E)
     assert "0.250 in, outside its grip range of 0.02 to 0.125" in f.message
+
+
+def test_a_tee_nut_is_hardware_that_pulls_against_the_far_side_of_the_wood() -> None:
+    def bolted(hole: float) -> Assembly:
+        a, nut = Assembly("t"), TeeNut.for_board(19)
+        wood = Plate(thickness=19, size=(80, 80), material="plywood")
+        wood.drill("top", 0, 0, Hole(hole))
+        board = a.add(wood, "board", at=Frame.identity())
+        a.mount(a.add(nut, "tee_nut")["mount"], board["bottom"], contact="press")
+        bar = Plate(thickness=6, size=(80, 80))
+        bar.drill("top", 0, 0, thread("1/4-20").hole("free"))
+        a.mount(a.add(bar, "bar")["bottom"], board["top"])
+        screw = Screw(thread="1/4-20", length=inch(0.75), threadlocker=True)
+        a.mount(a.add(screw, "screw")["mount"], a.nodes["bar"]["top"])
+        return a
+
+    good = bolted(TeeNut().hole.diameter)
+    assert found(good, "holes", E) == []
+    assert found(good, "engagement", E) == []
+    (f,) = found(bolted(25.0), "holes", E)
+    assert "mm) can pull through the 25.0 mm hole in board" in f.message
+    assert "tee_nut" in f.parts
+    good.nodes = {n: node for n, node in good.nodes.items() if "screw" not in n}
+    good.joins = [j for j in good.joins if "screw" not in j.moving.node.name + j.fixed.node.name]
+    (f,) = [f for f in found(good, "holes", W) if "tee_nut" in f.parts]
+    assert "no screw goes into tee_nut" in f.message
 
 
 def test_rivet_in_the_wrong_hole() -> None:
