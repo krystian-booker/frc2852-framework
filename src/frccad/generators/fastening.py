@@ -103,6 +103,13 @@ class _EdgeError(FastenError):
     """A hole that is partly off a part. Fatal, except for the spare holes of a gusset."""
 
 
+@dataclass(frozen=True, slots=True)
+class SlotPattern(HolePattern):
+    """Slots along the face's X, given by their middles. Each lets its screw move ``travel`` mm in all."""
+
+    travel: float = 0.0
+
+
 # Results -----------------------------------------------------------------------------------------------
 
 
@@ -220,11 +227,27 @@ def _intervals(t: NDArray[Any], step: NDArray[Any]) -> list[Interval]:
 
 
 def walls_around(part: Part, point: Vec3, direction: Vec3, radius: float) -> list[list[Interval]]:
-    """Solid stretches along eight lines set in a circle round an axis, in part coordinates."""
+    """Solid stretches along eight lines set in a circle round an axis, in part coordinates.
+
+    At a slot, half of the circle moves to each end, because the screw may be anywhere between them.
+    """
     axis = Frame.looking(point, direction)
     ring = np.stack((radius * np.cos(_ANGLES), radius * np.sin(_ANGLES), np.zeros(len(_ANGLES))), axis=1)
-    mesh = geometry.mesh(part, LOD.MECHANICAL, MESH_TOLERANCE)
-    return crossings(mesh, axis.points(ring), direction)
+    lines = axis.points(ring)
+    if (slot := _slot(part, point, direction)) is not None:
+        lines += np.sign((lines - point) @ slot)[:, None] * slot
+    return crossings(geometry.mesh(part, LOD.MECHANICAL, MESH_TOLERANCE), lines, direction)
+
+
+def _slot(part: Part, point: Vec3, direction: Vec3) -> NDArray[Any] | None:
+    """From the middle of the slot on this axis to the middle of its round end."""
+    for i in part.interfaces().values():
+        if isinstance(i.spec, SlotPattern) and abs(_dot(i.frame.z_axis, direction)) > 0.9999:
+            for x, y in i.spec.points:
+                to = np.subtract(i.frame.point((x, y, 0.0)), point)
+                if np.linalg.norm(np.cross(to, direction)) <= ALIGNED:
+                    return np.array(i.frame.x_axis) * i.spec.travel / 2
+    return None
 
 
 def undrilled(part: Part) -> Part:
@@ -512,24 +535,42 @@ class _Request:
     own: Node
     own_has_holes: bool
     head: Head = "socket"
+    named: frozenset[str] = frozenset()  # parts of an assembly that the caller named one by one
 
 
 def _belongs(crossing: _Crossing, node: Node) -> bool:
     return crossing.name == node.name or crossing.name.startswith(node.name + "/")
 
 
-def _nearest_walls(found: list[_Crossing], own: _Crossing) -> list[tuple[_Crossing, Interval]]:
-    """One wall of each part, starting at the pattern and always taking the wall closest to those chosen."""
+def _nearest_walls(
+    found: list[_Crossing], own: _Crossing, named: frozenset[str]
+) -> list[tuple[_Crossing, Interval]]:
+    """One wall of each part, starting at the pattern and always taking the wall closest to those chosen.
+
+    An assembly that was named as a whole gives the part that is there. What lies behind it across a gap, such
+    as the belly pan under a rail, is not in the joint.
+    """
     first = min(own.walls, key=lambda w: min(abs(w[0]), abs(w[1])))
     chosen = [(own, first)]
     rest = [f for f in found if f is not own]
     while rest:
         low, high = min(w[0] for _, w in chosen), max(w[1] for _, w in chosen)
-        _, i, wall = min(
+        away, i, wall = min(
             (max(w[0] - high, low - w[1], 0.0), i, w) for i, f in enumerate(rest) for w in f.walls
         )
-        chosen.append((rest.pop(i), wall))
+        one = rest.pop(i)
+        whole = one.name.partition("/")[0]
+        behind = one.name not in named and any(c.name.partition("/")[0] == whole for c, _ in chosen)
+        if away <= GAP_IGNORED or not behind:
+            chosen.append((one, wall))
     return sorted(chosen, key=lambda c: c[1])
+
+
+def _note_left_out(result: Fastening, plans: Iterable[tuple[_Plan, list[_Crossing]]]) -> None:
+    """Name what ``_nearest_walls`` found behind a gap, because nobody asked to leave it out."""
+    names = {f.name for plan, found in plans for f in found if f not in [c for c, _ in plan.clamped]}
+    for name in sorted(names):
+        _note(result, f"{name} is further on, across a gap, so it is not held. Fasten it by itself")
 
 
 def _head_side(chosen: list[tuple[_Crossing, Interval]], found: list[_Crossing], want: _Request) -> int:
@@ -577,7 +618,8 @@ def _plan(index: int, axis: Frame, found: list[_Crossing], want: _Request) -> _P
     if want.head == "shaft_end":
         raise FastenError("a shaft end screw needs a tapped shaft end. Give the shaft an end_tap")
     if want.near_wall or want.into not in {"auto", "nut"}:
-        chosen = _nearest_walls(found, own)
+        every = frozenset(f.name for f in found)
+        chosen = _nearest_walls(found, own, want.named if want.near_wall else every)
     else:
         chosen = sorted(((f, w) for f in found for w in f.walls), key=lambda c: c[1])
     side = _head_side(chosen, found, want)
@@ -791,13 +833,32 @@ def _leaves(assembly: Assembly, node: Node) -> list[Placed]:
     return [Placed(node.name, node.item, frame, node, moves, node.tags)]
 
 
-def _leaf_path(ref: Ref) -> str:
-    """The path of the part that owns an interface, following exposed interfaces down."""
-    path = ref.node.name
+def _way_down(ref: Ref) -> list[Ref]:
+    """From an interface that an assembly exposes to the same one on the part that owns it."""
+    out = [ref]
     while isinstance(ref.node.item, Assembly):
         ref = ref.node.item.exposed[ref.name]
-        path += "/" + ref.node.name
-    return path
+        out.append(ref)
+    return out
+
+
+def _leaf_path(ref: Ref) -> str:
+    """The path of the part that owns an interface, following exposed interfaces down."""
+    return "/".join(r.node.name for r in _way_down(ref))
+
+
+def _named(through: Sequence[Node | Ref]) -> frozenset[str]:
+    return frozenset(_leaf_path(item) for item in through if isinstance(item, Ref))
+
+
+def _by_its_face(assembly: Assembly, node: Node) -> str:
+    """How to name one part of an assembly in ``through``, with an example when it has an exposed face."""
+    for top in assembly.nodes.values():
+        for name in top.item.exposed if isinstance(top.item, Assembly) else ():
+            ref = Ref(top, name)
+            if not ref.interface.is_axial and any(r.node is node for r in _way_down(ref)):
+                return f'name it by an exposed face: {top.name}["{name}"]'
+    return "expose() a face of it, and name it by that face"
 
 
 def _gather(assembly: Assembly, pattern: Ref, through: Sequence[Node | Ref]) -> list[Placed]:
@@ -814,8 +875,8 @@ def _gather(assembly: Assembly, pattern: Ref, through: Sequence[Node | Ref]) -> 
         node = item.node if isinstance(item, Ref) else item
         if node.parent is not assembly:
             raise FastenError(
-                f"{node.name} is inside {node.parent.name}, not {assembly.name}. Pass the node that holds "
-                f"it, or fasten inside {node.parent.name}"
+                f"{node.name} is inside {node.parent.name}, not {assembly.name}. In through, "
+                f"{_by_its_face(assembly, node)}"
             )
         out += [
             p
@@ -1007,6 +1068,17 @@ def _washer(
     )
 
 
+def washer_reach(screw_thread: str) -> float:
+    """How far from its hole's middle a screw on a printed part needs a flat face, in mm.
+
+    Soft parts get a wide washer, which may lie off the middle by the play in its own hole and the part's.
+    """
+    size, wide = thread(screw_thread), choose_washer(screw_thread, "plastic")
+    assert wide is not None
+    play = (size.hole("close").diameter + wide.inner_diameter) / 2 - size.major
+    return wide.outer_diameter / 2 + play
+
+
 def _head_width(screw_thread: str, head: Head) -> float:
     lengths = Screw.lengths(screw_thread, head) or (inch(1),)
     return Screw(thread=screw_thread, length=lengths[0], head=head).bearing_diameter
@@ -1186,7 +1258,7 @@ def _fasten(
     result = Fastening()
     only = None if only is None else list(only)
     own_has_holes = isinstance(pattern.interface.spec, HolePattern)
-    want = _Request(into, head_on, near_wall, pattern.node, own_has_holes, head)
+    want = _Request(into, head_on, near_wall, pattern.node, own_has_holes, head, _named(through))
     rim = _head_width("10-32", head) if head == "shaft_end" else None
     guess = thread(asked_thread or _primary_thread()).hole("close").diameter
 
@@ -1198,6 +1270,8 @@ def _fasten(
         plans = [(_plan(i, axis, found, want), found) for i, axis, found in surveyed]
         for plan, found in plans:
             plan.room = _room_behind(plan, found, size.major)
+        if near_wall and into in {"auto", "nut"}:
+            _note_left_out(result, plans)
         return [plan for plan, _ in plans]
 
     if only_here:
@@ -1792,20 +1866,19 @@ def rivet(
     with _all_or_nothing(assembly, [pattern.node, *through]):
         nodes, chosen = list(through), _points(pattern, points)
         result = Fastening()
-        want = _Request("rivet", head_on, True, pattern.node, isinstance(pattern.interface.spec, HolePattern))
+        own_has_holes = isinstance(pattern.interface.spec, HolePattern)
+        want = _Request("rivet", head_on, True, pattern.node, own_has_holes, named=_named(nodes))
         if only_here:
             for leaf in _gather(assembly, pattern, nodes):
                 _split_off(assembly, leaf)
         size = choose_rivet(inch(0.25), diameter=diameter, body=body).hole_range[1]
         surveyed = _survey(assembly, pattern, nodes, chosen, only, size, result.notes)
         plans = [_plan(i, axis, found, want) for i, axis, found in surveyed]
+        _note_left_out(result, zip(plans, (found for _, _, found in surveyed), strict=True))
         rivets, cuts = [], []
         for plan in plans:
             if plan.gaps:
-                raise FastenError(
-                    f"there is a {plan.gaps[0].length:.1f} mm gap in the stack at hole {plan.index}. A rivet "
-                    f"cannot pull parts together; close the gap or use a screw with a sleeve"
-                )
+                raise FastenError(_no_gap(assembly, plan))
             item = choose_rivet(plan.grip, diameter=diameter, body=body)
             rivets.append(item)
             for crossing, wall in plan.clamped:
@@ -1823,6 +1896,21 @@ def rivet(
             result.fasteners.append(node)
             result.stacks.append(_stack(plan, [], 0.0, ""))
         return result
+
+
+def _no_gap(assembly: Assembly, plan: _Plan) -> str:
+    """Which parts a rivet cannot pull together, and what to do."""
+    gap = plan.gaps[0]
+    ends = [(c, *_from_head(w, plan.top, plan.side)) for c, w in plan.clamped]
+    above = max((e for e in ends if e[2] <= gap.start + SQUARE), key=lambda e: e[2])[0]
+    below = min((e for e in ends if e[1] >= gap.start + gap.length - SQUARE), key=lambda e: e[1])[0]
+    text = (
+        f"there is a {gap.length:.1f} mm gap between {above.name} and {below.name} at hole {plan.index}. A "
+        f"rivet cannot pull parts together. Close the gap, or use a screw with a sleeve"
+    )
+    if inside := next((c for c in (below, above) if "/" in c.name), None):
+        text += f". If {inside.name} is not the part you mean, {_by_its_face(assembly, inside.leaf.node)}"
+    return text
 
 
 def _rivet_hole(item: BlindRivet) -> Hole:

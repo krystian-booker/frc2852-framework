@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
 Style = Literal["clip_on", "slip_on", "corner"]
 Use = Literal["drill", "pilot", "pin"]
-Locate = Literal["stop", "pin", "line"]
+Locate = Literal["stop", "pin"]
 
 # Sizes of the printed guide itself, in mm. They are design choices, not measurements of anything.
 MIN_WEB = 2.4  # plastic between two pockets: six 0.4 mm lines
@@ -100,7 +100,6 @@ class Setup:
     shift: float = 0.0  # from that end of the part to the guide's own X=0
     locate: Locate = "stop"
     chain: int = 0  # how many times the guide has been moved along by a pin to get here
-    from_line: bool = False  # whether the first of those guides was set to a scribed line
     tags: tuple[str, ...] = ()  # the hole label under each bushing, in station order
 
 

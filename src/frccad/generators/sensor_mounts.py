@@ -26,6 +26,7 @@ from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, HolePattern, Interface, Profile
 from frccad.core.part import LOD
+from frccad.generators.fastening import SlotPattern, washer_reach
 from frccad.parts.battery import PrintedPart
 from frccad.parts.electrical import Device
 from frccad.parts.fasteners import Nut, thread
@@ -78,8 +79,7 @@ class SensorBracket(PrintedPart):
     @property
     def width(self) -> float:
         wide, _ = self._spread()
-        hole = thread(self.screw).hole("close").diameter
-        return max(wide + 4, 6 * hole + 2 * self.wall)
+        return max(wide + 4, 4 * washer_reach(self.screw) + self.wall)
 
     @property
     def foot_length(self) -> float:
@@ -99,11 +99,12 @@ class SensorBracket(PrintedPart):
         seat = Frame.looking((0, 0, self.height), "+X", "+Y").turned(self.turn)
         points = tuple((x, -y) for x, y in spec.points)
         hole = thread(self.screw).hole("close")
-        x, y = -self.wall - self.foot_length / 2, self.width / 2 - self.wall - hole.diameter
+        x = -self.wall - self.foot_length / 2
+        y = (self.width - self.wall) / 2 - washer_reach(self.screw)  # beside the rib, which is wall/2 thick
         return {
             "seat": Interface("seat", seat, HolePattern(points, spec.hole)),
             "mount": Interface(
-                "mount", FOOT, HolePattern(((x, -y), (x, y)), hole),
+                "mount", FOOT, SlotPattern(((x, -y), (x, y)), hole, travel=self.adjust),
                 f"middle of two slots, {self.adjust:g} mm of adjustment along X",
             ),
         }  # fmt: skip
@@ -119,12 +120,10 @@ class SensorBracket(PrintedPart):
         table = self.interfaces()
         seat, mount = table["seat"], table["mount"]
         assert isinstance(seat.spec, HolePattern)
-        assert isinstance(mount.spec, HolePattern)
+        assert isinstance(mount.spec, SlotPattern)
         hole = mount.spec.hole.diameter
-        cuts = [
-            Pos(x, -y, -1) * extrude(SlotOverall(self.adjust + hole, hole), t + 2)
-            for x, y in mount.spec.points
-        ]
+        slot = SlotOverall(self.adjust + hole, hole)
+        cuts = [Pos(x, -y, -1) * extrude(slot, t + 2) for x, y in mount.spec.points]
         at = seat.frame.to_location()
         cuts += [
             at * Pos(x, y, 0) * Cylinder(seat.spec.hole.diameter / 2, 3 * t) for x, y in seat.spec.points
@@ -203,7 +202,7 @@ class BarrelMount(PrintedPart):
     def interfaces(self) -> Mapping[str, Interface]:
         x, y, _ = self._block
         hole = thread(self.screw).hole("close")
-        out = y / 2 + hole.diameter + 2
+        out = y / 2 + washer_reach(self.screw)
         bore = Bore(Profile.ROUND, self.diameter + self.fit, x)
         return {
             "bore": Interface("bore", Frame.looking((0, 0, self.height), "-X", "+Y"), bore),
@@ -215,9 +214,10 @@ class BarrelMount(PrintedPart):
 
         x, y, z = self._block
         hole = thread(self.screw).hole("close").diameter
-        foot = y + 4 * hole + 8
+        room = washer_reach(self.screw)
+        foot = y + 4 * room
         body: Any = Pos(-x / 2, 0, z / 2) * Box(x, y, z)
-        body += Pos(-x / 2, 0, self.wall / 2) * Box(max(x, 2.5 * hole), foot, self.wall)
+        body += Pos(-x / 2, 0, self.wall / 2) * Box(max(x, 2 * room), foot, self.wall)
         clamp = thread("M3").hole("close").diameter
         top = (z + self.height + self.diameter / 2) / 2
         mount = self.interfaces()["mount"].spec

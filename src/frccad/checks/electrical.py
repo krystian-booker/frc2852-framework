@@ -32,6 +32,7 @@ from frccad.core.assembly import Placed
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import HolePattern, Interface, Port, Zone
 from frccad.core.part import Mirrored, Origin
+from frccad.generators.electronics import hub_wires, main_wires, wire_runs
 from frccad.parts.battery import Battery
 from frccad.parts.controllers import how_to_drive
 from frccad.parts.electrical import Connector, Device, PowerDistribution, Wire, bend_radius_min
@@ -375,14 +376,31 @@ def channels(ctx: Context) -> Iterator[Finding]:
         )
 
 
+def _main_wire(season: Any) -> tuple[str, Any]:
+    """The season's rule for the wires between battery and hub, and its limit, or "" and None."""
+    if season is None:
+        return "", None
+    from frccad.rules import Season, load_season
+
+    package = season if isinstance(season, Season) else load_season(season)
+    id = next((id for id, rule in package.rules.items() if "main_wire" in rule.parameters), "")
+    limit = package.limit(f"{id}.main_wire") if id else None
+    return id, None if limit is None or limit.unknown or limit.none else limit
+
+
 @check(
     "electrical.wire-sizes",
-    "A season says how thick each wire must be",
+    "The wires that are drawn are as thick as their circuits and the season say",
     Method.EXACT,
-    limits=["only looks whether there is a table of wire sizes to judge by; rules.power does the judging"],
+    limits=[
+        "rules.power judges the wire of each circuit by its breaker; this only looks whether it can",
+        "wires that are not drawn between battery, breaker and hub are not judged at all",
+    ],
 )
 def wire_sizes(ctx: Context) -> Iterator[Finding]:
     circuits: list[Any] = list(ctx.examine(ctx.options.get("circuits") or ()))
+    yield from _as_described(ctx, circuits)
+    yield from _main_path(ctx)
     if circuits and _season_rule(ctx.season, "wire_size")[1] is None:
         why = (
             "no season is named" if ctx.season is None else "this season's package has no table of wire sizes"
@@ -392,6 +410,71 @@ def wire_sizes(ctx: Context) -> Iterator[Finding]:
             *dict.fromkeys(path for circuit in circuits for path in circuit.feeds),
             fix="name the season whose rules hold: Design(..., season=2026), or --season on the command line",
         )
+
+
+def _as_described(ctx: Context, circuits: list[Any]) -> Iterator[Finding]:
+    """A wire is bought as it is drawn, so its circuit may not say something else."""
+    circuit_of = {p: c for c in circuits for path, motors in c.feeds.items() for p in (path, *motors)}
+    nobody: list[str] = []
+    for path, runs in hub_wires(ctx.assembly).items():
+        circuit = circuit_of.get(path)
+        if circuit is None:
+            nobody += [run.path for run in ctx.examine(runs)]
+            continue
+        for run in runs:
+            awg = run.wire.gauge_awg
+            if awg is None or circuit.wire_awg is None or awg == circuit.wire_awg:
+                continue
+            thin = awg > circuit.wire_awg  # a larger number is a thinner wire
+            yield (error if thin else warning)(
+                f"{run.path} is drawn, and will be bought, as {awg} AWG, but its circuit says "
+                f"{circuit.wire_awg:g} AWG",
+                run.path, path, measured=awg, limit=circuit.wire_awg, unit="AWG",
+                fix="draw the wire that you will use, and write the same size in its Circuit",
+            )  # fmt: skip
+    if nobody and circuits:
+        yield unresolved(
+            f"no Circuit names what is at the other end of {listed(nobody)}, so the size of "
+            f"{'this wire' if len(nobody) == 1 else 'these wires'} from the power hub was not checked",
+            *nobody, fix="add a Circuit for each, with its breaker and wire",
+        )  # fmt: skip
+    if loose := [run.path for run in wire_runs(ctx.assembly) if len(run.ends) < 2 and circuits]:
+        yield unresolved(
+            f"nobody says what {listed(loose)} {'joins' if len(loose) == 1 else 'join'}, so "
+            f"{'its' if len(loose) == 1 else 'their'} size was not checked",
+            *loose, fix="draw it with generators.electronics.cable(), from one port to another",
+        )  # fmt: skip
+
+
+def _main_path(ctx: Context) -> Iterator[Finding]:
+    """Battery to plug, breaker and hub: no circuit names these wires."""
+    runs = list(ctx.examine(main_wires(ctx.assembly)))
+    if not runs:
+        return
+    rule, limit = _main_wire(ctx.season)
+    paths = [run.path for run in runs]
+    if limit is None:
+        yield unresolved(
+            f"the size of {counted(len(runs), 'main wire')} was not checked ({listed(paths)}), because "
+            f"{'no season is named' if ctx.season is None else 'this season gives no size for them'}",
+            *paths, fix="name the season whose rules hold, or add main_wire to its rule for the main power",
+        )  # fmt: skip
+        return
+    for run in runs:
+        awg = run.wire.gauge_awg
+        if awg is None:
+            yield unresolved(
+                f"the wire size of {run.path} is not known. {rule} asks for {limit.value:g} AWG or thicker",
+                run.path, fix="read the size on the cable, and draw it with gauge_awg",
+            )  # fmt: skip
+        elif awg > limit.value:
+            yield error(
+                f"{run.path} carries the current of the whole robot in {awg} AWG wire. {rule} asks for "
+                f"{limit.value:g} AWG or thicker",
+                run.path, measured=awg, limit=limit.value, unit="AWG", fix=f"use {limit.value:g} AWG wire",
+            )  # fmt: skip
+    if all((run.wire.gauge_awg or 99) <= limit.value for run in runs):
+        yield info(f"{counted(len(runs), 'main wire')} of {limit.value:g} AWG or thicker, as {rule} asks")
 
 
 # Space ----------------------------------------------------------------------------------------------------

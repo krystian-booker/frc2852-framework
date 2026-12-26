@@ -91,8 +91,8 @@ listed counts as too short.
 - `faces=["top"]` limits the work to some faces. `together=True` puts several faces on one guide.
 - `skip=["A5"]` leaves out a hole, by its label in `hole_table(part)`.
 - A long part gets a guide for each end, and one that moves along. That one is located by a pin through a hole
-  you already drilled. The pin is the drill that made the hole, so it fits. The error grows with each move, so the
-  card asks you to measure on the way.
+  you already drilled. The pin is the drill that made the hole, so it fits. The error grows with each move, so
+  the moves stop where the paper template is more accurate.
 - A hole with no bushing of its size gets a smaller pilot bushing. Open the hole up after the guide is off.
 - Plates get a guide with two fences. Hex shaft gets a V-block that closes round the shaft.
 
@@ -116,6 +116,20 @@ only 0.15 mm (0.006 in) of room. So you will often see this warning, and it is r
 
 Do one of these: use a larger clearance hole in one of the two parts, or drill the second part through the first
 while they are clamped together.
+
+**Guide or paper?** A hole marked from the paper template and center punched is within 0.8 mm. So a hole gets a
+guide only when the guide does better, in the worst case:
+
+| How the hole is placed | Within |
+|---|---|
+| Guide in a corner or on an end | 0.30 mm |
+| Guide moved along once with a pin: 0.30 for the first guide, 0.30 for this one, 0.10 of play | 0.70 mm |
+| Paper template | 0.80 mm |
+| Guide moved along twice, so it is not used | 1.10 mm |
+
+A guide on the far end of a tube is right to 0.30 mm from *that* end. From the start end it is also off by the
+error in the cut length, so the card asks you to measure the tube first. Every step on the card says how far off
+its holes may be. Set your own numbers in `accuracy` in `team/profile.yaml`, and the choice follows them.
 
 ## What is checked
 

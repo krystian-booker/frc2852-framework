@@ -19,7 +19,7 @@ from frccad.export.step import write_step
 from frccad.sim.mechanism import mechanism
 from frccad.units import inch
 
-FRONT = inch(27.5) / 2  # x of the front of the frame
+FRONT, SIDE = inch(27.25) / 2, inch(27.5) / 2  # x of the front of the frame, and y of its left side
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +63,7 @@ def test_a_part_in_the_wrong_place_breaks_the_contract(robot, source) -> None:
     """The check is not blind: move one mount, take away some space, or put a keep-out where the hopper is."""
     text = source.CONTRACT.read_text()
     for old, new, says in (
-        ("at: [0, -12.75 in, 2.75 in]", "at: [1, -12.75 in, 2.75 in]", "intake_right are up to 1.00 mm"),
+        ("at: [-0.125 in, -12.75", "at: [-2.175, -12.75", "intake_right are up to 1.00 mm"),
         ("max: [25.75 in, 13.75 in, 20.5 in]", "max: [24 in, 13.75 in, 20.5 in]", "out of its subsystem's"),
         ("max: [6.65 in, 5.2 in, 9.2 in]", "max: [7 in, 5.2 in, 9.2 in]", "inside keep-out battery_plug"),
         ("mass: 26 lb", "mass: 20 lb", "above its budget"),
@@ -106,12 +106,14 @@ def test_it_starts_inside_the_frame_and_reaches_no_further_than_2026_allows(robo
         return np.array(inner)
 
     start = box("starting")
-    assert np.abs(start[:, :, :2]).max() <= FRONT + 0.1
+    assert np.abs(start[:, :, 0]).max() <= FRONT + 0.1
+    assert np.abs(start[:, :, 1]).max() <= SIDE + 0.1
     assert start[:, 1, 2].max() <= inch(30)
     for angle in range(0, 99, 14):
         now = box({"intake/deploy": angle})
         assert now[:, 1, 0].max() - FRONT <= inch(12)
-        assert max(-now[:, 0, 0].min(), np.abs(now[:, :, 1]).max()) <= FRONT + 0.1  # only over the front
+        assert -now[:, 0, 0].min() <= FRONT + 0.1  # only over the front
+        assert np.abs(now[:, :, 1]).max() <= SIDE + 0.1
         assert now[:, 1, 2].max() <= inch(30)
 
 
@@ -206,5 +208,5 @@ def test_another_program_reads_the_whole_robot_from_its_step_file(robot, tmp_pat
     shape = import_step(done.path)
     assert len(shape.solids()) >= done.parts == len(robot.parts())
     size = shape.bounding_box().size
-    assert size.X == pytest.approx(inch(34.5), abs=0.1)  # over the bumpers
+    assert size.X == pytest.approx(inch(34.25), abs=0.1)  # over the bumpers
     assert size.Y == pytest.approx(inch(34.5), abs=0.1)

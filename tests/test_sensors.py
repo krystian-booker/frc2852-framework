@@ -5,12 +5,14 @@ import math
 import pytest
 
 from frccad.checks.interference import find_overlaps, intended_contacts
+from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.core.interfaces import HolePattern, Port, Shaft, Zone
 from frccad.core.part import Part
 from frccad.export.reports import procurement_report
-from frccad.generators.sensor_mounts import beam_break, encoder_mount, sensor_bracket
+from frccad.generators.fastening import FastenError, fasten
+from frccad.generators.sensor_mounts import SensorBracket, beam_break, encoder_mount, sensor_bracket
 from frccad.inventory import Inventory
 from frccad.parts.sensors import (
     BeamBreakHalf,
@@ -19,6 +21,7 @@ from frccad.parts.sensors import (
     RangeSensor,
     ThroughBoreEncoder,
 )
+from frccad.parts.stock import Plate
 from frccad.units import inch
 from frccad.values import MissingDataError
 
@@ -204,3 +207,56 @@ def test_cancoder_wires_leave_the_straight_edge_away_from_the_magnet():
     assert leads.z_axis == pytest.approx((-1, 0, 0))
     # The CTRE drawing gives 0.655 in from the magnet to this edge.
     assert part.sensing_x - leads.origin[0] == pytest.approx(inch(0.655), abs=0.01)
+
+
+# Holding the mounts ---------------------------------------------------------------------------------------
+
+
+def _eye(**options: float | str) -> Assembly:
+    return sensor_bracket(
+        RangeSensor(component_id="ctre.canrange", sees=250, beam_width=60), height=50, **options
+    )
+
+
+@pytest.mark.parametrize(
+    ("make", "x"),
+    [
+        (_eye, 0),
+        (lambda: _eye(adjust=4), 0),
+        (lambda: _eye(adjust=0), 0),
+        (lambda: _eye(turn=90, screw="1/4-20"), 0),
+        (lambda: beam_break(gap=300, diameter=8, length=20, height=40), -150),
+        (lambda: beam_break(gap=300, diameter=18, length=60, height=40), -150),
+        (lambda: encoder_mount(ThroughBoreEncoder(), bolts=FOUR), 0),
+    ],
+)
+def test_every_mount_can_be_screwed_down(make, x):
+    """The bracket's own slots were taken for the edge of the part, and washers did not fit on the feet."""
+    robot = Assembly("robot")
+    plate = Plate(thickness=inch(0.125), size=(500, 300), material="polycarbonate", part_id="P-1")
+    pan = robot.add(plate, "pan", at=Frame.at(z=60))
+    unit = robot.add(make(), "unit")
+    names = [n for n in unit.item.exposed if n.endswith("mount")]
+    robot.mount(unit[names[0]], pan["top"].shifted(x))
+    for name in names:
+        fasten(robot, unit[name], [pan])
+    meet = find_overlaps(robot.parts(), intended=intended_contacts(robot))
+    assert [o for o in meet if not o.intended] == []  # a screw in its nut is meant
+    problems = [f for f in validate(robot).findings() if f.severity.value == "error"]
+    about = ("fastening.", "geometry.", "assembly.")
+    assert [f.message for f in problems if f.check.startswith(about) and "encoder" not in f.message] == []
+
+
+def test_the_whole_slot_has_to_be_in_the_part():
+    """The screw goes to both ends of a slot, so there has to be plastic beyond each of them."""
+
+    class Short(SensorBracket):
+        foot_length = 14.0  # the slot is 10 mm of travel and a 5 mm hole
+
+    robot = Assembly("robot")
+    pan = robot.add(Plate(thickness=inch(0.125), size=(300, 300)), "pan", at=Frame.at(z=60))
+    sensor = RangeSensor(component_id="ctre.canrange", sees=250, beam_width=60)
+    foot = robot.add(Short(sensor=sensor, height=50, material="PETG"), "foot")
+    robot.mount(foot["mount"], pan["top"])
+    with pytest.raises(FastenError, match="runs into an edge"):
+        fasten(robot, foot["mount"], [pan])
