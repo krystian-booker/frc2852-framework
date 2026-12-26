@@ -195,10 +195,10 @@ def test_a_hole_that_is_wide_enough_but_out_of_place() -> None:
 
 
 def test_a_screw_that_cuts_the_edge_of_a_hole_it_does_not_use() -> None:
-    """Its tip meets the edge of a 20 mm hole behind the nut. That is an overlap, and not a bad screw hole."""
+    """Its tip meets the edge of a 6 mm hole behind the nut. That is an overlap, and not a bad screw hole."""
     a, _, _, _ = joint(points=[(0, 0)], length=inch(2.0))
     behind = Plate(thickness=3, size=(80, 80))
-    behind.drill("top", 9.9, 0, 20)
+    behind.drill("top", 2, 0, 6)
     a.add(behind, "behind", at=Frame.looking((100, -24, 0), "+Y", "+X"))
     assert [f.message for f in found(a, "holes", E)] == []
     both = run_checks(Context(a), only=["geometry.interference"]).findings(E)
