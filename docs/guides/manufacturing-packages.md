@@ -171,8 +171,8 @@ bearing remover either.
 
 ## Limits
 
-- Drill lengths are those of jobber drills. If you own longer or shorter ones, measure what sticks out of the
-  chuck. The message of `fixture.drill-reach` says how much you need.
+- Drill lengths are those of jobber drills. A shorter drill may not reach through the guide and both walls. Hold it
+  beside the guide and the part before you start.
 - A hole such as 1/8 in, which no drill bushing in the catalog suits, is left out of the guide. A note says so,
   and the card tells the student to mark it.
 - Time on the job card is a rough guess, not a measurement.
