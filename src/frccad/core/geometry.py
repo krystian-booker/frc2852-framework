@@ -68,7 +68,8 @@ def _classes(value: Any) -> set[type]:
     return {type(value)}.union(*map(_classes, inside))
 
 
-def _version(part: Part) -> Version:
+def version_for(part: Part) -> Version:
+    """Of the code and the data that this part's shape can depend on."""
     return version_of(frozenset(_classes(part)))
 
 
@@ -76,7 +77,7 @@ def cache_name(part: Part, lod: LOD) -> str:
     """Changes with the parameters of a part and with every file that its shape can depend on."""
     inputs = part.geometry_inputs()
     extra = "-" + hashlib.sha256(inputs.encode()).hexdigest()[:12] if inputs else ""
-    return f"{part.key}-{_version(part).name}{extra}-{int(lod)}"
+    return f"{part.key}-{version_for(part).name}{extra}-{int(lod)}"
 
 
 def shape(part: Part, lod: LOD = LOD.MECHANICAL) -> Body:
@@ -90,7 +91,7 @@ def shape(part: Part, lod: LOD = LOD.MECHANICAL) -> Body:
     if built is None:
         built = _envelope(part) if lod is LOD.ENVELOPE else part.build(lod)
         _require_solid(built, part)
-        if _version(part).holds():
+        if version_for(part).holds():
             _write_brep(built, path)
         stats["built"] += 1
     else:
@@ -132,7 +133,7 @@ def mesh(part: Part, lod: LOD = LOD.MECHANICAL, tolerance: float = 0.1, angle_de
     if result is None:
         points, triangles = _triangles(shape(part, lod), tolerance, float(np.radians(angle_deg)))
         result = Mesh(np.array([tuple(p) for p in points], dtype=float), np.array(triangles, dtype=np.int64))
-        if _version(part).holds():
+        if version_for(part).holds():
             _write_mesh(result, path)
     _meshes[entry] = result
     return result
