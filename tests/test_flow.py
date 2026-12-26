@@ -24,8 +24,10 @@ from frccad.parts.curved_sheet import Bend, CurvedSheet
 from frccad.parts.stock import Plate
 from frccad.rules.field import game_piece
 from frccad.sim.flow import Count, count
+from frccad.sim.journey import Step
 from frccad.sim.lane import Lane, _main, feed, fence, heap
 from frccad.sim.mechanism import FIXED, Collider, Link, Mechanism, Motion, mechanism
+from frccad.sim.run import Lost
 from frccad.sim.scene import NOT_MEASURED, Feel, Measured, Piece, Scene, Squash, Surface
 from frccad.sim.shapes import Box, Cylinder, corners, depth, moved, shapes_of
 from frccad.units import inch
@@ -245,24 +247,26 @@ def test_nothing_at_all_is_a_jam_and_a_run_that_was_too_short_is_not() -> None:
     short = gated([*(0.5 * i for i in range(1, 11)), math.nan], seconds=5.5)
     assert not short.jammed
     assert str(short).startswith("NOT FINISHED: 10 of 11 pieces came through when the 5.5 s were over.")
-    assert (short.stops, short.slow) == ((), ())  # each stood at the exit for 0.45 s
+    assert short.slow == ()  # each stood at the exit for 0.45 s
 
 
 def test_a_stop_that_cleared_by_itself_is_reported() -> None:
     found = gated([0.5, 0.7, 0.9, 1.1, 3.6, 3.8, 4.0])
     assert found.longest_wait_s == pytest.approx(2.5)
-    assert str(found).startswith("STOPS AND STARTS: 7 of 7 pieces came through")
-    (stop,) = found.stops  # and none of those that waited behind it
-    assert (stop.piece, stop.at[0]) == (4, pytest.approx(980, abs=1))
+    assert str(found).startswith("SLOW IN PLACES: 7 of 7 pieces came through")
+    (place,) = found.slow
+    (stop,) = place.steps  # and none of those that waited behind it
+    assert (stop.piece, stop.stood, stop.at[0]) == (4, True, pytest.approx(980, abs=1))
     assert (stop.start_s, stop.end_s) == (pytest.approx(1.1, abs=0.1), pytest.approx(3.6, abs=0.1))
-    assert "1 of the 7 pieces stood still with nothing before them, for 2.4 s in all" in str(found)
+    assert (stop.needed_s, place.came) == (pytest.approx(2.5, abs=0.1), 7)
+    assert "1 of 7 stood at x=980, y=0, z=75 and needed 2.4 s. Piece 4, from 1.2 to 3.6 s: " in str(found)
     assert found.look_at_s == pytest.approx(3.5, abs=0.1)
 
 
 def test_a_stop_at_the_end_like_those_that_cleared_before_is_not_yet_a_jam() -> None:
     again = gated([0.5, 0.7, 0.9, 1.1, 3.6, 3.8, math.nan])
     assert again.stopped_s == pytest.approx(2.2)
-    assert again.verdict == "STOPS AND STARTS"
+    assert again.verdict == "SLOW IN PLACES"
     assert (
         gated([0.5, 0.7, 0.9, 1.1, 3.6, 3.8, math.nan], seconds=8).verdict == "JAMMED"
     )  # 4.2 s > 1.5 x 2.5 s
@@ -285,25 +289,26 @@ def slow_lane(rpm: float = 60, **how: Any) -> Scene:
 def test_a_slow_even_flow_is_called_slow_and_never_jammed(seconds: float) -> None:
     """One ball every 2 s, like last year's indexer. No ball stands still at any time."""
     found = count(run(slow_lane(), seconds))
-    assert found.verdict == "SLOW BUT STEADY", str(found)
-    assert not found.jammed
-    assert (found.stops, found.stuck, found.caught_up, found.unexplained) == ((), (), (), ())
-    assert found.step_s == pytest.approx(2.1, abs=0.2)
-    assert found.open_m_s == pytest.approx(
-        0.075, abs=0.01
-    )  # half of 0.16 m/s at the surface, and a little slip
+    assert found.verdict == "SLOW IN PLACES", str(found)
+    assert found.stuck == ()
+    (place,) = found.places
+    # Half of 0.16 m/s at the surface and a little slip: 0.075 m/s, so 2 s for 150 mm.
+    assert [s.needed_s for s in place.steps] == pytest.approx([2.1] * len(place.steps), abs=0.2)
+    assert not any(s.stood for s in place.steps)
     assert (found.left == 0) is (seconds > 28)
+    assert place.came == len(place.steps)
+    start, end = place.ends  # from the first ball's start to where the last roller lets go
+    assert (start[0], end[0]) == (pytest.approx(-20, abs=20), pytest.approx(290, abs=20))
     said = str(found)
-    assert said.startswith("SLOW BUT STEADY: ")
-    assert f"at 0.07 m/s. So each row of them gives at most one every {found.step_s:.1f} s" in said
-    assert "not for an arch: none stood still for 1 s with nothing before it" in said
-    assert "JAMMED" not in said
-    assert "STOPS" not in said
+    assert said.startswith("SLOW IN PLACES: ")
+    assert f"2.1 s a piece: {place.came} of {place.came} crept from x=" in said
+    assert "and needed 2.1 s each" in said
+    assert "stood" not in said
 
 
 @pytest.mark.parametrize(("rows", "seconds"), [(2, 15), (3, 6.4)])
 def test_slow_rows_side_by_side_are_called_slow_as_well(rows: int, seconds: float) -> None:
-    """Each row starts 0.2 s after the one beside it. This was once called STOPS AND STARTS, and JAMMED."""
+    """Each row starts 0.2 s after the one beside it. This was once called a stop, and then a jam."""
     lane = Lane(rollers=4, pitch=80, gap=136, climb_deg=0, width=155 * rows)
     balls = [
         Piece(FUEL, lane.frame.point((-20, R, (k - (rows - 1) / 2) * 155)), (0.1, 0, 0), 2.1 * i + 0.2 * k)
@@ -314,9 +319,40 @@ def test_slow_rows_side_by_side_are_called_slow_as_well(rows: int, seconds: floa
         speeds=dict.fromkeys(lane.names, 60),
     )  # fmt: skip
     found = count(run(scene, seconds))
-    assert found.verdict == "SLOW BUT STEADY", str(found)
-    assert found.stops == ()
-    assert found.step_s == pytest.approx(2.1, abs=0.2)
+    assert found.verdict == "SLOW IN PLACES", str(found)
+    assert found.stuck == ()
+    assert sorted(p.ends[0][1] for p in found.places) == pytest.approx(
+        [(k - (rows - 1) / 2) * 155 for k in range(rows)], abs=5
+    )  # each row is a place of its own
+    for place in found.places:
+        assert not place.steps[0].stood
+        assert place.usual_s == pytest.approx(2.1, abs=0.2)
+
+
+@pytest.mark.parametrize(("slow", "quick"), [((3, 60), (9, 180)), ((3, 60), (9, 120)), ((16, 70), (12, 145))])
+def test_slow_rollers_before_quicker_ones_are_named_with_their_place(
+    slow: tuple[int, int], quick: tuple[int, int]
+) -> None:
+    """One usual speed for the whole way of a ball once hid them. The text then had no word at all."""
+    lane = Lane(rollers=slow[0] + quick[0], pitch=80, gap=136, climb_deg=0)
+    rpm = [slow[1]] * slow[0] + [quick[1]] * quick[0]
+    if slow[0] == 3:  # each comes when there is room before the first roller
+        balls = [Piece(FUEL, lane.frame.point((-20, R, 0)), (0.08, 0, 0), when=1.875 * k) for k in range(5)]
+    else:  # they lie on the slow part from the start, and touch each other
+        balls = [Piece(FUEL, lane.frame.point((15 * 80 - 151 * k, R, 0))) for k in range(5)]
+    scene = Scene(
+        mechanism=lane.mechanism(), feel=feel(rollers="roller*"), pieces=balls, exit=lane.exit,
+        speeds=dict(zip(lane.names, rpm, strict=True)),
+    )  # fmt: skip
+    done = run(scene, 20)
+    found = count(done)
+    assert found.verdict == "SLOW IN PLACES", str(found)
+    first = found.places[0]
+    assert len(first.steps) >= 4
+    assert first.usual_s == pytest.approx(np.median(np.diff(done.left)), abs=0.1)
+    assert first.usual_s == pytest.approx(2 * R / (math.pi * 50.8 * slow[1] / 60 / 2), rel=0.15)  # and slip
+    last = (slow[0] - 1) * 80  # mm: the last slow roller holds a ball until a little past it
+    assert first.ends[1][0] == pytest.approx(last + 45, abs=30)
 
 
 def test_a_slow_feeder_is_not_blamed_on_the_mechanism() -> None:
@@ -325,10 +361,10 @@ def test_a_slow_feeder_is_not_blamed_on_the_mechanism() -> None:
         assert found.passed == (5 if seconds < 10 else 6)
         assert found.feeder_set_pace, str(found)
         assert found.verdict in ("", "NOT FINISHED")
-        assert (found.stops, found.slow, found.unexplained) == ((), (), ())
+        assert found.slow == ()
 
 
-def test_an_even_flow_in_which_each_ball_waits_for_the_next_one_stops_and_starts() -> None:
+def test_an_even_flow_in_which_each_ball_waits_for_the_next_one_stands_at_that_place() -> None:
     """Uphill past the last roller nothing drives a ball. It stands there until the next one pushes it out."""
     lane = Lane(rollers=2, pitch=85, gap=136, climb_deg=20)
     up = lane.frame.x_axis
@@ -338,22 +374,24 @@ def test_an_even_flow_in_which_each_ball_waits_for_the_next_one_stops_and_starts
         speeds=dict.fromkeys(lane.names, 300), exit=Frame.looking(lane.frame.point((85 + 140, 68, 0)), up),
     )  # fmt: skip
     found = count(run(scene, 12.5))
-    assert found.verdict == "STOPS AND STARTS", str(found)
-    assert not found.jammed
-    for stop in found.stops:
-        assert stop.stood_s > 1
+    assert found.verdict == "SLOW IN PLACES", str(found)
+    (place,) = found.slow
+    assert len(place.steps) >= 4
+    for stop in place.steps:
+        assert stop.stood
+        assert 1 < stop.needed_s < 2.1
         assert lane.frame.inverse().point(stop.at)[0] == pytest.approx(
             85 + 48, abs=12
         )  # at the end of its reach
-        assert stop.moving == ("roller2",)
-        assert "wall" in stop.touching
+    assert place.steps[0].moving == ("roller2",)
+    assert "wall" in place.steps[0].touching
     assert "roller2 (under 1 N) moved against it; it pressed on wall" in str(found)
 
 
 @pytest.mark.parametrize(
     ("starts", "seconds", "verdict"),
     [
-        ((0, 0.01, 4, 7, 10, 13), 16.5, "STOPS AND STARTS"),  # two together, so that the first is pushed on
+        ((0, 0.01, 4, 7, 10, 13), 16.5, "SLOW IN PLACES"),  # two together, so that the first is pushed on
         (tuple(2.5 * i for i in range(6)), 20, "JAMMED"),  # nothing comes behind the last one
     ],
 )
@@ -362,8 +400,8 @@ def test_a_dead_spot_far_from_the_exit_is_named(
 ) -> None:
     """Uphill, with the third of eight rollers left out. There each ball waits for the next one to push it.
 
-    The way from there to the exit takes 3 s, so the exit alone does not show that anything stood still. This
-    was once called SLOW BUT STEADY, "not for an arch".
+    The way from there to the exit takes 3 s, so the exit alone does not show that anything stood still. All
+    of them also creep at 120 rpm: 0.16 m/s and a little slip, so 1 s for 150 mm. Both are told.
     """
     lane = Lane(rollers=8, pitch=80, gap=136, climb_deg=20)
     whole, up = lane.mechanism(), lane.frame.x_axis
@@ -376,17 +414,20 @@ def test_a_dead_spot_far_from_the_exit_is_named(
     )  # fmt: skip
     found = count(run(scene, seconds))
     assert found.verdict == verdict, str(found)
-    assert len(found.stops) >= 3
-    for stop in (*found.stops, *found.stuck):
-        assert stop.stood_s > 1
+    first, second = found.slow
+    assert len(first.steps) >= 3
+    assert first.share_s > second.share_s
+    for stop in (*first.steps, *found.stuck):
+        assert stop.stood
+        assert stop.needed_s > 1
         assert (
             80 + 40 < lane.frame.inverse().point(stop.at)[0] < 80 + 70
         )  # just past the second roller's reach
-        assert stop.moving == ("roller2",)
+    assert first.steps[0].moving == ("roller2",)
+    assert (second.steps[0].stood, second.usual_s) == (False, pytest.approx(1.05, abs=0.1))
     if verdict == "JAMMED":
         assert found.stuck[0].piece == len(starts) - 1
-        assert found.stuck[0].stood_s > 1.5 * max(s.stood_s for s in found.stops)
-    assert "not for an arch" not in str(found)
+        assert found.stuck[0].needed_s > 1.5 * first.steps[0].needed_s
 
 
 def test_a_jam_names_the_roller_that_slips_on_the_ball_and_the_wall_behind_it() -> None:
@@ -403,7 +444,7 @@ def test_a_jam_names_the_roller_that_slips_on_the_ball_and_the_wall_behind_it() 
     first = found.stuck[0]
     assert first.moving == ("roller1",)
     assert set(first.touching) == {"roller1", "wall"}
-    assert first.stood_s > 2
+    assert first.needed_s > 2
 
 
 # Cases that can be worked out by hand -----------------------------------------------------------------------
@@ -451,14 +492,52 @@ def test_balls_that_all_keep_moving_are_slow_or_nothing_at_all(rows: int) -> Non
         driven(SLOW, rows=rows, seconds=26),
         driven(SLOW, rows=rows, seconds=17),
     )
-    assert count(quick).verdict == ""
-    for one in (slow, cut):
+    for one, speed in ((quick, QUICK), (slow, SLOW), (cut, SLOW)):
         found = count(one)
-        assert found.verdict == "SLOW BUT STEADY", str(found)
-        assert found.step_s == pytest.approx(2 * R / SLOW, abs=0.05)
-    for one in (quick, slow, cut):
-        found = count(one)
-        assert (found.stops, found.stuck, found.caught_up, found.unexplained) == ((), (), (), ())
+        assert found.verdict == ("" if one is quick else "SLOW IN PLACES"), str(found)
+        assert (found.stuck, len(found.places)) == ((), rows)
+        for place in found.places:
+            assert not any(s.stood for s in place.steps)
+            assert place.usual_s == pytest.approx(2 * R / speed, abs=0.03)
+            assert place.ends[1][0] == pytest.approx(1000, abs=5 + 0.1 * speed)  # as far as the exit
+    said = str(count(quick))  # it says how quick, and never that nothing is wrong
+    assert f"6 of {6 * rows} went from x=" in said
+    assert re.search(r"and needed 0\.1[2-5] s each", said)
+
+
+@pytest.mark.parametrize("seconds", [6, 9.3, 14, 17, 26])
+@pytest.mark.parametrize("rows", [1, 3])
+def test_the_length_of_the_run_changes_neither_the_time_nor_the_word(rows: int, seconds: float) -> None:
+    """Balls at one speed that are still inside once counted as slower or quicker than they are."""
+    found = count(driven(SLOW, rows=rows, seconds=seconds))
+    assert found.verdict == "SLOW IN PLACES", str(found)
+    assert found.places[0].usual_s == pytest.approx(2 * R / SLOW, abs=0.05)
+
+
+@pytest.mark.parametrize("rows", [1, 2])
+@pytest.mark.parametrize(
+    ("first", "length", "speed"), [(0, 200, 300), (0, 200, 1000), (0, 600, 150), (400, 300, 400)]
+)
+def test_a_slow_stretch_is_named_wherever_it_is(rows: int, first: float, length: float, speed: float) -> None:
+    """The rest of the way is 2 to 13 times as quick, and may be longer or shorter than the slow stretch."""
+    done = driven(lambda x: SLOW if first <= x < first + length else speed, rows=rows, seconds=30)
+    found = count(done)
+    assert found.verdict == "SLOW IN PLACES", str(found)
+    own = [p for p in found.places if p.usual_s > 1.5]
+    assert len(own) == rows
+    for place in own:
+        assert len(place.steps) == 6
+        assert place.usual_s == pytest.approx(2 * R / SLOW, abs=0.1)
+        assert [end[0] for end in place.ends] == pytest.approx([first, first + length], abs=R / 2 + 5)
+
+
+def test_two_slow_stretches_are_two_places_and_the_slower_one_comes_first() -> None:
+    found = count(driven(lambda x: 110 if x < 500 else SLOW if x < 750 else QUICK, seconds=40, gap=200))
+    slower, slow = found.slow
+    assert slower.usual_s == pytest.approx(2 * R / SLOW, abs=0.1)
+    assert slow.usual_s == pytest.approx(2 * R / 110, abs=0.1)
+    assert slower.ends[1][0] == pytest.approx(750, abs=35)
+    assert slow.ends[1][0] < 500 < slower.ends[1][0]
 
 
 @pytest.mark.parametrize("rows", [1, 2, 3])
@@ -468,11 +547,13 @@ def test_one_ball_that_stands_is_found_at_the_entrance_in_the_middle_and_at_the_
 ) -> None:
     """The third ball of the first row stands there for 2 s, and in the second run for ever."""
     found = count(driven(rows=rows, stops={(0, 2): (place, 2)}))
-    assert found.verdict == "STOPS AND STARTS", str(found)
-    (stop,) = found.stops
-    assert (stop.piece, stop.at[0]) == (2 * rows, pytest.approx(place, abs=12))
-    assert stop.stood_s == pytest.approx(2, abs=0.15)
-    assert "1 of the " in str(found)
+    assert found.verdict == "SLOW IN PLACES", str(found)
+    (spot,) = found.slow
+    (stop,) = spot.steps
+    assert (stop.piece, stop.stood, stop.at[0]) == (2 * rows, True, pytest.approx(place, abs=12))
+    assert stop.needed_s == pytest.approx(2 + 0.15, abs=0.1)  # the stand, and 150 mm at 1000 mm/s
+    assert stop.end_s - stop.start_s == pytest.approx(2, abs=0.15)
+    assert f"1 of {6 * rows} stood at x=" in str(found)
 
     jam = count(driven(rows=rows, stops={(0, 2): (place, EVER)}))
     assert jam.jammed, str(jam)
@@ -483,61 +564,75 @@ def test_one_ball_that_stands_is_found_at_the_entrance_in_the_middle_and_at_the_
 def test_every_ball_that_stands_at_a_dead_spot_in_the_middle_is_counted() -> None:
     """Each waits 2 s for the next one. The rest of the way is so long that the exit does not show it."""
     found = count(driven(500, each=8, seconds=25, stops={(0, k): (300, 2) for k in range(8)}))
-    assert found.verdict == "STOPS AND STARTS", str(found)
-    assert {s.piece for s in found.stops} == set(range(8))
-    assert "And 7 times more within 75 mm of there" in str(found)
-    assert "of the 8 pieces stood still" in str(found)
-    assert found.caught_up == ()
+    assert found.verdict == "SLOW IN PLACES", str(found)
+    (place,) = found.slow
+    assert {s.piece for s in place.steps} == set(range(8))
+    assert place.share_s == pytest.approx(2 + 0.3, abs=0.1)
+    assert "2.3 s a piece: 8 of 8 stood at x=" in str(found)
 
 
 def test_balls_that_wait_because_the_queue_before_them_is_full_are_not_blamed() -> None:
     """Twelve in a queue. The exit takes one every 0.5 s, so the last one stands still for 5.5 s in all."""
     calm = gated([0.5 * i for i in range(1, 13)], seconds=7)
-    assert (calm.verdict, calm.stops, calm.caught_up) == ("", (), ())
+    assert (calm.verdict, calm.slow) == ("", ())
     # One every 2 s: now the ball at the exit is held up, and only that one.
     held = gated([2.0 * i for i in range(1, 7)], seconds=13)
-    assert held.verdict == "STOPS AND STARTS"
-    assert len(held.stops) == 6
-    assert all(s.at[0] == pytest.approx(980, abs=12) for s in held.stops)
+    assert held.verdict == "SLOW IN PLACES"
+    (place,) = held.places
+    assert len(place.steps) == 6
+    assert all(s.stood and s.at[0] == pytest.approx(980, abs=12) for s in place.steps)
+    assert place.share_s == pytest.approx(2, abs=0.1)
     # Quick rollers up to x=500 and slow ones from there: a queue forms before them.
     queue = count(driven(lambda x: QUICK if x < 500 else SLOW, each=8, seconds=30, gap=100))
-    assert queue.verdict == "SLOW BUT STEADY", str(queue)
-    assert queue.stops == ()
-
-
-def test_a_slow_entrance_before_a_quick_channel_is_slow() -> None:
-    found = count(driven(lambda x: SLOW if x < 200 else QUICK, each=8, seconds=30))
-    assert found.verdict == "SLOW BUT STEADY", str(found)
+    (place,) = queue.places
+    assert (queue.verdict, len(place.steps)) == ("SLOW IN PLACES", 8), str(queue)
+    assert not any(s.stood for s in place.steps)
+    assert place.ends[0][0] == pytest.approx(500, abs=R / 2 + 5)
 
 
 @pytest.mark.parametrize("rows", [1, 2])
-def test_slow_balls_of_which_one_stands_are_not_given_one_word(rows: int) -> None:
+def test_slow_balls_of_which_one_stands_make_two_places_in_the_order_of_their_time(rows: int) -> None:
+    """The stand is the longest of all, but each of the others costs 2 s as well."""
     found = count(driven(SLOW, rows=rows, seconds=30, stops={(0, 2): (500, 3)}))
-    assert found.verdict == "NOT CLEAR"
+    assert found.verdict == "SLOW IN PLACES"
+    assert len(found.slow) == rows + 1
+    *creep, stand = found.slow
+    for place in creep:
+        assert len(place.steps) == 6
+        assert place.usual_s == pytest.approx(2, abs=0.1)
+        assert not place.steps[0].stood
+    (stop,) = stand.steps
+    assert (stop.stood, stop.at[0]) == (True, pytest.approx(500, abs=12))
+    assert stop.needed_s == pytest.approx(3 + 2, abs=0.2)
+    said = str(found).splitlines()
+    assert said[2].startswith(f"  {2 / rows:.1f} s a piece: 6 of {6 * rows} crept from")
+    assert f"1 of {6 * rows} stood at x=" in said[2 + rows]
+
+
+def test_a_long_stop_of_one_ball_comes_after_slow_rollers_that_cost_more() -> None:
+    """Twelve balls need 1.15 s each, and one stands for 6 s. The text once said to start with the stop."""
+    found = count(driven(130, each=12, seconds=40, stops={(0, 5): (500, 6)}))
+    slow, stop = found.slow
+    assert (len(slow.steps), slow.usual_s) == (12, pytest.approx(2 * R / 130, abs=0.05))
+    assert (len(stop.steps), stop.usual_s) == (1, pytest.approx(6 + 2 * R / 130, abs=0.1))
     said = str(found)
-    assert said.splitlines()[1].startswith("no one word fits. This is all that cost time")
-    assert "1 of the" in said
-    (stop,) = found.stops
-    assert (stop.stood_s, stop.at[0]) == (pytest.approx(3, abs=0.2), pytest.approx(500, abs=12))
-    assert f"{6 * rows} pieces were slow with nothing before them, at 0.0" in said
-    assert "not for an arch" not in said
+    assert said.index("1.1 s a piece: 12 of 12 crept") < said.index("0.59 s a piece: 1 of 12 stood")
+    assert "start there" not in said
 
 
-def test_a_stop_that_the_ball_makes_up_for_is_told_but_not_blamed() -> None:
+def test_a_stop_that_the_ball_makes_up_for_is_told_after_the_place_that_costs_the_time() -> None:
     """The last ball stands for 3 s far behind. The slow ones before it are still there when it comes."""
     slow_end = driven(lambda x: QUICK if x < 200 else SLOW, seconds=30, stops={(0, 5): (-300, 3)})
-    found = count(slow_end)
-    assert found.verdict == "SLOW BUT STEADY", str(found)
-    (stop,) = found.caught_up
-    assert (stop.piece, stop.at[0]) == (5, pytest.approx(-300, abs=12))
-    assert "once a piece stood still for 1 s or longer, but caught up with those before it" in str(found)
-    assert "none stood still" not in str(found)
+    slow, stop = count(slow_end).slow
+    assert (len(slow.steps), slow.usual_s) == (6, pytest.approx(2, abs=0.1))
+    assert [(s.piece, s.at[0]) for s in stop.steps] == [(5, pytest.approx(-300, abs=12))]
+    assert stop.share_s == pytest.approx(3.15 / 6, abs=0.05)
 
 
-def test_one_row_that_is_jammed_while_the_other_goes_on_is_not_given_one_word() -> None:
+def test_one_row_that_is_jammed_while_the_other_goes_on_is_not_yet_a_jam() -> None:
     both = {"rows": 2, "each": 12, "stops": {(0, 2): (500, EVER)}}
     found = count(driven(500, seconds=5, **both))
-    assert found.verdict == "NOT CLEAR"
+    assert found.verdict == "SLOW IN PLACES"
     (held,) = found.stuck
     assert (held.piece, held.at[0]) == (4, pytest.approx(500, abs=12))
     assert "That was at the end, while others still got on" in str(found)
@@ -549,10 +644,11 @@ def test_a_ball_that_stays_for_good_where_the_others_only_waited_is_jammed() -> 
     waits = {(0, k): (300, 1.5) for k in range(5)}
     found = count(driven(500, seconds=20, stops={**waits, (0, 5): (300, EVER)}))
     assert found.jammed, str(found)
-    assert "before that, 5 of the 6 pieces stood still with nothing before them" in str(found)
+    assert "before that, where pieces needed the longest" in str(found)
+    assert "1.8 s a piece: 5 of 5 stood at x=" in str(found)
     # Cut off when the last one has stood 1.4 times as long as the others did, it may still go on.
     again = count(driven(500, seconds=11.8, stops={**waits, (0, 5): (300, EVER)}))
-    assert again.verdict == "STOPS AND STARTS", str(again)
+    assert again.verdict == "SLOW IN PLACES", str(again)
     # That others came loose somewhere else says nothing about this place.
     other = count(driven(500, seconds=12, stops={**waits, (0, 5): (500, EVER)}))
     assert other.jammed, str(other)
@@ -561,8 +657,46 @@ def test_a_ball_that_stays_for_good_where_the_others_only_waited_is_jammed() -> 
 def test_a_ball_that_waited_until_just_now_is_not_blamed_at_the_end() -> None:
     """The first ball stands for 4 s. The one behind waits for it, and then lies there a moment longer."""
     found = count(driven(500, seconds=5.7, stops={(0, 0): (500, 4), (0, 1): (350, 4.8)}))
-    assert [(s.piece, round(s.stood_s)) for s in found.stops] == [(0, 4)], str(found)
+    (place,) = found.slow
+    assert [(s.piece, round(s.needed_s, 1)) for s in place.steps] == [(0, 4.3)], str(found)
     assert found.stuck == ()
+
+
+def test_a_ball_that_stands_and_then_falls_out_is_blamed_and_not_the_one_behind_it() -> None:
+    """The first ball stands at x=500 from 1 to 5 s and falls through the floor there. The others waited."""
+    n, times = 4, np.arange(0, 10.001, 0.01)
+    pieces = [Piece(FUEL, (-(2 * R + 1) * k, 0, R)) for k in range(n)]
+    where, left = np.full((len(times), n, 3), math.nan), [math.nan] * n
+    for k, piece in enumerate(pieces):
+        x = np.minimum(piece.at[0] + 500 * times, 500 - 2 * R * k)
+        x = x + (500 * np.clip(times - 5, 0, None) if k else 0)
+        there = (x < 1000) & ((times < 5) | (k > 0))
+        where[there, k] = np.stack([x, 0 * x, 0 * x + R], 1)[there]
+        left[k] = float(times[~there][0]) if k else math.nan
+    done = recorded(pieces, times, where, left, exit=Frame.looking((1000, 0, R), "+X"))
+    found = count(replace(done, lost=(Lost(0, 5.0, "floor", 5.0, (500, 0, R), (0, 0, -1)),)))
+    (place,) = found.slow
+    assert [(s.piece, s.at[0]) for s in place.steps] == [(0, pytest.approx(500, abs=12))], str(found)
+    assert place.usual_s == pytest.approx(4 + 0.3, abs=0.1)  # with 150 mm at 500 mm/s
+    assert place.came == n
+
+
+def test_a_ball_waits_behind_one_that_it_passes_later() -> None:
+    """Pressed together in a queue, the second ball climbs over the first and goes out before it."""
+    times = np.arange(0, 6.001, 0.01)
+    pieces = [Piece(FUEL, (500, 0, R)), Piece(FUEL, (500 - 2 * R, 0, R))]
+    where = np.tile(np.array([p.at for p in pieces]), (len(times), 1, 1))
+    over = np.clip((times - 4) / 0.4, 0, 1)
+    where[:, 1, 0] += 4 * R * over
+    where[:, 1, 2] += 2 * R * np.sin(math.pi * over)
+    goes = np.clip(times - np.array([[5.0], [4.4]]), 0, None).T * 1000
+    where[:, :, 0] += goes
+    left = [5.5, 4.75]
+    for k, out in enumerate(left):
+        where[times >= out, k] = math.nan
+    found = count(recorded(pieces, times, where, left, exit=Frame.looking((1000, 0, R), "+X")))
+    (place,) = found.slow
+    assert [s.piece for s in place.steps] == [0], str(found)
 
 
 @pytest.mark.parametrize("long", [3, EVER])
@@ -572,27 +706,35 @@ def test_a_ball_that_rocks_on_the_spot_stands_there(long: float) -> None:
     rocks = np.abs(done.where[:, 2, 0] - 500) < 11
     done.where[rocks, 2, 0] += 30 * np.sin(2 * math.pi * done.times[rocks])
     found = count(done)
-    assert found.verdict == ("JAMMED" if long == EVER else "STOPS AND STARTS"), str(found)
-    assert (found.stuck or found.stops)[0].piece == 2
+    assert found.verdict == ("JAMMED" if long == EVER else "SLOW IN PLACES"), str(found)
+    stop = found.stuck[0] if long == EVER else found.slow[0].steps[0]
+    assert (stop.piece, stop.stood) == (2, True)
 
 
-def test_stands_that_are_each_too_short_to_name_are_added_up() -> None:
+def test_short_stands_of_all_the_balls_are_named_with_their_place() -> None:
+    """Each stands for 0.8 s, so one comes in 0.95 s and not in 0.15. The text once gave no place for them."""
     found = count(driven(each=8, stops={(0, k): (500, 0.8) for k in range(8)}))
-    assert (found.verdict, found.stops) == ("", ())
-    assert found.brief_s == pytest.approx(8 * 0.8, abs=0.4)
-    assert "stood still for less than 1 s each with nothing before them, but for 6." in str(found)
+    assert (found.verdict, found.slow) == ("", ())
+    (place,) = found.places
+    assert len(place.steps) == 8
+    assert place.usual_s == pytest.approx(0.8 + 0.15, abs=0.05)
+    assert re.search(
+        r"0\.9\d s a piece: 8 of 8 stood at x=\d+, y=0, z=75 and needed 0\.9\d s each", str(found)
+    )
 
 
-def test_an_even_flow_of_less_than_one_ball_in_10_s_counts_as_standing_still() -> None:
-    """The guide says so. Below that, a ball that creeps and one that is stuck look the same."""
-    assert count(driven(16, each=3, seconds=100)).verdict == "SLOW BUT STEADY"
-    found = count(driven(12, each=3, seconds=120))
-    assert found.verdict == "STOPS AND STARTS"
-    assert "got only 1000 mm on in 83" in str(found)
+def test_a_flow_of_one_ball_in_many_seconds_is_slow_and_not_jammed() -> None:
+    """At the end, a ball that goes slower than 1 in 10 s looks the same as one that is stuck."""
+    for speed, seconds in ((16, 100), (16, 47), (12, 120)):
+        found = count(driven(speed, each=3, seconds=seconds))
+        assert found.verdict == "SLOW IN PLACES", str(found)
+        assert not found.places[0].steps[0].stood
+        assert found.places[0].usual_s == pytest.approx(2 * R / speed, rel=0.02)
+    assert count(driven(12, each=3, seconds=20)).verdict == "JAMMED"  # the guide says so
 
 
-def test_balls_that_go_round_before_the_entrance_are_not_given_a_word() -> None:
-    """They never stand still and are quick, but only one in 2 s gets in. The rule cannot tell why."""
+def test_balls_that_go_round_before_the_entrance_do_not_explain_the_wait() -> None:
+    """They never stand still and are quick, but only one in 2 s gets in. The places alone do not show why."""
     times = np.arange(0, 12.001, 0.01)
     pieces = [Piece(FUEL, (-300, 0, R)) for _ in range(5)]
     where, left = np.zeros((len(times), 5, 3)), [2.0 * k + 2.5 for k in range(5)]
@@ -603,11 +745,11 @@ def test_balls_that_go_round_before_the_entrance_are_not_given_a_word() -> None:
         where[goes, k] = np.stack([1000 * (times[goes] - out + 1), 0 * times[goes], 0 * times[goes] + R], 1)
         where[times >= out, k] = math.nan
     found = count(recorded(pieces, times, where, left, exit=Frame.looking((1000, 0, R), "+X")))
-    assert found.verdict == "NOT CLEAR", str(found)
-    assert (found.stops, found.slow) == ((), ())
-    assert len(found.unexplained) >= 3
-    assert "nothing came out, and the next one, piece 2, does not show why" in str(found)
-    assert found.look_at_s == pytest.approx(3.5, abs=0.2)
+    assert not any(s.stood for p in found.places for s in p.steps), str(found)
+    assert found.longest_wait_s > 1.5 * max(
+        p.share_s for p in found.places
+    )  # so the guide says to look there
+    assert "longest wait for the next one: 2.00 s, from " in str(found)
 
 
 def test_two_balls_of_an_arch_do_not_excuse_each_other() -> None:
@@ -622,19 +764,18 @@ def test_two_balls_of_an_arch_do_not_excuse_each_other() -> None:
         where[:, k, 1] *= np.clip(1 - 10 * on, 0, 1)  # both go through the middle
         where[times >= out, k] = math.nan
     found = count(recorded(pieces, times, where, left, exit=Frame.looking((300, 0, R), "+X")))
-    assert found.verdict == "STOPS AND STARTS", str(found)
-    assert found.stops[0].piece == 0
-    assert found.stops[0].stood_s == pytest.approx(3, abs=0.1)
+    assert found.verdict == "SLOW IN PLACES", str(found)
+    first = found.slow[0].steps[0]
+    assert (first.piece, first.stood) == (0, True)
+    assert first.needed_s == pytest.approx(3, abs=0.15)
 
 
 def test_a_motor_that_is_too_weak_is_named() -> None:
-    from frccad.sim.flow import Stop
-
-    said = str(Stop(1, 4, 2, 0, (0, 0, 0), {"wall": 40.0, "roller1": 38.0}, stalled=("roller1",)))
+    step = Step(2, 3, True, (0, 0, 0), 1, 4, touching={"wall": 40.0, "roller1": 38.0}, stalled=("roller1",))
     assert (
-        "No moving part touched it; the motor could not turn roller1 (38 N); it pressed on wall (40 N)"
-        in said
-    )
+        "piece 2 stood still for 3.0 s, with its middle at x=0, y=0, z=0. No moving part touched it; the "
+        "motor could not turn roller1 (38 N); it pressed on wall (40 N)"
+    ) == str(step)
 
 
 def test_a_ball_that_creeps_although_the_others_were_quick_is_stuck_too() -> None:

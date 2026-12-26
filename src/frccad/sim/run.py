@@ -163,7 +163,7 @@ class Run:
 
 def spot(at: Vec3) -> str:
     """A place in robot coordinates, for a person to look up in a picture."""
-    return "x={:.0f}, y={:.0f}, z={:.0f}".format(*(v + 0.0 for v in at))
+    return "x={}, y={}, z={}".format(*(round(v) for v in at))
 
 
 def engine() -> Any:
