@@ -722,8 +722,11 @@ def test_cards_of_parts_that_are_gone_are_moved_out_of_the_way(tmp_path: Path) -
     assert any("no longer has these parts: F-2" in words for words in heard)
     robot.find("top_plate").item.part_id = "F-2"  # it comes back, and is another plate now
     robot.find("top_plate").item.drill("top", 0, inch(1), 5.0)
-    back = {p.folder.name: p.revision for p in part_packages(robot, tmp_path, pictures=False)}
-    assert back == {"F-1": "A", "F-2": "B"}
+    robot.find("top_plate").item.name = "Another plate"
+    packages = part_packages(robot, tmp_path, pictures=False)
+    assert {p.folder.name: p.revision for p in packages} == {"F-1": "A", "F-2": "B"}
+    assert [(p.folder.name, bool(p.was)) for p in packages] == [("F-1", False), ("F-2", True)]
+    assert not any(p.was for p in part_packages(robot, tmp_path, pictures=False))
     assert [f.name for f in (tmp_path / "OLD-DO-NOT-MAKE").iterdir()] == ["F-9"]
 
 

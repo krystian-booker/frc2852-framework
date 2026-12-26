@@ -527,7 +527,7 @@ def package(
         printed = len({p.part.key for p in d.assembly.parts() if p.part.origin is Origin.PRINTED})
         rows = [
             {"folder": str(p.folder), "job_card": str(p.index), "revision": p.revision, "rebuilt": p.rebuilt,
-             "files": p.files, "notes": p.notes} for p in made
+             "files": p.files, "notes": p.notes, "was": p.was} for p in made
         ]  # fmt: skip
         lines = [f"{d.name}: {len(made)} made parts, {sum(p.rebuilt for p in made)} packages written now"]
         papers = {
@@ -539,6 +539,10 @@ def package(
             lines.append(
                 f"  {p.index}  revision {p.revision}" + (f"  ({len(p.notes)} notes)" if p.notes else "")
             )
+        lines += [
+            f"  NUMBER REUSED {p.folder.name} was {p.was!r} until now. If that was another part, collect its "
+            "printed cards and any part with that number" for p in made if p.was
+        ]  # fmt: skip
         lines += [f"  NOT MADE {name}: {reason}" for name, reason in failed.items()]
         if printed:
             lines.append(f"  {printed} printed parts: frc-cad export {target} --to stl")

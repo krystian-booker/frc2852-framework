@@ -105,6 +105,7 @@ class PartPackage:
     rebuilt: bool
     files: tuple[str, ...]
     notes: tuple[str, ...] = field(default=())  # problems and things that were not checked
+    was: str = ""  # what the package was for until now, when its number went to a part with another name
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,7 +176,17 @@ def part_package(
         _install(work, home, old)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return PartPackage(home, home / index, revision, stamp(part), True, tuple(files), tuple(notes))
+    was = old.get("name", name)
+    return PartPackage(
+        home,
+        home / index,
+        revision,
+        stamp(part),
+        True,
+        tuple(files),
+        tuple(notes),
+        "" if was == name else was,
+    )
 
 
 def part_packages(

@@ -1888,7 +1888,7 @@ In which order an assembly goes together, found by taking it apart.
 
 Everything needed to make one part, in one folder.
 
-- `PartPackage(folder, index, revision, version, rebuilt, files, notes=)`: What was written, or found up to date.
+- `PartPackage(folder, index, revision, version, rebuilt, files, notes=, was=)`: What was written, or found up to date.
 - `OnRobot(use, where, settings=)`: What a job card can say only when the design is known that the part is in.
 - `PackagesError`: Some parts have no package.
 - `part_package(part, folder, *, name=, quantity=, team=, style=, base_url=, pictures=, force=, about=)`: Write the package of one part into `folder/<part id>`, or keep it when nothing has changed.
