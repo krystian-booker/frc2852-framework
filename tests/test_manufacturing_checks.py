@@ -18,8 +18,10 @@ from frccad.core.assembly import Assembly
 from frccad.core.features import Process
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole, Interface
-from frccad.core.part import LOD, Origin, Part
-from frccad.parts.stock import HexShaft, Plate, RectTube
+from frccad.core.part import LOD, Mirrored, Origin, Part
+from frccad.parts.rollers import RollerTube, find_tubes
+from frccad.parts.spacers import CrushBlock
+from frccad.parts.stock import Groove, HexShaft, Plate, RectTube, TappedEnd, TurnedEnd
 from frccad.team.profile import TeamProfile, load_profile
 from frccad.units import inch
 from frccad.values import MissingDataError
@@ -276,3 +278,150 @@ def test_two_different_parts_with_one_name_are_found() -> None:
 
     assert "part-names" not in bad(look(rail(50), rail(50)))
     assert "part-names" in bad(look(rail(50), rail(80)))
+
+
+# Mirrored parts ---------------------------------------------------------------------------------------
+
+
+def test_mirrored_part_is_judged_like_the_part_itself() -> None:
+    rail = RectTube(length=inch(18), part_id="RAIL-L")
+    rail.drill("top", inch(0.05), inch(0.1), NINE, through="wall")  # hangs off the end
+    rail.drill("left", inch(5), 0, NINE, through="wall", process=Process.CNC_MILL)
+    rail.drill("left", inch(8), 0, Hole(thread("10-32").tap_drill, thread="10-32"), through="wall")
+    plain, mirrored = look(rail), look(Mirrored(base=rail))
+    assert {"hole-edge", "process"} <= bad(mirrored)
+    assert bad(mirrored) == bad(plain)
+    assert bad(mirrored, "warning") == bad(plain, "warning")
+    # The other hand has its holes on the other side: y = 0.1 in on top becomes y = -0.1 in.
+    assert any("on top at x=0.050, y=-0.100 in" in f.message for f in mirrored)
+    assert any("on right at x=8.000" in f.message for f in mirrored if f.check.endswith("tapped-wall"))
+
+
+class Handed(RectTube):
+    """A tube with a notch on its left side, whose author forgot to say that it has a left and a right."""
+
+    def build(self, lod: LOD) -> Any:
+        from build123d import Box, Pos
+
+        return super().build(lod) - Pos(50, self.width / 2, 0) * Box(20, 10, 20)
+
+
+def test_mirrored_part_that_cannot_be_worked_out_is_unresolved_in_every_check() -> None:
+    findings = look(Mirrored(base=Handed(length=100)))
+    lost = {f.check for f in findings if f.severity.value == "unresolved" and "not checked" in f.message}
+    # The other two checks look at prints only.
+    assert lost == {
+        f"manufacturing.{n}"
+        for n in ("process", "part-names", "stock", "hole-edge", "plate-size", "drill-reach", "hole-size",
+                  "tapped-wall", "hole-accuracy")
+    }  # fmt: skip
+
+
+# Threads and screw holes ------------------------------------------------------------------------------
+
+
+def one_hole(hole: Hole) -> Plate:
+    p = Plate(thickness=inch(0.25), size=(100, 60))
+    p.drill("top", 0, 0, hole)
+    return p
+
+
+@pytest.mark.parametrize(
+    ("size", "name", "severity"),
+    [
+        (0.196, "10-32", "error"),  # wider than the 0.190 in screw
+        (0.190, "10-32", "error"),  # exactly the screw
+        (0.180, "10-32", "error"),  # 0.010 in of thread, of 0.0338 in (1.0825 / 32): 30 %
+        (0.159, "1/4-20", "error"),  # the hole inside a 1/4-20 nut is at least 0.196 in
+        (0.173, "10-32", "warning"),  # 0.017 of 0.0338 in: 50 %
+        (0.159, "10-32", None),  # #21, the listed tap drill
+        (0.161, "10-32", None),  # #20 is within a drill's scatter of it
+        (0.201, "1/4-20", None),  # #7
+    ],
+)
+def test_threads_that_cannot_exist(size: float, name: str, severity: str | None) -> None:
+    found = [f for f in look(one_hole(Hole(inch(size), thread=name))) if f.check == "manufacturing.hole-size"]
+    assert [f.severity.value for f in found] == ([severity] if severity else [])
+    if severity:
+        assert "drill it #" in (found[0].fix or "")
+
+
+@pytest.mark.parametrize(
+    ("hole", "severity"),
+    [
+        (Hole(inch(0.159), for_fastener="10-32"), "error"),
+        (Hole(inch(0.190), for_fastener="10-32"), "error"),
+        (Hole(inch(0.196), for_fastener="10-32"), None),
+        (Hole(4.9, for_fastener="M5"), "error"),
+        (Hole(inch(0.120), for_fastener="0.125 in rivet"), "error"),
+        (Hole(inch(0.1285), for_fastener="0.125 in rivet"), None),
+        (Hole(5.0, for_fastener="wood screw"), "unresolved"),
+    ],
+)
+def test_screw_that_does_not_go_through_its_hole(hole: Hole, severity: str | None) -> None:
+    findings = look(one_hole(hole))
+    found = [f for f in findings if f.check == "manufacturing.hole-size"]
+    assert [f.severity.value for f in found] == ([severity] if severity else [])
+    assert not any("by -" in f.message for f in findings)  # no "out of place by -0.79 mm at most"
+
+
+def test_rivet_nut_hole_is_compared_with_its_makers_drill() -> None:
+    from frccad.catalog.registry import component
+
+    row = component("mcmaster.rivet-nut-10-32").record.options[0]
+    right, number = inch(row["drill_in"]), row["part_number"]
+    assert "hole-size" not in bad(look(one_hole(Hole(right, for_fastener=number))))
+    assert "hole-size" in bad(look(one_hole(Hole(right + 0.5, for_fastener=number))))
+
+
+def shaft_faults(**fields: Any) -> set[str]:
+    return bad(look(HexShaft(length=inch(8), **fields)))
+
+
+def test_thread_in_the_end_of_a_shaft() -> None:
+    quarter = TappedEnd("1/4-20", inch(0.201), inch(0.75))
+    # (0.500 - 0.250) / 2 = 0.125 in of metal is left in the plain hex.
+    assert not shaft_faults(end_tap=quarter)
+    assert shaft_faults(end_turn=TurnedEnd(inch(0.25), inch(1)), end_tap=quarter) == {"tapped-wall"}
+    # Turned to 0.3125 in it leaves 0.031 in (0.79 mm), at either end.
+    assert shaft_faults(start_turn=TurnedEnd(inch(0.3125), inch(1)), start_tap=quarter) == {"tapped-wall"}
+    # A ring groove 0.5 in from the end is over the thread, and 0.34 in thick: 0.045 in (1.14 mm) is left.
+    groove = Groove(at=inch(7.5), width=1.2, diameter=inch(0.34))
+    assert shaft_faults(end_tap=quarter, grooves=(groove,)) == {"tapped-wall"}
+    assert not shaft_faults(start_tap=quarter, grooves=(groove,))
+    assert shaft_faults(end_tap=TappedEnd("1/4-20", inch(0.159), inch(0.75))) == {"hole-size"}
+    assert shaft_faults(end_tap=TappedEnd("1/4-20", inch(0.201), inch(0.1))) == {"tapped-wall"}  # 2 threads
+
+
+def test_cross_hole_in_a_turned_end() -> None:
+    def shaft(x: float, size: float = 0.196, turned: float = 0.375) -> set[str]:
+        s = HexShaft(length=inch(8), start_turn=TurnedEnd(inch(turned), inch(0.75)))
+        s.drill("flat0", inch(x), 0, inch(size))
+        return bad(look(s))
+
+    assert shaft(0.06) == {"hole-edge"}
+    assert shaft(0.70, 0.125) == set()  # close to the shoulder, where the metal gets thicker
+    assert shaft(0.40, 0.125) == set()
+    assert shaft(0.40, 0.125, turned=0.196) == {"hole-edge"}  # (0.196 - 0.125) / 2 = 0.036 in (0.9 mm) a side
+    assert shaft(0.80, 0.125) == {"hole-edge"}  # on the hex, 0.05 in from the shoulder
+    two = HexShaft(length=inch(8), start_turn=TurnedEnd(inch(0.375), inch(0.75)))
+    two.drill("flat0", 8, 0, 3)
+    two.drill("flat0", 12, 0, 3)  # 1 mm of metal between them
+    assert "hole-edge" in bad(look(two))
+
+
+def test_round_tube_and_printed_block_are_judged_by_what_they_are() -> None:
+    size = find_tubes()[0]
+    tube = RollerTube(
+        length=300, stock_id=size.stock_id, outside_diameter=size.outside_diameter,
+        inside_diameter=size.inside_diameter,
+    )  # fmt: skip
+    tube.drill("side0", 30, 0, LOOSE, through="wall")
+    assert "hole-edge" not in bad(look(tube)) | bad(look(tube), "unresolved")
+    tube.drill("side1", 3, 0, LOOSE, through="wall")
+    assert "hole-edge" in bad(look(tube))
+    block = CrushBlock(length=25, width=18, height=44)
+    block.drill("top", 12.5, 0, inch(0.208))
+    assert not bad(look(block), "unresolved")
+    wrong = CrushBlock(length=25, width=18, height=44, material="nylon")
+    assert "stock" in bad(look(wrong))
