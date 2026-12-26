@@ -28,6 +28,7 @@ from frccad.generators.linkage import (
 )
 from frccad.generators.pivots import stop_block
 from frccad.generators.structure import brace, gusset_joint
+from frccad.generators.winch import plan_winch
 from frccad.inventory import availability
 from frccad.parts.stock import Plate, RectTube
 from frccad.rules.field import game_piece
@@ -170,3 +171,60 @@ def _stand(robot: Assembly, apart: float) -> tuple[Node, Node]:
     right = upright("Right upright", "DME-011", -apart / 2, right_rail, "top")
     brace(robot, left["top"].shifted(x=-85, y=110), right["bottom"], name="top_cross")
     return left, right
+
+
+# The winch ------------------------------------------------------------------------------------------------
+
+APART = 150.0  # between the winch's plates: the gussets on the tubes below them need the room
+AXIS = 158.0  # height of the drum's axis over the floor
+LEFT = 100.0  # rope left between the drum's axis and the hook when the robot is all the way up
+
+
+def winch(
+    mass_kg: float = 55.0, travel: float = 500.0, seconds: float = 3.0, drawn_in: float = 0.0
+) -> Design:
+    """A climber's winch that lifts the robot by a hook overhead, and holds it with the robot off.
+
+    ``travel`` is how far it lifts ``mass_kg``. ``drawn_in`` is how much of that is done in the drawing.
+    """
+    plan = plan_winch(mass_kg=mass_kg, travel=travel, seconds=seconds)
+    robot = Assembly("winch demo")
+    robot.notes += plan.problems
+    long, half = 380.0, inch(0.5)
+    cross = RectTube(length=500, name="Frame tube", part_id="DMF-001")
+    front = robot.add(cross, "front_tube", at=Frame.at(long / 2 + half, -250, RAIL).turned(90))
+    back = robot.add(cross, "back_tube", at=Frame.at(-long / 2 - half, 250, RAIL).turned(-90))
+    rail = RectTube(length=long, name="Winch rail", part_id="DMF-002")
+    sides = {}
+    for name, sign in (("right", -1), ("left", 1)):
+        sides[name] = robot.add(rail, f"{name}_rail")
+        off = sign * (APART / 2 - half)
+        gusset_joint(robot, back, sides[name], at=250 - off)
+        gusset_joint(robot, front, sides[name], at=250 + off, end="end")
+
+    foot = RAIL - inch(1) - AXIS
+    outline = ((-90, foot), (90, foot), (90, 45), (-90, 45))
+
+    def plate(name: str, number: str, y: float, face: str) -> Node:
+        part = Plate(thickness=THICK, outline=outline, material="polycarbonate", name=name, part_id=number)
+        node = robot.add(part, name.lower().replace(" ", "_"), at=Frame.looking((0, y, AXIS), "-Y", "+X"))
+        height = (RAIL - AXIS) * (1 if face == "top" else -1)
+        points = [(x, height) for x in (-70, 70)]
+        below = sides[name.split(maxsplit=1)[0].lower()]
+        fasten(robot, node[face], [below], points=points, crush="sleeve", reason="winch plate")
+        return node
+
+    right = plate("Right winch plate", "DMF-003", -APART / 2, "top")
+    left = plate("Left winch plate", "DMF-004", APART / 2 + THICK, "bottom")
+    for name, x in (("rear_brace", -62), ("front_brace", 62)):
+        # The y of a bottom face points down.
+        brace(robot, right["bottom"].shifted(x=x, y=-10), left["top"], name=name)
+    straight_up = plan.drum.diameter_at(1) / 2
+    plan.install(
+        robot,
+        near=right["top"],
+        far=left["top"],
+        to=(straight_up, LEFT + travel - drawn_in),
+        drawn_in=drawn_in,
+    )
+    return Design(robot, circuits=[_circuit("winch_gearbox/motor")])
