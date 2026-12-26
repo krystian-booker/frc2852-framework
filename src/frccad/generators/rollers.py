@@ -408,7 +408,7 @@ class RollerDrive:
         name: str,
     ) -> None:  # fmt: skip
         """A plate on three posts that holds the bearing at the far end of the gearbox's shaft."""
-        from frccad.generators.fastening import fasten
+        from frccad.generators.fastening import FastenError, fasten
 
         thick = inch(0.25)
         away = math.degrees(math.atan2(self.motor_at[1], self.motor_at[0]))
@@ -434,10 +434,17 @@ class RollerDrive:
         assert isinstance(outer.item, Plate)
         outer.item.drill("bottom", x, y, hole, reason=f"{name} shaft bearing")
         assembly.mount(bearing["mount"], seat)
-        fasten(
-            assembly, outer["top"], [plate.node], points=[(px - middle, py) for px, py in posts],
-            crush="sleeve", reason=f"{name} outer plate",
-        )  # fmt: skip
+        try:
+            fasten(
+                assembly, outer["top"], [plate.node], points=[(px - middle, py) for px, py in posts],
+                crush="sleeve", reason=f"{name} outer plate",
+            )  # fmt: skip
+        except FastenError as problem:
+            raise ValueError(
+                f"the posts of the outer plate must stand on {plate.node.name}. Give it "
+                f"{math.hypot(*posts[0]) + PLATE_EDGE:.0f} mm of plate all round the gearbox's shaft, or "
+                f"move the motor. ({problem})"
+            ) from problem
 
     def _posts(self) -> list[tuple[float, float]]:
         """Three posts round the gearbox's shaft, clear of the belt. X points away from the roller."""
