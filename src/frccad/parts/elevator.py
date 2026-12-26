@@ -19,9 +19,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
+from frccad.calc.fasteners import bearing_strength
 from frccad.catalog.registry import component
 from frccad.core.features import MadePart, Process
 from frccad.core.frames import Frame
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
 BLOCK = "rev.clamping-elevator-block"
 CHAIN = "ansi.25-chain"
 PIN_DRILL = inch(3 / 32)  # the drill just above the 0.091 in pin of #25 chain
+CHAIN_AIR = 1.0  # mm between a chain and the block that holds its tab
 
 
 # Bearing block --------------------------------------------------------------------------------------------
@@ -82,7 +84,7 @@ class ElevatorBlock(BoughtPart):
         side = (-inch(1), 0.0, -self.dim("side_roller_depth") / 2)
         return {
             "mount": Interface("mount", Frame.looking((0, 0, 0), "-Z", "+X"), Face(inch(1), inch(0.98))),
-            "clear": Interface("clear", Frame.at(0, half, pad), HolePattern(middle, clear), "screw head here"),
+            "clear": Interface("clear", Frame.at(0, half, pad), HolePattern(middle, clear), "for a head"),
             "tapped": Interface(
                 "tapped", Frame.looking((0, -half, 0), "-Z", "+X"), HolePattern(middle, tapped),
                 "takes the screw from the other block of the pair",
@@ -110,7 +112,13 @@ class ElevatorBlock(BoughtPart):
         head = Pos(-inch(1) - width - out / 2, 0, height) * Rot(0, 90, 0) * Cylinder(inch(0.18), out)
         low = self.dim("side_roller_screw_end") - deep
         nose = Pos(-self.dim("side_roller_offset"), 0, -deep - low / 2) * Cylinder(inch(0.112), low)
-        return foot + hump + side + face + head + nose
+        body: Any = foot + hump + side + face + head + nose
+        for name in ("clear", "tapped"):
+            i = self.interface(name)
+            assert isinstance(i.spec, HolePattern)
+            x, y, _ = i.frame.origin
+            body -= Pos(x, y, 0) * Cylinder(i.spec.hole.diameter / 2, 3 * pad)
+        return body
 
     def mass(self) -> Sourced:
         return self.component.value("mass_each")
@@ -122,9 +130,10 @@ _FOOT = ((0.5, -0.49), (0.5, 0.49), (-0.64, 0.49), (-0.94, 0.18), (-0.94, -0.18)
 
 @dataclass(eq=False, kw_only=True)
 class StopPuck(MadePart):
-    """A slice of 1 in aluminium bar for a hard stop. One on each tube, in the gap between them, meet.
+    """A slice of 1 in aluminum bar for a hard stop. One on each tube, in the gap between them, meet.
 
-    It stands on z=0 along +Z. Two pucks overlap by twice their length less the gap.
+    It stands on z=0 along +Z. Two pucks overlap by twice their length less the gap. A longer one reaches past
+    the gap and stops the end of the next tube.
     """
 
     length: float = inch(0.375)
@@ -162,7 +171,7 @@ class StopPuck(MadePart):
 
 @dataclass(eq=False, kw_only=True)
 class LiftChain(Chain):
-    """A chain whose straight runs, ``strand1`` and on, are places for a tab. ``strand1`` leaves ``wheel1``."""
+    """A chain whose straight runs are places for a tab. ``strand1`` is the one that leaves ``wheel1``."""
 
     def interfaces(self) -> Mapping[str, Interface]:
         out = dict(super().interfaces())
@@ -189,28 +198,61 @@ def _rides(length: float, z: Frame) -> Interface:
 class ChainTab(Plate):
     """A 1/8 in plate that both ends of a chain are pinned to, ``pitches`` apart along its Y axis.
 
-    It fits between the outer plates of a connecting link. An even number of pitches leaves both cut ends of
-    the chain with inner links, which is what a connecting link needs.
+    The pins are on x=0, and the plate's screws beside them, ``screws_at`` along X, clear of the chain. The
+    plate goes between the outer plates of a connecting link, so each cut end of the chain has to be an inner
+    link: every strand is cut to an odd number of links.
     """
 
     thickness: float = inch(0.125)
     pitches: int = 8
     material: str = "6061-T6"
-    size: tuple[float, float] | None = field(default=None)
 
     def __post_init__(self) -> None:
-        if self.pitches % 2 or self.pitches < 6:
-            raise ValueError("a chain tab spans an even number of links, at least 6 to leave room for screws")
-        self.size = self.size or (inch(1), self.span + 2 * inch(0.2))
+        if self.pitches < 7:
+            raise ValueError("a chain tab spans at least 7 links, to leave room for its two screws")
+        high = self.span / 2 + self.edge
+        far = self.screws_at + inch(0.5)
+        self.outline = ((-self.edge, -high), (far, -high), (far, high), (-self.edge, high))
         super().__post_init__()
         if not self.holes:
+            hole = Hole(PIN_DRILL, set_by="the pitch of #25 chain")  # see ``edge``
             for y in (-self.span / 2, self.span / 2):
-                self.drill("top", 0, y, Hole(PIN_DRILL), reason="#25 connecting link pin")
+                self.drill("top", 0, y, hole, reason="#25 connecting link pin")
+            for y in self.screws:
+                self.drill("top", self.screws_at, y, thread("10-32").hole("close"), reason="chain tab")
+
+    @property
+    def description(self) -> str:
+        return self.name or f"Chain tab, {self.pitches} links"
 
     @property
     def span(self) -> float:
         """From pin to pin."""
         return self.pitches * component(CHAIN).get("pitch")
+
+    @property
+    def edge(self) -> float:
+        """From a pin to the plate's edge: all the room there is before the next link of the chain.
+
+        It is less than the usual 1.5 pin diameters, as in the chain's own plates; see ``strength_n``.
+        """
+        chain = component(CHAIN)
+        return chain.get("pitch") - chain.get("plate_height") / 2 - 0.2
+
+    @property
+    def screws_at(self) -> float:
+        """How far the plate's screws are to the side of the chain."""
+        return component(CHAIN).get("plate_height") / 2 + inch(0.5) + CHAIN_AIR
+
+    @property
+    def screws(self) -> tuple[float, float]:
+        """Where the two screws are along Y."""
+        return -inch(0.5), inch(0.5)
+
+    def strength_n(self) -> Sourced:
+        """The pull at which a pin tears out of the plate or crushes its hole."""
+        pin = component(CHAIN).get("pin_diameter")
+        return bearing_strength(pin, self.thickness, self.material, self.edge)
 
     def interfaces(self) -> Mapping[str, Interface]:
         out = dict(super().interfaces())
@@ -219,9 +261,6 @@ class ChainTab(Plate):
             out[name] = Interface(name, Frame.at(0, y, 0), Bore(Profile.ROUND, PIN_DRILL, self.thickness))
         out["links"] = _rides(self.span, Frame.looking((0, -half, self.thickness / 2), "+Y", "+X"))
         return out
-
-    def processes(self) -> set[Process]:
-        return super().processes() | {Process.DRILL}
 
 
 @dataclass(eq=False, kw_only=True)
@@ -258,10 +297,8 @@ class ConnectingLink(BoughtPart):
         chain, w = component(CHAIN), self._width
         pitch, tall, thick = chain.get("pitch"), chain.get("plate_height"), chain.get("plate_thickness")
         inside = chain.get("width_between_inner_plates") + 2 * thick  # it straddles an inner link
-        body: Body | None = None
-        for x in (0.0, pitch):
-            pin = Pos(x, 0, 0) * Cylinder(chain.get("pin_diameter") / 2, w)
-            body = pin if body is None else body + pin
+        body: Any = Pos(z=0) * Cylinder(chain.get("pin_diameter") / 2, w)
+        body += Pos(pitch, 0, 0) * Cylinder(chain.get("pin_diameter") / 2, w)
         for side in (-1, 1):
             z = side * (inside + thick) / 2
             body += Pos(pitch / 2, 0, z) * Box(pitch, tall, thick)
@@ -269,7 +306,7 @@ class ConnectingLink(BoughtPart):
         return body
 
     def mass(self) -> Sourced:
-        return Sourced.unknown("the supplier gives no mass for one connecting link; it is about a gram")
+        return Sourced.unknown("the supplier gives no mass for one connecting link")
 
 
 @dataclass(eq=False, kw_only=True)
@@ -302,7 +339,7 @@ class Turnbuckle(BoughtPart):
 
         half, wide, eye = self.span / 2, self.dim("eye_width"), self.dim("eye_height")
         body: Body = Cylinder(self.dim("body_diameter") / 2, self.dim("body_length"))
-        body += Cylinder(thread("10-32").major / 2, 2 * half - eye)
+        body += Cylinder(thread("10-32").major / 2, 2 * (half - 0.7 * eye))
         for z in (-half, half):
             body += Pos(0, 0, z) * Rot(0, 90, 0) * Cylinder(eye / 2, wide)
             body += Pos(0, 0, z - math.copysign(eye / 2, z)) * Box(wide, 0.9 * eye, eye)

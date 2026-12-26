@@ -3,7 +3,7 @@
     from frccad.generators.elevator import elevator
 
     lift = elevator(robot, width=inch(20), travel=1200, carried_kg=5, seconds=1.3)
-    robot.mount(gripper["back"], lift.carriage["front"], contact="clear")    # moves with the carriage
+    robot.mount(gripper["back"], lift.carriage["top_front"])      # it moves with the carriage
 
 ``stages=1`` slides the carriage straight in the fixed frame. ``stages=2`` puts a moving frame between them. A
 second chain on that frame then lifts the carriage as far again as the frame itself has gone, so one joint
@@ -18,7 +18,7 @@ apart when the elevator is down. ``OVERLAP`` is what is left between them at the
 leaves its frame, so it carries all of its own.
 
 **Chain.** A chain pulls both ways and cannot go slack, unlike a single lifting rope. Its ends are pinned to a
-plate on the stage it moves, with a turnbuckle to set the tension.
+plate on the stage it moves, with a turnbuckle to set the tension. ``Lift.strands`` says how long to cut it.
 
 To build something else, use the pieces: :func:`stage`, :func:`bearing_blocks`, :func:`stop_pucks`,
 :func:`rear_bar`, :func:`idler`, :func:`chain_loop`, :func:`chain_tab` and :func:`slide`.
@@ -27,7 +27,7 @@ To build something else, use the pieces: :func:`stage`, :func:`bearing_blocks`, 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from frccad.calc.elevator import Elevator, travel_time
@@ -54,7 +54,15 @@ from frccad.generators.fastening import fasten
 from frccad.parts.bearings import half_hex_bearing
 from frccad.parts.chain import Chain, chain_around
 from frccad.parts.collars import HALF_HEX
-from frccad.parts.elevator import CHAIN, ChainTab, ConnectingLink, ElevatorBlock, LiftChain, StopPuck, Turnbuckle
+from frccad.parts.elevator import (
+    CHAIN,
+    ChainTab,
+    ConnectingLink,
+    ElevatorBlock,
+    LiftChain,
+    StopPuck,
+    Turnbuckle,
+)
 from frccad.parts.fasteners import thread
 from frccad.parts.gussets import TubePlug
 from frccad.parts.spacers import CrushBlock
@@ -75,7 +83,7 @@ THICK = inch(0.25)
 CHAIN_ROOM = THICK + HEAD_ROOM  # from the rear bar to the near side of the sprockets in front of it
 REAR = inch(2.4)  # the rear bars' front face behind the middle of the tubes: clears the blocks behind them
 PLATE_BELOW = 60.0  # mm of side plate below the middle of a rear bar
-FROM_MIDDLE = 16.0  # mm from the robot's middle to the strands that lift, one on each side
+FROM_MIDDLE = 18.0  # mm from the robot's middle to the strands that lift, one on each side
 NARROWEST = inch(14)
 
 
@@ -117,7 +125,9 @@ def stage(
     """
     frame = Stage(name, outside=outside, length=length)
     if frame.inside < inch(4):
-        raise ValueError(f"{name} is {outside:.0f} mm wide outside, which leaves no room between its uprights")
+        raise ValueError(
+            f"{name} is {outside:.0f} mm wide outside, which leaves no room between its uprights"
+        )
     title = name.capitalize()
     upright = RectTube(length=length, name=f"{title} upright", part_id=number and f"{number}1")
     y = (outside - WIDE) / 2
@@ -142,7 +152,7 @@ def _plugs(frame: Stage, tube: Node, start: Node, end: Node) -> None:
     assert isinstance(tube.item, RectTube)
     for which, side in (("start", start), ("end", end)):
         plug = frame.add(TubePlug.for_tube(tube.item), f"{tube.name}_{which}_plug")
-        frame.mount(plug["flush"], tube[which])
+        frame.mount(plug["flush"], tube[which], contact="clear", note="level with the tube's end")
         fasten(frame, plug["left"], [tube], only=[0, 2], head="button", reason="tube plug")
         fasten(frame, plug["mount"], [side], crush="sleeve", reason="cross tube")
 
@@ -170,10 +180,14 @@ def bearing_blocks(frame: Stage, at: float, *, inward: bool) -> None:
             fasten(frame, one["clear"], [upright, other], crush="sleeve", reason="bearing blocks")
 
 
-def stop_pucks(frame: Stage, at: float, *, inward: bool) -> None:
-    """A stop puck on each upright, in the gap to the next stage. A puck of that stage lands on it."""
+def stop_pucks(frame: Stage, at: float, *, inward: bool, over_end: bool = False) -> None:
+    """A stop puck on each upright, in the gap to the next stage. A puck of that stage lands on it.
+
+    ``over_end`` makes them long enough to stop the end of the next stage's uprights instead.
+    """
+    stop = StopPuck(length=ElevatorBlock.gap() + inch(0.5)) if over_end else StopPuck()
     for upright, _ in frame.uprights:
-        puck = frame.add(StopPuck(), f"{upright.name}_stop")
+        puck = frame.add(stop, f"{upright.name}_stop")
         spot = upright["right" if inward else "left"].shifted(x=at)
         frame.mount(puck["start"], spot)
         fasten(
@@ -217,9 +231,7 @@ def rear_bar(frame: Stage, name: str, at: float) -> Node:
         node = frame.add(plate, f"{name}_{upright.name}_plate")
         _put(frame, node[face], frame.face(upright, "left", middle), x_to=(1, 0, 0))
         mirror = 1 if outer == "top" else -1
-        points = [
-            (x - middle[0], mirror * (at - down - middle[2])) for x in (-inch(0.5), inch(0.5)) for down in (15, 50)
-        ]
+        points = [(x - middle[0], mirror * (at - down - middle[2])) for x in (-8, 8) for down in (15, 50)]
         fasten(
             frame, node[outer], [upright], points=points, head_on=upright, crush="sleeve", reason="side plate"
         )
@@ -280,29 +292,41 @@ def chain_loop(frame: Stage, links: int, on: Sequence[Node], name: str) -> Node:
 
 
 def chain_tab(
-    frame: Stage, tube: Node, face: str, y: float, *, out: float, name: str, turnbuckle: int = 0
+    frame: Stage,
+    tube: Node,
+    face: str,
+    y: float,
+    *,
+    out: float,
+    beside: float,
+    name: str,
+    turnbuckle: int = 0,
+    pitches: int = 8,
 ) -> list[str]:
     """A plate that takes both ends of a chain, held off a cross tube by a printed block.
 
-    ``out`` is the distance from the tube's face to the middle of the chain. ``turnbuckle`` is 1 to put one
-    above the plate, -1 for below and 0 for none. Returns the interfaces that ride on the chain.
+    ``y`` is where the strand runs and ``out`` the distance from the tube's face to the middle of the chain.
+    The block and its screws stand next to the strand: ``beside`` is 1 for the left of it and -1 for the
+    right. ``turnbuckle`` is 1 to put one above the plate, -1 for below and 0 for none. Returns the
+    interfaces that ride on the chain.
     """
-    tab, tall = ChainTab(name="Chain tab"), DEEP
+    tab, up = ChainTab(pitches=pitches), (0.0, 0.0, 1.0)
     x, _, height = frame.locate(tube).point((0, 0, 0))
-    spot = frame.face(tube, face, (x, y, height))
-    up: Vec3 = (0, 0, 1)
-    outward = (frame.locate(tube) @ spot.frame).z_axis
+    spot = frame.face(tube, face, (x, y + beside * tab.screws_at, height))
     block = frame.add(
         CrushBlock(
-            length=tall, width=inch(1), height=round(out - tab.thickness / 2, 3), name=f"Tab block {out:.0f} mm"
+            length=DEEP, width=inch(1), height=round(out - tab.thickness / 2, 3),
+            name=f"{name.capitalize()} tab block",
         ), f"{name}_block",
     )  # fmt: skip
-    _put(frame, block["bottom"].shifted(x=tall / 2), spot, x_to=up)
+    _put(frame, block["bottom"].shifted(x=DEEP / 2), spot, x_to=up)
     plate = frame.add(tab, f"{name}_tab")
-    side = tuple(up[i - 2] * outward[i - 1] - up[i - 1] * outward[i - 2] for i in range(3))  # up x outward
-    _put(frame, plate["bottom"], block["top"].shifted(x=tall / 2), x_to=side)
-    points = [(0.0, -inch(0.5)), (0.0, inch(0.5))]
-    fasten(frame, plate["top"], [block, tube], points=points, crush="sleeve", reason="chain tab")
+    # The plate's X points away from the chain, so on two of the four sides it is turned over.
+    outward = (frame.locate(tube) @ spot.frame).z_axis[0]
+    under, over = ("bottom", "top") if outward * beside > 0 else ("top", "bottom")
+    _put(frame, plate[under].shifted(x=tab.screws_at), block["top"].shifted(x=DEEP / 2), x_to=(0, beside, 0))
+    points = [(tab.screws_at, y) for y in tab.screws]
+    fasten(frame, plate[over], [block, tube], points=points, crush="sleeve", reason="chain tab")
 
     riders = [plate]
     for label, way in (("low", -1), ("high", 1)):
@@ -344,11 +368,6 @@ def ride(assembly: Assembly, stage_node: Node, riders: Sequence[str], strand: Re
 
 
 @dataclass(frozen=True)
-class LiftDrive(GearedDrive):
-    """The gearbox and chain of an elevator. ``motor_at`` is measured from the idler at the top."""
-
-
-@dataclass(frozen=True)
 class Lift:
     """What :func:`elevator` built. ``joint`` moves everything, from 0 to ``joint.upper``."""
 
@@ -356,8 +375,9 @@ class Lift:
     stages: tuple[Node, ...]  # the moving ones, from the lowest up; the last is the carriage
     joint: Joint
     travel: float  # of the carriage
-    drive: LiftDrive
+    drive: GearedDrive
     model: Elevator  # for frccad.calc.elevator
+    strands: Mapping[str, tuple[int, ...]]  # how many links to cut each piece of chain to
     notes: tuple[str, ...] = ()
 
     @property
@@ -387,7 +407,7 @@ def elevator(
     seconds: float,
     stages: int = 2,
     motors: Sequence[str] | None = None,
-    current_limit_a: float | None = None,
+    current_limit_a: float = 40,
     hold_unpowered: bool = False,
     availability: Availability | None = None,
     at: Frame | None = None,
@@ -398,12 +418,17 @@ def elevator(
     ``width`` is over the outside of the fixed uprights and ``travel`` how far the carriage rises.
     ``carried_kg`` is everything that will be bolted to the carriage, with the game piece; the weight of the
     moving frames is worked out from their parts. ``seconds`` is the time wanted for the whole travel.
-    ``at`` is where the lower end of the fixed uprights stands. ``hold_unpowered`` adds a brake to the gearbox.
+    ``at`` is where the lower end of the fixed uprights stands. ``hold_unpowered`` adds a brake.
+
+    ``current_limit_a`` decides how hard the chain is pulled when the elevator jams. At 80 A a NEO Vortex can
+    dent the bearings of the top sprocket, so go above 40 A only when validation still passes.
     """
     if stages not in (1, 2):
         raise ValueError("this builds 1 or 2 moving stages; for more, put the pieces together yourself")
     if width < NARROWEST:
-        raise ValueError(f"width={width:.0f} mm is too narrow for both chains: use {NARROWEST:.0f} mm or more")
+        raise ValueError(
+            f"width={width:.0f} mm is too narrow for both chains: use {NARROWEST:.0f} mm or more"
+        )
     if travel <= 0 or carried_kg <= 0:
         raise ValueError("travel and carried_kg must be more than zero")
     made = _Layout(width=width, travel=travel, stages=stages)
@@ -424,11 +449,13 @@ def elevator(
         slide(assembly, node, below["landing"], joint=joint, gap=REST + i)
         nodes.append(node)
         below, joint = node, replace(top, name=f"{name}_carriage", follows=name)
+    _loads(fixed, moving, drive)
     ride(assembly, nodes[0], made.riders["drive"], base["drive_chain_up"])
     if stages == 2:
         ride(assembly, nodes[1], made.riders["carriage"], nodes[0]["cascade_chain_up"])
         ride(assembly, base, made.riders["anchor"], nodes[0]["cascade_chain_down"])
-    return Lift(base, tuple(nodes), top, travel, drive, model)
+    strands = made.strands(drive)
+    return Lift(base, tuple(nodes), top, travel, drive, model, strands, tuple(_notes(strands, drive)))
 
 
 @dataclass
@@ -478,7 +505,50 @@ class _Layout:
 
     @property
     def fixed_length(self) -> float:
-        return self.rest + self.each + OVERLAP + 2 * BLOCK_AT
+        """Enough for the overlap, and a few mm more so that the cascade chain is a whole number of links."""
+        least = self.rest + self.each + OVERLAP + 2 * BLOCK_AT
+        if self.stages == 1:
+            return least + OVER_BAR
+        return least + (self._lifting_links(least) - 1) % 2 * self.wheel.pitch
+
+    @property
+    def high_bar(self) -> float:
+        """The middle of the rear bar at the top. A single stage has its stops above it."""
+        return self.fixed_length - DEEP / 2 - (OVER_BAR if self.stages == 1 else 0)
+
+    @property
+    def landing(self) -> float:
+        """Where the carriage comes to rest on the middle stage, above that stage's lower end."""
+        return CROSS_AT + DEEP / 2 + REST + 1
+
+    @property
+    def middle_links(self) -> int:
+        """Pitches between the sprockets of the middle stage, which must be a whole number."""
+        top = self.landing + self.carriage_length + self.each + 2 * REST + DEEP / 2
+        return math.ceil((top - CROSS_AT) / self.wheel.pitch)
+
+    @property
+    def middle_length(self) -> float:
+        return CROSS_AT + self.middle_links * self.wheel.pitch + DEEP / 2
+
+    def _lifting_links(self, fixed_length: float) -> float:
+        """From pin to pin, along the cascade chain from the carriage over the top sprocket to the anchor."""
+        pitch = self.wheel.pitch
+        sprocket = self.rest + self.middle_length - DEEP / 2
+        carriage = self.rest + self.landing + CROSS_AT + LIFT_TAB / 2 * pitch
+        anchor = fixed_length - DEEP / 2 + TAB / 2 * pitch
+        return (2 * sprocket - carriage - anchor) / pitch + self.wheel.count / 2
+
+    def strands(self, drive: GearedDrive) -> dict[str, tuple[int, ...]]:
+        """How many links each piece of chain is cut to, between its connecting links."""
+        assert drive.link.loop_teeth is not None
+        ends = TAB + TURNBUCKLE + 3  # a tab, a turnbuckle and three connecting links
+        out: dict[str, tuple[int, ...]] = {"drive_chain": (drive.link.loop_teeth - ends,)}
+        if self.stages > 1:
+            loop = 2 * self.middle_links + self.wheel.count
+            lifts = round(self._lifting_links(self.fixed_length)) - 2
+            out["cascade_chain"] = (lifts, loop - ends - LIFT_TAB - 2 - lifts)
+        return out
 
     def fixed_frame(self) -> Stage:
         frame = stage(
@@ -487,16 +557,22 @@ class _Layout:
         frame.expose("landing", frame.nodes["base"]["top"].shifted(x=frame.inside / 2))
         if self.stages > 1:
             bearing_blocks(frame, frame.length - BLOCK_AT, inward=True)
-        stop_pucks(frame, self.rest + self.each + REST + PUCK_AT + StopPuck().diameter, inward=True)
+        highest = self.rest + self.each + REST  # of the first moving stage's lower end
+        puck = StopPuck().diameter
+        if self.stages > 1:
+            stop_pucks(frame, highest + PUCK_AT + puck, inward=True)
+        else:
+            stop_pucks(frame, highest + self.carriage_length + puck / 2, inward=True, over_end=True)
         rear_bar(frame, "low_bar", LOW_BAR)
-        high = rear_bar(frame, "high_bar", frame.length - DEEP / 2)
+        high = rear_bar(frame, "high_bar", self.high_bar)
         idler(
             frame, high, "right", self.loop, out=self.out, name="drive_idler", tags={"load"}
-        )  # the checks follow torque only through what turns, so the far sprocket stands for the load
+        )  # the checks follow torque only through what turns, so this sprocket stands for the load
         if self.stages > 1:
             self.riders["anchor"] = chain_tab(
-                frame, high, "right", -self.loop - self.radius, out=self.far_out, name="anchor", turnbuckle=-1
-            )
+                frame, high, "right", -self.loop - self.radius, out=self.far_out, beside=-1, name="anchor",
+                turnbuckle=-1,
+            )  # fmt: skip
         return frame
 
     def moving_stages(self) -> list[Stage]:
@@ -514,22 +590,20 @@ class _Layout:
         out = [carriage]
         if self.stages > 1:
             self.riders["carriage"] = chain_tab(
-                carriage, carriage.nodes["bottom"], "left", -FROM_MIDDLE, out=self.out, name="lift"
-            )
+                carriage, carriage.nodes["bottom"], "left", -FROM_MIDDLE, out=self.out, beside=1, name="lift",
+                pitches=LIFT_TAB,
+            )  # fmt: skip
             out = [self._middle_stage(), carriage]
+            stop_pucks(out[0], PUCK_AT, inward=False)
         first = out[0]
-        stop_pucks(first, PUCK_AT, inward=False)
         self.riders["drive"] = chain_tab(
-            first, first.nodes["bottom"], "left", FROM_MIDDLE, out=self.far_out, name="drive", turnbuckle=1
-        )
+            first, first.nodes["bottom"], "left", FROM_MIDDLE, out=self.far_out, beside=-1, name="drive",
+            turnbuckle=1,
+        )  # fmt: skip
         return out
 
     def _middle_stage(self) -> Stage:
-        landing = CROSS_AT + DEEP / 2
-        length = landing + self.carriage_length + self.each + 3 * REST + 1 + DEEP
-        pitch = self.wheel.pitch
-        links = math.ceil((length - DEEP / 2 - CROSS_AT) / pitch)  # between the sprockets
-        length = links * pitch + DEEP / 2 + CROSS_AT
+        length = self.middle_length
         frame = stage(
             "stage", outside=self.width - 2 * (WIDE + ElevatorBlock.gap()), length=length,
             crosses={"bottom": CROSS_AT, "top": length - DEEP / 2}, number="ELV-2",
@@ -541,13 +615,19 @@ class _Layout:
             idler(frame, tube, "left", -self.loop, out=self.out, name=f"{which}_idler", tags={"idle"})
             for which, tube in (("low", low), ("high", high))
         ]
-        chain = chain_loop(frame, 2 * links + self.wheel.count, on, "cascade_chain")
+        chain = chain_loop(frame, 2 * self.middle_links + self.wheel.count, on, "cascade_chain")
         _name_strands(frame, chain, "cascade_chain", -FROM_MIDDLE)
         return frame
 
 
 PUCK_AT = CROSS_AT + inch(0.5) + 20.5  # above the screws of the lowest cross tube
+OVER_BAR = StopPuck().diameter + 2 * REST
 LOW_BAR = PLATE_BELOW + 45.0  # its side plates end just above the screws of the fixed base tube
+TAB, LIFT_TAB = (
+    8,
+    7,
+)  # links that a chain tab replaces. One is odd, or the cascade's two strands cannot both be
+TURNBUCKLE = 8  # links that a turnbuckle replaces in the middle of its range
 GEARBOX_AT = 45.0  # height of the gearbox's shaft: below the lowest place of the drive's chain tab
 
 
@@ -566,8 +646,8 @@ def _mass_kg(frame: Stage) -> float:
 
 def _drive(
     made: _Layout, fixed: Stage, model: Elevator, seconds: float, motors: Sequence[str] | None,
-    current_limit_a: float | None, hold_unpowered: bool, availability: Availability | None,
-) -> LiftDrive:  # fmt: skip
+    current_limit_a: float, hold_unpowered: bool, availability: Availability | None,
+) -> GearedDrive:  # fmt: skip
     """Choose the gearbox and the chain, and build them onto the fixed frame."""
     felt, r = model.phases()[0], made.radius / 1000
     move = Move(
@@ -592,7 +672,7 @@ def _drive(
     ]  # fmt: skip
     link = pick_link(links, same, f"#25 chain on two {SPROCKET} sprockets")
     dx, dy = link.new_driven
-    drive = LiftDrive(gearbox=best, link=link, motor_at=(x - dx, y - dy), peak_torque_nm=peak)
+    drive = GearedDrive(gearbox=best, link=link, motor_at=(x - dx, y - dy), peak_torque_nm=peak)
 
     z = line.point((*drive.motor_at, 0.0))[2]
     bar, low = fixed.nodes["low_bar"], z - GEAR_PLATE[1]
@@ -613,4 +693,53 @@ def _drive(
     return drive
 
 
+def _notes(strands: Mapping[str, tuple[int, ...]], drive: GearedDrive) -> Iterator[str]:
+    yield from drive.gearbox.warnings
+    yield from drive.gearbox.reasons
+    for name, pieces in strands.items():
+        lengths = " and ".join(map(str, pieces))
+        yield f"cut {name.replace('_', ' ')} to {lengths} links, with an inner link at both ends of a piece"
+    if len(strands) > 1:
+        yield "the longer cascade piece goes over the top sprocket, and sets the height of the carriage"
+    yield "raise the first stage to reach the screws that it hides at the bottom"
+
+
+def _loads(fixed: Stage, moving: Sequence[Stage], drive: GearedDrive) -> None:
+    """Declare what the chains do to the idler shafts when the motor stalls at its current limit.
+
+    Both strands pull on the sprocket at the top of the drive's chain. If the carriage is held, the middle
+    stage is in balance when each strand of its own chain carries half of the drive's pull.
+    """
+    pull, rpm = drive.link.pull, drive.driven_rpm(0)
+
+    def carries(frame: Stage, name: str, up: float) -> None:
+        load = PartLoad(f"{name}_sprocket", force=(0, 0, up))
+        duty = ShaftDuty(
+            f"{name}_shaft", (load,), speed_rpm=rpm, max_deflection_mm=BEND, bearing_ratings_from=RATED
+        )
+        declare(frame, duty)
+
+    carries(fixed, "drive_idler", -2 * pull)
+    if len(moving) > 1:
+        carries(moving[0], "high_idler", -pull)
+        carries(moving[0], "low_idler", pull)
+
+
+RATED = "andymark.fr8zz-hexhd"  # a bearing of the same size that has ratings; REV publishes none
+BEND = 0.25  # mm: an estimate. More than this shows as slack in the chain
 GEAR_PLATE = (125.0, 60.0)  # mm: its width, and how far it goes below the gearbox's shaft
+
+__all__ = [
+    "Lift",
+    "Stage",
+    "bearing_blocks",
+    "chain_loop",
+    "chain_tab",
+    "elevator",
+    "idler",
+    "rear_bar",
+    "ride",
+    "slide",
+    "stage",
+    "stop_pucks",
+]
