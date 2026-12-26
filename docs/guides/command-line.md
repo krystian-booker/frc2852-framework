@@ -10,7 +10,7 @@ Run every command from the repository, with `uv run` in front. Add `--help` to a
 | `validate <design>` | Runs the checks. See `docs/guides/validation.md` |
 | `render <design>` | Writes pictures without opening a window |
 | `inspect <design> [part]` | The tree of parts; or one part's sizes, interfaces, holes and joins; or a gap, with `--to` |
-| `viewer <design>` | Opens the model in a browser and follows your changes as you save |
+| `viewer <design>` | Opens the model in a browser and follows your changes as you save. See `docs/guides/viewer-and-rendering.md` |
 | `export <design> --to step` | CAD files: `step`, `glb`, `parts`, `stl`, `3mf` or `dxf` |
 | `bom <design>` | Parts list, cut list, print list, hardware, and what to buy after looking at the inventory |
 | `package <design>` | What students build from: job cards, drill guides, 1:1 templates, drawings |
@@ -19,32 +19,55 @@ Run every command from the repository, with `uv run` in front. Add `--help` to a
 | `components show <id>` | Everything known about one part, with the source of each number |
 | `components verify` | Checks the catalog's data and the downloaded CAD |
 | `components download --design <design>` | Gets the makers' own CAD for the parts in a design |
-| `rules show <year>` | What a season's rules say. See `docs/guides/season-updates.md` |
+| `rules show <year>` | What a season's rules say. `rules --help` lists more. See `docs/guides/season-updates.md` |
 | `docs` | Rewrites the API reference and the coverage lists from the code |
 | `doctor` | Checks this computer, and lists what the team profile only assumes |
 | `test` | Runs the tests. Anything extra goes to pytest: `frc-cad test tests/test_rollers.py` |
-| `benchmark` | Times the slow work, and compares it with the last run on this computer |
+| `benchmark` | Times the slow work, and compares it with the times that `benchmark --save` kept on this computer |
 
 ## Naming a design
 
 - `demo_roller` is `designs/demo_roller.py`.
 - `path/to/file.py` works too, and so does `path/to/file.py:my_function`.
-- `--set width=16in --set wheels=6` changes the parameters of the function. Lengths may have a unit.
+- `--set width=16in --set wheels=6` changes the parameters of the function. Lengths may have a unit. A value
+  that does not fit the parameter, such as `wheels=4.9`, is refused. Every answer, picture and viewer page names
+  the settings that were changed.
 
 ## Naming a pose
 
 `--pose deployed` uses a named configuration. `--pose arm/deploy=45,roller/spin=10` gives joint values in degrees or
-mm. Joints that are not named stay at home.
+mm. Joints that are not named stay at home, and `--pose home` puts all of them there. A value outside a joint's
+limits is used as you wrote it, with a warning.
+
+`render --travel arm/deploy` shows six positions of one joint in one picture, and what stands still is pale. It
+looks along the axis of a joint that turns, and from the side of one that slides. `--view bottom` chooses another
+side.
+
+## Reading `inspect`
+
+The holes of a part that you cut and drill are measured as on its job card: the same letters, and from the same
+end and edge. The column `X, Y` is the place on the face in the design's own coordinates, to compare with code.
+A mirrored part has its own number, which ends in `-M`, and its own holes.
 
 ## For programs
 
-Add `--json` for one JSON object on standard output. The exit code says what happened: 0 clear, 1 problems found,
-2 the request was wrong, 3 nothing wrong was found but something was not checked.
+Add `--json` for one JSON object on standard output. Every command has it except `viewer`, which runs until it is
+stopped. The exit code says what happened: 0 clear, 1 problems found, 2 the request was wrong, 3 nothing wrong was
+found but something was not checked.
+
+| Key | When it is there |
+|---|---|
+| `error` | The request was wrong: `message`, and `where` with the file and line of your design if it is known |
+| `design`, `settings` | The answer is about a design. `settings` holds what `--set` changed |
+| `warnings` | The answer may not mean what you asked, such as a pose outside a joint's limits |
+| `files` | Files were written |
+| `exit_code` | Always, except with `error`, where it is 2 |
 
 ## Where files go
 
 Everything goes to `out/<design>/`, which Git ignores. `--out <folder>` changes it. Keep a copy of the `shop` folder: it
-remembers the revision letter of each part.
+remembers the revision letter of each part. A design outside `designs/` gets a folder such as `mech-arm-1293c2`,
+because another folder may hold a design with the same name.
 
 | Path | What |
 |---|---|

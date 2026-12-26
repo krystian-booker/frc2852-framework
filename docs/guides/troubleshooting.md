@@ -31,6 +31,11 @@
 
 | What you see | What to do |
 |---|---|
+| The viewer's page says `Build failed` | It shows the message and the line of your design. Repair that and save. Until then you see the version before |
+| The viewer's page says `Not checked` or `Only 1 of ... checks ran` | It is no pass. Start `frc-cad viewer` without `--no-check` |
+| `WARNING: deploy is at 980 deg, but its limits are ...` | The pose is one that the robot cannot reach. Correct `--pose` |
+| `joint ...: give finite limits` | A joint cannot be endless. For a shaft that keeps turning, write `Joint("spin", "revolute", 0, 360)` |
+| `maker CAD is here for 0 of ... bought parts` | `frc-cad components download --design <design>` gets what the makers offer |
 | No browser was found | Install Chrome, Edge or Chromium. Checks and exports work without it |
 | Viewer tests time out | The computer is busy. Run `uv run frc-cad test tests/test_viewer.py` alone |
 | The first command is very slow | Python compiles the CAD kernel once. Later runs are fast |
