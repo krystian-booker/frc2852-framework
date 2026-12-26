@@ -25,8 +25,13 @@ def pytest_configure(config: pytest.Config) -> None:
 
 @pytest.fixture
 def saved_long_ago(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """For tests of what is kept: as if this process had started after the last file was saved."""
+    """For tests of what is kept: as if this process had started after the last file was saved.
+
+    Nothing is kept any more once a design has changed after it was loaded, and other tests do that.
+    """
     monkeypatch.setattr(sources, "START", time.time_ns() + 3600 * 10**9)
+    monkeypatch.setattr(sources, "_FIRST", {})
+    monkeypatch.setattr(sources, "_HAD_OLD_BYTECODE", set())
     sources._version.cache_clear()
     yield
     sources._version.cache_clear()
