@@ -154,6 +154,8 @@ class Update(Strict):
             raise ValueError(
                 f"{self.id} reviews {', '.join(sorted(extra))}, which it does not list as changed"
             )
+        if early := [id for id, r in self.reviews.items() if r.on < self.date]:
+            raise ValueError(f"the review of {', '.join(early)} is dated before {self.id} came out")
         return self
 
 
@@ -312,7 +314,8 @@ class SeasonInfo(Strict):
     tolerance_note: str = ""
     perimeter: PerimeterDefinition
     announcements: list[Announcement] = Field(default_factory=list)
-    not_covered: dict[str, str] = Field(default_factory=dict)  # robot rules of the manual with no entry here
+    # Rules of the manual with no entry here. While provisional: last year's rules that nothing replaces.
+    not_covered: dict[str, str] = Field(default_factory=dict)
     ignored_sources: dict[str, str] = Field(default_factory=dict)  # unofficial pages, and why not to use them
 
     @model_validator(mode="after")

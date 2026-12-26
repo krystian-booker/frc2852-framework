@@ -66,19 +66,24 @@ class CannotJudgeError(MissingDataError):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Circuit:
-    """One breaker on the power distribution device, and everything it feeds.
+    """One breaker or fuse on the power distribution device, and everything it feeds.
 
     ``feeds`` maps each device's part path to the paths of the motors it drives::
 
         Circuit(breaker_a=40, wire_awg=12, feeds={"drive/fl/spark": ["drive/fl/motor"]})
-        Circuit(breaker_a=10, wire_awg=18, feeds={"electronics/radio": []})
+        Circuit(breaker_a=10, fuse=True, wire_awg=22, feeds={"electronics/camera": []})
 
-    A motor with its controller inside is its own device: ``feeds={"shooter/motor": []}``.
+    A motor with its controller inside is its own device: ``feeds={"shooter/motor": []}``. A sensor may take
+    its power from the adapter board on such a motor. Then name the board, and give the wire before it::
+
+        Circuit(breaker_a=40, wire_awg=12, adapter_board="WCP-1380", feeds={"motor": [], "encoder": []})
     """
 
     feeds: Mapping[str, Sequence[str]]
     breaker_a: float | None = None
     wire_awg: float | None = None
+    fuse: bool = False  # breaker_a is then the rating of a fuse, which some seasons allow thinner wire for
+    adapter_board: str | None = None  # part number of the motor power adapter board, if there is one
 
 
 @dataclass(frozen=True, slots=True)

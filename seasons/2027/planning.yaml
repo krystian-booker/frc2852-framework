@@ -248,8 +248,9 @@ rules:
     motor_controllers: {items: [REV-11-2159, REV-11-2158, REV-11-3350], note: "SPARK Flex, SPARK MAX and the announced SPARK Lite"}
     devices_per_breaker_max: {value: 1, unit: count}
     motor_controller_breaker_max: {value: 40, unit: A}
+    adapter_boards: {items: [WCP-1380, RF-4003], note: the two boards that both seasons allowed}
   how: automatic
-  checks: [{evaluator: breakers, devices: motor_controllers, breaker_max: motor_controller_breaker_max, per_breaker: devices_per_breaker_max}]
+  checks: [{evaluator: breakers, devices: motor_controllers, breaker_max: motor_controller_breaker_max, per_breaker: devices_per_breaker_max, adapter_boards: adapter_boards}]
 - id: EST-R622
   title: Smallest wire
   topic: power
@@ -260,5 +261,7 @@ rules:
   parameters:
     breaker_up_to: {value: [5, 20, 30, 40], unit: A}
     wire_for_breaker: {value: [22, 18, 14, 12], unit: AWG}
+    fuse_up_to: {value: [1, 2, 10, 20], unit: A}
+    wire_for_fuse: {value: [26, 24, 22, 18], unit: AWG}
   how: automatic
-  checks: [{evaluator: wire_size, breakers: breaker_up_to, wires: wire_for_breaker}]
+  checks: [{evaluator: wire_size, breakers: breaker_up_to, wires: wire_for_breaker, fuses: fuse_up_to, fuse_wires: wire_for_fuse}]

@@ -204,8 +204,8 @@ def test_checking_a_manual_reports_missing_and_moved_quotes(monkeypatch):
 
     quote = season.rule("R104").quote
     worse = [p.replace(quote, "may not be larger than 100 in") for p in pages]
-    worse[150] = season.rule("R105").quote + "\nR199 A rule from an update.\n"
-    worse[78] = worse[78].replace(season.rule("R105").quote, "")
+    worse[150] = "R105 " + season.rule("R105").quote + "\nR199 A rule from an update.\n"
+    worse[78] = worse[78].replace("R105 " + season.rule("R105").quote, "")
     fake_manual(monkeypatch, {"new.pdf": worse})
     bad = check_manual(season, "new.pdf")
     assert list(bad.missing) == ["R104"]

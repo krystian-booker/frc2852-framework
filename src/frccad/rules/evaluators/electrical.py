@@ -211,9 +211,14 @@ def one_load(robot: RobotView, *, limit: Limit) -> Iterator[Finding]:
 
 @evaluator("breakers", Method.EXACT, limits=[WIRING])
 def breakers(
-    robot: RobotView, *, devices: Items, breaker_max: Limit, per_breaker: Limit
+    robot: RobotView,
+    *,
+    devices: Items,
+    breaker_max: Limit,
+    per_breaker: Limit,
+    adapter_boards: Items | None = None,
 ) -> Iterator[Finding]:
-    """The devices on a list have a small enough breaker, shared with nothing else."""
+    """The devices on a list have a small enough breaker, shared only through an adapter board."""
     judged, circuits = 0, _need_circuits(robot)
     on_a_breaker = {path for c in circuits for path in c.feeds}
     if left := [p.path for p in robot.parts if _listed(p, devices) and p.path not in on_a_breaker]:
@@ -223,13 +228,28 @@ def breakers(
         if not mine:
             continue
         judged += 1
-        if len(c.feeds) > per_breaker.value:
+        board = adapter_boards is not None and adapter_boards.match(c.adapter_board)
+        if c.adapter_board and adapter_boards is not None and not board:
+            yield error(
+                f"the adapter board {c.adapter_board} of {', '.join(c.feeds)} is not on the rule's list",
+                *c.feeds,
+                fix=f"use one of: {adapter_boards}",
+            )
+        elif board and len(mine) > per_breaker.value:
+            yield unresolved(
+                f"{', '.join(mine)} share one breaker behind the adapter board {c.adapter_board}. The rule "
+                "lets other devices do that, but it also asks for one breaker for each of these",
+                *mine,
+                fix="give each its own breaker, or ask FIRST in the Q&A whether this is legal",
+            )
+        elif not board and len(c.feeds) > per_breaker.value:
+            hint = f", or name the adapter board they share: {adapter_boards}" if adapter_boards else ""
             yield error(
                 f"one breaker feeds {len(c.feeds)} devices: {', '.join(c.feeds)}; at most "
                 f"{per_breaker.value:.0f} is "
                 "allowed",
                 *c.feeds,
-                fix="give each device its own breaker",
+                fix=f"give each device its own breaker{hint}",
                 measured=len(c.feeds),
                 limit=per_breaker.value,
             )
@@ -251,11 +271,24 @@ def breakers(
 @evaluator(
     "wire_size",
     Method.EXACT,
-    limits=[WIRING, "It does not check wire length, voltage drop, or wires that come fitted to a device."],
+    limits=[
+        WIRING,
+        "It does not check wire length, voltage drop, or wires that come fitted to a device.",
+        "It checks the wire from the distribution device, not the wire that goes on from an adapter board.",
+    ],
 )
-def wire_size(robot: RobotView, *, breakers: Limit, wires: Limit) -> Iterator[Finding]:
-    """Each circuit's wire is thick enough for its breaker."""
-    table = sorted(zip(breakers.values, wires.values, strict=True))
+def wire_size(
+    robot: RobotView,
+    *,
+    breakers: Limit,
+    wires: Limit,
+    fuses: Limit | None = None,
+    fuse_wires: Limit | None = None,
+) -> Iterator[Finding]:
+    """Each circuit's wire is thick enough for its breaker or fuse."""
+    tables = {"breaker": sorted(zip(breakers.values, wires.values, strict=True)), "fuse": []}
+    if fuses and fuse_wires:
+        tables["fuse"] = sorted(zip(fuses.values, fuse_wires.values, strict=True))
     clean, circuits = True, _need_circuits(robot)
     yield from _unwired(robot)
     for c in circuits:
@@ -266,20 +299,28 @@ def wire_size(robot: RobotView, *, breakers: Limit, wires: Limit) -> Iterator[Fi
                 f"{what} has no breaker or wire size given", *c.feeds, fix="set breaker_a and wire_awg"
             )
             continue
-        needed = next((awg for largest, awg in table if c.breaker_a <= largest), None)
+        kind = "fuse" if c.fuse else "breaker"
+        needed, if_fused = (
+            next((awg for largest, awg in tables[table] if c.breaker_a <= largest), None)
+            for table in (kind, "fuse")
+        )
         if needed is None:
             clean = False
             yield unresolved(
-                f"{what} has a {c.breaker_a:g} A breaker, larger than the table covers", *c.feeds
+                f"{what} has a {c.breaker_a:g} A {kind}, which is not in the rule's table of wire sizes",
+                *c.feeds,
+                fix=f"use a {kind} from the table, or add its row to the season package",
             )
         elif c.wire_awg > needed:  # a larger AWG number is a thinner wire
             clean = False
+            fused = if_fused is not None and c.wire_awg <= if_fused
             yield error(
-                f"{what} uses {c.wire_awg:g} AWG wire on a {c.breaker_a:g} A breaker, which needs "
+                f"{what} uses {c.wire_awg:g} AWG wire on a {c.breaker_a:g} A {kind}, which needs "
                 f"{needed:g} AWG or "
                 "thicker",
                 *c.feeds,
-                fix=f"use {needed:g} AWG wire",
+                fix=f"use {needed:g} AWG wire"
+                + (", or write fuse=True in the Circuit if this is a fuse" if fused else ""),
                 measured=c.wire_awg,
                 limit=needed,
                 unit="AWG",

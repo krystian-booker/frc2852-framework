@@ -42,6 +42,8 @@ def diff_seasons(old: Season, new: Season) -> list[Change]:
     a, b = (s.info.sources.get("manual") for s in (old, new))
     if (a and a.sha256) != (b and b.sha256):
         out.append(Change("season.yaml", "text", "the manual file is a different one (sha256)"))
+    if old.info.perimeter != new.info.perimeter:
+        out.append(Change("season.yaml", "text", "the limits that define the robot perimeter are other ones"))
     for id, rule in new.rules.items():
         if id not in old.rules:
             limits = ", ".join(f"{n} {show_parameter(p)}" for n, p in rule.parameters.items())
@@ -114,7 +116,7 @@ def season_at(year: int, revision: str, repository: Path) -> Season:
 
     def git(*args: str) -> str:
         done = subprocess.run(
-            ["git", "-C", str(repository), *args], capture_output=True, text=True, check=False
+            ["git", "-C", str(repository), *args], capture_output=True, encoding="utf-8", check=False
         )
         if done.returncode:
             raise ValueError(f"cannot read seasons/{year} at {revision}: {done.stderr.strip()}")
@@ -164,13 +166,48 @@ def review_problems(season: Season) -> list[str]:
 
 
 def package_problems(old: Season, new: Season) -> list[str]:
-    """Rules that changed between two revisions of one season's package without an update that explains it."""
-    known = {id for u in new.amendments.updates for id in u.rules}
+    """Edits between two revisions of one season's package that nobody would be asked to review."""
+    if old.provisional:
+        return []  # everything is new, and the whole package waits for baseline.review
+    before, after = _entries(old), _entries(new)
+    explained = {id for (_, id), review in after.items() if (_, id) not in before or before[_, id] != review}
+    explained |= {id for u in waiting_for_review(new) for id in set(u.rules) - set(u.reviews)}
     kinds = {"limit", "added", "removed", "text"}
     changed = dict.fromkeys(
-        c.where for c in diff_seasons(old, new) if c.kind in kinds and c.where[-1:].isdigit()
+        c.where for c in diff_seasons(old, new) if c.kind in kinds and c.where in {*old.rules, *new.rules}
     )
-    return [f"{id} changed, but no entry in amendments.yaml lists it" for id in changed if id not in known]
+    was, now = old.amendments.baseline, new.amendments.baseline
+    if was and now and now.review and now.review != was.review:
+        explained |= set(changed)  # a person has just compared the whole package with the manual
+    out = [
+        f"{id} changed, but amendments.yaml has no new entry or new review for it"
+        for id in changed
+        if id not in explained
+    ]
+    out += [
+        f"{update} no longer lists {id} in amendments.yaml; put it back"
+        for update, id in before
+        if (update, id) not in after
+    ]
+    if was and (now is None or now.manual_date != was.manual_date):
+        out.append(
+            f"the baseline moved from {was.revision} of {was.manual_date}, so earlier updates would need no "
+            "review; put it back"
+        )
+    elif was:
+        known = {u.id for u in old.amendments.updates}
+        out += [
+            f"{u.id} is dated {u.date}, not after the baseline of {was.manual_date}, so nobody would be "
+            "asked to review it; correct the date"
+            for u in new.amendments.updates
+            if u.id not in known and u.date <= was.manual_date
+        ]
+    return out
+
+
+def _entries(season: Season) -> dict[tuple[str, str], Any]:
+    """Every rule that an update lists, with its review."""
+    return {(u.id, id): u.reviews.get(id) for u in season.amendments.updates for id in u.rules}
 
 
 # The manual file ------------------------------------------------------------------------------------
@@ -232,7 +269,7 @@ class ManualCheck:
 
     same_file: bool
     version: str
-    moved: dict[str, str] = field(default_factory=dict)  # quote found, but on another page
+    moved: dict[str, str] = field(default_factory=dict)  # quote found, but in another rule or on another page
     missing: dict[str, str] = field(default_factory=dict)  # quote not found: read this rule again
     unlisted: tuple[str, ...] = ()  # robot rules that neither the package nor its not_covered list mentions
 
@@ -267,15 +304,20 @@ def check_manual(season: Season, path: str | Path) -> ManualCheck:
     source = season.info.sources.get("manual")
     if source is None:
         raise ValueError(
-            f"the {season.year} package has no source called 'manual', so there is nothing to compare"
+            f"the {season.year} package has no source called 'manual'; add it to sources in season.yaml"
         )
     pages = [_plain(p) for p in manual.pages]
+    texts = {id: _plain(text) for id, text in manual.rules().items()}
     moved, missing = {}, {}
     for rule in season.rules.values():
         if rule.source != "manual" or rule.standing is not Standing.OFFICIAL:
             continue
         first, _, last = rule.page.partition("-")
         quote = _plain(rule.quote)
+        holders = [id for id, text in texts.items() if quote in text]
+        if holders and rule.id not in holders:
+            moved[rule.id] = f"the quote is in {holders[0]} now; give this rule its new number and page"
+            continue
         cited = range(int(first) - 1, int(last or first))
         if any(quote in pages[i] for i in cited if i < len(pages)) or quote in "".join(
             pages[i] for i in cited if i < len(pages)
