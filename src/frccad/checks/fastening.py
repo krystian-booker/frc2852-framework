@@ -913,6 +913,17 @@ def _held(f: _Fastener) -> set[str]:
     return {n.placed.path for n in f.layers if any(b > 0.05 and a < f.tip for a, b in n.walls)}
 
 
+def _grips(f: _Fastener) -> set[str]:
+    """What a screw or rivet holds together, with its own nut and washers."""
+    through = {n.placed.path for n in f.layers if f.falls_through(n) or _runs_into(f, n)}
+    return (_held(f) - through) | {h.path for h in f.holders} | f.own
+
+
+def _runs_into(f: _Fastener, n: _Layer) -> bool:
+    """Whether there is no hole here at all: the parts only stand in each other's way, and nobody drilled."""
+    return n.hole is None and any(min(b, f.tip) - max(a, 0.0) > 0.2 for a, b in n.solid)
+
+
 @check(
     "fastening.access",
     "Screws go in, and a tool reaches them",

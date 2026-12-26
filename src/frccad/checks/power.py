@@ -15,7 +15,7 @@ from __future__ import annotations
 import heapq
 import math
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from itertools import pairwise
@@ -36,7 +36,9 @@ from frccad.calc.transmission import (
 )
 from frccad.catalog.registry import catalog
 from frccad.checks.context import Context
+from frccad.checks.fastening import _grips, _study
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
+from frccad.checks.geometry import RETAINED, kept_by_tags
 from frccad.core.assembly import Assembly, Join, Placed, Ref
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Face, Fit, HolePattern, Interface, Profile, Shaft, check_fit
@@ -48,6 +50,7 @@ from frccad.parts.collars import CENTER_GUESS, Collar, ToothedWheel
 from frccad.parts.fasteners import HARDWARE, RetainingRing, Washer
 from frccad.parts.gears import Gear
 from frccad.parts.pulleys import Pulley
+from frccad.parts.rollers import RollerTube, TubeSpacer
 from frccad.units import inch
 from frccad.values import MissingDataError
 
@@ -71,11 +74,6 @@ PRESSED = (
 BEYOND = 10.0  # mm past the end of a shaft where a washer or screw head still counts as on it
 
 POWERED = frozenset({"motor", "gearbox", "gear_stage", "motor_controller", "swerve_module"})
-
-
-def retained(tags: Iterable[str]) -> bool:
-    """Whether the design says that something undrawn holds a part, as in "retained: an end screw"."""
-    return any(tag.partition(":")[0] == "retained" for tag in tags)
 
 
 LOOSE_HARDWARE = tuple(h for h in HARDWARE if h not in (RetainingRing, Washer))
@@ -230,6 +228,8 @@ class PowerModel:
             self.by_part[link.a.path].append(link)
             self.by_part[link.b.path].append(link)
         self.lines = self._find_lines()
+        self.tags = kept_by_tags(context.assembly)  # what the design says is held by something undrawn
+        self.retained = {k.path for k in self.tags}
 
     def _link(self, prefix: str, join: Join) -> Link:
         return Link(join, self._end(prefix, join.moving), self._end(prefix, join.fixed))
@@ -1031,7 +1031,7 @@ def bore_fit(ctx: Context) -> Iterator[Finding]:
         "a collar, a snap ring in its groove, a press fit or a thread holds in both directions",
         "a face joined with mount() stops its part from moving through that face, and nothing else",
         "parts next to each other on a shaft stop each other",
-        "a hub joined to a tube is fastened to it",
+        "a hub joined to a tube is fastened to it; power.torque-path says where nothing shows that",
     ],
     limits=[
         "does not check whether a collar or screw is strong enough",
@@ -1213,7 +1213,7 @@ class Stack:
 
     def _held(self) -> None:
         for r in self.line.riders:
-            part, tagged = r.part, retained(r.placed.tags)
+            part, tagged = r.part, r.path in self.model.retained
             if self.model.is_gearbox(r):
                 self._socket(r)
             elif isinstance(part, Collar) or self.model.categories[r.path] == "collar":
@@ -1225,7 +1225,7 @@ class Stack:
         if self.line.fixed:  # the motor's face is where its shaft starts
             for r in self.line.riders:
                 self.stops[r.path, -1].append((GROUND, max(0.0, r.low)))
-        if retained(self.line.tags):
+        if self.line.path in self.model.retained:
             self._rigid(self.line.path, GROUND)
 
     def _faces(self) -> None:
@@ -1296,6 +1296,10 @@ def _slips(join: Join, *specs: object) -> bool:
     return room is not None and room >= 0
 
 
+def _is_roller_tube(end: End) -> bool:
+    return isinstance(end.part, RollerTube) and not isinstance(end.part, TubeSpacer)
+
+
 def _fastened(link: Link) -> bool:
     """Whether a join holds its two parts together along the shaft in both directions."""
     join, specs = link.join, (link.a.interface.spec, link.b.interface.spec)
@@ -1306,7 +1310,7 @@ def _fastened(link: Link) -> bool:
     if join.style == "face":
         return any(isinstance(s, HolePattern) for s in specs)
     # A hub in a tube, or a wheel over one. Anything else on a shaft can slide: that is what is checked.
-    if any(type(e.part).__name__ == "RollerTube" for e in (link.a, link.b)):
+    if any(map(_is_roller_tube, (link.a, link.b))):
         return True
     names = {e.interface.name for e in (link.a, link.b) if isinstance(e.interface.spec, Shaft)}
     return not names & {"axis", "hex", "output", "start_journal", "end_journal"}
@@ -1323,6 +1327,8 @@ def _fastened(link: Link) -> bool:
         "wheels, rollers and flywheels are loads, and so is anything tagged 'load'; tag idlers 'idle'",
         "hex, spline, keyed and pressed bores carry torque; plain round bores and bearings do not",
         "a part bolted to a driven hub turns with it",
+        "a roller tube turns with a round hub in it when a screw goes through both, or when a tag on the "
+        f"tube says what holds it, such as '{RETAINED}: two 10-32 screws in each hub'",
         "a part joined to a strand of a chain is pulled along when a joint moves it past the wheels",
     ],
     limits=[
@@ -1352,6 +1358,7 @@ def torque_path(ctx: Context) -> Iterator[Finding]:
         elif not loads:
             yield error(f"{motor} turns nothing", motor, fix="join a pinion, pulley or gearbox to its output")
     driven = set().union(*(_reach(joined, m) for m in motors)) if motors else set()
+    yield from _loose_hubs(ctx, model, motors)
     for load in ctx.examine(loads):
         if load not in driven:
             back = _reach(joined, load)
@@ -1369,6 +1376,48 @@ def torque_path(ctx: Context) -> Iterator[Finding]:
                 path,
                 fix="join it with belt_around(), chain_around() or mesh_gears(), or tag it 'idle'",
             )
+
+
+def _loose_hubs(ctx: Context, model: PowerModel, motors: list[str]) -> Iterator[Finding]:
+    """Roller tubes on plain round hubs, where neither the drawing nor a tag shows what turns the tube."""
+    plain = [k for k in model.links if _turns_freely(k)]
+    if not plain or not motors:
+        return
+    held = [{k.path, k.on} for k in model.tags] + [_grips(f) for f in _study(ctx).fasteners]
+    loose = [k for k in plain if not any({k.a.path, k.b.path} <= both for both in held)]
+    pairs = {frozenset((k.a.path, k.b.path)) for k in loose}
+    sure = {a: {b for b in to if frozenset((a, b)) not in pairs} for a, to in model.torque_links().items()}
+    turned = set().union(*(_reach(sure, m) for m in motors))
+    ends: dict[str, list[Link]] = defaultdict(list)  # by the part that may stand still
+    for k in loose:
+        for end in (k.a, k.b):
+            if end.path not in turned and k.other(end.path).path in turned and "idle" not in end.placed.tags:
+                ends[end.path].append(k)
+    for path, links in ends.items():
+        hubs = [k.other(path) for k in links]
+        room = max(k.join.fit().clearance or 0.0 for k in links)
+        makers = catalog().get(hubs[0].part.catalog_id or "")
+        way = makers.text("tube_screws") if makers else None
+        put_on = next((k for k in links if k.join.places), links[0]).a.path  # a tag speaks for this one
+        yield unresolved(
+            f"nothing drawn makes {path} turn with {_names([h.path for h in hubs])}: a plain round plug in a "
+            f"plain round bore, with {room:.2f} mm of room",
+            path, *(h.path for h in hubs), measured=room, unit="mm",
+            fix=(f"its maker holds the hub with {way}. " if way else "")
+            + "Fasten the tube to its hubs, or if the screws cannot be drawn, say so with a tag on "
+            f"{put_on}: tags={{'{RETAINED}: {way or 'two 10-32 screws in each hub'}'}}",
+        )  # fmt: skip
+
+
+def _turns_freely(link: Link) -> bool:
+    """A round hub in a roller tube, or a round part over one, that the join does not press together."""
+    specs = (link.a.interface.spec, link.b.interface.spec)
+    round_ = all(isinstance(s, (Shaft, Bore)) and s.profile is Profile.ROUND for s in specs)
+    if link.join.style != "axis" or link.join.contact != "touch" or link.join.joint or not round_:
+        return False
+    if is_bearing(link.a.part) or is_bearing(link.b.part):
+        return False
+    return any(map(_is_roller_tube, (link.a, link.b))) and (link.join.fit().clearance or 0.0) >= 0
 
 
 def _reach(joined: dict[str, set[str]], start: str) -> set[str]:

@@ -21,7 +21,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from frccad.checks.context import Context
-from frccad.checks.fastening import BLOCKED_VOLUME, _Fastener, _held, _Layer, _short, _Study, _study
+from frccad.checks.fastening import BLOCKED_VOLUME, _grips, _short, _Study, _study
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
 from frccad.checks.geometry import RETAINED, End, Kept, category_of, end_of, is_bearing, kept_by_tags
 from frccad.checks.structure import joins_of
@@ -161,17 +161,6 @@ def _firm(study: _Study, joins: Joined, parts: Parts, said: list[Kept]) -> _Ties
         if k.on is not None and not k.turns:
             out.tie(k.path, k.on)
     return out
-
-
-def _grips(f: _Fastener) -> set[str]:
-    """What a screw or rivet holds together, with its own nut and washers."""
-    through = {n.placed.path for n in f.layers if f.falls_through(n) or _runs_into(f, n)}
-    return (_held(f) - through) | {h.path for h in f.holders} | f.own
-
-
-def _runs_into(f: _Fastener, n: _Layer) -> bool:
-    """Whether there is no hole here at all: the parts only stand in each other's way, and nobody drilled."""
-    return n.hole is None and any(min(b, f.tip) - max(a, 0.0) > 0.2 for a, b in n.solid)
 
 
 def _undrawn(study: _Study, parts: Parts) -> Iterator[tuple[str, str]]:
