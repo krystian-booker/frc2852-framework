@@ -52,7 +52,7 @@ from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Bore, Shaft
 from frccad.core.part import Mirrored, Part
 from frccad.parts.bearings import Bearing
-from frccad.parts.rollers import RollerTube
+from frccad.parts.rollers import RollerTube, TubeSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.parts.wheels import Wheel
 from frccad.values import MissingDataError, Sourced
@@ -316,7 +316,8 @@ def shaft_strength(ctx: Context) -> Iterator[Finding]:
 
 
 def _is_shaft(part: Part) -> bool:
-    return isinstance(part.base if isinstance(part, Mirrored) else part, (HexShaft, RollerTube))
+    part = part.base if isinstance(part, Mirrored) else part
+    return isinstance(part, (HexShaft, RollerTube)) and not isinstance(part, TubeSpacer)
 
 
 def _judge(shaft: Mounted, duty: ShaftDuty, solved: Solved) -> Iterator[Finding]:

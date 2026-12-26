@@ -20,6 +20,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, replace
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -217,15 +218,15 @@ class Entry:
         return self.findings[0]
 
     def text(self) -> str:
-        """The first finding in full, then only the words in which each of the others differs from it."""
+        """The first finding in full, then the words in which each of the others differs from it."""
         said = [f.message.split(" ") for f in self.findings]
         start, end = _shared(said), _shared([words[::-1] for words in said])
         rest = []
         for words, more in zip(said[1:], self.more[1:], strict=True):
             stop = max(len(words) - end, start + 1)
-            while stop < len(words) and re.fullmatch(r"-?[\d.]+", words[stop - 1]):
+            while stop < len(words) and re.fullmatch(r"\(?-?[\d.]+", words[stop - 1]):
                 stop += 1  # a number keeps its unit
-            rest.append(" ".join(words[start:stop]).rstrip(",;:.") + more.rstrip("."))
+            rest.append(_differs(said[0], words[start:stop]) + more.rstrip("."))
         shown = rest if self.first.severity is Severity.ERROR or len(rest) <= MOST_ALSO else rest[:MOST_ALSO]
         text = f"{self.first.message}.{self.more[0]}"
         if shown:
@@ -235,6 +236,16 @@ class Entry:
 
 
 MOST_ALSO = 12  # written out in one entry, unless they are errors. The rest are counted.
+
+
+def _differs(first: list[str], words: list[str]) -> str:
+    """The words, with dots for each stretch of four or more that the first message has too."""
+    out, done = [], 0
+    for _, start, size in SequenceMatcher(None, first, words, autojunk=False).get_matching_blocks():
+        if size >= 4 or not size:  # the last block is empty, and marks the end
+            out += [*words[done:start], *(["..."] if size else [])]
+            done = start + size
+    return " ".join(out).rstrip(" ,;:.")
 
 
 def _shared(rows: list[list[str]]) -> int:
@@ -263,10 +274,8 @@ def entries(findings: Iterable[Finding]) -> list[Entry]:
 
 
 def _nearly(one: str, two: str) -> bool:
-    """Whether at least half of the words are the same at the start and the end of two messages."""
-    said = [one.split(" "), two.split(" ")]
-    same = _shared(said) + _shared([words[::-1] for words in said])
-    return 2 * same >= max(map(len, said))
+    """Whether at least half of the words of two messages are the same, in the same order."""
+    return SequenceMatcher(None, one.split(" "), two.split(" "), autojunk=False).ratio() >= 0.5
 
 
 def _alike(findings: list[Finding]) -> list[tuple[Finding, str]]:
@@ -313,7 +322,7 @@ def summary(report: Report, *, most: int = 25) -> str:
     for n, e in enumerate(listed[:most], 1):
         lines += ["", f"{n}. {words[e.first.severity]} [{e.first.check}] {e.text()}"]
         if again := {f.check for f in report.repeats() if any(covers(g, f) for g in e.findings)}:
-            lines.append(f"   This also stops or fails: {', '.join(sorted(again))}.")
+            lines.append(f"   Also reported by: {', '.join(sorted(again))}.")
         if e.first.fix:
             lines.append(f"   Fix: {e.first.fix}.")
     if len(listed) > most:

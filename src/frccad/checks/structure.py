@@ -325,10 +325,11 @@ def fits(ctx: Context) -> Iterator[Finding]:
                 **same,
             )
         engaged = moving.interface.is_axial and _engagement(ctx, moving, fixed)
-        if join.contact == "thread" and isinstance(on_shaft.part, (Screw, ShoulderScrew)) and engaged:
-            continue  # part of an insert or nut is enough
         if isinstance(engaged, float) and engaged < min(bore.length, shaft.length) - SAME_PLACE:
             report = error if engaged <= SAME_PLACE else warning
+            screwed = join.contact == "thread" and isinstance(on_shaft.part, (Screw, ShoulderScrew))
+            if screwed and report is warning:
+                continue  # a screw need not fill an insert, and fastening.engagement counts its threads
             yield report(
                 f"{label}: only {engaged:.2f} mm of the {bore.length:.2f} mm bore is on the shaft",
                 *paths,

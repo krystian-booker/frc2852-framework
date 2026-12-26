@@ -8,18 +8,21 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from test_planted_faults import CLEAR, Block, Rod, bolted_plate, check, robot
+from test_planted_faults import CLEAR, Bearing, Block, Rod, bolted_plate, check, robot
 
 from frccad.checks.context import Context
-from frccad.checks.findings import Severity
+from frccad.checks.findings import Finding, Severity
 from frccad.checks.geometry import model_of
 from frccad.checks.structure import _all_holes, clusters
 from frccad.checks.whole_robot import masses_of, stance_of
 from frccad.core.assembly import Assembly, Contact, Joint
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Bore, Hole, HolePattern, Interface, Profile
-from frccad.core.part import LOD, Mirrored
+from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Interface, Profile
+from frccad.core.part import LOD, Mirrored, Part
 from frccad.parts.bearings import half_hex_bearing
+from frccad.parts.fasteners import HeatSetInsert, Screw, Washer
+from frccad.parts.rollers import TubeSpacer
+from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.units import inch
 
@@ -301,6 +304,88 @@ def test_a_mirrored_part_whose_holes_cannot_be_told_is_not_passed_over() -> None
         found = check(a, "structure.empty-holes").findings(WARNING, UNRESOLVED)
         assert found
         assert "plate" in found[0].parts
+
+
+# Loose rings, and faces that only line up -------------------------------------------------------------------
+
+
+def ringed(shaft: Part, ring: Part, contact: Contact = "touch") -> list[Finding]:
+    """A ring on a shaft."""
+    a = Assembly("ring")
+    a.on_shaft(a.add(ring, "ring")["bore"], a.add(shaft, "shaft", at=Frame.identity())["axis"], at=2)
+    return check(a, "structure.fits").findings(ERROR, WARNING)
+
+
+TEN = Screw(thread="10-32", length=inch(0.75))
+
+
+@pytest.mark.parametrize(
+    ("shaft", "ring"),
+    [
+        (TEN, Washer(thread="10-32")),  # 0.74 mm of play, as in every bolted joint
+        (TEN, Washer(thread="10-32", style="large")),
+        (TEN, TurnedSpacer(length=10, bore=5.4)),
+        (HexShaft(length=60), TubeSpacer(length=20)),  # 1.2 mm of play over the corners of the hex
+    ],
+)
+def test_washers_and_spacers_need_no_snug_bore(shaft: Part, ring: Part) -> None:
+    assert not ringed(shaft, ring)
+
+
+@pytest.mark.parametrize(
+    ("shaft", "ring"),
+    [
+        (TEN, Washer(thread="1/4-20")),  # the head of the screw nearly goes through it
+        (TEN, TurnedSpacer(length=10, bore=8)),
+        (HexShaft(length=60), TurnedSpacer(length=20, bore=17.5, outside_diameter=19.05)),
+        (Rod(length=60), Bearing(bore=14)),  # not a ring: it has to hold the shaft in place
+    ],
+)
+def test_a_ring_that_can_slip_off_its_seat_is_reported(shaft: Part, ring: Part) -> None:
+    [found] = ringed(shaft, ring)
+    assert found.severity is WARNING
+    assert set(found.parts) == {"ring", "shaft"}
+
+
+def test_a_ring_too_small_for_its_shaft_is_an_error() -> None:
+    assert [f.severity for f in ringed(HexShaft(length=60), TurnedSpacer(length=10, bore=9))] == [ERROR]
+
+
+@pytest.mark.parametrize(("reach", "short"), [(8.0, False), (2.0, True), (-1.0, True)])
+def test_a_screw_need_not_fill_an_insert_but_too_few_threads_are_reported(reach: float, short: bool) -> None:
+    a = Assembly("insert")
+    screw = a.add(TEN, "screw", at=Frame.looking((0, 0, 100), "-Z"))
+    insert = a.add(HeatSetInsert(thread="10-32", length=inch(0.375)), "insert")
+    a.on_shaft(insert["bore"], screw["axis"], at=TEN.length - reach, contact="thread")
+    report = check(a, "structure.fits", "fastening.engagement")
+    found = [f for f in report.findings(ERROR, WARNING) if {"screw", "insert"} <= {*f.parts}]
+    assert bool(found) is short
+
+
+@dataclass(eq=False, kw_only=True)
+class Tab(Block):
+    """A block with a frame on its top that looks into it, to line the top up with something."""
+
+    lines_up = frozenset({"level"})
+    off: float = 0.0
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        level = Frame.looking((0, 0, self.size[2] + self.off), "-Z")
+        return {**super().interfaces(), "level": Interface("level", level, Face(20, 20))}
+
+
+class Inward(Tab):
+    """The same frame with nothing to say that it is meant to look in."""
+
+    lines_up = frozenset()
+
+
+@pytest.mark.parametrize(("part", "bad"), [(Tab(), False), (Tab(off=0.6), True), (Inward(), True)])
+def test_only_a_face_meant_to_line_up_may_look_into_its_part(part: Part, bad: bool) -> None:
+    a = Assembly("level")
+    a.mount(a.add(part, "tab")["level"], a.add(Block(), "block", at=Frame.at(z=100))["top"])
+    found = check(a, "structure.contact").findings(WARNING)
+    assert ["tab" in f.parts for f in found] == [True] * bad
 
 
 # Bearings in their holes ------------------------------------------------------------------------------------
