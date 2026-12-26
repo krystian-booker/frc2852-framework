@@ -413,6 +413,11 @@ def build_bom(assembly: Assembly, *, currency: str = "CAD", settings: str = "") 
     return Bom(assembly.name, tuple(lines), settings, *current_limits(assembly))
 
 
+def _base(part: Part) -> Part:
+    """The part, or the one that it is the mirror image of."""
+    return part.base if isinstance(part, Mirrored) else part
+
+
 def _line_key(part: Part) -> str:
     """Equal for parts on one line. An estimate never shares the line of a real part of the same shape."""
     return f"{part.key}-estimate" if is_estimate(part) else part.key
@@ -420,8 +425,8 @@ def _line_key(part: Part) -> str:
 
 def current_limits(assembly: Assembly) -> tuple[tuple[tuple[str, float], ...], tuple[str, ...]]:
     """The current limit in A of each motor, by its path, and the motors for which the design gives none."""
-    found = {p.path: p.part for p in assembly.parts() if hasattr(p.part, "current_limit_a")}
-    limits = {path: getattr(motor, "current_limit_a", None) for path, motor in found.items()}
+    motors = {p.path: _base(p.part) for p in assembly.parts() if hasattr(_base(p.part), "current_limit_a")}
+    limits = {path: getattr(motor, "current_limit_a", None) for path, motor in motors.items()}
     given = tuple((path, float(amps)) for path, amps in limits.items() if amps is not None)
     return given, tuple(path for path, amps in limits.items() if amps is None)
 
@@ -437,7 +442,7 @@ def limit_lines(limits: Sequence[tuple[str, float]], none: Sequence[str]) -> lis
 
 def _line(group: list[Placed], currency: str) -> BomLine:
     part = group[0].part
-    base = part.base if isinstance(part, Mirrored) else part
+    base = _base(part)
     names = sorted({_name(p.part) for p in group})
     notes: list[str] = []
     order_number, variant, manufacturer, price = None, "", "", None
@@ -472,8 +477,9 @@ def _line(group: list[Placed], currency: str) -> BomLine:
     mass = unit_mass(part)
     if not mass.value:
         notes.append(f"mass: {mass.note or 'not known'}")
-    limits = {p.path: amps for p in group if (amps := getattr(p.part, "current_limit_a", None)) is not None}
-    notes += [f"current limit to set in the robot code: {amps:g} A, {path}" for path, amps in limits.items()]
+    for p in group:
+        if (amps := getattr(_base(p.part), "current_limit_a", None)) is not None:
+            notes.append(f"current limit to set in the robot code: {amps:g} A, {p.path}")
     return BomLine(
         key=_line_key(part),
         origin=part.origin,
@@ -496,7 +502,7 @@ def _line(group: list[Placed], currency: str) -> BomLine:
 
 def _name(part: Part) -> str:
     """The description, with the length of a bought shaft that does not say it."""
-    base = part.base if isinstance(part, Mirrored) else part
+    base = _base(part)
     text, long = part.description, getattr(base, "option", {}).get("length_in")
     if "shaft" in text.lower() and isinstance(long, (int, float)) and f"{long:g} in" not in text:
         return f"{text}, {long:g} in long"
@@ -508,7 +514,7 @@ def is_estimate(part: Part) -> bool:
 
     It says so with a field ``estimate`` on the part, or in its name.
     """
-    base = part.base if isinstance(part, Mirrored) else part
+    base = _base(part)
     return any(getattr(p, "estimate", False) or DO_NOT_CUT in p.name.upper() for p in (part, base))
 
 
@@ -521,7 +527,7 @@ def saw_length(part: MadePart) -> float:
 
 def unit_mass(part: Part) -> Sourced:
     """The mass of one part in kg, or unknown. A part that cannot be drawn yet has an unknown mass."""
-    base = part.base if isinstance(part, Mirrored) else part
+    base = _base(part)
     try:
         return base.mass() if isinstance(base, BoughtPart) else base.mass_properties().mass
     except MissingDataError as missing:
@@ -752,13 +758,13 @@ def hub_screws(hub: RollerHub) -> HubScrews:
 
 
 def hubs_of(bom: Bom) -> list[tuple[RollerHub, BomLine]]:
-    found = [(line.part.base if isinstance(line.part, Mirrored) else line.part, line) for line in bom.bought]
+    found = [(_base(line.part), line) for line in bom.bought]
     return [(hub, line) for hub, line in found if isinstance(hub, RollerHub)]
 
 
 def _thread_and_length(line: BomLine) -> tuple[str, float | None]:
     """From the part's own parameters first, then from its catalog row."""
-    part = line.part.base if isinstance(line.part, Mirrored) else line.part
+    part = _base(line.part)
     assert isinstance(part, BoughtPart)
     row = part.option or chosen_row(part.component_id, part.order_number)
     own = (getattr(part, "thread", None), getattr(part, "size", None), row.get("thread"), row.get("size"))
@@ -939,7 +945,7 @@ def cut_list(
             assumptions.append(f"saw kerf {kerf_mm:g} mm is assumed; measure the blade and pass kerf_mm")
     groups: dict[tuple[str, str], list[tuple[BomLine, dict[str, Any]]]] = {}
     for line in bom.made:
-        part = line.part.base if isinstance(line.part, Mirrored) else line.part
+        part = _base(line.part)
         if isinstance(part, MadePart):
             stock = part.stock()
             groups.setdefault((stock_id(stock), stock_label(stock)), []).append((line, stock))
@@ -1068,7 +1074,7 @@ def _nest(
         if names[label] > 1:  # two parts with one name must not be mixed up on the bench
             label = f"{label} [{line.key[:6]}]"
         width = float(stock["width"]) if stock["form"] == "sheet" else None
-        base = line.part.base if isinstance(line.part, Mirrored) else line.part
+        base = _base(line.part)
         assert isinstance(base, MadePart)
         pieces.append(
             Piece(
@@ -1124,7 +1130,7 @@ _LONG_POINT = {"top": ("right", "left"), "left": ("bottom", "top")}
 
 def _ends(part: Part) -> str:
     """How to cut both ends. The long point says which way to tilt the saw."""
-    base: Any = part.base if isinstance(part, Mirrored) else part
+    base: Any = _base(part)
     if not any(cut and cut.angle for cut in (_cut(base, "start"), _cut(base, "end"))):
         return "square"
     try:

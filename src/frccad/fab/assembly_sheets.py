@@ -163,18 +163,24 @@ class _Pages:
         body = [["" if name.startswith(label) else label, name, str(n)] for (label, name), n in rows]
         heads = ["Label", "Collect these", "How many"]
         y = s.table(x, y, heads, body, [24, width - 40, 16], size=8) - 4
-        small = Counter(p.part.description for f in self.order.fasteners for p in self._all_of(f))
-        small += Counter(
-            p.part.description for m in self.chapter.moves if not is_block(m) for p in m.parts
-            if isinstance(p.part, HARDWARE)
-        )  # fmt: skip
-        for _, hubs, _ in self.chapter.hubs():
-            kit = hub_screws(hub_of(hubs[0]))
-            name = kit.buy.description if kit.buy else kit.words.partition(",")[0].removeprefix("two ")
-            small[name] += 2 * len(hubs)
+        small = self._hardware()
         if small:
             body = [[name, str(n)] for name, n in sorted(small.items())]
             s.table(x, y, ["Screws, rivets, nuts and washers", "How many"], body, [width - 16, 16], size=8)
+
+    def _hardware(self) -> Counter[str]:
+        """How many of each screw, rivet, nut, washer and insert, with those of the kits of the hubs."""
+        small = Counter(p.part.description for f in self.order.fasteners for p in self._all_of(f))
+        small += Counter(p.part.description for m in self.chapter.moves for _, p in self.chapter.inserts(m))
+        small += Counter(
+            m.parts[0].part.description for m in self.chapter.moves if isinstance(m.parts[0].part, HARDWARE)
+        )
+        for _, hubs, _ in self.chapter.hubs():
+            kit = hub_screws(hub_of(hubs[0]))
+            of_kit = kit.words.partition(",")[0].removeprefix("two ").replace("its kit", "the kit of the hub")
+            name = kit.buy.description if kit.buy else of_kit
+            small[name] += 2 * len(hubs)
+        return small
 
     def _read(self, y: float, width: float) -> None:
         """The notes of the design that are about this, by what they are about."""
@@ -242,7 +248,17 @@ class _Pages:
             if before or len(step.moves) > 1
             else [np.zeros(3)] * len(placed)
         )
-        new = [(m, np.concatenate(c) + d) for m, c, d in zip(step.moves, placed, shifts, strict=True)]
+        new: list[tuple[Move, NDArray[Any]]] = []
+        lines = []  # from each piece to its place
+        for m, d in zip(step.moves, shifts, strict=True):
+            inside = {p.path for x in m.first for p in x.parts}
+            own = (p for p in m.parts if p.path not in inside)
+            for x, parts in ((m, own), *((x, x.parts) for x in m.first)):
+                new.append((x, np.concatenate([self._corners(p) + d for p in parts])))
+            if np.linalg.norm(d) > 1.0:
+                points = new[-1 - len(m.first)][1].reshape(-1, 3)
+                middle = (points.max(axis=0) + points.min(axis=0)) / 2
+                lines.append(np.array([middle, middle - d]))
         gap = max(6.0, 0.05 * size)
         small = [
             self._corners(p) + d + _out(f, p) * gap
@@ -264,13 +280,7 @@ class _Pages:
         labels: dict[str, list[list[int]]] = {}
         for i, (m, _) in enumerate(new, len(old)):
             labels.setdefault(book.label(m), []).append([i])
-        lines = []
-        for (m, c), d in zip(new, shifts, strict=True):
-            del m
-            if np.linalg.norm(d) > 1.0:
-                middle = (c.reshape(-1, 3).max(axis=0) + c.reshape(-1, 3).min(axis=0)) / 2
-                lines.append(view.project(np.array([middle, middle - d]))[:, :2])
-        self._picture(picture, at, room, labels, most=4, lines=lines)
+        self._picture(picture, at, room, labels, most=4, lines=[view.project(x)[:, :2] for x in lines])
         return eye
 
     def _picture(

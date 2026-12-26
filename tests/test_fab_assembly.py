@@ -15,10 +15,12 @@ from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.design import load_design
 from frccad.fab.assembly_sheets import ASSEMBLY, _shifts, assembly_sheets
+from frccad.fab.assembly_words import Book, Chapter
 from frccad.fab.fits import find_uses
 from frccad.fab.order import Move, Order, build_orders
 from frccad.fab.pictures import NEW, Item, draw, fit
 from frccad.fab.sheets import Sheet
+from frccad.generators import rollers
 from frccad.generators.fastening import fasten
 from frccad.parts.stock import Plate, RectTube
 from frccad.units import inch
@@ -45,10 +47,6 @@ def test_a_sleeve_goes_into_its_tube_before_the_tube_is_closed(structure: Contex
     for i in (1, 2, 3):
         assert before(order, "middle_cross", f"plate_top_sleeve_{i}")
         assert before(order, f"plate_top_sleeve_{i}", "left_rail")
-    [sleeve] = [m for m in order.moves if m.name == "plate_top_sleeve_1"]
-    assert sleeve.shut_in_by == "plate_top_sleeve_2"
-    [last] = [m for m in order.moves if m.name == "plate_top_sleeve_3"]
-    assert last.shut_in_by == "left_rail"
     gussets = [m for m in order.moves if m.name.startswith("front_cross_")]
     assert all(before(order, "front_cross", m.name) and m.fasteners for m in gussets)
 
@@ -101,7 +99,7 @@ def test_a_long_row_of_pieces_is_not_drawn_far_from_its_place() -> None:
     def cube(at: float) -> list[np.ndarray]:
         return [np.array([[(at, 0.0, 0.0), (at + 10, 10, 0), (at + 10, 0, 10)]])]
 
-    moves = [Move(f"p{i}", (), "", (1.0, 0.0, 0.0), (), (), "", ()) for i in range(20)]
+    moves = [Move(f"p{i}", (), "", (1.0, 0.0, 0.0)) for i in range(20)]
     shifts = [float(s[0]) for s in _shifts(moves, [cube(-10.0 * i) for i in range(20)], 200.0)]
     assert shifts == sorted(shifts)
     assert 95 < max(shifts) < 105  # half of the row's 200 mm
@@ -151,7 +149,7 @@ def test_the_sheets_show_numbers_hardware_order_and_reasons(structure: Context, 
     assert path == tmp_path / ASSEMBLY
     text = words(tmp_path / ASSEMBLY)
     assert "Put 3 x #10 spacer inside DMA-003, in line with the holes." in text
-    assert "Check that 3 x #10 spacer are in before step 3: DMA-001 will shut them in." in text
+    assert "Not fastened to the rest: DMA-003, 3 x #10 spacer and DMA-001. Hold or support them." in text
     screws = "3 x 10-32 x 3 in socket head screw through washer, DMA-004, DMA-003, #10 spacer, DMA-003, 10-32"
     assert screws in text
     assert "10-32 nylon insert locknut" in text
@@ -167,6 +165,55 @@ def test_the_sheets_put_the_notes_with_the_thing_they_are_about(roller: Context,
     assert (
         "Slide onto 0.5 in hex shaft from the right, in this order: 1/2 in hex bore flanged bearing" in text
     )
+
+
+def test_the_screws_of_the_hubs_go_in_before_the_sleeve_that_covers_them(tmp_path: Path) -> None:
+    """A student who puts the sleeve on first has to pull it off again, or cuts it."""
+    unit = rollers.roller(gap=300, carries=[rollers.Drum(length=200, sleeve=True)])
+    [(order, alike)] = (book := Book(Context(unit))).orders
+    names = [m.name for m in order.moves]
+    assert names.index("drum1_sleeve") > max(names.index(f"drum1_{n}") for n in ("hub1", "tube", "hub2"))
+    said = [line for step in Chapter(book, order, alike).steps for line in step.lines]
+    [screws] = [i for i, line in enumerate(said) if line.startswith("In each Live axle roller hub")]
+    [sleeve] = [i for i, line in enumerate(said) if "silicone sleeve" in line]
+    assert screws < sleeve
+    assembly_sheets(Context(unit), tmp_path)  # two hubs, and two screws in each
+    assert "10-32 x 3/8 in button head screws from the kit of the hub 4" in words(tmp_path / ASSEMBLY)
+
+
+def test_the_rivet_nuts_that_a_robot_needs_in_the_rail_of_its_drivetrain_are_set(tmp_path: Path) -> None:
+    """The pages of the drivetrain do not know of them, so the pages of the robot have to say it."""
+    robot, base = Assembly("robot"), Assembly("base")
+    rails = [
+        base.add(RectTube(length=inch(10), part_id=f"B-{i}"), f"rail{i}", at=Frame.at(y=i * inch(2)))
+        for i in range(2)
+    ]
+    lid = base.add(Plate(thickness=inch(0.25), size=(inch(2), inch(4)), part_id="B-3"), "lid")
+    base.mount(lid["bottom"], rails[0]["top"].shifted(x=inch(2), y=inch(1)), gap=0.7)
+    fasten(base, lid["top"], rails, points=[(0, -inch(1)), (0, inch(1))], into="rivet_nut", near_wall=True)
+    base.expose("rail", rails[0]["top"].shifted(x=inch(7)))
+    on = robot.add(base, "base", at=Frame.at())
+    top = robot.add(Plate(thickness=inch(0.25), size=(inch(3), inch(1)), part_id="R-1"), "top")
+    robot.mount(top["bottom"], on["rail"], gap=0.7)
+    points = [(-inch(1), 0), (inch(1), 0)]
+    fasten(robot, top["top"], [on["rail"]], points=points, into="rivet_nut", near_wall=True)
+    book = Book(Context(robot))
+    chapters = [Chapter(book, order, alike) for order, alike in book.orders]
+    own, whole = [[line for step in c.steps for line in step.lines] for c in chapters]
+    assert own[0] == "First set 10-32 aluminum rivet nut 94020A335 in B-0."
+    assert whole[0] == "First set 2 x 10-32 aluminum rivet nut 94020A335 in B-0."
+    assembly_sheets(Context(robot), tmp_path)
+    text = words(tmp_path / ASSEMBLY)
+    assert [text.count(f"10-32 aluminum rivet nut 94020A335 {n}") for n in (2, 4)] == [2, 0]
+
+
+@pytest.mark.slow
+def test_a_frame_whose_corners_reach_round_the_ends_of_its_rails_has_an_order() -> None:
+    """The sleeves in a rail cannot leave it while the corners are on, so they go in on the bench."""
+    orders = build_orders(Context(load_design("demo_drivetrain").assembly))
+    assert not any(order.together for order in orders)
+    [front] = [m for order in orders for m in order.moves if m.name.endswith("front_rail")]
+    assert len(front.first) == 8
 
 
 def test_the_same_design_gives_the_same_sheets(structure: Context, tmp_path: Path) -> None:

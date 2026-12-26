@@ -10,11 +10,14 @@ order for each subassembly, and one for the whole at the end::
 
 A subassembly is built apart when it comes off as one piece. A roller whose shaft runs through two side plates
 does not, so its parts are put in one by one. A tube with its endcaps is one piece too: each cap goes in from
-its own end, on the bench. What does not come apart is left in ``together``: nobody has found an order for
-it, and the sheet says so.
+its own end, on the bench. So is a tube with the loose sleeves inside it, when they do not go in later. What
+does not come apart is left in ``together``: nobody has found an order for it, and the sheet says so.
 
 Where there is a choice, what stays behind still hangs together. So a part goes on where something is already
 there to touch it. ``Order.touching`` says what touches what, so that a sheet can say when that is not so.
+
+The screws in the hubs of a roller tube are not in the model. Its silicone sleeve covers them, so the sleeve
+goes on after the tube and both hubs.
 """
 
 from __future__ import annotations
@@ -39,7 +42,8 @@ from frccad.checks.fastening import (
 )
 from frccad.core.assembly import Assembly, Placed
 from frccad.core.frames import Vec3
-from frccad.core.part import Origin
+from frccad.core.interfaces import Shaft
+from frccad.core.part import Mirrored, Origin, Part
 from frccad.parts.battery import BatteryStrap
 from frccad.parts.belts import Belt, LoopPart
 from frccad.parts.chain import Chain
@@ -47,6 +51,8 @@ from frccad.parts.collars import ToothedWheel
 from frccad.parts.electrical import Wire
 from frccad.parts.fasteners import HARDWARE, HeatSetInsert, RivetNut, TeeNut
 from frccad.parts.gussets import TubePlug
+from frccad.parts.rollers import RollerHub, RollerTube, SiliconeSleeve
+from frccad.parts.stock import RectTube
 
 PRESSED_IN = (HeatSetInsert, RivetNut, TeeNut)  # these are in their part before anything is bolted to it
 OPENS = (Chain, BatteryStrap, Wire)  # at a master link, a buckle or a connector, so nothing holds them in
@@ -69,8 +75,7 @@ class Move:
     covered_by: tuple[
         str, ...
     ] = ()  # pieces that go on later and are in the way of its fasteners or their tool
-    shut_in_by: str = ""  # the piece that goes on later and closes the last straight way in for this one
-    first: tuple[Move, ...] = ()  # what goes into the piece before anything else: the endcaps of a tube
+    first: tuple[Move, ...] = ()  # what goes into a tube on the bench: loose sleeves, and then its endcaps
 
     @property
     def screws(self) -> tuple[_Fastener, ...]:
@@ -107,7 +112,7 @@ class _Piece:
     thin: float = 0.0  # the least size of its thinnest part, so that a step never jumps over it
     ways: list[Any] = field(default_factory=list)
     away: Any = None  # from the face or along the shaft that it was put on
-    on: set[str] = field(default_factory=set)  # the pulleys of a belt, or the sprockets of a chain
+    on: set[str] = field(default_factory=set)  # what a belt, a chain or a silicone sleeve goes round
     carries: set[str] = field(default_factory=set)  # what sits on it, when it is a shaft
     held_by: set[str] = field(default_factory=set)
     stops: set[str] = field(default_factory=set)  # what stopped it when it was last tried
@@ -129,17 +134,21 @@ def _orders(study: Any, root: Assembly, path: str, extra: frozenset[str]) -> Ite
     joins_in: dict[str, set[str]] = {}
     best: tuple[Order, frozenset[str], dict[str, set[str]]] | None = None
     alone: frozenset[str] = frozenset()  # endcaps that go in later: something else goes into the tube first
+    bench: frozenset[str] = frozenset()  # sleeves that go into their tube on the bench: later is too late
     while True:
-        order, stuck = _take_apart(study, root, path, extra, blocks, joins_in, alone)
+        order, stuck = _take_apart(study, root, path, extra, blocks, joins_in, alone, bench)
         if best is None or not stuck:  # taking blocks apart is only worth it when everything comes off
             best = order, blocks, dict(joins_in)
-        if caps := [cap.name for p in stuck for cap in p.first]:
+        if caps := [cap.name for p in stuck for cap in p.first if cap.name not in bench]:
             for cap in caps:
-                _, left = _take_apart(study, root, path, extra, blocks, joins_in, alone | {cap})
+                _, left = _take_apart(study, root, path, extra, blocks, joins_in, alone | {cap}, bench)
                 if len(left) < len(stuck):
                     caps = [cap]
                     break
             alone |= {*caps}
+            continue
+        if sleeves := ({p.name for p in stuck} & _in_tubes(study).keys()) - bench:
+            bench |= sleeves
             continue
         shut = [p for p in stuck if p.name in blocks - whole]
         loose = {p.name for p in stuck} - {p.name for p in shut}
@@ -176,7 +185,7 @@ def _is_bought(root: Assembly, path: str) -> bool:
 
 def _take_apart(
     study: Any, root: Assembly, path: str, extra: frozenset[str], blocks: frozenset[str],
-    joins_in: Mapping[str, set[str]], alone: Container[str],
+    joins_in: Mapping[str, set[str]], alone: Container[str], bench: Container[str],
 ) -> tuple[Order, list[_Piece]]:  # fmt: skip
     """The order for one level, and the pieces that did not come apart."""
     owner = _owners(study, path, extra, blocks, joins_in)
@@ -185,17 +194,24 @@ def _take_apart(
     for piece in pieces.values():
         _measure(study, piece)
         piece.away = _away(piece)
-    for tube, caps in _endcaps(pieces, fasteners, alone).items():
-        pieces[tube].first = caps
-        for cap in caps:
-            owner[cap.name] = tube
-            pieces[tube].parts += pieces.pop(cap.name).parts
-            for f in cap.fasteners:
+    inside = {sleeve: tube for sleeve, tube in _in_tubes(study).items() if sleeve in bench}
+    for tube, first in _on_the_bench(pieces, fasteners, alone, inside).items():
+        pieces[tube].first = first
+        for m in first:
+            owner[m.name] = tube
+            pieces[tube].parts += pieces.pop(m.name).parts
+            for f in m.fasteners:
                 del fasteners[f.path]
         _measure(study, pieces[tube])
     for piece in pieces.values():
-        if isinstance(piece.parts[0].part, LoopPart):
-            piece.on = {owner.get(p.path, "") for p in wheels_of(study, piece.parts[0])} & pieces.keys()
+        part = piece.parts[0]
+        round_it: list[Placed] = []
+        if isinstance(part.part, LoopPart):
+            round_it = wheels_of(study, part)
+        elif isinstance(part.part, SiliconeSleeve) and (tube := on_shaft(part)):
+            round_it = [p for p in study.parts if p.path == tube]
+            round_it += [hub for p in round_it for hub in hubs_in(p, study.parts)]
+        piece.on = {owner.get(p.path, "") for p in round_it} & pieces.keys() - {piece.name}
     _find_touching(pieces)
     for p in study.parts:
         under, name = owner.get(on_shaft(p) or ""), owner.get(p.path)
@@ -203,7 +219,7 @@ def _take_apart(
             pieces[under].carries.add(name)
     waits: dict[str, set[str]] = {}
     for f in fasteners.values():
-        held = {owner[q] for q in _holds(f) if q in owner} & pieces.keys()
+        held = {owner[q] for q in holds(f) if q in owner} & pieces.keys()
         for name in held:
             pieces[name].held_by.add(f.path)
         waits[f.path] = {owner[q] for q in _covers(study, f) if q in owner} & pieces.keys() - held
@@ -251,21 +267,24 @@ def _come_off(
 ) -> tuple[Order, list[_Piece]]:
     left, moves, group = dict(pieces), [], ""
     size = {p.rank: _diagonal(p) for p in pieces.values()}
-    base = min(rank for rank in size if size[rank] >= max(size.values()) / 2)  # not a pad or a spacer
+    base = min(rank for rank in size if size[rank] >= max(size.values()) / 3)  # not a pad or a spacer
 
-    def turn(p: _Piece) -> tuple[bool, bool, bool, bool, int]:
+    def turn(p: _Piece) -> tuple[bool, bool, bool, bool, bool, int]:
         """Keep what the author put down first, a shaft while something is on it, and what others hang on.
 
-        Then stay with one thing. A bearing in a tube is not a shaft: it takes two pieces to make one.
+        Then take off what touches nothing any more: whoever puts it on has to hold it in the air. Then stay
+        with one thing. A bearing in a tube is not a shaft: it takes two pieces to make one.
         """
         carries = len(p.carries) > 1 and bool(p.carries & left.keys())
-        return p.rank == base, carries, _falls_apart(p, left), p.group != group, -p.rank
+        rests = p.box is None or bool(p.touches & left.keys())
+        return p.rank == base, carries, rests, _falls_apart(p, left), p.group != group, -p.rank
 
     while len(left) > 1:
-        chained = {n for p in left.values() if isinstance(p.parts[0].part, Chain) for n in p.on}
+        covers = [p for p in left.values() if isinstance(p.parts[0].part, (Chain, SiliconeSleeve))]
+        covered = {name for p in covers for name in p.on}
         ready = [
             p for p in left.values()
-            if p.name not in chained  # the chain goes round it, so the chain comes off first
+            if p.name not in covered  # the chain or the sleeve goes round it, so that comes off first
             and not any(waits[f] & left.keys() for f in p.held_by & fasteners.keys())
         ]  # fmt: skip
         ready.sort(key=turn)
@@ -281,10 +300,9 @@ def _come_off(
         else:
             break
         gone = [fasteners.pop(f) for f in sorted(piece.held_by & fasteners.keys())]
-        covers = {name for f in gone for name in waits[f.path]}
-        shut = next((m.name for m in reversed(moves) if m.name in piece.stops), "")
+        in_the_way = {name for f in gone for name in waits[f.path]}
         moves.append(Move(
-            piece.name, tuple(piece.parts), piece.group, way, tuple(gone), tuple(sorted(covers)), shut,
+            piece.name, tuple(piece.parts), piece.group, way, tuple(gone), tuple(sorted(in_the_way)),
             tuple(piece.first),
         ))  # fmt: skip
         del left[piece.name]
@@ -381,7 +399,7 @@ def between(f: _Fastener) -> list[Placed]:
     return [p for p, (a, b) in f.washers if (a + b) / 2 > start and (a + b) / 2 < end]
 
 
-def _holds(f: _Fastener) -> set[str]:
+def holds(f: _Fastener) -> set[str]:
     """Paths of what a fastener goes through or threads into, without its own nut and washers."""
     return {p.path for p in (*(n.placed for n in gripped(f)), *between(f))} | {h.path for h in f.holders}
 
@@ -427,22 +445,60 @@ def _away(piece: _Piece) -> Any:
     return -way if join.style == "face" else way
 
 
-def _endcaps(
-    pieces: Mapping[str, _Piece], fasteners: Mapping[str, _Fastener], alone: Container[str]
-) -> dict[str, list[Move]]:
-    """By tube, the endcaps that are screwed in on the bench. Each cap only ever goes in from its own end."""
+def _on_the_bench(
+    pieces: Mapping[str, _Piece], fasteners: Mapping[str, _Fastener], alone: Container[str],
+    inside: Mapping[str, str],
+) -> dict[str, list[Move]]:  # fmt: skip
+    """By tube, what goes into it on the bench: the sleeves of ``inside``, and then its endcaps.
+
+    An endcap only ever goes in from its own end, and is screwed in.
+    """
     out: dict[str, list[Move]] = {}
-    for cap in [p for p in pieces.values() if isinstance(p.parts[0].part, TubePlug)]:
-        tube = pieces.get(put_on(cap.parts[0]) or "")
-        if tube is None or cap.solid is None or tube.solid is None:
+    for p in sorted(pieces.values(), key=lambda p: isinstance(p.parts[0].part, TubePlug)):
+        is_cap = isinstance(p.parts[0].part, TubePlug)
+        tube = pieces.get((put_on(p.parts[0]) if is_cap else inside.get(p.name)) or "")
+        if tube is None or p.solid is None or tube.solid is None or p.name in alone:
             continue
-        middle = (cap.box[:3] + cap.box[3:] - tube.box[:3] - tube.box[3:]) / 2
-        cap.ways = [max(cap.ways, key=lambda w: float(w @ middle))]
-        way, stops = _way_off(cap, [tube], slant=False)
-        if stops or cap.name in alone:
+        if is_cap:
+            middle = (p.box[:3] + p.box[3:] - tube.box[:3] - tube.box[3:]) / 2
+            p.ways = [max(p.ways, key=lambda w: float(w @ middle))]
+        way, stops = _way_off(p, [tube], slant=False)
+        if not stops:
+            own = [f for f in fasteners.values() if p.name in holds(f) and holds(f) <= {p.name, tube.name}]
+            out.setdefault(tube.name, []).append(Move(p.name, tuple(p.parts), "", way, tuple(own)))
+    return out
+
+
+def _in_tubes(study: Any) -> dict[str, str]:
+    """By sleeve, the tube that it is inside of, on a screw that goes through both walls of the tube."""
+    out = {}
+    for f in study.fasteners:
+        on = gripped(f)
+        for tube in (n for n in on if isinstance(real(n.placed), RectTube) and len(n.walls) > 1):
+            top, bottom = tube.walls[0][0] - LOOSE, tube.walls[-1][1] + LOOSE
+            inside = (n for n in on if n is not tube and n.walls[0][0] > top and n.walls[-1][1] < bottom)
+            out |= {n.placed.path: tube.placed.path for n in inside}
+    return out
+
+
+def real(p: Placed) -> Part:
+    """The part, or the one that it is the mirror image of."""
+    return p.part.base if isinstance(p.part, Mirrored) else p.part
+
+
+def hubs_in(tube: Placed, parts: Sequence[Placed]) -> list[Placed]:
+    """The hubs in the ends of a roller tube or a winch drum: the middle of their plug is inside it."""
+    body, out = real(tube), []
+    for p in parts:
+        hub = real(p)
+        if not isinstance(body, RollerTube) or not isinstance(hub, RollerHub):
             continue
-        own = [f for f in fasteners.values() if cap.name in _holds(f) and _holds(f) <= {cap.name, tube.name}]
-        out.setdefault(tube.name, []).append(Move(cap.name, tuple(cap.parts), "", way, tuple(own)))
+        plug = hub.interface("plug")
+        assert isinstance(plug.spec, Shaft)
+        middle = (p.frame @ plug.frame).point((0, 0, plug.spec.length / 2))
+        x, y, z = tube.frame.inverse().point(middle)
+        if math.hypot(x, y) < 1 and 0 < z < body.length:
+            out.append(p)
     return out
 
 
@@ -551,4 +607,7 @@ def _in_the_path(
     return set()
 
 
-__all__ = ["Move", "Order", "between", "build_orders", "gripped", "on_shaft", "put_on", "wheels_of"]
+__all__ = [
+    "Move", "Order", "between", "build_orders", "gripped", "holds", "hubs_in", "on_shaft", "put_on",
+    "real", "wheels_of",
+]  # fmt: skip

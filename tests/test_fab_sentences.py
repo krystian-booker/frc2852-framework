@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from functools import cache
+from collections.abc import Callable, Iterable
+from fractions import Fraction
+from functools import cache, cached_property
 from itertools import groupby
+from pathlib import Path
 
 import manifold3d
 import numpy as np
@@ -19,7 +22,13 @@ import pytest
 from frccad.checks.context import Context
 from frccad.core.assembly import Placed
 from frccad.design import load_design
+from frccad.export.bom import hardware_list
+from frccad.fab.assembly_sheets import ASSEMBLY, _Pages
 from frccad.fab.assembly_words import Book, Chapter
+from frccad.fab.order import Move
+from frccad.fab.sheets import Sheet
+from frccad.generators.winch import DrumHub
+from frccad.parts.battery import BatteryStrap
 from frccad.parts.belts import Belt, LoopPart
 from frccad.parts.collars import ToothedWheel
 from frccad.parts.electrical import Wire
@@ -34,7 +43,11 @@ from frccad.parts.fasteners import (
     TeeNut,
     Washer,
 )
+from frccad.parts.gussets import TubePlug
+from frccad.parts.planetary import BoughtScrew
+from frccad.parts.rollers import RollerHub, RollerTube
 
+SOFT = (LoopPart, Wire, BatteryStrap)  # these hold nothing up
 SCREWS = (Screw, ShoulderScrew, BlindRivet)
 INSERTS = {HeatSetInsert: "insert", RivetNut: "rivet nut", TeeNut: "tee nut"}
 NEAR = 0.35  # mm: what is no farther away touches
@@ -50,6 +63,11 @@ class Reader:
         self.all = {p.path: p for p in chapter.book.study.parts}
         self.there: dict[str, Placed] = {}  # what is in place before the piece that is read about
         self.at_end: dict[int, set[str]] = {}  # by step, the paths that are there after it
+        self.joined: list[set[str]] = []  # what each fastener of the steps so far goes through
+        self.screwed: set[str] = set()  # the hubs whose screws are in
+        self.set_in: set[str] = set()  # the parts whose inserts are in
+        self.round: dict[str, list[tuple[float, float, Placed]]] = {}
+        self.tubes = self.with_hubs()
         there: set[str] = set()
         for step in chapter.steps:
             there |= {p.path for m in step.moves for p in m.parts}
@@ -63,7 +81,25 @@ class Reader:
                 lines = part(lines)
             for line in lines:
                 self.fail("no test knows this sentence", line)
+        for tube, hubs in self.tubes:
+            if any(p.path not in self.screwed for p in hubs):
+                self.fail(f"nothing says what holds the hubs of {tube.path}")
+        if missing := self.to_set(self.c.moves).keys() - self.set_in:
+            self.fail(f"nothing says to set the inserts of {missing}")
         return self.wrong
+
+    def with_hubs(self) -> list[tuple[Placed, list[Placed]]]:
+        """Each roller tube of this subassembly, with the hubs that lie at least half inside it."""
+        out = []
+        parts = [m.parts[0] for m in self.c.moves if m.name == m.parts[0].path]
+        for tube in (p for p in parts if isinstance(p.part, RollerTube)):
+            full = self.solid[tube.path].hull()
+            hubs = [p for p in parts if isinstance(p.part, RollerHub)]
+            hubs = [
+                p for p in hubs if (full ^ self.solid[p.path]).volume() > 0.5 * self.solid[p.path].volume()
+            ]
+            out += [(tube, hubs)] if hubs else []
+        return out
 
     def fail(self, why: str, line: str = "") -> None:
         self.wrong.append(f"{self.c.order.path or 'the whole'}, step {self.step.number}: {why}: {line}")
@@ -105,6 +141,11 @@ class Reader:
 
     def on_it(self, f: Placed) -> list[tuple[float, float, Placed]]:
         """What a fastener goes through: all that lies close round it between its head and its tip."""
+        if f.path not in self.round:
+            self.round[f.path] = self.look_round(f)
+        return self.round[f.path]
+
+    def look_round(self, f: Placed) -> list[tuple[float, float, Placed]]:
         item = f.part
         assert isinstance(item, SCREWS)
         radius = (item.diameter if isinstance(item, BlindRivet) else item.shank_diameter) / 2
@@ -153,16 +194,17 @@ class Reader:
                 self.there |= {p.path: p for p in m.parts}
         rest = []
         for line in lines:
+            if hub := re.fullmatch(r"In each (.+) of (.+?): (two .+?)\.(?: They hold (.+) too\.)?", line):
+                self.hubs(hub[1], hub[2], hub[3], hub[4], line)
+                continue
             said = re.match(
                 r"(Start with|Put|Also put|Slide) "
-                r"(?:(onto (.+?) from the ([\w ]+), in this order): (.+)|(.+?))\."
-                r"( It touches nothing that is there\. Ask a mentor how (?:this goes together\."
-                r"|to hold it until step (\d+), when (.+) goes on\.))?$", line,
+                r"(?:(onto (.+?) from the ([\w ]+), in this order): (.+)|(.+?))\.$", line,
             )  # fmt: skip
             if said is None or not todo:
                 rest.append(line)
                 continue
-            _, _, shaft, end, order, one, alone, until, last = said.groups()
+            _, _, shaft, end, order, one = said.groups()
             names, where = (
                 (order.split(", "), f"onto {shaft} from the {end}") if order else self.names(one, todo)
             )
@@ -174,13 +216,8 @@ class Reader:
                 m = todo.pop(0)
                 if c.book.label(m) != name:
                     self.fail(f"the next piece is {c.book.label(m)} and not {name}", line)
-                self.place(m, where, line, alone)
+                self.place(m, where, line)
                 self.there |= {p.path: p for p in m.parts}
-                if until and [self.joined(m, int(until), last, on=on) for on in (False, True)] != [
-                    False,
-                    True,
-                ]:
-                    self.fail("that is not what leads from the first piece to it", line)
         for m in todo:
             self.fail(f"nothing says where {c.book.label(m)} goes")
         return rest
@@ -221,8 +258,8 @@ class Reader:
             out.append((int(many[1]), many[2]) if many else (1, name))
         return out
 
-    def place(self, m, where: str, line: str, alone: str | None) -> None:
-        part, there = m.parts[0], list(self.there.values())
+    def place(self, m, where: str, line: str) -> None:
+        part = m.parts[0]
         if self.c.moves[0] is m:
             assert line.startswith("Start with")
         elif where.startswith(("onto ", "into ", "through ")):
@@ -242,25 +279,6 @@ class Reader:
             self.runs(part, where, line)
         elif where != "where the picture shows it":
             self.fail("no test knows this place", line)
-        if alone and any(self.gap(p, q) < 0.25 for p in m.parts for q in there):
-            self.fail("something there does touch it", line)
-
-    def joined(self, m, number: int, last: str, *, on: bool) -> bool:
-        """Whether parts that touch lead from the first piece to this one, before or after ``last`` is on."""
-        there = [x for x in self.c.moves if self.c.when[x.name] < number]
-        then = [x for x in self.c.moves if self.c.when[x.name] == number]
-        labels = [self.c.book.label(x) for x in then]
-        there += then[: labels.index(last) + (labels.count(last) if on else 0)] if last in labels else then
-        seen, todo = [m], [m]
-        while todo:
-            one = todo.pop()
-            new = [x for x in there if x not in seen and self.touch(one, x)]
-            seen += new
-            todo += new
-        return self.c.moves[0] in seen
-
-    def touch(self, a, b) -> bool:
-        return any(self.gap(p, q) < 0.3 for p in a.parts for q in b.parts)
 
     def lined_up(self, part: Placed) -> bool:
         return any(part.path in {p.path for *_, p in self.on_it(f.placed)} for f in self.c.order.fasteners)
@@ -324,6 +342,41 @@ class Reader:
             who = self.called(name)[0]
             if not any((s := self.solid[p.path]) is not None and s.min_gap(ball, 9) < 5.5 for p in who):
                 self.fail(f"it does not end at {name}", line)
+
+    def hubs(self, hub: str, tube: str, words: str, also: str | None, line: str) -> None:
+        """Both hubs are in the tube, a hand can reach the tube over their plugs, and the screws fit."""
+        ready = [
+            (p, hubs) for p, hubs in self.tubes
+            if self.c._part_label(p) == tube and p.path in self.there and len(hubs) == 2
+            and all(h.path in self.there and self.c._part_label(h) == hub for h in hubs)
+            and not {h.path for h in hubs} & self.screwed
+        ]  # fmt: skip
+        if not ready:
+            self.fail("no such tube has both its hubs now", line)
+            return
+        p, hubs = ready[0]
+        held = [self.there[path] for path in {q.path for who in self.called(also or "") for q in who}]
+        if len(held) != (len(self.parted(also)) if also else 0) or any(self.gap(p, q) > NEAR for q in held):
+            self.fail("the screws do not hold that", line)
+        back, full = p.frame.inverse(), self.solid[p.path].hull()
+        radius = np.hypot(*back.points(full.to_mesh().vert_properties[:, :3]).T[:2]).max()
+        for h in hubs:
+            along = back.points((full ^ self.solid[h.path]).to_mesh().vert_properties[:, :3])[:, 2]
+            over = self.ring(p, radius + 0.2, radius + 1.0, along.min(), along.max())
+            for q in self.there.values():
+                solid = None if q in (p, *hubs, *held) else self.solid[q.path]
+                if solid is not None and (over ^ solid).volume() > 0.5 * over.volume():
+                    self.fail(f"{q.path} covers the place of these screws", line)
+        part = hubs[0].part
+        assert isinstance(part, RollerHub)
+        size, kit = re.match(r"two \S+ x (\S+) in", words), part.component.text("tube_screws")
+        if not isinstance(part, DrumHub):
+            if words != kit:
+                self.fail(f"the kit has {kit}", line)
+        elif not size or float(Fraction(size[1])) * 25.4 > part.longest_screw or "Do not use" not in words:
+            self.fail(f"a screw longer than {part.longest_screw:.2f} mm reaches the shaft", line)
+        self.screwed |= {h.path for h in hubs}
+        self.joined.append({q.path for q in (p, *hubs, *held)})
 
     # Fasteners ---------------------------------------------------------------------------------------------
 
@@ -392,20 +445,25 @@ class Reader:
     # The rest ----------------------------------------------------------------------------------------------
 
     def others(self, lines: list[str]) -> list[str]:
+        each = r"(?:each of the (\d+) (?:x|pieces of) )?(.+?)"
+        them = r"(?:it|them)"
         readers = (
-            (r"First set (.+) in (?:each of the (\d+) (?:x|pieces of) )?(.+)\.", self.inserts),
+            (rf"First set (.+) in {each}\.", self.inserts),
+            (rf"On the bench, push (.+) into {each}, ((?:one )?from the .+)\.", self.caps),
             (
-                r"On the bench, push (.+) into (?:each of the (\d+) (?:x|pieces of) )?(.+?), "
-                r"((?:one )?from the .+)\.",
-                self.caps,
+                rf"On the bench, put (.+) inside {each}, in line with the holes\. "
+                r"Nothing holds them there yet\.",
+                self.bench,
             ),
             (r"Tighten these before step (\d+): (.+) will be in the way\.", self.covers),
-            (r"Check that (.+) (?:is|are) in before step (\d+): (.+) will shut (?:it|them) in\.", self.shuts),
-            (r"(.+) stays? loose until step (\d+)\.", self.loose),
-            (r"In each (.+) of (.+?): (two .+)\.", self.hubs),
             (r"What holds (.+?): (.+)\.", self.held),
-            (r"The software found no order for these, so ask a mentor: (.+)\. Taken one .+", self.together),
-        )
+            (r"The software found no order for these, so ask a mentor: (.+)\.", self.together),
+            (
+                rf"Not fastened to the rest: (.+?)(, with what is on {them})?\. Hold or support {them}\.",
+                self.loose,
+            ),
+        )  # fmt: skip
+        self.joined += [{p.path for *_, p in self.on_it(f.placed)} for m in self.step.moves for f in m.screws]
         rest = []
         for line in lines:
             for pattern, check in readers:
@@ -415,33 +473,40 @@ class Reader:
                     break
             else:
                 rest.append(line)
+        if not any(line.startswith("Not fastened") for line in lines) and (why := self.loose("", None)):
+            self.fail(why)
         return rest
 
     def new(self, name: str) -> list:
         return [m for m in self.step.moves if self.c.book.label(m) == name]
 
-    def inserts(self, what: str, many: str | None, where: str) -> str:
-        pieces = [m for m in self.new(where) if any(isinstance(p.part, tuple(INSERTS)) for p in m.parts)]
-        if len(pieces) != int(many or 1):
-            return f"{len(pieces)} of these have inserts"
-        for m in pieces:
-            own = Counter(p.part.description for p in m.parts if isinstance(p.part, tuple(INSERTS)))
-            words = " and ".join(times(n, name) for name, n in own.items())
-            if words != what:
-                return f"it has {words}"
+    def to_set(self, moves: Iterable[Move]) -> dict[str, list[str]]:
+        """The inserts that no page of a subassembly has set yet, by the part round them."""
+        found: dict[str, list[str]] = {}
+        for m in moves:
+            own = f"{m.name}/" if m.name != m.parts[0].path else "no block"
             for p in m.parts:
-                if isinstance(p.part, tuple(INSERTS)) and self.gap(p, m.parts[0]) > NEAR:
-                    return f"{p.path} is not in it"
-        return ""
+                if isinstance(p.part, tuple(INSERTS)) and not p.path.startswith(own):
+                    found.setdefault(self.home(p).path, []).append(p.part.description)
+        return found
+
+    def inserts(self, what: str, many: str | None, where: str) -> str:
+        found = self.to_set(self.step.moves)
+        mine = {path: names for path, names in found.items() if self.c._part_label(self.all[path]) == where}
+        self.set_in |= mine.keys()
+        if len(mine) != int(many or 1):
+            return f"{len(mine)} of these get inserts"
+        said = {" and ".join(times(n, name) for name, n in Counter(x).items()) for x in mine.values()}
+        return "" if said == {what} else f"they get {said}"
 
     def caps(self, what: str, many: str | None, where: str, ends: str) -> str:
-        pieces = [m for m in self.new(where) if m.first]
+        pieces = [m for m in self.new(where) if any(isinstance(x.parts[0].part, TubePlug) for x in m.first)]
         if len(pieces) != int(many or 1):
             return f"{len(pieces)} of these have caps"
         for m in pieces:
             tube, middle = m.parts[0], self.box(m.parts[0]).mean(axis=0)
             words = []
-            for cap in m.first:
+            for cap in (x for x in m.first if isinstance(x.parts[0].part, TubePlug)):
                 p = cap.parts[0]
                 out = self.box(p).mean(axis=0) - middle
                 way = out / np.linalg.norm(out)
@@ -456,7 +521,7 @@ class Reader:
                 if not said or not any((end := s) in names for s in said):
                     return f"the ends are {words}"
                 said.remove(end)
-            if not what.endswith(self.c.book.label(m.first[0].parts[0])):
+            if not what.endswith(self.c.book.label(m.first[-1].parts[0])):
                 return "the caps are others"
         return ""
 
@@ -475,53 +540,117 @@ class Reader:
                 return f"{name} is far from these fasteners"
         return ""
 
-    def shuts(self, names: str, number: str, walls: str) -> str:
-        del walls
-        there = self.at_end[int(number)]
-        for many, name in self.parted(names):
-            pieces = self.new(name)
-            if len(pieces) < many:
-                return f"there are {len(pieces)} x {name} in this step"
-            for m in pieces[-many:]:
-                mine = {p.path for p in m.parts}
-                about = [self.all[q] for q in there - mine]
-                around = np.concatenate([self.box(q) for q in about if self.solid[q.path] is not None])
-                far = float(np.linalg.norm(around.max(axis=0) - around.min(axis=0)))
-                for axis in m.parts[0].frame.matrix[:3, :3].T:
-                    for way in (axis, -axis):
-                        if not self.blocked(m.parts, way, about, far):
-                            return f"{m.name} still comes out along {way.round(2)}"
+    def bench(self, what: str, many: str | None, where: str) -> str:
+        """Each sleeve is in the tube, in line with a hole, and comes out of it alone. Nothing holds it."""
+        found = 0
+        for m in self.new(where):
+            tube = m.parts[0]
+            sleeves = [x.parts[0] for x in m.first if not isinstance(x.parts[0].part, TubePlug)]
+            if Counter(map(self.c.book.label, sleeves)) != Counter(
+                {name: n for n, name in self.parted(what)}
+            ):
+                continue
+            found += 1
+            for p in sleeves:
+                (low, high), (first, last) = self.box(p), self.box(tube)
+                if np.any(low < first - NEAR) or np.any(high > last + NEAR):
+                    return f"{p.path} is not inside it"
+                ways = [sign * way for way in p.frame.matrix[:3, :3].T for sign in (1, -1)]
+                if all(self.blocked([p], way, [tube], 1500) for way in ways):
+                    return f"{p.path} does not go into the tube"
+                on = [{q.path for *_, q in self.on_it(f.placed)} for f in self.c.order.fasteners]
+                if not any({p.path, tube.path} <= paths for paths in on):
+                    return f"no screw goes through {p.path} and the tube"
+                if any(
+                    p.path in {q.path for *_, q in self.on_it(f.placed)} for x in m.first for f in x.screws
+                ):
+                    return f"a screw holds {p.path} on the bench"
+        return "" if found == int(many or 1) else f"{found} of these have that inside"
+
+    def loose(self, names: str, more: str | None) -> str:
+        """Every body that no fastener so far joins to the main one, as the rings round the fasteners show.
+
+        Each that fasteners join to it later has to be named. So has what hangs in the air: no row of pieces
+        that touch leads to it from the first piece, nor from another body that is named.
+        """
+        there = [m for m in self.c.moves if self.c.when[m.name] <= self.step.number]
+        every = [{p.path for *_, p in self.on_it(f.placed)} for f in self.c.order.fasteners]
+        main = {x.name for x in max(self.bodies(self.c.moves, every), key=len)}
+        anchor = next(m.name for m in self.c.moves if m.name in main)
+        on_the_ground = self.leads_to({self.c.moves[0].name}, there)
+        later, in_the_air = [], []
+        for body in self.bodies(there, self.joined):
+            who, part = {x.name for x in body}, body[0].parts[0]
+            entry = self.c.book.label(max(body, key=self.across)), who
+            if (
+                anchor in who
+                or isinstance(part.part, SOFT)
+                or any(t.startswith("retained:") for t in part.tags)
+            ):
+                continue
+            if who & main:
+                later.append(entry)
+            elif not {self.c.owner[x.parts[0].path].name for x in body} & on_the_ground:
+                in_the_air.append(entry)
+        said = Counter({name: n for n, name in self.parted(names)} if names else {})
+        need = Counter(label for label, _ in later)
+        if need - said:
+            return f"it does not name {dict(need - said)}"
+        if wrong := said - need - Counter(label for label, _ in in_the_air):
+            return f"these are fastened, or lie on something: {dict(wrong)}"
+        named = later + [entry for entry in in_the_air if entry[0] in said - need]
+        held = self.leads_to({name for _, who in named for name in who}, there)
+        if lost := [label for label, who in in_the_air if not who & held]:
+            return f"these hang in the air: {lost}"
+        if bool(more) != any(len(who) > 1 for _, who in named):
+            return "it is wrong about what is on them"
         return ""
 
-    def loose(self, names: str, number: str) -> str:
-        held = {s.number: {p.path for m in s.moves for f in m.fasteners for *_, p in self.on_it(f.placed)}
-                for s in self.c.steps if s.number <= int(number)}  # fmt: skip
-        for many, name in self.parted(names):
-            free = [
-                m for m in self.new(name)
-                if not any({p.path for p in m.parts} & held[s] for s in held if s < int(number))
-                and {p.path for p in m.parts} & held[int(number)]
-            ]  # fmt: skip
-            if len(free) != many:
-                return f"{len(free)} x {name} are held in that step, and not before"
-        return ""
+    def bodies(self, moves: list[Move], joined: list[set[str]]) -> list[list[Move]]:
+        """The pieces that fasteners join, from one to the next. What went into a tube is a piece too."""
+        own = {m.name: {p.path for p in m.parts} - {p.path for x in m.first for p in x.parts} for m in moves}
+        own |= {x.name: {p.path for p in x.parts} for m in moves for x in m.first}
+        left = [x for m in moves for x in (m, *m.first)]
+        out = []
+        while left:
+            body, todo = [], [left.pop(0)]
+            while todo:
+                one = todo.pop()
+                body.append(one)
+                holds = set().union(*(paths for paths in joined if paths & own[one.name]))
+                todo += [x for x in left if own[x.name] & holds]
+                left = [x for x in left if not own[x.name] & holds]
+            out.append(body)
+        return out
 
-    def hubs(self, hub: str, tube: str, words: str) -> str:
-        there = {q: self.all[q] for q in self.at_end[self.step.number]}
-        tubes = [p for p in there.values() if self.c._part_label(p) == tube]
-        for p in tubes:
-            low, high = self.box(p)
-            inside = [
-                q
-                for q in there.values()
-                if self.c._part_label(q) == hub
-                and np.all(self.box(q).mean(axis=0) > low - 5)
-                and np.all(self.box(q).mean(axis=0) < high + 5)
-            ]
-            if len(inside) == 2:
-                kit = inside[0].part.component.text("tube_screws")
-                return "" if kit in words or "Do not use" in words else f"the kit has {kit}"
-        return "both hubs are not in it"
+    def leads_to(self, start: set[str], there: list[Move]) -> set[str]:
+        """The stiff pieces to which a row of pieces that touch leads."""
+        among = {m.name for m in there}
+        found, todo = set(start), list(start & among)
+        while todo:
+            new = (self.next_to[todo.pop()] & among) - found
+            found |= new
+            todo += new
+        return found
+
+    @cached_property
+    def next_to(self) -> dict[str, set[str]]:
+        """By piece, the stiff pieces that touch it."""
+        parts = [(m.name, p) for m in self.c.moves for p in m.parts if not isinstance(p.part, SOFT)]
+        parts = [(name, p) for name, p in parts if self.solid[p.path] is not None]
+        low, high = np.array([self.box(p) for _, p in parts]).transpose(1, 0, 2)
+        out: dict[str, set[str]] = {m.name: set() for m in self.c.moves}
+        for i, (name, p) in enumerate(parts):
+            near = np.all((low < high[i] + 0.3) & (high > low[i] - 0.3), axis=1)
+            for other, q in (parts[k] for k in np.flatnonzero(near)):
+                if other != name and other not in out[name] and self.gap(p, q) < 0.3:
+                    out[name].add(other)
+                    out[other].add(name)
+        return out
+
+    def across(self, m: Move) -> float:
+        boxes = np.array([self.box(p) for p in m.parts if self.solid[p.path] is not None])
+        return float(np.linalg.norm(boxes[:, 1].max(axis=0) - boxes[:, 0].min(axis=0)))
 
     def held(self, name: str, words: str) -> str:
         return (
@@ -562,22 +691,50 @@ def read_book(design: str) -> Book:
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize(
-    "design",
-    [
-        "demo_drivetrain", "demo_elevator", "demo_indexer", "demo_intake", "demo_linkage",
-        "demo_linkage:winch", "demo_robot", "demo_roller", "demo_shooter", "demo_structure",
-    ],
-)  # fmt: skip
-def test_every_sentence_is_true(design: str) -> None:
+@pytest.mark.parametrize("design", [
+    "demo_drivetrain", "demo_elevator", "demo_indexer", "demo_intake", "demo_linkage", "demo_linkage:winch",
+    "demo_robot", "demo_roller", "demo_shooter", "demo_structure",
+])  # fmt: skip
+def test_every_sentence_is_true_and_the_screws_are_those_of_the_hardware_list(design: str, tmp_path: Path):
     book = read_book(design)
-    said = " ".join(
-        line for o, alike in book.orders for s in Chapter(book, o, alike).steps for line in s.lines
-    )
+    chapters = [Chapter(book, order, alike) for order, alike in book.orders]
+    said = " ".join(line for chapter in chapters for step in chapter.steps for line in step.lines)
     for words in SAYS.get(design, ()):
         assert words in said
-    wrong = [why for order, alike in book.orders for why in Reader(Chapter(book, order, alike)).read()]
+    wrong = [why for chapter in chapters for why in Reader(chapter).read()]
     assert not wrong, "\n".join(wrong)
+
+    sheet = Sheet(tmp_path / ASSEMBLY, "a")
+    table: Counter[str] = Counter()
+    for chapter in chapters:
+        for name, n in _Pages(chapter, sheet)._hardware().items():
+            table[name] += n * len(chapter.alike)
+    # REV's guide builds the gearbox, so the screws in it are not on these sheets.
+    table += Counter(p.part.description for p in book.study.parts if isinstance(p.part, BoughtScrew))
+    lines = [line for line in hardware_list(book.root).lines if line.kind != "spacer"]
+    assert table.total() == sum(line.quantity for line in lines)
+    sizes: Counter[tuple[str, float]] = Counter()
+    for name, n in table.items():
+        if screw := re.match(r"(\S+) x (\S+) in (?:socket|button) head", name):
+            sizes[screw[1], round(float(sum(map(Fraction, screw[2].split("-")))), 3)] += n
+    assert sizes == sum(
+        (Counter({(line.thread, round((line.length_mm or 0) / 25.4, 3)): line.quantity}) for line in lines
+         if re.search("socket head|button head", line.style.lower())), Counter()
+    )  # fmt: skip
+
+
+def faults(design: str, change: Callable[[list[str]], list[str]]) -> list[str]:
+    """What the reader finds after a change of the sentences."""
+    book, found, changed = read_book(design), [], False
+    for order, alike in book.orders:
+        chapter = Chapter(book, order, alike)
+        for step in chapter.steps:
+            new = change(step.lines)
+            changed |= new != step.lines
+            step.lines = new
+        found += Reader(chapter).read()
+    assert changed
+    return found
 
 
 @pytest.mark.parametrize(
@@ -596,15 +753,40 @@ def test_every_sentence_is_true(design: str) -> None:
         ("before step 3: 130T", "before step 4: 130T"),
         ("Put 3 x Turned spacer", "Put 2 x Turned spacer"),
         ("against DMB-001", "against drive outer plate"),
+        ("Not fastened to the rest: MAXPlanetary 3:1.", "Not fastened to the rest: DMB-001."),
+        ("rest: roller, with what is on it.", "rest: roller."),
     ],
 )  # fmt: skip
 def test_the_reader_notices_a_wrong_sentence(true: str, wrong: str) -> None:
-    book, faults, changed = read_book("demo_roller"), [], 0
-    for order, alike in book.orders:
-        chapter = Chapter(book, order, alike)
-        for step in chapter.steps:
-            changed += sum(true in line for line in step.lines)
-            step.lines = [line.replace(true, wrong) for line in step.lines]
-        faults += Reader(chapter).read()
-    assert changed
-    assert faults
+    assert faults("demo_roller", lambda lines: [line.replace(true, wrong) for line in lines])
+
+
+def test_the_reader_notices_that_nothing_says_what_is_loose() -> None:
+    found = faults("demo_roller", lambda lines: [x for x in lines if not x.startswith("Not fastened")])
+    assert len(found) == 3
+    assert "it does not name {'MAXPlanetary 3:1': 1}" in found[0]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("design", "changes"), [
+    ("demo_drivetrain", [
+        ("6 x #10 spacer and 2 x DMD-011 inside DMD-001", "8 x #10 spacer inside DMD-001"),
+        ("8 x DMD-011, DMD-005 and DMD-006", "8 x DMD-011 and DMD-005"),
+    ]),
+    ("demo_intake", [
+        ("rest: DMC-004,", "rest: DMC-015,"),
+        ("two 10-32 x 3/8 in button", "two 10-32 x 1/2 in button"),
+    ]),
+    ("demo_linkage:winch", [
+        ("two 10-32 x 1/4 in button", "two 10-32 x 3/8 in button"),
+        ("They hold Winch flange B and Winch flange A too", "They hold DMF-003 too"),
+    ]),
+])  # fmt: skip
+def test_the_reader_notices_what_is_wrong_about_loose_parts_and_hubs(
+    design: str, changes: list[tuple[str, str]]
+) -> None:
+    for true, wrong in changes:
+        assert faults(design, lambda lines, a=true, b=wrong: [line.replace(a, b) for line in lines]), wrong
+    if design == "demo_intake":  # hub screws after the sleeve that covers them, on each of its rollers
+        found = faults(design, lambda lines: sorted(lines, key=lambda line: line.startswith("In each Live")))
+        assert sum("_sleeve covers the place of these screws" in why for why in found) == 8
