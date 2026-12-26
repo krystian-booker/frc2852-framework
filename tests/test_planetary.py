@@ -4,7 +4,9 @@ Numbers marked CAD were measured in REV's STEP files (REV-21-2104, 2106, 2128, 2
 """
 
 import itertools
+import math
 from dataclasses import replace
+from functools import partial
 
 import pytest
 
@@ -15,6 +17,7 @@ from frccad.core import geometry
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole, HolePattern, check_fit
+from frccad.export.bom import hardware_list
 from frccad.parts.planetary import MaxPlanetary, Rating, Use, best_order, ratios_sold
 from frccad.parts.stock import HexShaft
 from frccad.units import inch
@@ -116,6 +119,18 @@ def test_only_what_rev_sells():
         MaxPlanetary(motor="rev.spark-max", stages=(5,))
     with pytest.raises(ValueError, match="no tapped shaft"):
         MaxPlanetary(motor=NEO, stages=(5,), output_shaft=100)
+    with pytest.raises(ValueError, match=r"no 4\.6:1"):
+        MaxPlanetary(motor=NEO, stages=(4.6,))  # type: ignore[arg-type]
+    assert MaxPlanetary(motor=NEO, stages=(4.0,)).stages == (4,)  # type: ignore[arg-type]
+
+
+def test_the_36_inch_shaft_has_no_thread_for_its_screw():
+    """REV: 1 to 12 in shafts are tapped 10-32 at the end; the 36 in one is not, so nothing would hold it."""
+    with pytest.raises(ValueError, match="no tapped shaft") as refused:
+        MaxPlanetary(motor=NEO, stages=(5,), output_shaft=inch(36))
+    assert "10, 12 in." in str(refused.value)  # the list of choices ends there
+    for length in (1, 3, 12):
+        MaxPlanetary(motor=NEO, stages=(5,), output_shaft=inch(length))
 
 
 def test_order():
@@ -136,15 +151,69 @@ def test_order():
         (NEO550, (9, 5, 4), Rating.ALLOWED),
         (NEO550, (9, 9, 4), Rating.NOT_ALLOWED),
         (NEO, (2, 5), Rating.NO_DATA),
-        (NEO, (9, 9, 9), Rating.NO_DATA),
+        (NEO, (2, 9, 9), Rating.NO_DATA),
+        (NEO, (9, 9, 9), Rating.NOT_ALLOWED),  # not on the chart, but 9-9-3 is, in red
+        (NEO550, (9, 9, 9), Rating.NOT_ALLOWED),
     ],
 )
 def test_revs_chart(motor, stages, rating):
     box = MaxPlanetary(motor=motor, stages=stages)
     assert box.rating()[0] is rating
     severities = {p.severity for p in box.problems()}
-    want = {"not_allowed": {"error"}, "allowed": set()}.get(rating.value, {"warning"})
-    assert severities == want  # having no data is never a pass
+    want = {"not_allowed": {"error"}, "allowed": set(), "no_data": {"unresolved"}}
+    assert severities == want.get(rating.value, {"warning"})
+
+
+def test_a_new_order_is_not_advised_when_rev_allows_none():
+    """REV's chart has 9-9-4 in red for a NEO, so putting 4-9-9 in order does not help."""
+    problems = MaxPlanetary(motor=NEO, stages=(4, 9, 9)).problems()
+    assert [p.severity for p in problems] == ["error"]
+    assert "No other order" in problems[0].message
+    assert "stages=" not in problems[0].fix
+    order, chart = MaxPlanetary(motor=NEO, stages=(5, 2)).problems()
+    assert (order.severity, chart.severity) == ("error", "unresolved")
+    assert "stages=(2, 5)" in order.fix
+
+
+def test_the_word_for_the_use_always_picks_a_rule():
+    """REV does not allow the brake on arms, flywheels and launchers, whatever the team calls them."""
+    box = partial(MaxPlanetary, motor=NEO, stages=(5,), brake="motor_end")
+    for word in ("launcher", "Shooter", "flywheel ", "wrist", "Four-Bar", "pivot"):
+        assert [p.severity for p in box(use=word).problems()] == ["error"], word
+    for word in ("lift", "Climber", "winch"):
+        assert not box(use=word).problems(), word
+    assert [p.severity for p in box(use="other").problems()] == ["unresolved"]
+    for word in ("turret", "", "arms and legs", 3):
+        with pytest.raises(ValueError, match="'arm', 'flywheel', 'elevator', 'climber', 'roller', 'other'"):
+            box(use=word)
+
+
+def test_the_word_for_the_brake_and_input_stage():
+    box = partial(MaxPlanetary, motor=NEO, stages=(5,), use="climber")
+    assert box(brake="Motor").brake == "motor_end"
+    assert box(brake="output side").brake == "output_end"
+    assert box(brake=None).brake == "none"
+    assert box(universal_input="V2") == box(universal_input="v2")
+    for wrong in ("both", "yes", "", True):
+        with pytest.raises(ValueError, match="'none', 'motor_end', 'output_end'"):
+            box(brake=wrong)
+    with pytest.raises(ValueError, match="'v1', 'v2'"):
+        box(universal_input="v3")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"load_torque_nm": -5},
+        {"load_torque_nm": math.nan},
+        {"current_limit_a": 0},
+        {"current_limit_a": -40},
+        {"current_limit_a": math.inf},
+    ],
+)
+def test_impossible_numbers_are_refused(changes):
+    with pytest.raises(ValueError, match=next(iter(changes))):
+        MaxPlanetary(motor=NEO, stages=(5,), **changes)
 
 
 @pytest.mark.parametrize("count", [0, 1, 2, 3])
@@ -162,6 +231,58 @@ def test_a_motor_shaft_too_long_for_no_cartridges():
     assert not MaxPlanetary(motor=NEO550, stages=()).problems()
 
 
+def test_cutting_the_motor_shaft():
+    """REV's stages for no cartridge are 38.1 mm long, and the output shaft's screw takes the last of it.
+
+    CAD: that screw's head sits 12.39 mm behind the face. A 10-32 button head is 0.101 in = 2.57 mm high.
+    """
+    room = 38.1 - 12.39 - 2.57
+    long = MaxPlanetary(motor=NEO, stages=(), use="roller")
+    (problem,) = long.problems()
+    assert problem.severity == "error"
+    assert "motor_shaft_cut_to=22 " in problem.fix
+    assert "cut the motor's shaft to 22 mm" in long.build_notes()[0]
+    cut = replace(long, motor_shaft_cut_to=22)
+    assert not cut.problems()
+    motor = cut.assembly().nodes["motor"].item
+    assert "cut to 22 mm" in motor.description
+    low, high = motor.model().bounding_box().min, motor.model().bounding_box().max
+    whole = long.assembly().nodes["motor"].item.model().bounding_box()
+    assert (whole.max.Z - whole.min.Z) - (high.Z - low.Z) == pytest.approx(35 - 22, abs=0.01)
+    assert replace(long, motor_shaft_cut_to=room + 0.2).problems()  # it would touch
+    assert "does not fill" in replace(long, motor_shaft_cut_to=12).problems()[0].message
+    for motor_id, length in ((NEO, 36), (NEO, 2), (VORTEX, 22), (NEO550, 10)):
+        with pytest.raises(ValueError, match="cut"):
+            MaxPlanetary(motor=motor_id, stages=(), motor_shaft_cut_to=length)
+    assert not MaxPlanetary(motor=NEO, stages=(5,)).problems()  # REV: with one cartridge it fits uncut
+
+
+def test_a_neo_550_gearbox_counts_its_spacer(rev_cad):
+    """REV: 2 in for one cartridge. Drawing REV-21-2116: a plate 3 mm thick, 40 mm square, bore 19.2 mm."""
+    box = MaxPlanetary(motor=NEO550, stages=(5,))
+    assert box.length.value == pytest.approx(50.8 + 3)
+    built = box.assembly()
+    assert -built.locate(built.nodes["motor"]).origin[2] == pytest.approx(50.8 + 3)
+    plate = built.nodes["motor_spacer"].item.model()
+    corners = (4 - math.pi) * 12.7**2
+    assert plate.volume == pytest.approx(3 * (40 * 40 - corners - math.pi * 9.6**2), rel=0.001)
+    assert (plate.bounding_box().size.X, plate.bounding_box().size.Y) == pytest.approx((40, 40))
+
+
+def test_the_vortex_spacer_adds_a_millimetre(rev_cad):
+    """REV's file for spacer REV-21-3249 is a plate 1.0 mm thick."""
+    plain = MaxPlanetary(motor=VORTEX, stages=(5,))
+    padded = replace(plain, vortex_spacer=True)
+    assert plain.length.value is not None
+    assert padded.length.value == pytest.approx(plain.length.value + 1)
+    built = padded.assembly()
+    assert -built.locate(built.nodes["motor"]).origin[2] == pytest.approx(plain.length.value + 1)
+    assert built.nodes["input_stage"].item.model().bounding_box().size.Z == pytest.approx(7 + 1)
+    assert any("REV-21-3249" in n and "vortex_spacer=True" in n for n in plain.build_notes())
+    with pytest.raises(ValueError, match="Vortex only"):
+        MaxPlanetary(motor=NEO, stages=(5,), vortex_spacer=True)
+
+
 def test_vortex_gearbox_is_shorter(rev_cad):
     """CAD: its input stage is 7.0 mm thick against 19.05 mm for the universal one."""
     assert MaxPlanetary(motor=VORTEX, stages=(5,)).length.value == pytest.approx(19.05 + 12.7 + 7.0)
@@ -174,12 +295,38 @@ def test_screws_are_those_in_revs_guide():
     assert not longest.supplied
 
 
+def test_screws_that_no_kit_includes_are_ordered(rev_cad):
+    """No kit has the two 10-32 x 0.5 in screws of REV's NEO guide, or the 2.5 in ones for four cartridges."""
+
+    def ordered(**box) -> dict[float, int]:
+        lines = hardware_list(MaxPlanetary(use="climber", **box).assembly()).lines
+        assert {line.thread for line in lines} <= {"10-32"}
+        return {round(line.length_mm / 25.4, 2): line.quantity for line in lines}
+
+    assert ordered(motor=NEO, stages=(5, 4)) == {0.5: 2}
+    assert ordered(motor=NEO, stages=(5, 4, 3), brake="motor_end") == {0.5: 2, 2.5: 2}
+    assert ordered(motor=VORTEX, stages=(5, 4)) == {}
+    assert ordered(motor=NEO550, stages=(5, 4, 3), brake="motor_end") == {2.5: 2}
+    box = MaxPlanetary(motor=NEO, stages=(5, 4, 3), brake="motor_end", use="climber").assembly()
+    assert sum("NOT in a REV kit" in n for n in box.notes) == 2
+    # The long screw reaches 63.5 mm from its head, which sits on the 3.175 mm ear of the input stage.
+    under_head = 19.05 + 4 * 12.7 + 3.175
+    ends = [p.part.bounds() for p in box.parts() if p.path.startswith("clamp_screw")]
+    at = [box.locate(box.nodes[f"clamp_screw{i}"]).origin for i in (1, 2)]
+    assert len(ends) == 2
+    assert {round(o[2], 2) for o in at} == {-round(under_head, 2)}
+    assert 0 < 19.05 - (under_head - 63.5) <= 12.7  # the thread in the output stage is that deep
+
+
 def test_mass_adds_up():
-    """Kit 261 g + cartridges 138 and 133 g + NEO 425 g."""
-    assert MaxPlanetary(motor=NEO, stages=(5, 4)).mass().value == pytest.approx(0.957, abs=0.003)
+    """Kit 261 g + cartridges 138 and 133 g + NEO 425 g + two 10-32 x 0.5 in screws.
+
+    Each screw: a head of 7.92 dia x 4.83 mm with its socket, and 12.7 mm of thread, so 2.5 to 3.5 g in steel.
+    """
+    assert MaxPlanetary(motor=NEO, stages=(5, 4)).mass().value == pytest.approx(0.957 + 0.006, abs=0.003)
     shaft = MaxPlanetary(motor=NEO, stages=(5, 4), output_shaft=inch(3)).mass().value
     assert shaft is not None
-    assert 0.02 < shaft - 0.957 < 0.05
+    assert 0.02 < shaft - 0.963 < 0.05
 
 
 # Torque and brake ------------------------------------------------------------------------------------------
@@ -305,7 +452,9 @@ def test_outline_and_overlaps(rev_cad):
     for n, box in enumerate(boxes):
         bench.add(box.assembly(), f"g{n}", at=Frame.at(0, 150 * n, 0))
     parts = {p.path: p for p in bench.parts()}
-    assert find_overlaps(list(parts.values()), intended=intended_contacts(bench)) == []
+    overlaps = find_overlaps(list(parts.values()), intended=intended_contacts(bench))
+    assert all("_screw" in o.b and o.intended == "thread" for o in overlaps)  # screws in their tapped holes
+    assert len(overlaps) == 4  # two for each NEO
     low, high = parts["g1/stage2_9to1"].part.bounds()
     assert [b - a for a, b in zip(low, high, strict=True)] == pytest.approx([61.91, 50.8, 12.7], abs=0.05)
     # The stages touch, with no gaps between them.

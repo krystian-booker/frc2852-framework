@@ -19,6 +19,7 @@ Things that surprise people:
 * A NEO Vortex uses its own short input stage: the gearbox is shorter, with no side holes at the motor end.
 * A 2:1 cartridge turns the output backwards.
 * The brake is mechanical. It has no wire and no release, and REV advises against it on arms and flywheels.
+* With no cartridge, the shaft of a NEO reaches the output shaft and must be cut: see ``motor_shaft_cut_to``.
 
 To have a gearbox chosen for you, use :func:`frccad.select.gearbox.select_gearbox`.
 """
@@ -26,19 +27,21 @@ To have a gearbox chosen for you, use :func:`frccad.select.gearbox.select_gearbo
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+import re
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from frccad.catalog.registry import component
-from frccad.core.assembly import Assembly
+from frccad.core.assembly import Assembly, Node
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Interface, Profile, Shaft
 from frccad.core.part import Part
 from frccad.parts.bought import BoughtPart
-from frccad.parts.controllers import drill_pattern, measure, measure_or_none, tap_drill
-from frccad.parts.motors import VORTEX, mass_of, motor
+from frccad.parts.controllers import drill_pattern, flat_sided_disc, measure, measure_or_none, tap_drill
+from frccad.parts.fasteners import Screw as Fastener
+from frccad.parts.motors import VORTEX, Motor, mass_of, motor
 from frccad.units import gram, inch, to_inch, to_internal
 from frccad.values import MissingDataError, Sourced, Status, weakest
 
@@ -55,13 +58,31 @@ INPUT_V1 = "rev.maxplanetary-universal-input-v1"
 INPUT_V2 = "rev.maxplanetary-universal-input-v2"
 VORTEX_KIT = "rev.maxplanetary-vortex-input-kit"
 NEO2_KIT = "rev.maxplanetary-neo-2-input-kit"
+NEO550 = "rev.neo-550"
 NEO550_KIT = "rev.maxplanetary-neo-550-input-kit"
 OUTPUT_SHAFT = "rev.half-inch-rounded-hex-shaft"
+HARDWARE = "rev.maxplanetary-hardware"
+CLAMP, TO_MOTOR = "clamp the stack together", "motor to input stage"
 MAX_REDUCTIONS = 3  # REV's chart and screw list stop at three, plus the brake
+SHAFT_AIR = 0.5  # mm between the motor's shaft and the screw behind the output shaft. Estimated
 
 Use = Literal["arm", "flywheel", "elevator", "climber", "roller", "other"]
 BrakePlace = Literal["none", "motor_end", "output_end"]
+InputStage = Literal["v1", "v2"]
 NO_BRAKE_USES = ("arm", "flywheel")  # REV: not for long lever arms, flywheels or launchers
+
+# Other words people use, and the rule that fits each.
+USE_WORDS = {
+    "launcher": "flywheel", "shooter": "flywheel",
+    "wrist": "arm", "pivot": "arm", "shoulder": "arm", "elbow": "arm", "four_bar": "arm", "linkage": "arm",
+    "lift": "elevator", "hanger": "climber", "winch": "climber",
+    "feeder": "roller", "indexer": "roller", "conveyor": "roller",
+}  # fmt: skip
+BRAKE_WORDS = {
+    "motor": "motor_end", "motor_side": "motor_end", "input": "motor_end", "input_end": "motor_end",
+    "output": "output_end", "output_side": "output_end",
+    "no": "none", "off": "none",
+}  # fmt: skip
 
 
 class Rating(StrEnum):
@@ -91,6 +112,16 @@ class Screw:
     quantity: int
     purpose: str
     supplied: bool  # True when it comes in one of the REV kits
+    length: float | None = None  # mm, for the ones to buy
+
+    def to_buy(self) -> BoughtScrew:
+        """One of these screws as a part, for the parts list."""
+        assert self.length is not None
+        return BoughtScrew(length=self.length)
+
+    def __str__(self) -> str:
+        where = "" if self.supplied else ". NOT in a REV kit, so buy them"
+        return f"{self.quantity} x {self.size}: {self.purpose}{where}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +144,15 @@ class StageLoad:
         return self.torque_nm <= self.limit_nm
 
 
+def _choice(name: str, word: object, choices: tuple[str, ...], also: Mapping[str, str]) -> str:
+    """The choice that a word stands for. Any other word is refused, because it would switch a rule off."""
+    said = re.sub(r"[\s-]+", "_", str(word).strip().lower())
+    said = also.get(said, said)
+    if said not in choices:
+        raise ValueError(f"{name}={word!r} is not one of the choices: {', '.join(map(repr, choices))}")
+    return said
+
+
 def ratios_sold() -> tuple[int, ...]:
     """The cartridge ratios REV sells, smallest first."""
     return tuple(sorted(int(o["ratio"]) for o in component(CARTRIDGE).record.options))
@@ -131,9 +171,14 @@ class MaxPlanetary:
     ``brake``: adds the mechanical brake cartridge at the motor end (longest brake life) or the output end.
     ``output_shaft``: length in mm of a REV shaft fitted to the output. Leave it out to plug in your own.
     ``current_limit_a``: the limit set in the motor controller. The torque check needs it.
-    ``use``: what the gearbox moves. The brake and support rules need it.
-    ``load_torque_nm``: the largest torque the load puts on the output when standing still.
+    ``use``: what the gearbox moves. The brake and support rules need it. Common words such as "launcher" or
+    "wrist" are read as the choice with the same rules; an unknown word is refused.
+    ``load_torque_nm``: the largest torque the load puts on the output when standing still, 0 or more.
     ``universal_input``: which universal stage holds a NEO. ``"v1"`` is in the base kit; ``"v2"`` is stronger.
+    ``motor_shaft_cut_to``: length in mm, from the motor's face, that a NEO's shaft is cut to. A gearbox with
+    no cartridge needs it; :meth:`problems` gives the length.
+    ``vortex_spacer``: fits spacer REV-21-3249 behind a Vortex input stage. Kits with a shallow coupler need
+    it, and it makes the gearbox 1 mm longer.
     ``motor_turn``: how far the motor is turned about the shaft, from :meth:`motor_turns`. It sets where the
     wires come out. By default the motor lies as flat as it can.
     ``controller``: for a Vortex, ``rev.spark-flex`` or ``rev.vortex-solo-adapter``.
@@ -146,18 +191,21 @@ class MaxPlanetary:
     current_limit_a: float | None = None
     use: Use | None = None
     load_torque_nm: float | None = None
-    universal_input: Literal["v1", "v2"] | None = None
+    universal_input: InputStage | None = None
     motor_turn: float | None = None
     controller: str = "rev.spark-flex"
+    motor_shaft_cut_to: float | None = None
+    vortex_spacer: bool = False
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "stages", tuple(int(s) for s in self.stages))
         if component(self.motor).category != "motor":
             raise ValueError(f"{self.motor} is not a motor")
+        self._read_words()
         sold = ratios_sold()
         for s in self.stages:
             if s not in sold:
                 raise ValueError(f"REV sells no {s}:1 cartridge; choose from {', '.join(map(str, sold))}")
+        object.__setattr__(self, "stages", tuple(int(s) for s in self.stages))
         if len(self.stages) > MAX_REDUCTIONS:
             raise ValueError(
                 f"at most {MAX_REDUCTIONS} reductions fit; add a belt or chain stage after the gearbox"
@@ -166,6 +214,29 @@ class MaxPlanetary:
             raise ValueError("a NEO Vortex uses its own input stage, so leave universal_input out")
         if self.output_shaft is not None:
             _shaft_option(self.output_shaft)
+        if self.current_limit_a is not None and not 0 < self.current_limit_a < math.inf:
+            raise ValueError(f"current_limit_a={self.current_limit_a} must be more than zero amps")
+        if self.load_torque_nm is not None and not 0 <= self.load_torque_nm < math.inf:
+            raise ValueError(
+                f"load_torque_nm={self.load_torque_nm} must be zero or more: give its size, not its direction"
+            )
+        if self.vortex_spacer and self.motor != VORTEX:
+            raise ValueError("vortex_spacer is for a NEO Vortex only")
+        if self.motor_shaft_cut_to is not None:
+            if self.motor in (VORTEX, NEO550):
+                raise ValueError(
+                    f"{component(self.motor).name} needs no cut shaft: leave motor_shaft_cut_to out"
+                )
+            self._motor()  # refuses a length that this shaft cannot be cut to
+
+    def _read_words(self) -> None:
+        """Replace each word by the choice it stands for."""
+        object.__setattr__(self, "brake", _choice("brake", self.brake, get_args(BrakePlace), BRAKE_WORDS))
+        if self.use is not None:
+            object.__setattr__(self, "use", _choice("use", self.use, get_args(Use), USE_WORDS))
+        if self.universal_input is not None:
+            stage = _choice("universal_input", self.universal_input, get_args(InputStage), {})
+            object.__setattr__(self, "universal_input", stage)
 
     # Ratio and direction ----------------------------------------------------------------------------
 
@@ -215,7 +286,7 @@ class MaxPlanetary:
         if self.motor == "rev.neo-2-0":
             return (NEO2_KIT,)
         out = (INPUT_V2,) if self.input_stage == INPUT_V2 else ()
-        return (*out, NEO550_KIT) if self.motor == "rev.neo-550" else out
+        return (*out, NEO550_KIT) if self.motor == NEO550 else out
 
     @property
     def input_length(self) -> Sourced:
@@ -224,8 +295,8 @@ class MaxPlanetary:
         return component(self.input_stage).value(name)
 
     @property
-    def length(self) -> Sourced:
-        """From the motor's face to the output face, without the shaft."""
+    def _stack_length(self) -> Sourced:
+        """From the back of the input stage to the output face, without the shaft."""
         ahead, pitch = component(OUTPUT_STAGE).value("body_length"), component(CARTRIDGE).value("stack_pitch")
         values = (ahead, pitch, self.input_length)
         if any(v.value is None for v in values):
@@ -238,8 +309,17 @@ class MaxPlanetary:
 
     @property
     def spacer(self) -> float:
-        """Plate between motor and input stage. Only the NEO 550 has one."""
-        return component(NEO550_KIT).get("motor_spacer_thickness") if self.motor == "rev.neo-550" else 0.0
+        """Thickness of the plate between motor and input stage: a NEO 550 has one, and some Vortexes do."""
+        kit = NEO550_KIT if self.motor == NEO550 else VORTEX_KIT if self.vortex_spacer else ""
+        return component(kit).get("motor_spacer_thickness") if kit else 0.0
+
+    @property
+    def length(self) -> Sourced:
+        """From the motor's face to the output face, without the shaft. It counts the spacer, if any."""
+        stack = self._stack_length
+        if stack.value is None or not self.spacer:
+            return stack
+        return Sourced(stack.value + self.spacer, stack.status, note=f"{stack.note} + spacer")
 
     @property
     def overall_length(self) -> Sourced:
@@ -250,7 +330,7 @@ class MaxPlanetary:
         if behind.value is None:
             return Sourced.unknown(f"the length of {self.motor} is not in the catalog")
         status = weakest(self.length, behind)
-        return Sourced(self.length.value + self.spacer + behind.value, status, note="gearbox + motor")
+        return Sourced(self.length.value + behind.value, status, note="gearbox + motor")
 
     def mass(self, *, with_motor: bool = True) -> Sourced:
         """Mass as built. It is an estimate for a Vortex or NEO 2.0, and slightly high.
@@ -262,6 +342,7 @@ class MaxPlanetary:
             PlanetaryBase(cartridges=self.cartridges, stage=self.input_stage, length=0.0),
             *(_cartridge_part(s) for s in self.stack),
             *(PlanetaryInput(component_id=k, stage=self.input_stage, length=0.0) for k in self.input_kits),
+            *(s.to_buy() for s in self.screws() if not s.supplied for _ in range(s.quantity)),
         ]
         if self.output_shaft is not None:
             parts.append(_shaft_part(self.output_shaft))
@@ -274,25 +355,31 @@ class MaxPlanetary:
 
     def _motor(self) -> Part | Assembly:
         if self.motor != VORTEX:
-            return motor(self.motor, current_limit_a=self.current_limit_a)
+            return Motor(
+                component_id=self.motor, current_limit_a=self.current_limit_a,
+                shaft_cut_to=self.motor_shaft_cut_to,
+            )  # fmt: skip
         # The input kit's own coupler takes the place of a Vortex shaft.
         return motor(VORTEX, current_limit_a=self.current_limit_a, shaft=None, controller=self.controller)
 
     def screws(self) -> tuple[Screw, ...]:
         """Every screw needed to assemble it. Mounting screws depend on your plate, so they are not here."""
-        row = component("rev.maxplanetary-hardware").option(cartridges_including_brake=self.cartridges)
-        out = [Screw(row["screw"], row["quantity"], "clamp the stack together", bool(row["in_base_kit"]))]
+        row = component(HARDWARE).option(cartridges_including_brake=self.cartridges)
+        length = inch(row["screw_length_in"])
+        out = [Screw(row["screw"], row["quantity"], CLAMP, bool(row["in_base_kit"]), length)]
         if self.motor == VORTEX:
             text = component(VORTEX_KIT).text("mounting_screw") or "see REV's guide"
             out.append(
                 Screw(text.removeprefix("four "), 4, "input stage to SPARK Flex or Solo Adapter", True)
             )
             out.append(Screw("shaft end screw REV-21-2805", 1, "coupler to the Vortex, from its back", True))
-        elif self.motor == "rev.neo-550":
-            out.append(Screw("M3 socket head, length from the 550 kit", 2, "motor to input stage", True))
+        elif self.motor == NEO550:
+            size = component(NEO550_KIT).text("motor_screw") or "M3 socket head"
+            out.append(Screw(size, 2, TO_MOTOR, True))
         else:
-            # REV's NEO assembly guide, step 3. The base kit's contents page does not list them.
-            out.append(Screw("10-32 x 0.5 in socket head", 2, "motor to input stage", False))
+            length = component(HARDWARE).get("motor_screw_length")
+            size = f"10-32 x {to_inch(length):g} in socket head"
+            out.append(Screw(size, 2, TO_MOTOR, False, length))
         out.append(
             Screw("10-32 x 0.5 in button head", 1, "hold the output shaft from behind; fit it FIRST", True)
         )
@@ -300,16 +387,30 @@ class MaxPlanetary:
 
     def build_notes(self) -> tuple[str, ...]:
         """What the person assembling it must know, in order."""
-        out = ["Fit the output shaft and its screw before stacking anything: it cannot be reached later."]
+        out = []
+        if self.motor_shaft_cut_to is not None or self._shaft_too_long():
+            cut = self.motor_shaft_cut_to or math.floor(self._shaft_room())
+            out.append(
+                f"FIRST cut the motor's shaft to {cut:g} mm, measured from the motor's mounting face. Keep "
+                "chips out of the motor. A longer shaft hits the output shaft's screw and ruins the motor."
+            )
+        out.append("Fit the output shaft and its screw before stacking anything: it cannot be reached later.")
         if self.cartridges:
             order = ", then ".join("the brake" if s == "brake" else f"{s}:1" for s in self.stack)
             out.append(f"From the motor: {order}.")
         out.append("Close every gap between stages by hand before tightening the two long screws.")
-        if self.motor == VORTEX:
+        if self.vortex_spacer:
             out.append(
-                "Kits sold after November 2024 may leave a gap at the input stage: fit spacer REV-21-3249."
+                f"Put the {self.spacer:g} mm spacer REV-21-3249 between the controller and the input stage. "
+                "Newer kits include it; for others print REV's STL file, in a rigid plastic."
             )
-        if self.motor == "rev.neo-550":
+        elif self.motor == VORTEX:
+            thick = component(VORTEX_KIT).get("motor_spacer_thickness")
+            out.append(
+                "Kits sold after November 2024 may leave a gap at the input stage. If yours does, fit spacer "
+                f"REV-21-3249. The gearbox is then {thick:g} mm longer, so pass vortex_spacer=True."
+            )
+        if self.motor == NEO550:
             out.append("Press the shaft adapter on straight with an arbor press or vice.")
         out.append(
             "Hold the far end of the output shaft in a bearing: REV warns that a sideways load on an "
@@ -323,80 +424,117 @@ class MaxPlanetary:
 
     def rating(self) -> tuple[Rating, str]:
         """REV's chart entry for this stack and motor, and the reason in words."""
-        if not self.stages:
+        return self._rate(self.stages)
+
+    def _rate(self, stages: tuple[int, ...]) -> tuple[Rating, str]:
+        if not stages:
             return Rating.NO_DATA, "REV's chart starts at one cartridge"
-        column = "neo_550" if self.motor == "rev.neo-550" else "neo_and_vortex"
-        wanted = list(self.stages)
-        row = next((o for o in _chart() if o["stages_motor_side_first"] == wanted), None)
-        name = "-".join(map(str, self.stages))
-        if row is None:
-            if 2 in self.stages:
+        column = "neo_550" if self.motor == NEO550 else "neo_and_vortex"
+        colours = {tuple(o["stages_motor_side_first"]): o[column] for o in _chart()}
+        name = "-".join(map(str, stages))
+        if stages not in colours:
+            if 2 in stages:
                 return Rating.NO_DATA, "REV has not published a chart for stacks with a 2:1 cartridge"
+            for other, colour in colours.items():
+                milder = len(other) == len(stages) and all(a <= b for a, b in zip(other, stages, strict=True))
+                if colour == "red" and milder:
+                    known = "-".join(map(str, other))
+                    return Rating.NOT_ALLOWED, (
+                        f"REV does not allow a {known} stack on this motor, and {name} loads its gears more"
+                    )
             return Rating.NO_DATA, f"REV's chart has no {name} stack in this order"
         said = {
             "green": (Rating.ALLOWED, "allows"),
             "yellow": (Rating.NOT_RECOMMENDED, "says it works but does not recommend"),
             "red": (Rating.NOT_ALLOWED, "does not allow"),
         }
-        rating, verb = said[row[column]]
+        rating, verb = said[colours[stages]]
         return rating, f"REV {verb} a {name} stack on this motor, at the default SPARK current limit"
 
     def problems(self) -> tuple[Problem, ...]:
         """Everything wrong with the choice of parts. Torque is separate: see :meth:`loads`."""
-        out: list[Problem] = []
-        want = best_order(*self.stages)
-        if self.stages != want:
-            out.append(
-                Problem(
-                    "error",
-                    f"cartridges are in the wrong order: {_arrow(self.stages)} from the motor",
-                    f"use stages={want}. The highest ratio goes nearest the motor, but a 2:1 goes before it",
-                )
-            )
-        elif self.stages:
-            rating, why = self.rating()
-            if rating is Rating.NOT_ALLOWED:
-                out.append(Problem("error", why, "use a lower ratio here, then a belt or chain"))
-            elif rating is Rating.NOT_RECOMMENDED:
-                out.append(Problem("warning", why, "use another stack with a similar ratio"))
-            elif rating is Rating.NO_DATA:
-                out.append(Problem("warning", why, "check its torque limits, or choose a stack without 2:1"))
-        elif self._shaft_hits_socket():
-            out.append(
-                Problem(
-                    "warning",
-                    "with no cartridge the motor's shaft reaches the output socket and must be cut shorter",
-                    "use a cartridge, or drive straight from the motor",
-                )
-            )
-        if self.brake != "none" and self.use in NO_BRAKE_USES:
-            out.append(
-                Problem(
-                    "error",
-                    f"REV does not recommend the brake cartridge for a {self.use}: its inertia overloads it",
-                    'set brake="none" and hold the load another way, such as springs or a hard stop',
-                    "brake",
-                )
-            )
-        if self.brake != "none" and self.use is None:
-            out.append(
-                Problem(
-                    "unresolved",
-                    "the brake suits climbers and elevators but not arms or flywheels, and use is not given",
-                    'say what it moves, such as use="climber"',
-                    "brake",
-                )
-            )
-        return tuple(out)
+        return (*self._stack_problems(), *self._shaft_problems(), *self._brake_problems())
 
-    def _shaft_hits_socket(self) -> bool:
-        """Whether the motor's own shaft runs into the output shaft. REV warns of this for a NEO at 1:1."""
-        if self.motor == VORTEX:
-            return False  # its input stage has a coupler of its own instead of a motor shaft
-        shaft = _motor_interface(self.motor, "output").spec
+    def _stack_problems(self) -> Iterator[Problem]:
+        if not self.stages:
+            return
+        want = best_order(*self.stages)
+        rating, why = self._rate(want)
+        if rating is Rating.NOT_ALLOWED:
+            again = "" if self.stages == want else ". No other order of these cartridges is allowed either"
+            yield Problem("error", why + again, "use a lower ratio here, then a belt or chain")
+            return
+        if self.stages != want:
+            yield Problem(
+                "error",
+                f"cartridges are in the wrong order: {_arrow(self.stages)} from the motor",
+                f"use stages={want}. The highest ratio goes nearest the motor, but a 2:1 goes before it",
+            )
+        if rating is Rating.NOT_RECOMMENDED:
+            yield Problem("warning", why, "use another stack with a similar ratio")
+        elif rating is Rating.NO_DATA:
+            yield Problem("unresolved", why, "use a stack that is on REV's chart")
+
+    def _shaft_problems(self) -> Iterator[Problem]:
+        if self._shaft_too_long():
+            yield Problem(
+                "error",
+                f"the motor's shaft is {self._shaft_length():g} mm long and hits the screw behind the output "
+                f"shaft; it must be cut shorter, to {self._shaft_room():.1f} mm or less from its face",
+                f"pass motor_shaft_cut_to={math.floor(self._shaft_room())} and cut the shaft to that length, "
+                "or use a cartridge",
+            )
+        elif self.motor_shaft_cut_to is not None and self._shaft_length() < (least := self._shaft_needed()):
+            yield Problem(
+                "error",
+                f"a motor shaft cut to {self._shaft_length():g} mm does not fill its coupler, which needs "
+                f"{least:.1f} mm from the motor's face",
+                f"pass motor_shaft_cut_to={math.ceil(least)} or more",
+            )
+
+    def _brake_problems(self) -> Iterator[Problem]:
+        if self.brake == "none":
+            return
+        if self.use in NO_BRAKE_USES:
+            what = "an arm" if self.use == "arm" else f"a {self.use}"
+            yield Problem(
+                "error",
+                f"REV does not recommend the brake cartridge for {what}: its inertia overloads it",
+                'set brake="none" and hold the load another way, such as springs or a hard stop',
+                "brake",
+            )
+        elif self.use in (None, "other"):
+            said = "use is not given" if self.use is None else 'use="other" does not say which this is'
+            yield Problem(
+                "unresolved",
+                f"the brake suits climbers and elevators but not arms or flywheels, and {said}",
+                'say what it moves, such as use="climber"',
+                "brake",
+            )
+
+    # The motor's shaft ------------------------------------------------------------------------------
+
+    def _shaft_length(self) -> float:
+        """From the motor's face to the tip of its shaft."""
+        shaft = self._motor().interface("output").spec
         assert isinstance(shaft, Shaft)
-        inside = self.length.require("length", self.input_stage) + self.spacer
-        return shaft.length > inside - component(OUTPUT_STAGE).get("socket_depth")
+        return shaft.length
+
+    def _shaft_room(self) -> float:
+        """The longest motor shaft, from its face, that clears the screw behind the output shaft."""
+        seat = component(OUTPUT_STAGE).get("retaining_screw_seat_depth")
+        head = Fastener(length=inch(0.5), head="button").head_height
+        return self.length.require("length", self.input_stage) - seat - head - SHAFT_AIR
+
+    def _shaft_too_long(self) -> bool:
+        # A Vortex has no shaft of its own here: its input kit brings a coupler of the right length.
+        return self.motor != VORTEX and self._shaft_length() > self._shaft_room()
+
+    def _shaft_needed(self) -> float:
+        """The shortest motor shaft that fills its coupler, which is pushed right up to the motor's pilot."""
+        number = "REV-21-2138" if self.motor == "rev.neo-2-0" else "REV-21-2108"
+        grip = component("rev.maxplanetary-input-coupler").option(part_number=number)["bore_length_mm"]
+        return component(self.motor).get("pilot_height") + self.spacer + grip
 
     # Torque -----------------------------------------------------------------------------------------
 
@@ -443,9 +581,10 @@ class MaxPlanetary:
         return load_torque_nm / self.ratio_after_brake
 
     def holding_limit(self, *, safety_factor: float) -> float:
-        """The most load torque it holds with the power off: 0 without a brake.
+        """The most load torque the brake and gears hold with the power off: 0 without a brake.
 
-        Every stage between the brake and the output carries the load too, so each one is counted. REV
+        Every stage between the brake and the output carries the load too, so each one is counted. The output
+        shaft is NOT, though it is often the weakest part: the check ``power.planetary-brake`` adds it. REV
         publishes no back-drive torque, so without a brake no holding is claimed.
         """
         if self.brake == "none":
@@ -540,7 +679,7 @@ def _stage_motor_holes(stage: str, motor_id: str) -> list[float]:
         (INPUT_V2, False): "motor_2in", (INPUT_V2, True): "motor_550",
         (VORTEX_KIT, False): "motor_mount",
     }  # fmt: skip
-    name = names[stage, motor_id == "rev.neo-550"]
+    name = names[stage, motor_id == NEO550]
     c = component(stage)
     record = next((i for i in c.record.interfaces if i.name == name), None)
     if record is None or record.count is None:
@@ -552,8 +691,8 @@ def _stage_motor_holes(stage: str, motor_id: str) -> list[float]:
 
 
 def _shaft_option(length: float) -> dict[str, Any]:
-    """The REV pre-tapped shaft of this length."""
-    options = [o for o in component(OUTPUT_SHAFT).record.options if "tapped" in o["ends"][:12]]
+    """The REV pre-tapped shaft of this length. The 36 in one has no thread for the screw that holds it."""
+    options = [o for o in component(OUTPUT_SHAFT).record.options if o["ends"].startswith("10-32 tapped")]
     for o in options:
         if abs(inch(o["length_in"]) - length) < 0.05:
             return o
@@ -570,21 +709,26 @@ def _shaft_option(length: float) -> dict[str, Any]:
 # the screw ears, and Y is up. The motor is at the far end, below z=0.
 
 
-def _housing(thickness: float) -> Any:
-    """The outline all stages share, from z=0 down: a square, plus an ear round each long screw."""
+def _housing(thickness: float, *, ear: float | None = None, drilled: bool = True) -> Any:
+    """The outline all stages share, from z=0 down: a square, plus an ear round each long screw.
+
+    ``ear`` is the thickness of the ears when they are thinner than the stage. ``drilled`` adds clearance
+    holes for the long screws.
+    """
     from build123d import Box, Cylinder, Pos
 
     height, width = component(CARTRIDGE).get("height"), component(CARTRIDGE).get("width")
+    ear = ear or thickness
     screws = _points(OUTPUT_STAGE, "assembly_screws")
-    body: Any = Box(height, height, thickness)
+    body: Any = Pos(0, 0, -thickness / 2) * Box(height, height, thickness)
     for x, y in screws:
         reach = width / 2 - abs(x)
         inner = height / 4
-        ear = Box(width / 2 - inner, 2 * reach, thickness)
-        body += Pos(math.copysign((width / 2 + inner) / 2, x), y, 0) * ear
-    hole = _clearance_10()
-    body -= [Pos(x, y, 0) * Cylinder(hole / 2, 2 * thickness) for x, y in screws]
-    return Pos(0, 0, -thickness / 2) * body
+        side = Box(width / 2 - inner, 2 * reach, ear)
+        body += Pos(math.copysign((width / 2 + inner) / 2, x), y, -ear / 2) * side
+    if not drilled:
+        return body
+    return body - [Pos(x, y, 0) * Cylinder(_clearance_10() / 2, 3 * thickness) for x, y in screws]
 
 
 def _clearance_10() -> float:
@@ -651,6 +795,18 @@ class PlanetaryBase(BoughtPart):
                 'behind holds the shaft: write contact="thread" on the join to say it is fitted',
             ),
         }  # fmt: skip
+        out["stack_screws"] = Interface(
+            "stack_screws", Frame.looking((0, 0, -component(OUTPUT_STAGE).get("body_length")), "-Z", "+X"),
+            HolePattern(
+                tuple((x, -y) for x, y in _points(OUTPUT_STAGE, "assembly_screws")),
+                Hole(
+                    tap_drill("10-32"),
+                    measure(component(OUTPUT_STAGE), "assembly_screws", "max_screw_depth"),
+                    "10-32",
+                ),
+            ),
+            "for the two long screws that clamp the stack, in the back of the output stage",
+        )  # fmt: skip
         if self.motor:
             out["input"] = self._coupler()
         for side, way in (("top", 1), ("bottom", -1)):
@@ -664,8 +820,9 @@ class PlanetaryBase(BoughtPart):
         """Where the motor's shaft goes in. REV makes a coupler or adapter for each motor's own shaft."""
         shaft = _motor_interface(self.motor, "output").spec
         assert isinstance(shaft, Shaft)
-        gap = component(NEO550_KIT).get("motor_spacer_thickness") if self.motor == "rev.neo-550" else 0.0
-        reach = shaft.length - gap
+        gap = component(NEO550_KIT).get("motor_spacer_thickness") if self.motor == NEO550 else 0.0
+        # It ends where the output shaft begins, however long the motor's shaft is.
+        reach = min(shaft.length - gap, self.length - component(OUTPUT_STAGE).get("socket_depth"))
         bore = Bore(shaft.profile, shaft.size, reach, drives=True, standard=shaft.standard)
         return Interface(
             "input", Frame.at(z=-self.length), bore, "drawn as long as the shaft; the real coupler is shorter"
@@ -707,7 +864,7 @@ class PlanetaryBase(BoughtPart):
 
         stage = component(OUTPUT_STAGE)
         thick, socket = stage.get("body_length"), stage.get("socket_depth")
-        body = _housing(thick)
+        body = _housing(thick, drilled=False)
         reach = component(CARTRIDGE).get("width") / 2 - abs(_points(OUTPUT_STAGE, "assembly_screws")[0][0])
         for x, y in _face():  # two of the holes are on the edge of the square, so each gets a boss
             body += Pos(x, y, -thick / 2) * Cylinder(reach, thick)
@@ -718,11 +875,11 @@ class PlanetaryBase(BoughtPart):
             body += Pos(0, 0, self._input_length() - self.length) * _input_body(
                 INPUT_V1, self._input_length()
             )
-        for name in ("mount", "top", "bottom"):
+        for name in ("mount", "top", "bottom", "stack_screws"):
             i = self.interface(name)
             spec = i.spec
             assert isinstance(spec, HolePattern)
-            if name != "mount" and not self._own_input:
+            if name in ("top", "bottom") and not self._own_input:
                 # The other row belongs to a separate input stage part, which drills its own.
                 spec = HolePattern(spec.points[:3], spec.hole)
             body = drill_pattern(body, spec, i.frame, 2 * spec.hole.diameter)
@@ -736,26 +893,44 @@ def _face() -> tuple[tuple[float, float], ...]:
     return _points(OUTPUT_STAGE, "face_mount")
 
 
+def _motor_screw_points(stage: str) -> list[tuple[float, float]]:
+    """Where the two 10-32 screws that hold a NEO go through a universal input stage."""
+    name = "neo_mount" if stage == INPUT_V1 else "motor_2in"
+    r = measure(component(stage), name, "diameter") / 2
+    angles = [math.radians(a) for a in _stage_motor_holes(stage, "rev.neo-v1-1")]
+    return [(r * math.cos(a), r * math.sin(a)) for a in angles]
+
+
 def _input_body(stage: str, thick: float) -> Any:
     """An input stage from z=0 down to the motor's face. The couplings inside are not drawn."""
-    from build123d import Cylinder
+    from build123d import Cylinder, Pos
 
     c = component(stage)
     bore = measure_or_none(c, "pilot", "diameter")
     if bore is None:
         raise MissingDataError("pilot.diameter", stage)
-    return _housing(thick) - Cylinder(bore / 2, 3 * thick)
+    ear, pocket = c.get("screw_ear_thickness"), Cylinder(c.get("screw_pocket_diameter") / 2, 2 * thick)
+    body = _housing(thick, ear=ear) - Cylinder(bore / 2, 3 * thick)
+    body -= [Pos(x, y, -ear - thick) * pocket for x, y in _points(OUTPUT_STAGE, "assembly_screws")]
+    if stage != VORTEX_KIT:
+        for x, y in _motor_screw_points(stage):
+            body -= Pos(x, y, c.get("motor_tab_thickness")) * pocket
+            body -= Pos(x, y, 0) * Cylinder(_clearance_10() / 2, 3 * thick)
+    return body
 
 
 @dataclass(eq=False, kw_only=True)
 class PlanetaryInput(BoughtPart):
     """A separately bought input stage. z=0 is the side that meets the first cartridge.
 
-    The motor's screw holes and the couplings inside are not drawn.
+    ``spacer`` is the thickness of the plate behind a Vortex stage, or 0 for none. It turns with the motor, by
+    ``motor_turn``. The couplings inside are not drawn, nor the screw holes of a Vortex.
     """
 
     stage: str  # the catalog entry that has the dimensions, when the kit has none of its own
     length: float
+    spacer: float = 0.0
+    motor_turn: float = 0.0
     color: str = "#64748b"
 
     def interfaces(self) -> Mapping[str, Interface]:
@@ -763,7 +938,7 @@ class PlanetaryInput(BoughtPart):
         size = Face(component(CARTRIDGE).get("width"), 2 * half)
         return {
             "front": Interface("front", Frame.identity(), size),
-            "motor": Interface("motor", Frame.looking((0, 0, -self.length), "-Z", "+X"), size),
+            "motor": Interface("motor", Frame.looking((0, 0, -self.length - self.spacer), "-Z", "+X"), size),
         }
 
     def mass(self) -> Sourced:
@@ -778,6 +953,8 @@ class PlanetaryInput(BoughtPart):
 
     def model(self) -> Body:
         body = _input_body(self.stage, self.length)
+        if self.spacer:
+            body += self._spacer_plate()
         half = component(CARTRIDGE).get("height") / 2
         setback = measure(component(KIT), "side_mount_output_stage", "setback_from_output_face")
         for side, way in (("top", 1), ("bottom", -1)):
@@ -788,6 +965,14 @@ class PlanetaryInput(BoughtPart):
             frame = Frame.looking((0, way * half, setback - self.length), (0, way, 0), "+Z")
             body = drill_pattern(body, HolePattern(points, hole), frame, 2 * hole.diameter)
         return body
+
+    def _spacer_plate(self) -> Any:
+        from build123d import Cylinder, Pos, Rot
+
+        across, flats = self.dim("motor_spacer_round"), self.dim("motor_spacer_flats")
+        plate = flat_sided_disc(across, flats, self.spacer)
+        plate -= Cylinder(self.dim("motor_spacer_bore") / 2, 3 * self.spacer)
+        return Pos(0, 0, -self.length) * Rot(0, 0, self.motor_turn) * plate
 
 
 @dataclass(eq=False, kw_only=True)
@@ -868,7 +1053,10 @@ def _shaft_part(length: float) -> PlanetaryShaft:
 
 @dataclass(eq=False, kw_only=True)
 class Neo550Spacer(BoughtPart):
-    """The plate between a NEO 550 and the input stage, from the 550 kit. z=0 is the motor's side."""
+    """The plate between a NEO 550 and the input stage, from the 550 kit. z=0 is the motor's side.
+
+    Its screw holes are not drawn.
+    """
 
     component_id: str = NEO550_KIT
     color: str = "#9ca3af"
@@ -880,19 +1068,54 @@ class Neo550Spacer(BoughtPart):
             "stage": Interface("stage", Frame.at(z=t), Face()),
         }
 
-    def guesses(self) -> list[str]:
-        return ["the outline of the spacer plate is not published; it is drawn as round as the motor"]
+    def model(self) -> Body:
+        from build123d import Axis, Box, Cylinder, Pos, fillet
+
+        t, width = self.dim("motor_spacer_thickness"), self.dim("motor_spacer_width")
+        plate: Any = Box(width, width, t)
+        plate = fillet(plate.edges().filter_by(Axis.Z), self.dim("motor_spacer_corner_radius"))
+        return Pos(0, 0, t / 2) * (plate - Cylinder(self.dim("motor_spacer_bore") / 2, 3 * t))
+
+
+@dataclass(eq=False, kw_only=True)
+class BoughtScrew(BoughtPart):
+    """A 10-32 socket head screw that builds the gearbox and that no REV kit includes.
+
+    REV's guide sets its place and length, so it is not a :class:`frccad.parts.fasteners.Screw` for the
+    fastening checks to judge. The parts list counts it with those.
+    """
+
+    component_id: str = ""  # found from the thread and head
+    thread: str = "10-32"
+    length: float
+    head: Literal["socket"] = "socket"
+    material: Literal["alloy"] = "alloy"
+
+    def __post_init__(self) -> None:
+        self.component_id = self._screw.component_id
+
+    @property
+    def _screw(self) -> Fastener:
+        return Fastener(thread=self.thread, length=self.length, head=self.head, material=self.material)
+
+    @property
+    def description(self) -> str:
+        return self.name or self._screw.description
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        return {"mount": self._screw.interface("mount")}
+
+    def mass(self) -> Sourced:
+        return self._screw.mass()
 
     def model(self) -> Body:
-        from build123d import Cylinder, Pos
-
-        t, small = self.dim("motor_spacer_thickness"), component("rev.neo-550")
-        ring = Cylinder(small.get("body_diameter") / 2, t) - Cylinder(small.get("pilot_diameter") / 2, 3 * t)
-        return Pos(0, 0, t / 2) * ring  # pyright: ignore[reportReturnType]
+        return self._screw.model()
 
 
 class PlanetaryGearbox(Assembly):
     """A built MAXPlanetary. ``spec`` is the :class:`MaxPlanetary` it came from.
+
+    Screws that no REV kit includes are placed as parts, so that they are ordered. The others are not drawn.
 
     Its origin is the middle of the output face, with +Z pointing out along the shaft, X towards the screw
     ears and Y up. Interfaces: ``mount`` (four face holes), ``top`` and ``bottom`` (side holes) and ``output``
@@ -902,13 +1125,21 @@ class PlanetaryGearbox(Assembly):
     def __init__(self, spec: MaxPlanetary, name: str) -> None:
         super().__init__(name)
         self.spec = spec
-        length = spec.length.require("length", spec.input_stage)
+        length = spec._stack_length.require("length", spec.input_stage)
         pitch = component(CARTRIDGE).get("stack_pitch")
         body = PlanetaryBase(
             cartridges=spec.cartridges, stage=spec.input_stage, length=length,
             motor="" if spec.motor == VORTEX else spec.motor,
         )  # fmt: skip
         base = self.add(body, "base_kit", at=Frame.identity())
+
+        turns = spec.motor_turns()
+        turn = turns[0] if spec.motor_turn is None else spec.motor_turn
+        if not any(_same_angle(turn, t, 0.6) for t in turns):
+            raise ValueError(
+                f"the motor's holes do not line up at motor_turn={turn:g}; choose from "
+                f"{', '.join(f'{t:g}' for t in turns)}"
+            )
 
         z = -component(OUTPUT_STAGE).get("body_length")
         for i, stage in reversed(list(enumerate(spec.stack, 1))):
@@ -919,22 +1150,23 @@ class PlanetaryGearbox(Assembly):
         if spec.input_stage != INPUT_V1:
             kit = next(k for k in spec.input_kits if k != NEO550_KIT)
             size = spec.input_length.require("length", spec.input_stage)
-            piece = PlanetaryInput(component_id=kit, stage=spec.input_stage, length=size)
+            plate = spec.spacer if spec.vortex_spacer else 0.0
+            piece = PlanetaryInput(
+                component_id=kit, stage=spec.input_stage, length=size, spacer=plate,
+                motor_turn=turn if plate else 0.0,
+            )  # fmt: skip
             self.add(piece, "input_stage", at=Frame.at(z=z))
-        if spec.motor == "rev.neo-550":
+        if spec.motor == NEO550:
             self.add(Neo550Spacer(), "motor_spacer", at=Frame.at(z=-length - spec.spacer))
 
-        turns = spec.motor_turns()
-        turn = turns[0] if spec.motor_turn is None else spec.motor_turn
-        if not any(_same_angle(turn, t, 0.6) for t in turns):
-            raise ValueError(
-                f"the motor's holes do not line up at motor_turn={turn:g}; choose from "
-                f"{', '.join(f'{t:g}' for t in turns)}"
-            )
         drive = self.add(spec._motor(), "motor", at=Frame.at(z=-length - spec.spacer).turned(turn))
         if spec.motor != VORTEX:
             note = "in the coupler. The shaft may reach into the output stage, whose hollow back is not drawn"
             self.on_shaft(drive["output"], base["input"], contact="mesh", note=note)
+
+        for screw in spec.screws():
+            if not screw.supplied:
+                self._place(screw, base, drive, turn)
 
         self.expose("mount", base["mount"])
         self.expose("top", base["top"])
@@ -945,4 +1177,19 @@ class PlanetaryGearbox(Assembly):
             rod = self.add(_shaft_part(spec.output_shaft), "output_shaft")
             self.on_shaft(rod["axis"], base["output"], contact="thread", note="held by the screw behind it")
             self.expose("output", rod["output"])
-        self.notes += [*spec.build_notes(), *(f"{s.quantity} x {s.size}: {s.purpose}" for s in spec.screws())]
+        self.notes += [*spec.build_notes(), *map(str, spec.screws())]
+
+    def _place(self, screw: Screw, base: Node, drive: Node, turn: float) -> None:
+        """Put screws that must be bought where they go: through the whole stack, or into the motor."""
+        stage, pitch = component(self.spec.input_stage), component(CARTRIDGE).get("stack_pitch")
+        if screw.purpose == CLAMP:
+            spec = base["stack_screws"].interface.spec
+            assert isinstance(spec, HolePattern)
+            seat, points = base["stack_screws"], spec.points
+            grip = self.spec.cartridges * pitch + stage.get("screw_ear_thickness")
+        else:
+            seat, points = drive["mount"].turned(-turn), _motor_screw_points(self.spec.input_stage)
+            grip = stage.get("motor_tab_thickness")
+        for i, (x, y) in enumerate(points, 1):
+            node = self.add(screw.to_buy(), f"{'clamp' if screw.purpose == CLAMP else 'motor'}_screw{i}")
+            self.mount(node["mount"], seat.shifted(x=x, y=y), gap=grip, contact="thread")
