@@ -27,6 +27,12 @@ has looked at those results yet.
   Measure the depth before you cut, because a long shaft ruins the motor.
 - **A Vortex on the SDS 16-tooth adapter**: the kit's screws reach 0.2525 in, and REV allows 0.25 in. Measure them, and
   check where the wires leave the adapter.
+- **REV does not publish where the screw holes of its roller hub and drum hub are.** Hold the hub on the tube and mark
+  the holes through it. The job cards say this.
+- **Not weighed**: silicone sleeves, most belts and pulleys, the straps of the battery, the main breaker and the SB50
+  plug. A check that needs one of them says "not checked", or counts it as solid steel. A kitchen scale solves this.
+- **The teeth of a sprocket**: a level arm needs its bolt holes in line with a tooth gap. All 14 REV #25 sprockets that we
+  measured in REV's CAD have that. Hold a real one against the drawing before you drill.
 - **Two SPARK MAX behind one adapter board** cannot be judged yet. The rules allow only named boards.
 - **Signal light**: it wants 12 V within 10 %, and SystemCore gives 10 V. Test the real pair.
 - **Order numbers**: some West Coast Products pulleys and belts, and some The Thrifty Bot pulleys, have none in the
@@ -42,11 +48,36 @@ has looked at those results yet.
   The warning gives the range of each joint, so that a programmer can write the interlock.
 - `procurement.supply` knows only what the catalog said on the day that it was read.
 - Bought parts are simple shapes. A clash of less than about 0.5 mm with one may not be real, and a missing bump may be.
-- Plates, tubes and printed parts have no strength check.
+- Plates, tubes and printed parts have no strength check. `power.*` checks judge motors, gearboxes, belts, chains and
+  shafts, but only for a mechanism whose design says what it carries (`Carries`).
+- Several numbers are our own choice and wait for somebody to confirm them: 0.22 in between the frame and the largest
+  perimeter that the rules allow, how straight the saw cuts, and how well a guide holds a drill.
+- A jam loads the chain of `demo_linkage` to 99 % of what it may carry, that of `demo_intake` to 96 %, and the belt of
+  `demo_roller` to 96 %. Copy the method, not the margin.
+- A belt has no part that tightens it. Chains have a printed cam (`ChainCam`); nobody has built one, and it will wear.
+- **Screws that shake loose**: lock washers are not shown to work (NASA RP-1228), and threadlocker cracks polycarbonate. The
+  warning beside polycarbonate cannot be cleared with a part that the catalog has. Draw a line across each head and
+  look at the lines before every match.
+- `demo_robot` tips at about 1.2 g with its arm half-way. It carries one row of balls and has no indexer or shooter. The
+  wires to the intake's motors are named in its notes and not drawn.
+- A manual that is a text file and not a PDF is read only for rule numbers of one to three digits.
 - In the drivetrain the screws of the battery tray are the lowest thing on the robot.
+
+## Simulation
+
+- **The grip and the squash of every game piece are invented** until somebody measures them. A simulated rate or number of
+  jams compares two designs at most. It does not predict a robot.
+- Nothing in it has been compared with a real mechanism. Last year's indexer will be the first.
+- A flat belt that carries balls cannot be simulated. Rollers and wheels can.
+- Heaps of balls can still jam now and then in `demo_indexer`. `docs/guides/simulation.md` has the counts.
 
 ## Drill guides
 
 - A guide holds about 0.3 mm (assumed). A #10 clearance hole forgives 0.15 mm. The card warns where that matters.
 - Some hole sizes have no drill bushing in the catalog. The card then says to mark those by hand.
 - Print the card, drawing, template and guide of one part together. Do not mix them with older prints.
+
+## Assembly sheets
+
+- `ASSEMBLY.pdf` finds an order in which each part can get to its place. It does not know what is easiest for a person,
+  and nobody has put a mechanism together with it yet. Write on the sheet what you did in another order.
