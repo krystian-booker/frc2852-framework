@@ -489,18 +489,20 @@
           kind: product_page, retrieved: 2026-12-25}, docs: {url: 'https://docs.revrobotics.com/brushless/neo/vortex/solo-adapter',
           kind: manual, retrieved: 2026-12-25}}, values: {body_length: {value: 28.2, unit: mm, status: manufacturer_verified, source: docs},
         through_bore: {value: 16.5, unit: mm, status: manufacturer_verified, source: docs}, mass: {value: 95, unit: g, status: manufacturer_verified,
-          source: s1, note: 0.21 lb with wires}, phase_wire: {value: '12 AWG, 150 mm', unit: text, status: manufacturer_verified, source: s1}},
-      interfaces: [{name: front_mount, kind: bolt_circle, values: {diameter: {value: 2.0, unit: in, status: manufacturer_verified, source: docs},
-            max_screw_depth: {value: 0.25, unit: in, status: manufacturer_verified, source: docs}}, count: 6, hole: 10-32 tapped}],
-      prices: [{value: 21.75, currency: USD, source: s1, retrieved: 2026-12-25}], compatible_with: [rev.neo-vortex, rev.spark-max],
-      unknown: [step_file], notes: 'Same envelope and mounting as SPARK Flex, so a Vortex design does not change length when run from
-        a SPARK MAX. REV warns some advanced Vortex functions may not be supported. Kit table prints the number as REV-21-2828. CAD
-        on Onshape only.'}, {id: rev.flex-dock, category: motor_controller, name: Flex Dock, manufacturer: REV Robotics, part_number: REV-11-2858,
+          source: s1, note: 0.21 lb with wires}, phase_wire: {value: '12 AWG, 150 mm', unit: text, status: manufacturer_verified, source: s1},
+        is_adapter: {value: true, status: manufacturer_verified, source: s1, note: it joins a motor to a controller and runs nothing
+            by itself}}, interfaces: [{name: front_mount, kind: bolt_circle, values: {diameter: {value: 2.0, unit: in, status: manufacturer_verified,
+              source: docs}, max_screw_depth: {value: 0.25, unit: in, status: manufacturer_verified, source: docs}}, count: 6, hole: 10-32
+            tapped}], prices: [{value: 21.75, currency: USD, source: s1, retrieved: 2026-12-25}], compatible_with: [rev.neo-vortex,
+        rev.spark-max], unknown: [step_file], notes: 'Same envelope and mounting as SPARK Flex, so a Vortex design does not change length
+        when run from a SPARK MAX. REV warns some advanced Vortex functions may not be supported. Kit table prints the number as REV-21-2828.
+        CAD on Onshape only.'}, {id: rev.flex-dock, category: motor_controller, name: Flex Dock, manufacturer: REV Robotics, part_number: REV-11-2858,
       product_url: 'https://www.revrobotics.com/rev-11-2858/', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-2858/', kind: product_page,
           retrieved: 2026-12-25}}, values: {docked_length: {value: 35.0, unit: mm, status: manufacturer_verified, source: s1, note: with
             SPARK Flex}, mass: {value: 64, unit: g, status: manufacturer_verified, source: s1}, phase_wire: {value: '12 AWG, 150 mm',
-          unit: text, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount, kind: hole_pattern, values: {grid: {value: 0.5,
-              unit: in, status: manufacturer_verified, source: s1}, max_screw_depth: {value: 0.25, unit: in, status: manufacturer_verified,
+          unit: text, status: manufacturer_verified, source: s1}, is_adapter: {value: true, status: manufacturer_verified, source: s1,
+          note: it joins a motor to a controller and runs nothing by itself}}, interfaces: [{name: mount, kind: hole_pattern, values: {
+            grid: {value: 0.5, unit: in, status: manufacturer_verified, source: s1}, max_screw_depth: {value: 0.25, unit: in, status: manufacturer_verified,
               source: s1}}, count: 5, hole: 10-32 tapped}], prices: [{value: 32.5, currency: USD, source: s1, retrieved: 2026-12-25}],
       compatible_with: [rev.spark-flex, rev.neo-v1-1, rev.neo-550], unknown: [step_file, hole_coordinates], notes: Turns a SPARK Flex
         into a standalone controller. Docking screws not included. CAD on Onshape only (REV-11-2858.STEP returned 404).}]}
