@@ -250,34 +250,39 @@
         main breaker (185 series), manufacturer: Eaton Bussmann, part_number: CB185-120, sources: {s1: {url: 'https://www.ionnic.com/videoproduct/index/download/id/141',
           kind: third_party, retrieved: 2026-12-25}, s2: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf',
           kind: manual, retrieved: 2026-12-25}, s3: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2',
-          kind: third_party, retrieved: 2026-12-25}}, values: {length: {value: 74, unit: mm, status: provisional, source: s1, note: 'distributor
-            catalogue, page 10'}, width: {value: 48, unit: mm, status: provisional, source: s1}, height: {value: 37, unit: mm, status: provisional,
-          source: s1}, base_thickness: {value: 10, unit: mm, status: provisional, source: s1}, current_rating: {value: 120, unit: A,
-          status: manufacturer_verified, source: s2, note: rule R609 calls for one 120 A breaker}}, interfaces: [{name: mount, kind: diagonal_hole_pair,
-          values: {spacing_x: {value: 57, unit: mm, status: provisional, source: s1}, spacing_y: {value: 27, unit: mm, status: provisional,
-              source: s1}, hole_diameter: {value: 6.6, unit: mm, status: provisional, source: s1}}, count: 2, hole: two holes on the
-            diagonal}, {name: terminals, kind: stud, values: {}, count: 2, hole: 1/4-28 stud}], unknown: [mass, manufacturer_drawing,
-        lever_swing_envelope], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Eaton''s
-        site refused automated access, so dimensions are third-party. Legal in 2026: CB185-120, CB185F-120, CB285-120, CB285F-120, CB285120F,
-        Optifuse 153120 and 253120 (R609). Littelfuse 185120 is announced as an addition (s3). 2026 rule R612: quickly reachable from
-        outside the robot.'}, {id: anderson.sb50, category: electrical, name: SB50 two-pole battery connector housing, manufacturer: Anderson
-        Power Products, part_number: '992', datasheet_url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf', sources: {
-        s1: {url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf', kind: datasheet, retrieved: 2026-12-25}}, values: {
-        length: {value: 1.89, unit: in, status: calculated, source: s1, note: 0.89 + 0.75 + 0.25 from the bottom view}, width: {value: 1.38,
-          unit: in, status: manufacturer_verified, source: s1}, height: {value: 0.63, unit: in, status: manufacturer_verified, source: s1},
-        mated_length: {value: 3.2, unit: in, status: manufacturer_verified, source: s1}, current_rating_ul: {value: 120, unit: A, status: manufacturer_verified,
-          source: s1, note: 'wire to wire, 6 AWG; CSA 50 A; hot plugging 50 A'}, wire_max: {value: 6, unit: AWG, status: manufacturer_verified,
-          source: s1}, insulation_od_max: {value: 0.44, unit: in, status: manufacturer_verified, source: s1}, mating_force: {value: 10,
-          unit: lbf, status: manufacturer_verified, source: s1, note: low-force contacts; 15 lbf high-force}, mating_cycles: {value: 10000,
-          unit: cycles, status: manufacturer_verified, source: s1, note: 'silver contacts, no load'}, contact_retention: {value: 50,
-          unit: lbf, status: manufacturer_verified, source: s1}}, interfaces: [{name: housing_mount, kind: hole_row, values: {spacing: {
-              value: 0.75, unit: in, status: manufacturer_verified, source: s1, note: first hole 0.89 in behind the mating face}, hole_diameter: {
-              value: 0.14, unit: in, status: manufacturer_verified, source: s1}}, count: 2, hole: 'through hole on the centreline; 0.14
-            in is a close fit for a #6 screw (0.138 in)'}], options: [{name: 992 gray}, {name: 992G1 red}, {name: 992G2 black}, {name: 992G4
-            blue}, {name: 992G5 yellow}, {name: 992G6 green}, {name: 992G7 orange}, {name: 'contacts 1307 (6 AWG, low force)'}, {name: 'contacts
-            5900 (6 AWG, high force)'}, {name: cable clamp 990 (8 to 6 AWG)}], unknown: [mass], notes: 'Genderless: it mates with itself.
-        Leave at least the mated length plus finger room and cable bend space.'}, {id: enersys.np18-12, category: battery, name: NP18-12B
-        12 V sealed lead-acid battery, manufacturer: EnerSys, part_number: NP18-12B, datasheet_url: 'https://www.enersys.com/4a1436/globalassets/documents/product-documentation/genesis/np/amer/amer-en-rs-np_0625.pdf',
+          kind: third_party, retrieved: 2026-12-25}, ds: {url: 'https://www.chiefdelphi.com/uploads/default/original/3X/9/0/9069a1adbf4739455106b3f083f1a67a69c2247a.pdf',
+          kind: datasheet, retrieved: 2026-12-25}}, values: {length: {value: 73.41, unit: mm, status: provisional, source: ds, note: Cooper
+            Bussmann Series 180 data sheet; older print hosted by a third party}, width: {value: 48.26, unit: mm, status: provisional,
+          source: ds, note: Cooper Bussmann Series 180 data sheet; older print hosted by a third party}, height: {value: 36.58, unit: mm,
+          status: provisional, source: ds, note: 'to the top of the moulded cover ONLY. The red trip button stands above it, by an amount
+            no source gives. Cooper Bussmann Series 180 data sheet; older print hosted by a third party'}, base_thickness: {value: 10.16,
+          unit: mm, status: provisional, source: ds, note: Cooper Bussmann Series 180 data sheet; older print hosted by a third party},
+        current_rating: {value: 120, unit: A, status: manufacturer_verified, source: s2, note: rule R609 calls for one 120 A breaker}},
+      interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {value: 56.64, unit: mm, status: provisional, source: ds},
+            spacing_y: {value: 26.67, unit: mm, status: provisional, source: ds}, hole_diameter: {value: 6.6, unit: mm, status: provisional,
+              source: s1}}, count: 2, hole: two holes on the diagonal}, {name: terminals, kind: stud, values: {}, count: 2, hole: 1/4-28
+            stud}], unknown: [mass, lever_swing_envelope, height_with_trip_button], notes: '2027 legality PROVISIONAL until the game
+        manual is published at Kickoff (2027-01-09). Eaton''s site refused automated access, so dimensions are third-party. Legal in
+        2026: CB185-120, CB185F-120, CB285-120, CB285F-120, CB285120F, Optifuse 153120 and 253120 (R609). Littelfuse 185120 is announced
+        as an addition (s3). 2026 rule R612: quickly reachable from outside the robot.'}, {id: anderson.sb50, category: electrical,
+      name: SB50 two-pole battery connector housing, manufacturer: Anderson Power Products, part_number: '992', datasheet_url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf',
+      sources: {s1: {url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf', kind: datasheet, retrieved: 2026-12-25}},
+      values: {length: {value: 1.89, unit: in, status: calculated, source: s1, note: 0.89 + 0.75 + 0.25 from the bottom view}, width: {
+          value: 1.38, unit: in, status: manufacturer_verified, source: s1}, height: {value: 0.63, unit: in, status: manufacturer_verified,
+          source: s1}, mated_length: {value: 3.2, unit: in, status: manufacturer_verified, source: s1}, current_rating_ul: {value: 120,
+          unit: A, status: manufacturer_verified, source: s1, note: 'wire to wire, 6 AWG; CSA 50 A; hot plugging 50 A'}, wire_max: {
+          value: 6, unit: AWG, status: manufacturer_verified, source: s1}, insulation_od_max: {value: 0.44, unit: in, status: manufacturer_verified,
+          source: s1}, mating_force: {value: 10, unit: lbf, status: manufacturer_verified, source: s1, note: low-force contacts; 15
+            lbf high-force}, mating_cycles: {value: 10000, unit: cycles, status: manufacturer_verified, source: s1, note: 'silver contacts,
+            no load'}, contact_retention: {value: 50, unit: lbf, status: manufacturer_verified, source: s1}}, interfaces: [{name: housing_mount,
+          kind: hole_row, values: {spacing: {value: 0.75, unit: in, status: manufacturer_verified, source: s1, note: first hole 0.89
+                in behind the mating face}, hole_diameter: {value: 0.14, unit: in, status: manufacturer_verified, source: s1}}, count: 2,
+          hole: 'through hole on the centreline; 0.14 in is a close fit for a #6 screw (0.138 in)'}], options: [{name: 992 gray}, {
+          name: 992G1 red}, {name: 992G2 black}, {name: 992G4 blue}, {name: 992G5 yellow}, {name: 992G6 green}, {name: 992G7 orange},
+        {name: 'contacts 1307 (6 AWG, low force)'}, {name: 'contacts 5900 (6 AWG, high force)'}, {name: cable clamp 990 (8 to 6 AWG)}],
+      unknown: [mass], notes: 'Genderless: it mates with itself. Leave at least the mated length plus finger room and cable bend space.'},
+    {id: enersys.np18-12, category: battery, name: NP18-12B 12 V sealed lead-acid battery, manufacturer: EnerSys, part_number: NP18-12B,
+      datasheet_url: 'https://www.enersys.com/4a1436/globalassets/documents/product-documentation/genesis/np/amer/amer-en-rs-np_0625.pdf',
       sources: {s1: {url: 'https://www.enersys.com/4a1436/globalassets/documents/product-documentation/genesis/np/amer/amer-en-rs-np_0625.pdf',
           kind: datasheet, retrieved: 2026-12-25}, s2: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf',
           kind: manual, retrieved: 2026-12-25}, s3: {url: 'https://github.com/wpilibsuite/wpilib-docs', kind: manual, retrieved: 2026-12-25},
@@ -492,10 +497,13 @@
           unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 5, unit: V, status: manufacturer_verified,
           source: s1}, magnet_length: {value: 22.6, unit: mm, status: manufacturer_verified, source: s1}, magnet_width: {value: 9.1,
           unit: mm, status: manufacturer_verified, source: s1}, magnet_height: {value: 6.1, unit: mm, status: manufacturer_verified,
-          source: s1}, magnet_hole_spacing: {value: 16.0, unit: mm, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount,
-          kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: measured_from_cad, source: s3}, hole_diameter: {value: 3.4,
-              unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: M3 clearance}], prices: [{value: 17.5, currency: USD,
-          source: s1, retrieved: 2026-12-25}], unknown: [mass, sensing_distance], notes: 2027 legality PROVISIONAL until the game manual
+          source: s1}, magnet_hole_spacing: {value: 16.0, unit: mm, status: manufacturer_verified, source: s1}, sensing_distance_top: {
+          value: 10, unit: mm, status: manufacturer_verified, source: s1, note: 'typical, with the included magnet'}, sensing_distance_side: {
+          value: 5, unit: mm, status: manufacturer_verified, source: s1, note: 'typical, with the included magnet'}, sensing_hysteresis: {
+          value: 5, unit: mm, status: manufacturer_verified, source: s1, note: 'typical, with the included magnet'}}, interfaces: [
+        {name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: measured_from_cad, source: s3}, hole_diameter: {
+              value: 3.4, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: M3 clearance}], prices: [{value: 17.5,
+          currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027 legality PROVISIONAL until the game manual
         is published at Kickoff (2027-01-09). Senses on three sides. JST-PH 4-pin.}, {id: rev.touch-sensor, category: sensor, name: Touch
         Sensor (mechanical limit switch), manufacturer: REV Robotics, part_number: REV-31-1425, product_url: 'https://www.revrobotics.com/rev-31-1425/',
       cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1425/',
@@ -551,12 +559,16 @@
         reached.}, {id: adafruit.beam-break-5mm, category: sensor, name: 'IR break-beam sensor, 5 mm LEDs', manufacturer: Adafruit,
       part_number: '2168', product_url: 'https://www.adafruit.com/product/2168', sources: {s1: {url: 'https://www.adafruit.com/product/2168',
           kind: product_page, retrieved: 2026-12-25}}, values: {range_max: {value: 50, unit: cm, status: manufacturer_verified, source: s1},
-        supply_voltage_min: {value: 3.3, unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 5, unit: V,
-          status: manufacturer_verified, source: s1, note: 5 V recommended for range}}, prices: [{value: 5.95, currency: USD, source: s1,
-          retrieved: 2026-12-25}], unknown: [dimensions, mounting_pattern, mass, range_at_3v3], notes: '2027 legality PROVISIONAL until
-        the game manual is published at Kickoff (2027-01-09). Open-collector output that needs a pull-up; the production Systemcore
-        SmartIO has one. SmartIO supplies only 3.3 V, so expect less than the 50 cm range. The team''s own beam breaks were not identified:
-        confirm the model.'}, {id: limelight.4, category: sensor, name: Limelight 4 vision camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
+        supply_voltage_min: {value: 3.3, unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 5.5, unit: V,
+          status: manufacturer_verified, source: s1, note: 5 V recommended for range}, length: {value: 20, unit: mm, status: manufacturer_verified,
+          source: s1, note: each half}, width: {value: 10, unit: mm, status: manufacturer_verified, source: s1, note: each half}, height: {
+          value: 8, unit: mm, status: manufacturer_verified, source: s1, note: each half}, mass: {value: 3, unit: g, status: manufacturer_verified,
+          source: s1, note: each half}, cable_length: {value: 250, unit: mm, status: manufacturer_verified, source: s1, note: each half}},
+      prices: [{value: 5.95, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mounting_pattern, range_at_3v3, mounting_hole_position],
+      notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Open-collector output that needs
+        a pull-up; the production Systemcore SmartIO has one. SmartIO supplies only 3.3 V, so expect less than the 50 cm range. The
+        team''s own beam breaks were not identified: confirm the model.'}, {id: limelight.4, category: sensor, name: Limelight 4 vision
+        camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
       cad_url: 'https://downloads.limelightvision.io/cad/LIMELIGHT4CAD_STEP.stp', sources: {s1: {url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://downloads.limelightvision.io/cad/LIMELIGHT4CAD_STEP.stp', kind: cad,
           retrieved: 2026-12-25}}, values: {length: {value: 80.11, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 48.11,

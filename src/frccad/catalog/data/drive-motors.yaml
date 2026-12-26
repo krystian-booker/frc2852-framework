@@ -52,18 +52,19 @@
             in BELOW the bottom of the 2x1 frame tube: a belly pan needs a cut-out'}, motor_bottom_height_neo_2_0: {value: 2.8, unit: in,
           status: calculated, source: cad, note: '4.6875 in - 48.0 mm, no semicircle spacer; NEO 2.0 in an MK4i is not documented by
             SDS'}, motor_screw_engagement_neo: {value: 0.315, unit: in, status: calculated, source: cad, note: 1.500 screw - 0.060 plate
-            web - 1.125 spacer}, motor_screw_engagement_vortex: {value: 0.2526, unit: in, status: calculated, source: cad, note: 'as
+            web - 1.125 spacer}, motor_screw_engagement_vortex: {value: 0.2525, unit: in, status: calculated, source: cad, note: 'as
             above minus the 0.0625 in semicircle spacer. REV''s absolute maximum for SPARK Flex is 0.25 in, so there is no margin: check
-            every screw with the laser-etched depth gauge'}, mass_with_neo: {value: 6.0, unit: lb, status: manufacturer_verified, source: page,
-          note: 'approximate; two NEO motors, encoder, bottom plate, mounting hardware, wires'}, mass_with_vortex: {value: 6.9, unit: lb,
-          status: calculated, source: page, note: '6.0 - 2 x 0.938 (NEO) + 2 x (0.98 Vortex + 0.31 SPARK Flex + 0.12 shaft). Not published.
-            Includes both controllers, the NEO figure does not mention any'}, plate_material: {value: 7075-T6 aluminum, unit: text,
-          status: manufacturer_verified, source: page}, gears_material: {value: steel, unit: text, status: manufacturer_verified, source: page},
-        in_stock: {value: true, unit: bool, status: manufacturer_verified, source: page, note: all NEO and NEO Vortex variants orderable
-            on 2026-12-25; lead-time sheet dated 2026-12-24 says 0 to 2 business days for unassembled modules}}, interfaces: [{name: frame_mount,
-          kind: hole_pattern, values: {hole_offsets_from_outer_corner: {value: [4.5, 5.5, 6.5], unit: in, status: measured_from_cad,
-              source: cad, note: 'along each leg, 3 per leg, 6 total'}, hole_offset_from_outer_edge: {value: 0.5, unit: in, status: manufacturer_verified,
-              source: layout, note: centreline of the 1 in tube face}, screw: {value: 10-32 x 2.5 socket head cap, unit: text, status: manufacturer_verified,
+            every screw with the laser-etched depth gauge This is 0.0025 in MORE than REV allows (0.25 in maximum), before any tolerance.'},
+        mass_with_neo: {value: 6.0, unit: lb, status: manufacturer_verified, source: page, note: 'approximate; two NEO motors, encoder,
+            bottom plate, mounting hardware, wires'}, mass_with_vortex: {value: 6.9, unit: lb, status: calculated, source: page, note: '6.0
+            - 2 x 0.938 (NEO) + 2 x (0.98 Vortex + 0.31 SPARK Flex + 0.12 shaft). Not published. Includes both controllers, the NEO
+            figure does not mention any'}, plate_material: {value: 7075-T6 aluminum, unit: text, status: manufacturer_verified, source: page},
+        gears_material: {value: steel, unit: text, status: manufacturer_verified, source: page}, in_stock: {value: true, unit: bool,
+          status: manufacturer_verified, source: page, note: all NEO and NEO Vortex variants orderable on 2026-12-25; lead-time sheet
+            dated 2026-12-24 says 0 to 2 business days for unassembled modules}}, interfaces: [{name: frame_mount, kind: hole_pattern,
+          values: {hole_offsets_from_outer_corner: {value: [4.5, 5.5, 6.5], unit: in, status: measured_from_cad, source: cad, note: 'along
+                each leg, 3 per leg, 6 total'}, hole_offset_from_outer_edge: {value: 0.5, unit: in, status: manufacturer_verified, source: layout,
+              note: centreline of the 1 in tube face}, screw: {value: 10-32 x 2.5 socket head cap, unit: text, status: manufacturer_verified,
               source: parts, note: since 30-Jun-2023; 8-32 before that and on request. Old layout drawing still says 8-32}, direction: {
               value: 'heads in the bottom plate, up through the 2 in tube, threads in the main plate', unit: text, status: measured_from_cad,
               source: cad}}, count: 6, hole: '10-32 clearance in tube, tapped 10-32 in main plate', note: mates with 2 x 1 in tube with
@@ -100,30 +101,31 @@
         motor then alternates between the long and short rail. The NEO STEP contains all three double gears and all three offset gears
         overlapping in one place, and a generic 55 mm NEO body, so it must be filtered before volume, mass or clash checks. No Vortex
         STEP is published. Falcon-spline Vortex shaft: SDS says the Falcon kit can also work, but shaft spacers are not included and
-        the semicircle spacer is needed.'}, {id: sds.mk4i-16t-adapter-kit, category: gear_stage, name: 'Kit, Adapter, 16T Drive Pinion
-        Gear (MK4i)', manufacturer: Swerve Drive Specialties, product_url: 'https://www.swervedrivespecialties.com/products/kit-adapter-16t-drive-pinion-gear-mk4i',
-      cad_url: 'https://drive.google.com/uc?export=download&id=1Hn6iVfnPM-FLYy_Xj0jt-2M5Ls4Inv63', cad_files: [{name: '16T adapter,
-            NEO configuration', url: 'https://drive.google.com/uc?export=download&id=1Hn6iVfnPM-FLYy_Xj0jt-2M5Ls4Inv63', bytes: 3320996,
-          sha256: c6efc87240a903602d85505eb353fe97c53d0f1d387a8efc61318625e3a566e7, format: STEP, retrieved: 2026-12-25}], sources: {
-        s1: {url: 'https://web.archive.org/web/20260211235216/https://www.swervedrivespecialties.com/products/kit-adapter-16t-drive-pinion-gear-mk4i',
+        the semicircle spacer is needed. The six 10-32 x 2.5 in frame screws end about 0.19 in above the main plate, so a flat bracket
+        there must clear them (measured in the STEP). SDS speed figures for NEO assume 5820 rpm, not the 5676 rpm used for design here.'},
+    {id: sds.mk4i-16t-adapter-kit, category: gear_stage, name: 'Kit, Adapter, 16T Drive Pinion Gear (MK4i)', manufacturer: Swerve Drive
+        Specialties, product_url: 'https://www.swervedrivespecialties.com/products/kit-adapter-16t-drive-pinion-gear-mk4i', cad_url: 'https://drive.google.com/uc?export=download&id=1Hn6iVfnPM-FLYy_Xj0jt-2M5Ls4Inv63',
+      cad_files: [{name: '16T adapter, NEO configuration', url: 'https://drive.google.com/uc?export=download&id=1Hn6iVfnPM-FLYy_Xj0jt-2M5Ls4Inv63',
+          bytes: 3320996, sha256: c6efc87240a903602d85505eb353fe97c53d0f1d387a8efc61318625e3a566e7, format: STEP, retrieved: 2026-12-25}],
+      sources: {s1: {url: 'https://web.archive.org/web/20260211235216/https://www.swervedrivespecialties.com/products/kit-adapter-16t-drive-pinion-gear-mk4i',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://cdn.shopify.com/s/files/1/0065/4308/1590/files/16T_Gear_Ratios.png',
           kind: product_page, retrieved: 2026-12-25}, s3: {url: 'https://cdn.shopify.com/s/files/1/0065/4308/1590/files/16T_Free_Speeds.png',
           kind: product_page, retrieved: 2026-12-25}, s4: {url: 'https://cdn.shopify.com/s/files/1/0065/4308/1590/files/MK4i16TDrivePinionAdapterOrientation_1024x1024.png',
           kind: manual, retrieved: 2026-12-25}, cad: {url: 'https://drive.google.com/uc?export=download&id=1Hn6iVfnPM-FLYy_Xj0jt-2M5Ls4Inv63',
           kind: cad, retrieved: 2026-12-25}}, values: {free_speed_gain: {value: 14, unit: percent, status: manufacturer_verified, source: s1},
         adapter_material: {value: 7075-T6 aluminum, unit: text, status: manufacturer_verified, source: s1}, adapter_thickness: {value: 0.25,
-          unit: in, status: measured_from_cad, source: cad}, motor_screw_engagement: {value: 0.2526, unit: in, status: calculated, source: cad,
-          note: 5/16 in screw less the counterbored web; at REV's 0.25 in maximum for SPARK Flex}}, interfaces: [{name: motor_face,
-          kind: bolt_circle, values: {diameter: {value: 2.0, unit: in, status: measured_from_cad, source: cad}}, count: 4, hole: 10-32
-            clearance, note: 'NEO and NEO Vortex use adapter holes 1, 2, 4, 6 (90 degree spacing) with 10-32 x 5/16 screws; the SDS
-            diagram also limits the wire exit angle'}], options: [{key: L1+, drive_ratio: 7.13, exact: 7.125, free_speed_fps_neo: 14.3,
-          free_speed_fps_vortex: 16.6, status: manufacturer_verified, source: s2}, {key: L2+, drive_ratio: 5.9, exact: 5.9028, free_speed_fps_neo: 17.2,
-          free_speed_fps_vortex: 20.1, status: manufacturer_verified, source: s2}, {key: L3+, drive_ratio: 5.36, exact: 5.3571, free_speed_fps_neo: 19.0,
-          free_speed_fps_vortex: 22.1, status: manufacturer_verified, source: s2}, {key: NEO or NEO Vortex (8 mm keyed), price_usd: 30},
-        {key: Kraken X60, price_usd: 30}, {key: Falcon 500, price_usd: 30}], prices: [{value: 30.0, currency: USD, source: s1, retrieved: 2026-12-25}],
-      compatible_with: [sds.mk4i, rev.neo-v1-1, rev.neo-vortex], unknown: [mass], notes: Shifts the drive motor axis to fit the larger
-        pinion. Price and text from an archive copy dated 2026-02-11.}, {id: sds.mk4i-pinion-kit, category: gear, name: 'Kit, Pinion
-        Gear (MK4i)', manufacturer: Swerve Drive Specialties, product_url: 'https://www.swervedrivespecialties.com/products/kit-pinion-gear-mk4i',
+          unit: in, status: measured_from_cad, source: cad}, motor_screw_engagement: {value: 0.2525, unit: in, status: calculated, source: cad,
+          note: '5/16 in screw less the counterbored web; at REV''s 0.25 in maximum for SPARK Flex This is 0.0025 in MORE than REV allows
+            (0.25 in maximum), before any tolerance.'}}, interfaces: [{name: motor_face, kind: bolt_circle, values: {diameter: {value: 2.0,
+              unit: in, status: measured_from_cad, source: cad}}, count: 4, hole: 10-32 clearance, note: 'NEO and NEO Vortex use adapter
+            holes 1, 2, 4, 6 (90 degree spacing) with 10-32 x 5/16 screws; the SDS diagram also limits the wire exit angle'}], options: [
+        {key: L1+, drive_ratio: 7.13, exact: 7.125, free_speed_fps_neo: 14.3, free_speed_fps_vortex: 16.6, status: manufacturer_verified,
+          source: s2}, {key: L2+, drive_ratio: 5.9, exact: 5.9028, free_speed_fps_neo: 17.2, free_speed_fps_vortex: 20.1, status: manufacturer_verified,
+          source: s2}, {key: L3+, drive_ratio: 5.36, exact: 5.3571, free_speed_fps_neo: 19.0, free_speed_fps_vortex: 22.1, status: manufacturer_verified,
+          source: s2}, {key: NEO or NEO Vortex (8 mm keyed), price_usd: 30}, {key: Kraken X60, price_usd: 30}, {key: Falcon 500, price_usd: 30}],
+      prices: [{value: 30.0, currency: USD, source: s1, retrieved: 2026-12-25}], compatible_with: [sds.mk4i, rev.neo-v1-1, rev.neo-vortex],
+      unknown: [mass], notes: Shifts the drive motor axis to fit the larger pinion. Price and text from an archive copy dated 2026-02-11.},
+    {id: sds.mk4i-pinion-kit, category: gear, name: 'Kit, Pinion Gear (MK4i)', manufacturer: Swerve Drive Specialties, product_url: 'https://www.swervedrivespecialties.com/products/kit-pinion-gear-mk4i',
       sources: {s1: {url: 'https://web.archive.org/web/20261010022348/https://www.swervedrivespecialties.com/products/kit-pinion-gear-mk4i',
           kind: product_page, retrieved: 2026-12-25}, guide: {url: 'https://drive.google.com/file/d/1FBRBFIMH0lY_B9EJXfujerzmCWr5-Bwu/view',
           kind: manual, retrieved: 2026-12-25}, am: {url: 'https://web.archive.org/web/20250709223856/https://andymark.com/products/sds-mk4i-neo-vortex-pinion-gear-kit',
@@ -232,28 +234,28 @@
             REV says stall times are not guaranteed}, body_diameter: {value: 60.0, unit: mm, status: manufacturer_verified, source: dr,
           note: 1 degree draft toward the rear}, body_length: {value: 58.25, unit: mm, status: manufacturer_verified, source: s1, note: drawing
             58.3; CAD 58.25 plus 0.1 cap}, shaft_diameter: {value: 8.0, unit: mm, status: manufacturer_verified, source: s1, note: '2
-            mm keyway, 22 mm centre to centre, starts 6 mm from tip'}, shaft_length_from_face: {value: 35.0, unit: mm, status: manufacturer_verified,
-          source: s1, note: 31.5 mm above the 3.5 mm pilot; CAD 35.0}, pilot_diameter: {value: 19.05, unit: mm, status: manufacturer_verified,
-          source: s1}, pilot_height: {value: 3.5, unit: mm, status: manufacturer_verified, source: dr, note: CAD models 3.0}, shaft_end_thread: {
-          value: '10-32, 0.50 in deep', unit: text, status: manufacturer_verified, source: dr}, mass: {value: 0.938, unit: lb, status: manufacturer_verified,
-          source: s1, note: 0.425 kg}, encoder_counts: {value: 42, unit: counts/rev, status: manufacturer_verified, source: s1}, phase_wire: {
-          value: '12 AWG, 150 mm', unit: text, status: manufacturer_verified, source: s1}, sensor_cable: {value: '24 AWG, 300 mm, JST-PH
-            6-pin', unit: text, status: manufacturer_verified, source: s1, note: fixed to the motor; connector type from the SPARK MAX
-            encoder port page}}, interfaces: [{name: front_mount, kind: bolt_circle, values: {diameter: {value: 2.0, unit: in, status: manufacturer_verified,
-              source: dr}, hole_angles: {value: [0, 45, 90, 180, 225, 270, 315], unit: deg, status: measured_from_cad, source: cad,
-              note: 7 holes; the 135 deg position is missing. A 90 degree 3-hole subset fits in 5 of 8 clockings}, thread_depth: {value: 5.5,
-              unit: mm, status: manufacturer_verified, source: dr, note: 0.22 in tapped length on the drawing; CAD 5.0 mm}, max_screw_depth: {
-              value: 0.5, unit: in, status: manufacturer_verified, source: s1, note: 'product page: ''Mounting Hole Depth: 0.5in maximum'''}},
-          count: 7, hole: 10-32 tapped}, {name: rear_support, kind: threaded_hole, values: {thread: {value: 10-32, unit: text, status: manufacturer_verified,
-              source: dr, note: for supporting the shaft while pressing pinions; not a structural mount}}, count: 1}], prices: [{value: 42.5,
-          currency: USD, source: s1, retrieved: 2026-12-25, note: 'clearance price, list 50.00, out of stock'}], compatible_with: [
-        rev.spark-max, rev.flex-dock, sds.mk4i], unknown: [center_of_mass, rotor_inertia, thermal_resistance], notes: 'V1.0 has only
-        the older face pattern and no shaft-end thread. STEP axis Z, face at Z=0, shaft +Z, one solid.'}, {id: rev.neo-2-0, category: motor,
-      name: NEO 2.0 Brushless Motor, manufacturer: REV Robotics, part_number: REV-21-1653, product_url: 'https://www.revrobotics.com/rev-21-1653/',
-      cad_url: 'https://www.revrobotics.com/content/cad/REV-21-1653.STEP', cad_files: [{name: REV-21-1653.STEP, url: 'https://www.revrobotics.com/content/cad/REV-21-1653.STEP',
-          bytes: 3353963, sha256: 4a2906fc269f8f032aadd30441857133603a985bc9f591e898ba0c0a5329cadf, format: STEP AP214, retrieved: 2026-12-25,
-          note: file dated 2025-10-21.}], datasheet_url: 'https://www.revrobotics.com/content/docs/REV-21-1653-DR.PDF', sources: {s1: {
-          url: 'https://www.revrobotics.com/rev-21-1653/', kind: product_page, retrieved: 2026-12-25}, dr: {url: 'https://www.revrobotics.com/content/docs/REV-21-1653-DR.PDF',
+            mm keyway, 22 mm centre to centre, slot runs from 5 to 29 mm from the tip'}, shaft_length_from_face: {value: 35.0, unit: mm,
+          status: manufacturer_verified, source: s1, note: 31.5 mm above the 3.5 mm pilot; CAD 35.0}, pilot_diameter: {value: 19.05,
+          unit: mm, status: manufacturer_verified, source: s1}, pilot_height: {value: 3.5, unit: mm, status: manufacturer_verified,
+          source: dr, note: CAD models 3.0}, shaft_end_thread: {value: '10-32, 0.50 in deep', unit: text, status: manufacturer_verified,
+          source: dr}, mass: {value: 0.938, unit: lb, status: manufacturer_verified, source: s1, note: 0.425 kg}, encoder_counts: {
+          value: 42, unit: counts/rev, status: manufacturer_verified, source: s1}, phase_wire: {value: '12 AWG, 150 mm', unit: text,
+          status: manufacturer_verified, source: s1}, sensor_cable: {value: '24 AWG, 300 mm, JST-PH 6-pin', unit: text, status: manufacturer_verified,
+          source: s1, note: fixed to the motor; connector type from the SPARK MAX encoder port page}}, interfaces: [{name: front_mount,
+          kind: bolt_circle, values: {diameter: {value: 2.0, unit: in, status: manufacturer_verified, source: dr}, hole_angles: {value: [
+                0, 45, 90, 180, 225, 270, 315], unit: deg, status: measured_from_cad, source: cad, note: 7 holes; the 135 deg position
+                is missing. A 90 degree 3-hole subset fits in 5 of 8 clockings}, thread_depth: {value: 5.5, unit: mm, status: manufacturer_verified,
+              source: dr, note: 0.22 in tapped length on the drawing; CAD 5.0 mm}, max_screw_depth: {value: 0.5, unit: in, status: manufacturer_verified,
+              source: s1, note: 'product page: ''Mounting Hole Depth: 0.5in maximum'''}}, count: 7, hole: 10-32 tapped}, {name: rear_support,
+          kind: threaded_hole, values: {thread: {value: 10-32, unit: text, status: manufacturer_verified, source: dr, note: for supporting
+                the shaft while pressing pinions; not a structural mount}}, count: 1}], prices: [{value: 42.5, currency: USD, source: s1,
+          retrieved: 2026-12-25, note: 'clearance price, list 50.00, out of stock'}], compatible_with: [rev.spark-max, rev.flex-dock,
+        sds.mk4i], unknown: [center_of_mass, rotor_inertia, thermal_resistance], notes: 'V1.0 has only the older face pattern and no
+        shaft-end thread. STEP axis Z, face at Z=0, shaft +Z, one solid.'}, {id: rev.neo-2-0, category: motor, name: NEO 2.0 Brushless
+        Motor, manufacturer: REV Robotics, part_number: REV-21-1653, product_url: 'https://www.revrobotics.com/rev-21-1653/', cad_url: 'https://www.revrobotics.com/content/cad/REV-21-1653.STEP',
+      cad_files: [{name: REV-21-1653.STEP, url: 'https://www.revrobotics.com/content/cad/REV-21-1653.STEP', bytes: 3353963, sha256: 4a2906fc269f8f032aadd30441857133603a985bc9f591e898ba0c0a5329cadf,
+          format: STEP AP214, retrieved: 2026-12-25, note: file dated 2025-10-21.}], datasheet_url: 'https://www.revrobotics.com/content/docs/REV-21-1653-DR.PDF',
+      sources: {s1: {url: 'https://www.revrobotics.com/rev-21-1653/', kind: product_page, retrieved: 2026-12-25}, dr: {url: 'https://www.revrobotics.com/content/docs/REV-21-1653-DR.PDF',
           kind: drawing, retrieved: 2026-12-25}, docs: {url: 'https://docs.revrobotics.com/brushless/neo/2.0', kind: manual, retrieved: 2026-12-25},
         cad: {url: 'https://www.revrobotics.com/content/cad/REV-21-1653.STEP', kind: cad, retrieved: 2026-12-25}}, values: {lifecycle: {
           value: current, unit: text, status: manufacturer_verified, source: s1, note: in stock; REV states 'FRC Legal as of the 2026
@@ -296,13 +298,14 @@
           retrieved: 2026-12-25}, dockdoc: {url: 'https://docs.revrobotics.com/brushless/neo/vortex/docking-flex', kind: manual, retrieved: 2026-12-25},
         cd1: {url: 'https://www.chiefdelphi.com/t/471083/250', kind: third_party, retrieved: 2026-12-25}, cd2: {url: 'https://www.chiefdelphi.com/t/456992',
           kind: third_party, retrieved: 2026-12-25}, cad: {url: 'https://revrobotics.com/content/cad/NEO-Vortex-Moter-and-SPARK-Flex-Motor-Controller-with-8mm-Shaft.STEP',
-          kind: cad, retrieved: 2026-12-25}}, values: {kv: {value: 565, unit: rpm/V, status: manufacturer_verified, source: s1, note: 'docs
-            feature list says 560, older PDF 559'}, free_speed: {value: 6784, unit: rpm, status: manufacturer_verified, source: s1,
-          note: older PDF 6704}, free_current: {value: 3.6, unit: A, status: manufacturer_verified, source: s1}, stall_torque: {value: 3.6,
-          unit: N*m, status: manufacturer_verified, source: s1, note: older PDF 3.65}, stall_current: {value: 211, unit: A, status: manufacturer_verified,
-          source: s1, note: older PDF 218}, peak_power: {value: 640, unit: W, status: manufacturer_verified, source: s1}, power_at_40a: {
-          value: 375, unit: W, status: manufacturer_verified, source: s1, note: 361 W in the published single-test curve}, peak_efficiency: {
-          value: 77, unit: percent, status: manufacturer_verified, source: dyno}, suggested_current_limit: {value: 80, unit: A, status: manufacturer_verified,
+          kind: cad, retrieved: 2026-12-25}, fmt: {url: 'https://www.chiefdelphi.com/t/471083/253', kind: third_party, retrieved: 2026-12-25}},
+      values: {kv: {value: 565, unit: rpm/V, status: manufacturer_verified, source: s1, note: 'docs feature list says 560, older PDF
+            559'}, free_speed: {value: 6784, unit: rpm, status: manufacturer_verified, source: s1, note: older PDF 6704}, free_current: {
+          value: 3.6, unit: A, status: manufacturer_verified, source: s1}, stall_torque: {value: 3.6, unit: N*m, status: manufacturer_verified,
+          source: s1, note: older PDF 3.65}, stall_current: {value: 211, unit: A, status: manufacturer_verified, source: s1, note: older
+            PDF 218}, peak_power: {value: 640, unit: W, status: manufacturer_verified, source: s1}, power_at_40a: {value: 375, unit: W,
+          status: manufacturer_verified, source: s1, note: 361 W in the published single-test curve}, peak_efficiency: {value: 77, unit: percent,
+          status: manufacturer_verified, source: dyno}, suggested_current_limit: {value: 80, unit: A, status: manufacturer_verified,
           source: limits}, docked_length: {value: 79.7, unit: mm, status: manufacturer_verified, source: dr, note: with SPARK Flex or
             Solo Adapter; CAD 79.70}, rotor_diameter: {value: 50.0, unit: mm, status: manufacturer_verified, source: dr, note: exposed
             outrunner}, footprint_flats: {value: 2.0, unit: in, status: manufacturer_verified, source: s1}, footprint_round: {value: 60.0,
@@ -316,19 +319,21 @@
           source: cd2, note: 'community reports from March 2024 of cracked faceplates in MK4i modules, more than one team; REV staff
             replied that MK4i was the only application with reports'}, faceplate_date_code_for_inverted_swerve: {value: 2024/12 or later,
           unit: text, status: provisional, source: cd1, note: 'statement by a REV representative on a public forum: die-cast faceplates
-            cracked in MK4i drive positions; machined faceplates from this date code on'}}, interfaces: [{name: dock, kind: dock, values: {
-            screw: {value: M3 x 25 SHCS, unit: text, status: manufacturer_verified, source: s1}, torque: {value: 11.5 +/- 0.9, unit: in*lbf,
-              status: manufacturer_verified, source: dockdoc}}, count: 4, note: the motor alone has no usable mounting face; the frame
-            bolts to the docked SPARK Flex or Solo Adapter}, {name: front_mount_docked, kind: bolt_circle, values: {diameter: {value: 2.0,
-              unit: in, status: manufacturer_verified, source: dr}, max_screw_depth: {value: 0.25, unit: in, status: manufacturer_verified,
-              source: dr, note: deeper screws damage the controller}, hole_angles: {value: [0, 45, 135, 180, 225, 315], unit: deg, status: measured_from_cad,
-              source: cad, note: '0 deg is the long axis, wires exit at 0 deg'}}, count: 6, hole: 10-32 tapped}, {name: spindle, kind: shaft_bore,
-          values: {hex: {value: 0.5, unit: in, status: manufacturer_verified, source: dr}}, note: through bore; Flex through bore 16.5
-            mm}], options: [{key: Vortex Shaft - 8mm, part_number: REV-21-2807, price_usd: 11.0}, {key: Vortex Shaft - 15T Spline, part_number: REV-21-2849,
-          price_usd: 13.0}, {key: Vortex Shaft - Falcon Compatible Spline, part_number: REV-21-2827, price_usd: 10.2, note: 'discontinued,
-            clearance'}, {key: Vortex Shaft - MAXSwerve Integrated Key, part_number: REV-21-2848, price_usd: 11.0}, {key: Vortex Shaft
-            - 20DP Gear - 7T, part_number: REV-21-6800, price_usd: 15.25, note: 'use 8T pitch diameter, 0.40 in, for centre distance'},
-        {key: Vortex Shaft - 20DP Gear - 8T, note: shown in REV docs; part number not found}, {key: Vortex MAXPlanetary Input Kit, part_number: REV-21-2130,
+            cracked in MK4i drive positions; machined faceplates from this date code on Two mark formats exist. Six digits are YYYYMM:
+            accept 202412 or later. Four digits are YYWW (year, week): accept about 2449 or later. A mark of 2412 is March 2024, which
+            is BEFORE the change.'}}, interfaces: [{name: dock, kind: dock, values: {screw: {value: M3 x 25 SHCS, unit: text, status: manufacturer_verified,
+              source: s1}, torque: {value: 11.5 +/- 0.9, unit: in*lbf, status: manufacturer_verified, source: dockdoc}}, count: 4, note: the
+            motor alone has no usable mounting face; the frame bolts to the docked SPARK Flex or Solo Adapter}, {name: front_mount_docked,
+          kind: bolt_circle, values: {diameter: {value: 2.0, unit: in, status: manufacturer_verified, source: dr}, max_screw_depth: {
+              value: 0.25, unit: in, status: manufacturer_verified, source: dr, note: deeper screws damage the controller}, hole_angles: {
+              value: [0, 45, 135, 180, 225, 315], unit: deg, status: measured_from_cad, source: cad, note: '0 deg is the long axis,
+                wires exit at 0 deg'}}, count: 6, hole: 10-32 tapped}, {name: spindle, kind: shaft_bore, values: {hex: {value: 0.5,
+              unit: in, status: manufacturer_verified, source: dr}}, note: through bore; Flex through bore 16.5 mm}], options: [{key: Vortex
+            Shaft - 8mm, part_number: REV-21-2807, price_usd: 11.0}, {key: Vortex Shaft - 15T Spline, part_number: REV-21-2849, price_usd: 13.0},
+        {key: Vortex Shaft - Falcon Compatible Spline, part_number: REV-21-2827, price_usd: 10.2, note: 'discontinued, clearance'},
+        {key: Vortex Shaft - MAXSwerve Integrated Key, part_number: REV-21-2848, price_usd: 11.0}, {key: Vortex Shaft - 20DP Gear -
+            7T, part_number: REV-21-6800, price_usd: 15.25, note: 'use 8T pitch diameter, 0.40 in, for centre distance'}, {key: Vortex
+            Shaft - 20DP Gear - 8T, note: shown in REV docs; part number not found}, {key: Vortex MAXPlanetary Input Kit, part_number: REV-21-2130,
           price_usd: 17.5}, {key: 'plain 1/2 in hex shaft, any length', note: REV measured about 0.008 in runout}], prices: [{value: 90.0,
           currency: USD, source: s1, retrieved: 2026-12-25}], compatible_with: [rev.spark-flex, rev.vortex-solo-adapter, sds.mk4i, rev.vortex-shaft-8mm,
         rev.vortex-shaft-15t], unknown: [center_of_mass, rotor_inertia, stall_time_to_failure, undocked_length], notes: 'STEP axis Y,
@@ -479,13 +484,14 @@
           status: manufacturer_verified, source: port, note: 'absolute encoder needs REV-11-3326 adapter, alternate quadrature needs
             REV-11-1881'}, control_connector: {value: JST-PH 4-pin (CAN/PWM) and USB-C, unit: text, status: manufacturer_verified, source: dr}},
       interfaces: [{name: zip_tie_notches, kind: strap_notch, values: {notch_width: {value: 6.0, unit: mm, status: manufacturer_verified,
-              source: dr}, notch_span: {value: 44.0, unit: mm, status: manufacturer_verified, source: dr}}, count: 4, note: no screw
-            mounting holes on the drawing; REV docs call these zip-tie notches}], prices: [{value: 100.0, currency: USD, source: s1,
-          retrieved: 2026-12-25}], compatible_with: [rev.neo-v1-1, rev.neo-2-0, rev.neo-550, rev.vortex-solo-adapter], unknown: [center_of_mass],
-      notes: 'The product page links no STEP, but the file exists at the usual REV path. In brushless mode the data-port quadrature
-        pins are not usable unless Alternate Encoder Mode is set.'}, {id: rev.vortex-solo-adapter, category: motor_controller, name: NEO
-        Vortex Solo Adapter, manufacturer: REV Robotics, part_number: REV-11-2828, product_url: 'https://www.revrobotics.com/rev-11-2828/',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-11-2828/', kind: product_page, retrieved: 2026-12-25}, docs: {url: 'https://docs.revrobotics.com/brushless/neo/vortex/solo-adapter',
+              source: dr}, notch_pitch: {value: 44.0, unit: mm, status: manufacturer_verified, source: dr, note: centre to centre of
+                the two notch pairs; the outer span is about 50 mm and the clear gap about 38 mm}}, count: 4, note: no screw mounting
+            holes on the drawing; REV docs call these zip-tie notches}], prices: [{value: 100.0, currency: USD, source: s1, retrieved: 2026-12-25}],
+      compatible_with: [rev.neo-v1-1, rev.neo-2-0, rev.neo-550, rev.vortex-solo-adapter], unknown: [center_of_mass], notes: 'The product
+        page links no STEP, but the file exists at the usual REV path. In brushless mode the data-port quadrature pins are not usable
+        unless Alternate Encoder Mode is set.'}, {id: rev.vortex-solo-adapter, category: motor_controller, name: NEO Vortex Solo Adapter,
+      manufacturer: REV Robotics, part_number: REV-11-2828, product_url: 'https://www.revrobotics.com/rev-11-2828/', sources: {s1: {
+          url: 'https://www.revrobotics.com/rev-11-2828/', kind: product_page, retrieved: 2026-12-25}, docs: {url: 'https://docs.revrobotics.com/brushless/neo/vortex/solo-adapter',
           kind: manual, retrieved: 2026-12-25}}, values: {body_length: {value: 28.2, unit: mm, status: manufacturer_verified, source: docs},
         through_bore: {value: 16.5, unit: mm, status: manufacturer_verified, source: docs}, mass: {value: 95, unit: g, status: manufacturer_verified,
           source: s1, note: 0.21 lb with wires}, phase_wire: {value: '12 AWG, 150 mm', unit: text, status: manufacturer_verified, source: s1}},

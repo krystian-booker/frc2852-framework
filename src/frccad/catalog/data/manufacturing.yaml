@@ -217,16 +217,18 @@
         90 degree (ISO 10642)', manufacturer: Unbrako, sources: {s1: {url: 'https://unbrako.com/images/downloads/engguide.pdf', kind: manual,
           retrieved: '2026-12-25'}, s2: {url: 'https://unbrako.com/images/downloads/Unbrako_US_Product_Guide.pdf', kind: datasheet,
           retrieved: '2026-12-25'}}, values: {head_angle: {value: 90, unit: deg, status: manufacturer_verified, source: s1, note: 90
-            to 92}}, options: [{size: M3, head_dia_max_mm: 6.72, head_height_mm: 1.7, hex_key_mm: 2.0, status: manufacturer_verified,
-          source: s1, stocked_lengths_mm: [6, 8, 10, 12, 15, 16, 20, 25, 30], lengths_source: s2}, {size: M4, head_dia_max_mm: 8.96,
-          head_height_mm: 2.3, hex_key_mm: 2.5, status: manufacturer_verified, source: s1, stocked_lengths_mm: [8, 10, 12, 15, 16, 18,
-            20, 25, 30, 35, 40], lengths_source: s2}, {size: M5, head_dia_max_mm: 11.2, head_height_mm: 2.8, hex_key_mm: 3.0, status: manufacturer_verified,
-          source: s1, stocked_lengths_mm: [8, 10, 12, 14, 15, 16, 18, 20, 25, 30, 35, 40, 45, 50], lengths_source: s2}, {size: M6, head_dia_max_mm: 13.44,
-          head_height_mm: 3.3, hex_key_mm: 4.0, status: manufacturer_verified, source: s1, stocked_lengths_mm: [8, 10, 12, 14, 15, 16,
-            18, 20, 25, 30, 35, 40, 45, 50], lengths_source: s2}, {size: M8, head_dia_max_mm: 17.92, head_height_mm: 4.4, hex_key_mm: 5.0,
+            to 92}}, options: [{size: M3, head_dia_max_mm: 6.72, head_height_mm: 1.86, hex_key_mm: 2.0, status: manufacturer_verified,
+          source: s1, stocked_lengths_mm: [6, 8, 10, 12, 15, 16, 20, 25, 30], lengths_source: s2, head_height_source: s2}, {size: M4,
+          head_dia_max_mm: 8.96, head_height_mm: 2.48, hex_key_mm: 2.5, status: manufacturer_verified, source: s1, stocked_lengths_mm: [
+            8, 10, 12, 15, 16, 18, 20, 25, 30, 35, 40], lengths_source: s2, head_height_source: s2}, {size: M5, head_dia_max_mm: 11.2,
+          head_height_mm: 3.1, hex_key_mm: 3.0, status: manufacturer_verified, source: s1, stocked_lengths_mm: [8, 10, 12, 14, 15, 16,
+            18, 20, 25, 30, 35, 40, 45, 50], lengths_source: s2, head_height_source: s2}, {size: M6, head_dia_max_mm: 13.44, head_height_mm: 3.72,
+          hex_key_mm: 4.0, status: manufacturer_verified, source: s1, stocked_lengths_mm: [8, 10, 12, 14, 15, 16, 18, 20, 25, 30, 35,
+            40, 45, 50], lengths_source: s2, head_height_source: s2}, {size: M8, head_dia_max_mm: 17.92, head_height_mm: 4.96, hex_key_mm: 5.0,
           status: manufacturer_verified, source: s1, stocked_lengths_mm: [10, 12, 15, 16, 18, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70],
-          lengths_source: s2}], unknown: [M2 and M2.5 flat heads]}, {id: unbrako.shoulder-screw-metric, category: fastener, name: 'Socket
-        head shoulder screw, metric', manufacturer: Unbrako, sources: {s1: {url: 'https://unbrako.com/images/downloads/engguide.pdf',
+          lengths_source: s2, head_height_source: s2}], unknown: [M2 and M2.5 flat heads], notes: 'head_dia_max_mm is the theoretical
+        sharp-corner diameter; a real head is smaller (M3: 5.82 mm minimum).'}, {id: unbrako.shoulder-screw-metric, category: fastener,
+      name: 'Socket head shoulder screw, metric', manufacturer: Unbrako, sources: {s1: {url: 'https://unbrako.com/images/downloads/engguide.pdf',
           kind: manual, retrieved: '2026-12-25'}, s2: {url: 'https://unbrako.com/images/downloads/Unbrako_US_Product_Guide.pdf', kind: datasheet,
           retrieved: '2026-12-25'}}, options: [{shoulder_mm: 6, thread: M5, head_dia_mm: 10, head_height_mm: 4.5, hex_key_mm: 3, status: manufacturer_verified,
           source: s1}, {shoulder_mm: 8, thread: M6, head_dia_mm: 13, head_height_mm: 5.5, hex_key_mm: 4, status: manufacturer_verified,
@@ -561,18 +563,18 @@
         fit drill bushing (ANSI type P and H), manufacturer: McMaster-Carr, product_url: 'https://www.mcmaster.com/bearings/id~0-201/',
       sources: {s1: {url: 'https://www.mcmaster.com/bearings/id~0-201/', kind: product_page, retrieved: '2026-12-25'}, s2: {url: 'https://www.carrlane.com/engineering-resources/technical-information/manual-workholding/drill-bushings/installation-and-technical-data',
           kind: manual, retrieved: '2026-12-25'}}, values: {bore_tolerance: {value: +.0001/+.0004, unit: in, status: manufacturer_verified,
-          source: s1}, od_oversize_small: {value: +.0013/+.0016, unit: in, status: manufacturer_verified, source: s1, note: '1/4, 5/16
-            and 3/8 in OD'}, od_oversize_half: {value: +.0014/+.0017, unit: in, status: manufacturer_verified, source: s1, note: 1/2
-            in OD}, hardness: {value: 61, unit: HRC, status: manufacturer_verified, source: s1}, length_rule: {value: 2.0, unit: '',
-          status: manufacturer_verified, source: s2, note: times the hole diameter. recommended guide length}, chip_clearance_aluminum: {
-          value: 1.0, unit: '', status: manufacturer_verified, source: s2, note: times the drill diameter. at least one drill diameter
-            for aluminium and steel}, steel_plate_hole_3_8: {value: .3757-.3760, unit: in, status: manufacturer_verified, source: s2,
-          note: 'reamed hole in steel or iron, not for printed plastic'}}, options: [{part_number: 8491A038, drill: '#30', bore_in: 0.1285,
-          od: 1/4, od_nominal_in: 0.25, length_in: 0.25, style: headless press fit (P), status: manufacturer_verified, source: s1},
-        {part_number: 8491A058, drill: '#30', bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 0.375, style: headless press
-            fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A078, drill: '#30', bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25,
-          length_in: 0.5, style: headless press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A067, drill: '#30',
-          bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 0.75, style: headless press fit (P), status: manufacturer_verified,
+          source: s1, note: the .257 in (F) bore is +.0001/+.0005}, od_oversize_small: {value: +.0013/+.0016, unit: in, status: manufacturer_verified,
+          source: s1, note: '1/4, 5/16 and 3/8 in OD'}, od_oversize_half: {value: +.0014/+.0017, unit: in, status: manufacturer_verified,
+          source: s1, note: 1/2 in OD}, hardness: {value: 61, unit: HRC, status: manufacturer_verified, source: s1}, length_rule: {
+          value: 2.0, unit: '', status: manufacturer_verified, source: s2, note: times the hole diameter. recommended guide length},
+        chip_clearance_aluminum: {value: 1.0, unit: '', status: manufacturer_verified, source: s2, note: times the drill diameter. at
+            least one drill diameter for aluminium and steel}, steel_plate_hole_3_8: {value: .3757-.3760, unit: in, status: manufacturer_verified,
+          source: s2, note: 'reamed hole in steel or iron, not for printed plastic'}}, options: [{part_number: 8491A038, drill: '#30',
+          bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 0.25, style: headless press fit (P), status: manufacturer_verified,
+          source: s1}, {part_number: 8491A058, drill: '#30', bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 0.375, style: headless
+            press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A078, drill: '#30', bore_in: 0.1285, od: 1/4,
+          od_nominal_in: 0.25, length_in: 0.5, style: headless press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A067,
+          drill: '#30', bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 0.75, style: headless press fit (P), status: manufacturer_verified,
           source: s1}, {part_number: 8491A779, drill: '#30', bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 1.0, style: headless
             press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A032, drill: '#30', bore_in: 0.1285, od: 5/16,
           od_nominal_in: 0.3125, length_in: 0.5, style: headless press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A094,

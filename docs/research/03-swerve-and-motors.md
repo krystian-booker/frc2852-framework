@@ -9,10 +9,10 @@ Words used for confidence: **published** means the manufacturer states it. **Mea
 1. **The MK4i is still sold and has a simple, regular frame interface.** One symmetric part fits all four corners. It bolts to 2 x 1 in tube with six 10-32 x 2.5 in screws at 4.5, 5.5 and 6.5 in from the outer frame corner along each leg, 0.5 in from the outer edge. The steering axis is 2.625 in from both outer edges.
 2. **The frame tubes must stop short of the corner.** A 2 x 1 in tube has to start at least 4.20 in from the outer corner (measured by collision test; SDS publishes no number). Starting at 4.25 in gives rail length = outer frame dimension - 8.5 in.
 3. **NEO V1.1 and NEO Vortex are both documented in the MK4i, but not with the same parts.** Both use the 8 mm keyed shaft and the same 14-tooth pinion. The Vortex also needs its own 8 mm shaft (REV-21-2807) and a 0.063 in semicircle spacer under each motor.
-4. **The Vortex mounting screws have no depth margin.** The SDS stack-up gives 0.2526 in of engagement (calculated). REV's absolute maximum is 0.25 in, and going deeper permanently damages the controller.
+4. **The Vortex mounting screws are nominally 0.0025 in too long.** The SDS stack-up gives 0.2525 in of engagement (calculated). REV's absolute maximum is 0.25 in, and going deeper permanently damages the controller.
 5. **"NEO" is ambiguous.** NEO V1.1 is discontinued. Its replacement, NEO 2.0, has a different shaft (15-tooth spline), body and thread depth. No SDS page I read mentions NEO 2.0. The framework must ask which one the team owns.
 6. **Motor constants come in incompatible sets.** The NEO V1.1 page gives a stall torque of 2.6 N m (empirical) and 3.75 N m (theoretical). REV's dynamometer table says 3.0 N m. The NEO 2.0 page gives only the theoretical 3.75 N m. Comparing across sets gives wrong answers.
-7. **Some Vortex motors cracked in the MK4i.** A REV representative said publicly that the machined faceplates, date code 2024/12 or later, are the ones to look for in inverted modules such as the MK4i. This is an inspection rule, not a geometry rule.
+7. **Some Vortex motors cracked in the MK4i.** A REV representative said publicly that the machined faceplates, date code 2024/12 or later, are the ones to look for in inverted modules such as the MK4i. This is an inspection rule, not a geometry rule. Newer motors carry a 4-digit YYWW mark instead (year, week), so accept about 2449 or later; a mark of 2412 is March 2024 and is too old ([REV staff](https://www.chiefdelphi.com/t/471083/253)).
 8. **The CAD needs cleaning before use.** The MK4i STEP has all three gear sets overlapping in the same space and an old NEO body. There is no Vortex version. One SDS "CAD" link is a Parasolid file, which our CAD kernel cannot read.
 9. **No CAD redistribution permission was found** at REV or SDS. Download from the vendor and store only the URL, size and SHA-256.
 
@@ -110,7 +110,7 @@ Both motors hang down from the motor plate, shaft up. Each NEO or Vortex uses **
 
 **Screw depth in the Vortex stack (calculated):**
 
-> 1.500 in screw - 0.060 in plate under the head - 1.125 in spacer - 0.0625 in semicircle spacer = 0.2526 in
+> 1.500 in screw - 0.060 in plate under the head - 1.125 in spacer - 0.0625 in semicircle spacer = 0.2525 in
 
 REV calls [0.25 in the absolute maximum](https://docs.revrobotics.com/brushless/spark-flex/spark-flex-feature-description/mounting-holes) and warns that longer engagement permanently damages the controller. Without the semicircle spacer the depth would be 0.315 in, which is far too deep. Rule for students: never leave the spacer out, and check each screw against the depth gauge etched on the side of the SPARK Flex.
 
@@ -269,7 +269,7 @@ Every STEP file below opened in build123d 0.15.0. Sizes and hashes were taken on
 9. **STEP filter for the MK4i.** After import, keep one double gear and one offset gear for the chosen ratio, drop the rest and swap in the correct motor model. Without this, mass and collision checks on the module are wrong. For most robot designs a simplified envelope is better than 125 solids.
 10. **CAD downloader.** Store URL, byte count and SHA-256. Check that the file begins with `ISO-10303-21` and ends with `END-ISO-10303-21` before importing. Do not commit vendor CAD. When a hash changes, warn and re-measure.
 11. **Exact ratios.** Store tooth counts and compute ratios as fractions (steering is 150/7). Speed calculations must say which free speed they use.
-12. **Build checklist output.** For an MK4i with Vortex motors, print these: semicircle spacer fitted, screw depth gauged, faceplate date code 2024/12 or later, SPARK Flex white dot present if old stock, bevel direction set.
+12. **Build checklist output.** For an MK4i with Vortex motors, print these: semicircle spacer fitted, screw depth gauged, faceplate mark 202412 or later (6 digits, YYYYMM) or about 2449 or later (4 digits, YYWW), SPARK Flex white dot present if old stock, bevel direction set.
 
 ## Conflicts between sources
 

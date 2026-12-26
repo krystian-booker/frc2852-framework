@@ -169,7 +169,7 @@ team_update_process:
     - {id: TU17, date: 2026-03-17, rules: [G415, G416, G417]}
     - {id: TU19, date: 2026-03-31, rules: [G415, G416]}
   robot_rule_log_2025:
-    - {id: TU00, date: 2025-01-04, rules: [R101, R103, R302, R304, R501, R504, R602, R609, R614, R619, R701, R702, R703, R704, R707, R901, R907], note: bumper section rewritten, weight limit fell from 125 lb to 115 lb and FRAME PERIMETER became ROBOT PERIMETER}
+    - {id: TU00, date: 2025-01-04, rules: [R101, R103, R302, R304, R501, R504, R602, R609, R614, R619, R701, R702, R703, R704, R707, R716, R901, R907], note: R716 was removed; bumper section rewritten, weight limit fell from 125 lb to 115 lb and FRAME PERIMETER became ROBOT PERIMETER}
     - {id: TU01, date: 2025-01-07, rules: [R402, R406, G415]}
     - {id: TU03, date: 2025-01-14, rules: [R402, R407]}
     - {id: TU06, date: 2025-01-24, rules: [R404]}
@@ -787,7 +787,7 @@ seasons:
     possession_limit:
       value: null
       unit: count
-      note: No control limit for FUEL was found in the 2026 manual. Up to 8 FUEL may be preloaded per robot.
+      note: The manual says there is no limit (section 5.10, page 32: a ROBOT may CONTROL any number of SCORING ELEMENTS after the start of the MATCH). Up to 8 FUEL may be preloaded per robot (page 43).
       status: manufacturer_verified
       source: {doc: manual_2026, page: 43}
     field:
@@ -805,7 +805,7 @@ seasons:
         - {id: TRENCH, width: {value: 65.65, unit: in}, depth: {value: 47.0, unit: in}, height: {value: 40.25, unit: in}, passage_width: {value: 50.34, unit: in}, passage_height: {value: 22.25, unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 25}}
         - {id: TRENCH_ACCEPTANCE, passage_height_range: {value: [22.0, 22.5], unit: in}, status: manufacturer_verified, source: {doc: field_acceptance_2026}}
         - {id: TOWER, width: {value: 49.25, unit: in}, depth: {value: 45.0, unit: in}, height: {value: 78.25, unit: in}, rung_diameter: {value: 1.66, unit: in}, rung_heights: {value: [27.0, 45.0, 63.0], unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 27}}
-        - {id: DEPOT, width: {value: 42.0, unit: in}, depth: {value: 27.0, unit: in}, barrier_height: {value: 1.0, unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 26}}
+        - {id: DEPOT, width: {value: 42.0, unit: in}, depth: {value: 27.0, unit: in}, barrier_height: {value: 1.0, unit: in}, barrier_height_installed: {value: 1.125, unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 26}}
         - {id: OUTPOST_OPENING, width: {value: 31.8, unit: in}, height: {value: 7.0, unit: in}, bottom_height: {value: 28.1, unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 31}}
         - {id: GUARDRAIL, height: {value: 20.0, unit: in}, gate_width: {value: 38.0, unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 19}}
       cad:
@@ -1051,7 +1051,7 @@ seasons:
         parameters: {motor_count_max: {value: null, unit: count}}
         interpretation: No total limit. NEO, NEO 550 and NEO Vortex were all listed.
         checkable: automatic
-        updated_by: []
+        updated_by: [TU00]
         status: manufacturer_verified
         source: {doc: manual_2025, page: 89-90}
       - id: R502
@@ -1088,7 +1088,7 @@ seasons:
           power_distribution_part_numbers: {value: [am-2856, 217-4244, 14-806880, 24-806880, REV-11-1850], unit: part_number}
         interpretation: 2026 added the AndyMark distribution device am-5754.
         checkable: automatic
-        updated_by: [TU16]
+        updated_by: [TU00, TU16]
         status: manufacturer_verified
         source: {doc: manual_2025, page: 96}
       - id: R622
@@ -1112,7 +1112,7 @@ seasons:
         parameters: {controller_part_numbers: {value: [am3000, am3000a], unit: part_number}}
         interpretation: Same hardware as 2026, different image version.
         checkable: automatic
-        updated_by: []
+        updated_by: [TU00]
         status: manufacturer_verified
         source: {doc: manual_2025, page: 103}
       - id: R807

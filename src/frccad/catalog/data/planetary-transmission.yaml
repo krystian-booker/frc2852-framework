@@ -110,26 +110,27 @@
         ultimate values at the OUTPUT of that stage, not working loads; REV warns that shock and cantilever loads reduce them. Cartridges
         are supplied greased. Stack with the highest reduction closest to the motor.'}, {id: rev.maxplanetary-hardware, category: fastener,
       name: MAXPlanetary assembly screws by stage count, manufacturer: REV Robotics, part_number: REV-25-2107, product_url: 'https://www.revrobotics.com/maxplanetary-system-kit/',
-      sources: {s1: {url: 'https://docs.revrobotics.com/ion-build/build-guides/maxplanetary-gearbox-assembly', kind: manual, retrieved: 2026-12-25},
-        s2: {url: 'https://www.revrobotics.com/maxplanetary-system-kit/', kind: product_page, retrieved: 2026-12-25}}, values: {hex_key: {
-          value: 0.15625, unit: in, status: manufacturer_verified, source: s1, note: 5/32 in}}, options: [{cartridges_including_brake: 0,
-          screw: 10-32 x 0.5 in socket head, screw_length_in: 0.5, quantity: 2, in_base_kit: true, gearbox_length_in: 1.5, status: manufacturer_verified,
-          source: s1}, {cartridges_including_brake: 1, screw: 10-32 x 1.0 in socket head, screw_length_in: 1.0, quantity: 2, in_base_kit: true,
-          gearbox_length_in: 2.0, status: manufacturer_verified, source: s1}, {cartridges_including_brake: 2, screw: 10-32 x 1.5 in
-            socket head, screw_length_in: 1.5, quantity: 2, in_base_kit: true, gearbox_length_in: 2.5, status: manufacturer_verified,
-          source: s1}, {cartridges_including_brake: 3, screw: 10-32 x 2.0 in socket head, screw_length_in: 2.0, quantity: 2, in_base_kit: true,
-          gearbox_length_in: 3.0, status: manufacturer_verified, source: s1}, {cartridges_including_brake: 4, screw: 10-32 x 2.5 in
-            socket head, screw_length_in: 2.5, quantity: 2, in_base_kit: false, gearbox_length_in: 3.5, status: manufacturer_verified,
-          source: s1}], unknown: [tightening_torque], notes: '4 = three reductions plus the brake cartridge. The 3.5 in total length
-        for 4 cartridges is the published 0.5 in step continued, not a published figure.'}, {id: rev.maxplanetary-brake-cartridge, category: gear_stage,
-      name: 'MAXPlanetary 1:1 Brake Cartridge (mechanical no-back)', manufacturer: REV Robotics, part_number: REV-21-2131, product_url: 'https://www.revrobotics.com/rev-21-2131/',
-      cad_url: 'https://revrobotics.com/content/cad/REV-21-2131.STEP', datasheet_url: 'https://revrobotics.com/content/docs/REV-21-2131-DR.PDF',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2131/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://revrobotics.com/content/docs/REV-21-2131-DR.PDF',
-          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://docs.revrobotics.com/ion-build/motion/maxplanetary-system/system-features',
-          kind: manual, retrieved: 2026-12-25}}, values: {ratio: {value: 1, unit: ratio, status: manufacturer_verified, source: s1},
-        mass: {value: 154, unit: g, status: manufacturer_verified, source: s1}, static_output_torque_no_failure: {value: 1200, unit: N*m,
-          status: manufacturer_verified, source: s1}, working_output_torque: {value: 16.95, unit: N*m, status: manufacturer_verified,
-          source: s1, note: 150 in-lb. This is the number to design to}, unlock_torque_fraction_of_load: {value: 0.8, unit: ratio, status: manufacturer_verified,
+      sources: {s1: {url: 'https://docs.revrobotics.com/ion-build/build-guides/maxplanetary-gearbox-assembly/neo-and-other-500-motors',
+          kind: manual, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/maxplanetary-system-kit/', kind: product_page,
+          retrieved: 2026-12-25}}, values: {hex_key: {value: 0.15625, unit: in, status: manufacturer_verified, source: s1, note: 5/32
+            in}}, options: [{cartridges_including_brake: 0, screw: 10-32 x 0.5 in socket head, screw_length_in: 0.5, quantity: 2, in_base_kit: true,
+          gearbox_length_in: 1.5, status: manufacturer_verified, source: s1}, {cartridges_including_brake: 1, screw: 10-32 x 1.0 in
+            socket head, screw_length_in: 1.0, quantity: 2, in_base_kit: true, gearbox_length_in: 2.0, status: manufacturer_verified,
+          source: s1}, {cartridges_including_brake: 2, screw: 10-32 x 1.5 in socket head, screw_length_in: 1.5, quantity: 2, in_base_kit: true,
+          gearbox_length_in: 2.5, status: manufacturer_verified, source: s1}, {cartridges_including_brake: 3, screw: 10-32 x 2.0 in
+            socket head, screw_length_in: 2.0, quantity: 2, in_base_kit: true, gearbox_length_in: 3.0, status: manufacturer_verified,
+          source: s1}, {cartridges_including_brake: 4, screw: 10-32 x 2.5 in socket head, screw_length_in: 2.5, quantity: 2, in_base_kit: false,
+          gearbox_length_in: 3.5, status: manufacturer_verified, source: s1}], unknown: [tightening_torque], notes: '4 = three reductions
+        plus the brake cartridge. The 3.5 in total length for 4 cartridges is the published 0.5 in step continued, not a published figure.'},
+    {id: rev.maxplanetary-brake-cartridge, category: gear_stage, name: 'MAXPlanetary 1:1 Brake Cartridge (mechanical no-back)', manufacturer: REV
+        Robotics, part_number: REV-21-2131, product_url: 'https://www.revrobotics.com/rev-21-2131/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2131.STEP',
+      datasheet_url: 'https://revrobotics.com/content/docs/REV-21-2131-DR.PDF', sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2131/',
+          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://revrobotics.com/content/docs/REV-21-2131-DR.PDF', kind: drawing,
+          retrieved: 2026-12-25}, s3: {url: 'https://docs.revrobotics.com/ion-build/motion/maxplanetary-system/system-features', kind: manual,
+          retrieved: 2026-12-25}}, values: {ratio: {value: 1, unit: ratio, status: manufacturer_verified, source: s1}, mass: {value: 154,
+          unit: g, status: manufacturer_verified, source: s1}, static_output_torque_no_failure: {value: 1200, unit: N*m, status: manufacturer_verified,
+          source: s1}, working_output_torque: {value: 16.95, unit: N*m, status: manufacturer_verified, source: s1, note: 150 in-lb.
+            This is the number to design to}, unlock_torque_fraction_of_load: {value: 0.8, unit: ratio, status: manufacturer_verified,
           source: s1, note: the motor needs about 80 % of the load torque to release the brake}, stack_pitch: {value: 12.7, unit: mm,
           status: manufacturer_verified, source: s2}, length_including_splines: {value: 16.2, unit: mm, status: manufacturer_verified,
           source: s2}, width: {value: 61.9, unit: mm, status: manufacturer_verified, source: s2}, height: {value: 50.8, unit: mm, status: manufacturer_verified,
@@ -214,9 +215,10 @@
           source: s1}, {input: Kraken X44 / Minion kit, part_number: REV-21-2139, price_usd: 16.25, status: manufacturer_verified, source: s4},
         {input: 775 kit (5 mm shaft), part_number: REV-21-2118, price_usd: 6.5, mass_g: 18.1, cad_url: 'https://revrobotics.com/content/cad/REV-21-2118.STEP',
           status: manufacturer_verified, source: s5}], prices: [{value: 8.75, currency: USD, source: s1, retrieved: 2026-12-25, note: 'range
-            8.75 to 10.00 for 2108, 2110 and 2138'}], notes: 'REV: a 1:1 gearbox (no cartridge) requires shortening the shaft of a NEO
-        1.1, Falcon 500 or Kraken X60. Vortex uses REV-21-2130 instead of these couplers.'}, {id: rev.maxplanetary-maxspline-output-coupler,
-      category: hub, name: MAXPlanetary MAXSpline Output Coupler, manufacturer: REV Robotics, part_number: REV-21-3630, product_url: 'https://www.revrobotics.com/rev-21-3630/',
+            8.75 to 10.00 for 2108, 2110 and 2138'}], notes: 'REV: with no cartridge, the motor shaft must be shortened on NEO 1.1,
+        NEO 2.0, Falcon 500 and Kraken X60. With one cartridge, the Kraken X60 shaft must still be shortened, or the motor is damaged.
+        Vortex uses REV-21-2130 instead of these couplers.'}, {id: rev.maxplanetary-maxspline-output-coupler, category: hub, name: MAXPlanetary
+        MAXSpline Output Coupler, manufacturer: REV Robotics, part_number: REV-21-3630, product_url: 'https://www.revrobotics.com/rev-21-3630/',
       cad_url: 'https://revrobotics.com/content/cad/REV-21-3630.STEP', datasheet_url: 'https://revrobotics.com/content/docs/REV-21-3630-DR.PDF',
       sources: {s1: {url: 'https://www.revrobotics.com/rev-21-3630/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://revrobotics.com/content/docs/REV-21-3630-DR.PDF',
           kind: drawing, retrieved: 2026-12-25}}, values: {mass: {value: 58, unit: g, status: manufacturer_verified, source: s1}, spigot_outside_diameter: {
@@ -769,76 +771,81 @@
         s1: {url: 'https://www.gates.com/content/dam/documents-library/catalogs/light-power-and-precision-manual.pdf', kind: manual,
           retrieved: 2026-12-25}}, values: {pitch: {value: 5, unit: mm, status: manufacturer_verified, source: s1}, base_width_of_table: {
           value: 9, unit: mm, status: manufacturer_verified, source: s1}, minimum_recommended_grooves: {value: 14, unit: teeth, status: manufacturer_verified,
-          source: s1}, width_multipliers: {value: {9: 1.0, 15: 1.89, 25: 3.38}, unit: '', status: manufacturer_verified, source: s1,
-          note: factor for each belt width in mm.}, length_factors: {value: {70-87: 0.8, 88-110: 0.9, 111-168: 1.0, 169-218: 1.1, 219+: 1.2},
-          unit: '', status: manufacturer_verified, source: s1, note: factor for each range of belt teeth.}, teeth_in_mesh_factors: {
-          value: {6: 1.0, 5: 0.8, 4: 0.6, 3: 0.4}, unit: '', status: manufacturer_verified, source: s1, note: factor for each number
-            of teeth in mesh. 6 means 6 or more; redesign the drive at 2 or fewer}, minimum_static_tension_per_span: {value: {9: 8.1,
-            15: 13.5, 25: 22.5}, unit: lb, status: manufacturer_verified, source: s1, note: for each belt width in mm.}, general_static_tension_per_span: {
-          value: {9: 10, 15: 19, 20: 26, 25: 34}, unit: lb, status: manufacturer_verified, source: s1, note: for each belt width in
-            mm.}, small_sprocket_grooves_of_table: {value: [14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48, 56, 64, 72], unit: teeth,
-          status: manufacturer_verified, source: s1}, recommended_service_factor: {value: [1.5, 2.0], unit: '', status: manufacturer_verified,
-          source: s1, note: range of a factor.}}, options: [{rpm: 200, torque_lb_in: [19.0, 22.3, 25.7, 29.3, 33.0, 36.9, 40.9, 45.1,
-            53.8, 63.1, 73.0, 83.5, 94.5, 113.3, 129.5, 145.7], status: manufacturer_verified, source: s1}, {rpm: 500, torque_lb_in: [
-            15.3, 17.9, 20.6, 23.4, 26.3, 29.3, 32.4, 35.6, 42.2, 49.2, 56.5, 64.3, 72.3, 86.2, 98.5, 110.8], status: manufacturer_verified,
-          source: s1}, {rpm: 1000, torque_lb_in: [13.0, 15.2, 17.4, 19.8, 22.1, 24.6, 27.1, 29.7, 35.1, 40.7, 46.5, 52.6, 58.9, 70.0,
-            79.9, 89.8], status: manufacturer_verified, source: s1}, {rpm: 2000, torque_lb_in: [11.1, 12.9, 14.7, 16.6, 18.6, 20.6,
-            22.7, 24.7, 29.0, 33.5, 38.1, 42.8, 47.6, 56.2, 63.9, 71.4], status: manufacturer_verified, source: s1}, {rpm: 3000, torque_lb_in: [
-            10.0, 11.7, 13.3, 15.0, 16.7, 18.5, 20.3, 22.1, 25.8, 29.7, 33.5, 37.5, 41.5, 48.5, 54.6, 60.5], status: manufacturer_verified,
-          source: s1}, {rpm: 5000, torque_lb_in: [8.8, 10.2, 11.6, 13.1, 14.5, 15.9, 17.4, 18.9, 21.8, 24.7, 27.6, 30.4, 33.1, 37.4,
-            40.6, 43.0], status: manufacturer_verified, source: s1}, {rpm: 8000, torque_lb_in: [7.8, 8.9, 10.1, 11.2, 12.3, 13.4, 14.4,
-            15.4, 17.3, 19.0, 20.4, 21.5, 22.3], status: manufacturer_verified, source: s1}], notes: 'options = rated torque in lb-in
-        on the small sprocket for a 9 mm belt, one column per groove count in small_sprocket_grooves_of_table. The rows for 10 to 200
-        rpm are identical, so the 200 rpm row covers all lower speeds. Corrected rating = table x width multiplier x length factor x
-        teeth-in-mesh factor; divide by the service factor. Belts under 70 teeth have no published length factor. Ratings are for long
-        industrial life with set tension, not a breaking load.'}, {id: gates.5mgt-rating, category: belt, name: PowerGrip GT3 5MGT belt
-        rating table, manufacturer: Gates, product_url: 'https://www.gates.com/content/dam/documents-library/catalogs/light-power-and-precision-manual.pdf',
+          source: s1, note: smallest drive sprocket in the torque table; nothing smaller has a published rating}, width_multipliers: {
+          value: {9: 1.0, 15: 1.89, 25: 3.38}, unit: '', status: manufacturer_verified, source: s1, note: factor for each belt width
+            in mm.}, length_factors: {value: {70-87: 0.8, 88-110: 0.9, 111-168: 1.0, 169-218: 1.1, 219+: 1.2}, unit: '', status: manufacturer_verified,
+          source: s1, note: factor for each range of belt teeth.}, teeth_in_mesh_factors: {value: {6: 1.0, 5: 0.8, 4: 0.6, 3: 0.4},
+          unit: '', status: manufacturer_verified, source: s1, note: factor for each number of teeth in mesh. 6 means 6 or more; redesign
+            the drive at 2 or fewer}, minimum_static_tension_per_span: {value: {9: 8.1, 15: 13.5, 25: 22.5}, unit: lb, status: manufacturer_verified,
+          source: s1, note: for each belt width in mm.}, general_static_tension_per_span: {value: {9: 10, 15: 19, 20: 26, 25: 34}, unit: lb,
+          status: manufacturer_verified, source: s1, note: for each belt width in mm.}, small_sprocket_grooves_of_table: {value: [14,
+            16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48, 56, 64, 72], unit: teeth, status: manufacturer_verified, source: s1}, recommended_service_factor: {
+          value: [1.5, 2.0], unit: '', status: manufacturer_verified, source: s1, note: range of a factor.}, minimum_inside_idler_grooves: {
+          value: 14, unit: teeth, status: manufacturer_verified, source: s1, note: 'Table 9, idler sizes only'}}, options: [{rpm: 200,
+          torque_lb_in: [19.0, 22.3, 25.7, 29.3, 33.0, 36.9, 40.9, 45.1, 53.8, 63.1, 73.0, 83.5, 94.5, 113.3, 129.5, 145.7], status: manufacturer_verified,
+          source: s1}, {rpm: 500, torque_lb_in: [15.3, 17.9, 20.6, 23.4, 26.3, 29.3, 32.4, 35.6, 42.2, 49.2, 56.5, 64.3, 72.3, 86.2,
+            98.5, 110.8], status: manufacturer_verified, source: s1}, {rpm: 1000, torque_lb_in: [13.0, 15.2, 17.4, 19.8, 22.1, 24.6,
+            27.1, 29.7, 35.1, 40.7, 46.5, 52.6, 58.9, 70.0, 79.9, 89.8], status: manufacturer_verified, source: s1}, {rpm: 2000, torque_lb_in: [
+            11.1, 12.9, 14.7, 16.6, 18.6, 20.6, 22.7, 24.7, 29.0, 33.5, 38.1, 42.8, 47.6, 56.2, 63.9, 71.4], status: manufacturer_verified,
+          source: s1}, {rpm: 3000, torque_lb_in: [10.0, 11.7, 13.3, 15.0, 16.7, 18.5, 20.3, 22.1, 25.8, 29.7, 33.5, 37.5, 41.5, 48.5,
+            54.6, 60.5], status: manufacturer_verified, source: s1}, {rpm: 5000, torque_lb_in: [8.8, 10.2, 11.6, 13.1, 14.5, 15.9, 17.4,
+            18.9, 21.8, 24.7, 27.6, 30.4, 33.1, 37.4, 40.6, 43.0], status: manufacturer_verified, source: s1}, {rpm: 8000, torque_lb_in: [
+            7.8, 8.9, 10.1, 11.2, 12.3, 13.4, 14.4, 15.4, 17.3, 19.0, 20.4, 21.5, 22.3], status: manufacturer_verified, source: s1}],
+      notes: 'options = rated torque in lb-in on the small sprocket for a 9 mm belt, one column per groove count in small_sprocket_grooves_of_table.
+        The rows for 10 to 200 rpm are identical, so the 200 rpm row covers all lower speeds. Corrected rating = table x width multiplier
+        x length factor x teeth-in-mesh factor; divide by the service factor. Belts under 70 teeth have no published length factor.
+        Ratings are for long industrial life with set tension, not a breaking load.'}, {id: gates.5mgt-rating, category: belt, name: PowerGrip
+        GT3 5MGT belt rating table, manufacturer: Gates, product_url: 'https://www.gates.com/content/dam/documents-library/catalogs/light-power-and-precision-manual.pdf',
       datasheet_url: 'https://www.gates.com/content/dam/documents-library/catalogs/light-power-and-precision-manual.pdf', sources: {
         s1: {url: 'https://www.gates.com/content/dam/documents-library/catalogs/light-power-and-precision-manual.pdf', kind: manual,
           retrieved: 2026-12-25}}, values: {pitch: {value: 5, unit: mm, status: manufacturer_verified, source: s1}, base_width_of_table: {
-          value: 15, unit: mm, status: manufacturer_verified, source: s1}, minimum_recommended_grooves: {value: 14, unit: teeth, status: manufacturer_verified,
-          source: s1}, width_multipliers: {value: {9: 0.54, 15: 1.0, 20: 1.4, 25: 1.82}, unit: '', status: manufacturer_verified, source: s1,
-          note: factor for each belt width in mm.}, length_factors: {value: {40-42: 0.65, 43-51: 0.7, 52-62: 0.75, 63-74: 0.8, 75-89: 0.85,
-            90-107: 0.9, 108-129: 0.95, 130-155: 1.0, 156-186: 1.05, 187-225: 1.1, 226-270: 1.15, 271-324: 1.2, 325-391: 1.25, 392-400: 1.3},
-          unit: '', status: manufacturer_verified, source: s1, note: factor for each range of belt teeth.}, teeth_in_mesh_factors: {
-          value: {6: 1.0, 5: 0.8, 4: 0.6, 3: 0.4}, unit: '', status: manufacturer_verified, source: s1, note: factor for each number
-            of teeth in mesh. 6 means 6 or more; redesign the drive at 2 or fewer}, minimum_static_tension_per_span: {value: {9: 9.0,
-            12: 12.0, 15: 15.0, 25: 25.0}, unit: lb, status: manufacturer_verified, source: s1, note: for each belt width in mm.}, general_static_tension_per_span: {
-          value: {9: 27, 12: 38, 15: 50, 20: 70, 25: 91}, unit: lb, status: manufacturer_verified, source: s1, note: for each belt width
-            in mm.}, small_sprocket_grooves_of_table: {value: [18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 40, 44, 48, 52, 56, 60, 64, 68,
-            72, 80], unit: teeth, status: manufacturer_verified, source: s1}, recommended_service_factor: {value: [1.5, 2.0], unit: '',
-          status: manufacturer_verified, source: s1, note: range of a factor.}}, options: [{rpm: 10, torque_lb_in: [101.5, 120.8, 140.1,
-            159.2, 178.2, 197.1, 216.1, 234.8, 253.5, 272.2, 309.2, 346.1, 382.8, 419.2, 455.6, 491.7, 527.6, 563.5, 599.1, 670.2],
-          status: manufacturer_verified, source: s1}, {rpm: 200, torque_lb_in: [70.59, 86.46, 102.3, 118.0, 133.5, 149.0, 164.5, 179.8,
-            195.1, 210.3, 240.5, 270.5, 300.4, 329.9, 359.3, 388.6, 417.6, 446.6, 475.4, 532.7], status: manufacturer_verified, source: s1},
-        {rpm: 500, torque_lb_in: [61.13, 75.94, 90.77, 105.4, 119.9, 134.3, 148.7, 163.0, 177.2, 191.4, 219.4, 247.4, 275.1, 302.5,
-            329.8, 357.0, 383.9, 410.8, 437.4, 490.4], status: manufacturer_verified, source: s1}, {rpm: 1000, torque_lb_in: [53.96,
-            67.98, 82.0, 95.8, 109.5, 123.1, 136.8, 150.2, 163.6, 177.0, 203.4, 229.7, 255.8, 281.6, 307.3, 332.8, 358.0, 383.2, 408.1,
-            457.8], status: manufacturer_verified, source: s1}, {rpm: 2000, torque_lb_in: [46.76, 59.98, 73.18, 86.16, 99.05, 111.8,
-            124.6, 137.3, 149.8, 162.4, 187.1, 211.7, 236.0, 260.0, 283.8, 307.5, 330.8, 354.0, 377.0, 422.5], status: manufacturer_verified,
-          source: s1}, {rpm: 5000, torque_lb_in: [37.03, 49.09, 61.11, 72.9, 84.56, 96.1, 107.6, 118.9, 130.1, 141.3, 163.1, 184.5,
-            205.5, 226.0, 246.1, 265.7, 284.8, 303.5, 321.6], status: manufacturer_verified, source: s1}, {rpm: 8000, torque_lb_in: [
-            31.67, 43.0, 54.24, 65.22, 76.01, 86.63, 97.15, 107.4, 117.5, 127.5, 146.7, 165.2, 182.9], status: manufacturer_verified,
-          source: s1}], notes: 'options = rated torque in lb-in on the small sprocket for a 15 mm belt. Compared with the 5M HTD table
-        at the same width and tooth count, these ratings are about 1.5 to 1.8 times higher at 200 rpm and the gap grows with speed.
-        They apply only with matching GT-profile pulleys. No FRC vendor list for 5MGT belts was found.'}, {id: gates.3mgt-rating, category: belt,
-      name: PowerGrip GT3 3MGT belt rating table, manufacturer: Gates, product_url: 'https://www.gates.com/content/dam/documents-library/catalogs/light-power-and-precision-manual.pdf',
+          value: 15, unit: mm, status: manufacturer_verified, source: s1}, minimum_recommended_grooves: {value: 18, unit: teeth, status: manufacturer_verified,
+          source: s1, note: smallest drive sprocket in the torque table; nothing smaller has a published rating}, width_multipliers: {
+          value: {9: 0.54, 15: 1.0, 20: 1.4, 25: 1.82}, unit: '', status: manufacturer_verified, source: s1, note: factor for each belt
+            width in mm.}, length_factors: {value: {40-42: 0.65, 43-51: 0.7, 52-62: 0.75, 63-74: 0.8, 75-89: 0.85, 90-107: 0.9, 108-129: 0.95,
+            130-155: 1.0, 156-186: 1.05, 187-225: 1.1, 226-270: 1.15, 271-324: 1.2, 325-391: 1.25, 392-400: 1.3}, unit: '', status: manufacturer_verified,
+          source: s1, note: factor for each range of belt teeth.}, teeth_in_mesh_factors: {value: {6: 1.0, 5: 0.8, 4: 0.6, 3: 0.4},
+          unit: '', status: manufacturer_verified, source: s1, note: factor for each number of teeth in mesh. 6 means 6 or more; redesign
+            the drive at 2 or fewer}, minimum_static_tension_per_span: {value: {9: 9.0, 12: 12.0, 15: 15.0, 25: 25.0}, unit: lb, status: manufacturer_verified,
+          source: s1, note: for each belt width in mm.}, general_static_tension_per_span: {value: {9: 27, 12: 38, 15: 50, 20: 70, 25: 91},
+          unit: lb, status: manufacturer_verified, source: s1, note: for each belt width in mm.}, small_sprocket_grooves_of_table: {
+          value: [18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 40, 44, 48, 52, 56, 60, 64, 68, 72, 80], unit: teeth, status: manufacturer_verified,
+          source: s1}, recommended_service_factor: {value: [1.5, 2.0], unit: '', status: manufacturer_verified, source: s1, note: range
+            of a factor.}, minimum_inside_idler_grooves: {value: 14, unit: teeth, status: manufacturer_verified, source: s1, note: 'Table
+            9, idler sizes only'}}, options: [{rpm: 10, torque_lb_in: [101.5, 120.8, 140.1, 159.2, 178.2, 197.1, 216.1, 234.8, 253.5,
+            272.2, 309.2, 346.1, 382.8, 419.2, 455.6, 491.7, 527.6, 563.5, 599.1, 670.2], status: manufacturer_verified, source: s1},
+        {rpm: 200, torque_lb_in: [70.59, 86.46, 102.3, 118.0, 133.5, 149.0, 164.5, 179.8, 195.1, 210.3, 240.5, 270.5, 300.4, 329.9,
+            359.3, 388.6, 417.6, 446.6, 475.4, 532.7], status: manufacturer_verified, source: s1}, {rpm: 500, torque_lb_in: [61.13,
+            75.94, 90.77, 105.4, 119.9, 134.3, 148.7, 163.0, 177.2, 191.4, 219.4, 247.4, 275.1, 302.5, 329.8, 357.0, 383.9, 410.8, 437.4,
+            490.4], status: manufacturer_verified, source: s1}, {rpm: 1000, torque_lb_in: [53.96, 67.98, 82.0, 95.8, 109.5, 123.1, 136.8,
+            150.2, 163.6, 177.0, 203.4, 229.7, 255.8, 281.6, 307.3, 332.8, 358.0, 383.2, 408.1, 457.8], status: manufacturer_verified,
+          source: s1}, {rpm: 2000, torque_lb_in: [46.76, 59.98, 73.18, 86.16, 99.05, 111.8, 124.6, 137.3, 149.8, 162.4, 187.1, 211.7,
+            236.0, 260.0, 283.8, 307.5, 330.8, 354.0, 377.0, 422.5], status: manufacturer_verified, source: s1}, {rpm: 5000, torque_lb_in: [
+            37.03, 49.09, 61.11, 72.9, 84.56, 96.1, 107.6, 118.9, 130.1, 141.3, 163.1, 184.5, 205.5, 226.0, 246.1, 265.7, 284.8, 303.5,
+            321.6], status: manufacturer_verified, source: s1}, {rpm: 8000, torque_lb_in: [31.67, 43.0, 54.24, 65.22, 76.01, 86.63,
+            97.15, 107.4, 117.5, 127.5, 146.7, 165.2, 182.9], status: manufacturer_verified, source: s1}], notes: 'options = rated torque
+        in lb-in on the small sprocket for a 15 mm belt. Compared with the 5M HTD table at the same width and tooth count, these ratings
+        are about 1.5 to 1.8 times higher at 200 rpm and the gap grows with speed. They apply only with matching GT-profile pulleys.
+        No FRC vendor list for 5MGT belts was found.'}, {id: gates.3mgt-rating, category: belt, name: PowerGrip GT3 3MGT belt rating
+        table, manufacturer: Gates, product_url: 'https://www.gates.com/content/dam/documents-library/catalogs/light-power-and-precision-manual.pdf',
       datasheet_url: 'https://www.gates.com/content/dam/documents-library/catalogs/light-power-and-precision-manual.pdf', sources: {
         s1: {url: 'https://www.gates.com/content/dam/documents-library/catalogs/light-power-and-precision-manual.pdf', kind: manual,
           retrieved: 2026-12-25}}, values: {pitch: {value: 3, unit: mm, status: manufacturer_verified, source: s1}, base_width_of_table: {
-          value: 6, unit: mm, status: manufacturer_verified, source: s1}, minimum_recommended_grooves: {value: 12, unit: teeth, status: manufacturer_verified,
-          source: s1}, width_multipliers: {value: {6: 1.0, 9: 1.64, 12: 2.32, 15: 3.03}, unit: '', status: manufacturer_verified, source: s1,
-          note: factor for each belt width in mm.}, length_factors: {value: {40-42: 0.7, 43-50: 0.75, 51-59: 0.8, 60-70: 0.85, 71-83: 0.9,
-            84-97: 0.95, 98-115: 1.0, 116-135: 1.05, 136-159: 1.1, 160-188: 1.15, 189-221: 1.2, 222-261: 1.25, 262-307: 1.3, 308-363: 1.35,
-            364-400: 1.4}, unit: '', status: manufacturer_verified, source: s1, note: factor for each range of belt teeth.}, teeth_in_mesh_factors: {
-          value: {6: 1.0, 5: 0.8, 4: 0.6, 3: 0.4}, unit: '', status: manufacturer_verified, source: s1, note: factor for each number
-            of teeth in mesh. 6 means 6 or more; redesign the drive at 2 or fewer}, minimum_static_tension_per_span: {value: {6: 2.4,
-            9: 3.6, 12: 4.8, 15: 6.0}, unit: lb, status: manufacturer_verified, source: s1, note: for each belt width in mm.}, general_static_tension_per_span: {
+          value: 6, unit: mm, status: manufacturer_verified, source: s1}, minimum_recommended_grooves: {value: 16, unit: teeth, status: manufacturer_verified,
+          source: s1, note: smallest drive sprocket in the torque table; nothing smaller has a published rating}, width_multipliers: {
+          value: {6: 1.0, 9: 1.64, 12: 2.32, 15: 3.03}, unit: '', status: manufacturer_verified, source: s1, note: factor for each belt
+            width in mm.}, length_factors: {value: {40-42: 0.7, 43-50: 0.75, 51-59: 0.8, 60-70: 0.85, 71-83: 0.9, 84-97: 0.95, 98-115: 1.0,
+            116-135: 1.05, 136-159: 1.1, 160-188: 1.15, 189-221: 1.2, 222-261: 1.25, 262-307: 1.3, 308-363: 1.35, 364-400: 1.4}, unit: '',
+          status: manufacturer_verified, source: s1, note: factor for each range of belt teeth.}, teeth_in_mesh_factors: {value: {6: 1.0,
+            5: 0.8, 4: 0.6, 3: 0.4}, unit: '', status: manufacturer_verified, source: s1, note: factor for each number of teeth in mesh.
+            6 means 6 or more; redesign the drive at 2 or fewer}, minimum_static_tension_per_span: {value: {6: 2.4, 9: 3.6, 12: 4.8,
+            15: 6.0}, unit: lb, status: manufacturer_verified, source: s1, note: for each belt width in mm.}, general_static_tension_per_span: {
           value: {6: 14, 9: 24, 12: 33, 15: 43, 20: 61}, unit: lb, status: manufacturer_verified, source: s1, note: for each belt width
             in mm.}, small_sprocket_grooves_of_table: {value: [16, 18, 20, 22, 24, 26, 28, 30, 34, 38, 45, 50, 56, 62, 74, 80], unit: teeth,
           status: manufacturer_verified, source: s1}, recommended_service_factor: {value: [1.5, 2.0], unit: '', status: manufacturer_verified,
-          source: s1, note: range of a factor.}}, options: [{rpm: 10, torque_lb_in: [18.4, 21.3, 24.1, 27.0, 29.8, 32.6, 35.4, 38.1,
-            43.6, 49.0, 58.4, 65.0, 72.8, 80.6, 96.0, 103.6], status: manufacturer_verified, source: s1}, {rpm: 200, torque_lb_in: [
+          source: s1, note: range of a factor.}, minimum_inside_idler_grooves: {value: 12, unit: teeth, status: manufacturer_verified,
+          source: s1, note: 'Table 9, idler sizes only'}}, options: [{rpm: 10, torque_lb_in: [18.4, 21.3, 24.1, 27.0, 29.8, 32.6, 35.4,
+            38.1, 43.6, 49.0, 58.4, 65.0, 72.8, 80.6, 96.0, 103.6], status: manufacturer_verified, source: s1}, {rpm: 200, torque_lb_in: [
             12.6, 14.8, 16.9, 19.1, 21.2, 23.2, 25.3, 27.4, 31.4, 35.4, 42.3, 47.1, 52.8, 58.4, 69.5, 74.9], status: manufacturer_verified,
           source: s1}, {rpm: 500, torque_lb_in: [10.9, 12.8, 14.8, 16.7, 18.5, 20.4, 22.2, 24.1, 27.7, 31.2, 37.3, 41.6, 46.6, 51.6,
             61.3, 66.1], status: manufacturer_verified, source: s1}, {rpm: 1000, torque_lb_in: [9.55, 11.3, 13.1, 14.8, 16.5, 18.2,
@@ -875,12 +882,12 @@
           source: s1}, plate_thickness: {value: 0.049, unit: in, status: manufacturer_verified, source: s1}, pin_diameter: {value: 0.141,
           unit: in, status: manufacturer_verified, source: s1}, overall_width_over_pin: {value: 0.472, unit: in, status: manufacturer_verified,
           source: s1}, minimum_tensile_strength: {value: 1760, unit: lbf, status: manufacturer_verified, source: s1}, rated_working_load: {
-          value: 480, unit: lbf, status: manufacturer_verified, source: s1, note: Renold Jeffrey; use this unless the exact chain sold
-            is known}, mass_per_length: {value: 0.24, unit: lb/ft, status: manufacturer_verified, source: s1}, average_tensile_strength_isc: {
-          value: 2100, unit: lbf, status: provisional, source: s2}, max_working_load_wcp: {value: 419, unit: lbf, status: manufacturer_verified,
-          source: s3, note: West Coast Products figure for the chain it sells}, average_tensile_strength_wcp: {value: 2601, unit: lbf,
-          status: manufacturer_verified, source: s3}}, unknown: [minimum_wrap_teeth_from_vendor]}, {id: ansi.25h-chain, category: chain,
-      name: '#25H heavy chain', manufacturer: generic, product_url: 'https://docs.wcproducts.com/welcome/frc-build-system/belts-chain-and-gears/sprockets-and-chain',
+          value: 480, unit: lbf, status: manufacturer_verified, source: s1, note: 'Renold Jeffrey. The WCP chain is rated lower (max_working_load_wcp,
+            419 lbf); use the lower figure unless the exact chain is known'}, mass_per_length: {value: 0.24, unit: lb/ft, status: manufacturer_verified,
+          source: s1}, average_tensile_strength_isc: {value: 2100, unit: lbf, status: provisional, source: s2}, max_working_load_wcp: {
+          value: 419, unit: lbf, status: manufacturer_verified, source: s3, note: West Coast Products figure for the chain it sells},
+        average_tensile_strength_wcp: {value: 2601, unit: lbf, status: manufacturer_verified, source: s3}}, unknown: [minimum_wrap_teeth_from_vendor]},
+    {id: ansi.25h-chain, category: chain, name: '#25H heavy chain', manufacturer: generic, product_url: 'https://docs.wcproducts.com/welcome/frc-build-system/belts-chain-and-gears/sprockets-and-chain',
       sources: {s1: {url: 'https://docs.wcproducts.com/welcome/frc-build-system/belts-chain-and-gears/sprockets-and-chain', kind: manual,
           retrieved: 2026-12-25}, s2: {url: 'https://usarollerchain.com/collections/25H-Heavy-Roller-Chain-s-3566', kind: third_party,
           retrieved: 2026-12-25}, s3: {url: 'https://www.motion.com/products/sku/06680258', kind: third_party, retrieved: 2026-12-25}},
@@ -1244,10 +1251,11 @@
       datasheet_url: 'https://revrobotics.com/content/docs/20DP-Gears-0.5in-Hex-Medium-30T-58T-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/20DP-Gears-0.5-Hex/',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://revrobotics.com/content/docs/20DP-Gears-0.5in-Hex-Medium-30T-58T-DR.pdf',
           kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://revrobotics.com/content/docs/REV-21-3361-3362-DR.PDF', kind: drawing,
-          retrieved: 2026-12-25}}, values: {diametral_pitch: {value: 20, unit: teeth/in, status: manufacturer_verified, source: s1},
-        pressure_angle: {value: 14.5, unit: deg, status: manufacturer_verified, source: s1, note: stated on the matching REV NEO pinion
-            page and docs}, face_width: {value: 9.5, unit: mm, status: manufacturer_verified, source: s2}, overall_width: {value: 12.7,
-          unit: mm, status: manufacturer_verified, source: s2}, hub_diameter: {value: 0.75, unit: in, status: manufacturer_verified,
+          retrieved: 2026-12-25}, pa: {url: 'https://www.revrobotics.com/neo-pinions/', kind: product_page, retrieved: 2026-12-25}},
+      values: {diametral_pitch: {value: 20, unit: teeth/in, status: manufacturer_verified, source: s1}, pressure_angle: {value: 14.5,
+          unit: deg, status: estimated, source: pa, note: 'REV states 14.5 deg for the pinions made to mesh with these gears, not on
+            the gear page itself'}, face_width: {value: 9.5, unit: mm, status: manufacturer_verified, source: s2}, overall_width: {
+          value: 12.7, unit: mm, status: manufacturer_verified, source: s2}, hub_diameter: {value: 0.75, unit: in, status: manufacturer_verified,
           source: s2}}, options: [{teeth: 14, bore: 1/2 in rounded hex (13.75 mm), pitch_diameter_in: 0.8, outer_diameter_in: 0.9, part_number: REV-21-3361,
           spacing_teeth: 16, note: 'profile shifted: use 16 teeth for centre distance, the true tooth count for ratio', diameter_status: manufacturer_verified,
           cad_url: 'https://revrobotics.com/content/cad/REV-21-3361.STEP', status: manufacturer_verified, source: s1}, {teeth: 15, bore: 1/2
@@ -1925,7 +1933,7 @@
     {id: wcp.bearing, category: bearing, name: 'Ball, metric, needle and thrust bearings', manufacturer: West Coast Products, product_url: 'https://docs.wcproducts.com/welcome/frc-build-system/hardware-and-tools/hardware',
       sources: {s1: {url: 'https://docs.wcproducts.com/welcome/frc-build-system/hardware-and-tools/hardware', kind: manual, retrieved: 2026-12-25}},
       options: [{bore: 13.75 mm (1/2 in rounded hex), type: flanged, outer_diameters_in: [0.875, 1.125], status: manufacturer_verified,
-          source: s1}, {bore: 0.500 in hex, type: flanged, outer_diameters_in: [1.125, 0.875], status: manufacturer_verified, source: s1},
+          source: s1}, {bore: 0.500 in hex, type: flanged, outer_diameters_in: [1.125], status: manufacturer_verified, source: s1},
         {bore: 0.500 in round, type: flanged, outer_diameters_in: [1.125, 0.875], status: manufacturer_verified, source: s1}, {bore: 0.375
             in hex, type: flanged, outer_diameters_in: [1.125], status: manufacturer_verified, source: s1}, {bore: 0.375 in round, type: flanged,
           outer_diameters_in: [0.875, 1.125], status: manufacturer_verified, source: s1}, {bore: 10.25 mm (3/8 in rounded hex), type: flanged,
@@ -1949,10 +1957,12 @@
           type: radial or flanged, outer_diameters_mm: [42], status: manufacturer_verified, source: s1}, {bore: 35 mm, type: radial,
           outer_diameters_mm: [44, 47], status: manufacturer_verified, source: s1}, {bore: 35 mm, type: flanged, outer_diameters_mm: [
             47], status: manufacturer_verified, source: s1}, {bore: 80 mm, type: radial, outer_diameters_mm: [100], status: manufacturer_verified,
-          source: s1}], unknown: [load_ratings, widths, flange_od, part_numbers, price], notes: Complete size list from the docs. The
-        docs page mentions two versions of some 0.500 in bearings with an asterisk but does not explain it.}, {id: wcp.x-contact-bearing,
-      category: bearing, name: X-Contact thin-section bearing, manufacturer: West Coast Products, product_url: 'https://docs.wcproducts.com/welcome/frc-build-system/hardware-and-tools/hardware',
-      sources: {s1: {url: 'https://docs.wcproducts.com/welcome/frc-build-system/hardware-and-tools/hardware', kind: manual, retrieved: 2026-12-25}},
+          source: s1}], unknown: [load_ratings, widths, flange_od, part_numbers, price], notes: 'Complete size list from the docs. The
+        docs page mentions two versions of some 0.500 in bearings with an asterisk but does not explain it. The 0.875 in OD is read
+        as belonging to the 0.500 in round bore only, from the asterisks in the table. Check with WCP before ordering a 0.500 in hex
+        bearing with 0.875 in OD.'}, {id: wcp.x-contact-bearing, category: bearing, name: X-Contact thin-section bearing, manufacturer: West
+        Coast Products, product_url: 'https://docs.wcproducts.com/welcome/frc-build-system/hardware-and-tools/hardware', sources: {
+        s1: {url: 'https://docs.wcproducts.com/welcome/frc-build-system/hardware-and-tools/hardware', kind: manual, retrieved: 2026-12-25}},
       options: [{inner_diameter_in: 1, outer_diameter_in: 1.375, status: manufacturer_verified, source: s1}, {inner_diameter_in: 1.5,
           outer_diameter_in: 1.875, status: manufacturer_verified, source: s1}, {inner_diameter_in: 1.75, outer_diameter_in: 2.125,
           status: manufacturer_verified, source: s1}, {inner_diameter_in: 2, outer_diameter_in: 2.5, status: manufacturer_verified,

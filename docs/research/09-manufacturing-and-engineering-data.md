@@ -246,7 +246,7 @@ All results were computed by script and are meant to become unit tests (use a re
 *Limits:* steady state, no heating, no battery sag. At the same current the Vortex makes less torque than a NEO; it wins on speed.
 
 **5.2 Hex section.** With F the distance across flats: `A = .866025 F^2`, `I = (5 sqrt(3)/144) F^4`, bending modulus `I/(F/sqrt(3))` at a corner. *F = .5 in:* A = .216506 in2, I = .00375879 in4, S = .0130208 in3.
-Torsion (no closed form): `J = .1154 F^4`, `tau_max = T/(.189 F^3)`. A finite-difference solution written for this report gave .1150 and .188, still rising towards those values as the grid gets finer. The coefficient .189 is also quoted in a [search result for Engineering Toolbox](https://www.engineeringtoolbox.com/torsion-shafts-d_947.html).
+Torsion (no closed form): the exact values are `J = .11505 F^4`, `tau_max = T/(.1877 F^3)`, found by two independent numerical methods. Handbooks print .1154 and .189, which is within 0.7 percent. The coefficient .189 is also quoted in a [search result for Engineering Toolbox](https://www.engineeringtoolbox.com/torsion-shafts-d_947.html).
 
 **5.3 Tube section.** `I = (b h^3 - b_i h_i^3)/12`, sharp corners. Thin-wall torsion `J = 4 A_m^2 t / perimeter`.
 
@@ -270,7 +270,7 @@ Torsion (no closed form): `J = .1154 F^4`, `tau_max = T/(.189 F^3)`. A finite-di
 
 **5.9 Gear tooth stress (Lewis).** `s = Kv W P/(F Y)`, `W = 2T/d`, `V = .262 d rpm` ft/min. Martin uses `Kv = (600 + V)/600` ([Martin](https://www.martinsprocket.com/docs//catalogs/engineering/engineering%20catalog/gear-engineering-data.pdf)). Shigley uses `(1200 + V)/1200` for cut teeth ([ch. 14](https://highered.mheducation.com/sites/dl/free/9814595284/1054140/Budynas_Chapter_14.pdf)). *20 DP, 14T, .5 in face, 20 deg, 40 lb-in at 1500 rpm:* V = 274.9 ft/min, W = 114.3 lb, s = 24,152 psi (Martin, Y = .276) or 20,284 psi (Shigley, Y = .277). *Limits:* one tooth carries all the load, no wear check, no shock factor.
 
-**5.10 Flywheel.** `E = J w^2/2`, `t = J w/T` while current limited. After a shot `w2 = sqrt(w^2 - 2E/J)`. *J = .004 kg.m2, one NEO, 1:1, 40 A, 4000 rpm:* E = 350.9 J and spin-up 1.79 s. One .215 kg ball at 15 m/s takes 24.19 J, so speed drops to 3860 rpm (3.5 %) and recovers in .075 s. *Limits:* ignores slip, ball spin and air drag. Measure the real drop and correct the model.
+**5.10 Flywheel.** `E = J w^2/2`, `t = J w/T` while current limited, with `T = Kt (I - I0)`: the 1.8 A free current is subtracted before torque is worked out. After a shot `w2 = sqrt(w^2 - 2E/J)`. *J = .004 kg.m2, one NEO, 1:1, 40 A, 4000 rpm:* E = 350.9 J and spin-up 1.79 s. One .215 kg ball at 15 m/s takes 24.19 J, so speed drops to 3860 rpm (3.5 %) and recovers in .075 s. *Limits:* ignores slip, ball spin and air drag. Measure the real drop and correct the model.
 
 **5.11 Elevator.** `F = n Kt I G eta/r`, `a = F/m - g`, `v_free = w_free r/G`, trapezoid time `d/v + v/a`. *8 kg, 1.5 in pitch diameter drum (r = 19.05 mm), 2 NEO, 6:1, 85 %, 40 A:* F = 530 N, free speed 1.887 m/s, holding current 5.03 A each with no friction, 1 m at 1.5 m/s and 5 m/s2 takes .967 s and needs 8.93 A each while speeding up. At 1.5 m/s the motor turns 4511 rpm and can still draw 23.0 A. *Limits:* one stage. A cascade stage doubles speed and halves force at the carriage. Add spring force, bearing drag and rope stretch.
 
@@ -307,7 +307,7 @@ Torsion (no closed form): `J = .1154 F^4`, `tau_max = T/(.189 F^3)`. A finite-di
 | Bolts with rivets | NASA: do not share load between them. FRCDesign: put at least one bolt in a riveted joint | Size the joint on rivets alone; the bolt is for alignment and backup |
 | Chip gap | 1 drill diameter or 1/2 to 1-1/2 (both Carr Lane) | 1 diameter for aluminium |
 | Gear velocity factor | 600 (Martin) or 1200 (Shigley) | Martin, more conservative |
-| Hex torsion coefficient | Live Engineering Toolbox page shows .109; search copy shows .189 | .189, confirmed by numerical solution |
+| Hex torsion coefficient | Live Engineering Toolbox page shows .109; search copy shows .189 | .1877, from two numerical solutions; the handbook .189 is within 0.7 percent |
 | Delrin modulus | 450 ksi (Delrin 150 sheet) or 350 ksi (reseller) | Grade datasheet |
 | PAHT-CF Z strength | 47 or 64 MPa between sheet versions | 47 |
 | 5052-H32 yield | 28 ksi typical or 23 ksi (Engineering Toolbox) | 23 for margins |
