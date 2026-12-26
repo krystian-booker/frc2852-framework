@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+.coverage
+
+# Generated output and caches: always rebuildable from source
+/build/
+/out/
+.frccad-cache/
+
+# Manufacturer CAD is never redistributed. Fetch it with `frc-cad components download`.
+/vendor_cad/
+*.step
+*.stp
+*.sldprt
+*.x_t
+!tests/fixtures/*.step
+
+# Web viewer
+node_modules/
+
+# OS and editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
