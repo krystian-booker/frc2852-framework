@@ -22,17 +22,20 @@ All positions here are in inches on the robot: +X forward, +Y left, Z up from th
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 
 from frccad.catalog.registry import component
 from frccad.core.assembly import Node, Ref
 from frccad.core.frames import Frame
+from frccad.core.interfaces import Zone
 from frccad.generators.drivetrain import SwerveDrivetrain
 from frccad.generators.electronics import Spot, cable, electronics_plate, fasten_devices, point_in, where_in
 from frccad.generators.fastening import fasten, rivet
 from frccad.parts.electrical import PDH, BatteryConnector, MainBreaker, Systemcore, Wire
 from frccad.units import inch, to_inch
 
+CORNERS = ("fl", "fr", "bl", "br")
 SMALLEST = 27.0  # length and width that this layout fits in
 HUB_Y = -1.1  # middle of the hub: off centre, so that its battery cables have room to turn into it
 BREAKER = (-2.45, 5.42)
@@ -65,6 +68,13 @@ def power_panel(base: SwerveDrivetrain) -> Node:
             f"this layout needs a frame at least {SMALLEST:g} in long and wide, not "
             f"{to_inch(base.length):g} x {to_inch(base.width):g} in: the hub and its battery "
             "cables have to fit between the modules"
+        )
+    x, y, _ = where_in(base, base.nodes["battery"]["mount"])
+    if math.hypot(x, y) > 0.01:
+        raise ValueError(
+            f"this layout needs the battery in the middle of the frame, not at X = {x:.2f}, Y = {y:.2f} in, "
+            "because its cables are worked out for there. Leave battery_at out, or lay a plate and cables of "
+            "your own with generators.electronics"
         )
     front, back = crossmembers(base)
     x, rail = back - 3.2, to_inch(-base.length / 2)
@@ -149,12 +159,30 @@ def battery_cables(base: SwerveDrivetrain, panel: Node) -> None:
 
 def hub_channel(base: SwerveDrivetrain, panel: Node, side: str, y: float) -> Ref:
     """A place on the ``"left"`` or ``"right"`` side of the hub, at this Y on the robot, for one channel."""
+    if side not in {"left", "right"}:
+        raise ValueError(f'the hub has a "left" side, which looks forward, and a "right" side, not {side!r}')
     zone = panel[f"pdh_wires_{side}"]
-    return zone.shifted(x=inch(where_in(base, zone)[1] - y))
+    space = zone.interface.spec
+    assert isinstance(space, Zone)
+    middle, half = where_in(base, zone)[1], to_inch(space.size[0]) / 2
+    if abs(y - middle) > half:
+        raise ValueError(
+            f"Y = {y:g} in is beyond the end of the hub, which reaches from Y = {middle - half:.2f} to "
+            f"{middle + half:.2f} in. Channels in use are listed at the top of generators.drive_wiring"
+        )
+    return zone.shifted(x=inch(middle - y))
 
 
 def motor_leads(base: SwerveDrivetrain, panel: Node) -> None:
     """A red and black pair of 12 AWG from every SPARK Flex to its own channel of the hub."""
+    if bare := [
+        f"{c}/{j}" for c in CORNERS for j in ("drive", "steer") if f"{c}_{j}_leads" not in base.exposed
+    ]:
+        raise ValueError(
+            f"these leads start at a SPARK Flex on the back of its NEO Vortex, and there is none on "
+            f"{', '.join(bare)}. For other motors, give each a SPARK MAX, for example on an "
+            "electronics_plate(), and draw the leads from there with cable()"
+        )
     front, back = crossmembers(base)
     level = where_in(base, hub_channel(base, panel, "left", 0))[2]
     ahead, over = front + 0.95, back + 0.38  # in front of one crossmember, and on top of the other

@@ -743,6 +743,34 @@ def test_every_frame_near_that_size_can_have_the_panel_and_the_main_wires(size):
     assert y == pytest.approx(-3.4)
 
 
+def swerve(**change) -> SwerveDrivetrain:
+    asked: dict[str, Any] = {"length": inch(27.25), "width": inch(27.25), "ratio": "L2", "motor": VORTEX}
+    return swerve_drivetrain(**asked | change)
+
+
+def test_the_wiring_helpers_say_what_they_rely_on():
+    """They stopped with a KeyError, or with a corner of a wire that the caller cannot move."""
+    with pytest.raises(ValueError, match=r"battery in the middle of the frame, not at X = 1\.00, Y = 0\.00"):
+        drive_wiring.power_panel(swerve(battery_at=(inch(1), 0)))
+    neo = swerve(motor="rev.neo-v1-1")
+    panel = drive_wiring.power_panel(neo)
+    with pytest.raises(ValueError, match=r"there is none on fl/drive, fl/steer, .*give each a SPARK MAX"):
+        drive_wiring.motor_leads(neo, panel)
+
+
+def test_a_channel_past_the_end_of_the_hub_is_refused():
+    """The hub is 8.87 in long and its middle at Y = -1.1, so it reaches from -5.54 to 3.34."""
+    base = swerve()
+    panel = drive_wiring.power_panel(base)
+    with pytest.raises(ValueError, match=r"Y = 7 in is beyond .* from Y = -5\.54 to 3\.34 in"):
+        drive_wiring.hub_channel(base, panel, "left", 7.0)
+    with pytest.raises(ValueError, match="not 'front'"):
+        drive_wiring.hub_channel(base, panel, "front", 0.0)
+    here = base.nodes["pan"]["top"]
+    with pytest.raises(ValueError, match=r"mine: .*wires_left.* is past the end of power, .* within 113 mm"):
+        cable(base, panel["pdh_wires_left"].shifted(200), here, gauge_awg=18, name="mine")
+
+
 # Power panel, device screws and cables ---------------------------------------------------------------------
 
 

@@ -438,6 +438,15 @@ def cable(
             f"{name}: give straight=, the length of the cable's plug and boot. Measure a real one: nobody "
             "publishes it"
         )
+    for r in (start, end):
+        room = r.interface.spec
+        if isinstance(room, Zone) and any(
+            abs(v) > size / 2 + 1e-6 for v, size in zip(r.local.origin[:2], room.size[:2], strict=True)
+        ):
+            raise ValueError(
+                f"{name}: {r} is past the end of {r.node.name}, so the wire would end in the air. That side "
+                f"is {room.size[0]:.0f} mm long, so stay within {room.size[0] / 2:.0f} mm of its middle"
+            )
     ends = [assembly.locate(r.node) @ r.frame for r in (start, end)]
     kind: dict[str, Any] = {"gauge_awg": gauge_awg, "ready_made": ready_made, "conductors": conductors}
     out = straight
