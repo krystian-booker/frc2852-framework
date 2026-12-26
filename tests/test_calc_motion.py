@@ -16,7 +16,7 @@ from frccad.calc.flywheel import (
     spin_stress_mpa,
     total_inertia,
 )
-from frccad.calc.motors import MotorCurve
+from frccad.calc.motors import MotorCurve, OverloadError
 from frccad.calc.rollers import (
     axis_height,
     bite_angle_deg,
@@ -201,6 +201,14 @@ def test_springs_do_not_drive_a_motor_far_past_its_free_speed():
     assert m.seconds > 0.6 / (5676 / 12 * math.pi / 30 * 0.01905 * 1.018)
     speed = lift(cascade((4, 73.4), pulls_down=True), ONE_NEO).top_speed_m_s
     assert speed == pytest.approx(rpm_to_rad_s(m.peak_speed_rpm) * 0.01905, rel=1e-3)
+
+
+def test_a_helping_load_does_not_spin_a_wheel_far_past_free_speed():
+    drive = Drive(neo(), ratio=1, efficiency=1.0, current_limit_a=40, rotor_inertia_kg_m2=0.0)
+    settled = 5676 * (1 + 0.1 / 2.6)  # where the motor brakes with the same 0.1 N-m
+    assert drive.top_rpm(-0.1) == pytest.approx(settled)
+    with pytest.raises(OverloadError, match="never reaches 6000"):
+        drive.spin_up(inertia_kg_m2=0.004, to_rpm=6000, load_torque_nm=-0.1)
 
 
 def test_a_distance_of_nothing_takes_no_time_and_a_negative_one_is_refused():

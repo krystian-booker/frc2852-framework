@@ -325,7 +325,7 @@ def _judge(shaft: Mounted, duty: ShaftDuty, solved: Solved) -> Iterator[Finding]
     where = shaft.frame.point((0.0, 0.0, r.stress_at))
     stress = f"{r.stress_mpa.require('stress'):.0f} MPa at {r.stress_at:.0f} mm from its start"
     drilled = duty.section is None and any(
-        abs(h.x - r.stress_at) <= h.hole.diameter / 2 + 0.1 for h in getattr(shaft.part, "holes", ())
+        abs(h.x - r.stress_at) <= h.hole.diameter / 2 + 0.5 for h in getattr(shaft.part, "holes", ())
     )
     if drilled:
         stress += ", where a hole is drilled across it,"

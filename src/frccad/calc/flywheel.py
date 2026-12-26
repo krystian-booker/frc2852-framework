@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from frccad.calc.beams import Number, derived, known, missing
-from frccad.calc.motors import Motion, MotorCurve, time_to_speed
+from frccad.calc.motors import Motion, MotorCurve, OverloadError, time_to_speed
 from frccad.catalog.registry import component
 from frccad.core.part import LOD, Part, Representation
 from frccad.units import rad_s_to_rpm, rpm_to_rad_s
@@ -99,6 +99,11 @@ class Drive:
 
         Use it for recovery too, with ``from_rpm`` the speed just after a shot.
         """
+        if load_torque_nm < 0 and to_rpm > (top := self.top_rpm(load_torque_nm)):
+            raise OverloadError(
+                f"the load helps, but the motors brake it at {top:.0f} rpm, so it never reaches "
+                f"{to_rpm:.0f} rpm. Use a lower ratio"
+            )
         return time_to_speed(
             self.motor,
             inertia_kg_m2=inertia_kg_m2,

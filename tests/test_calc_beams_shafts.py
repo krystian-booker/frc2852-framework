@@ -248,6 +248,14 @@ def test_a_cross_drilled_round_bar_matches_the_published_net_section():
     assert s.torsion_modulus == pytest.approx(math.pi * 12**3 / 16 - 1.2 * 12**2 / 6, rel=0.01)
 
 
+def test_a_tapped_cross_hole_is_as_wide_as_its_thread():
+    """10-32 is 0.190 in across, and its #21 tap drill only 0.159 in."""
+    shaft = HexShaft(length=100)
+    shaft.drill("flat0", 50, 0, Hole(inch(0.159), thread="10-32"))
+    left = 5 * math.sqrt(3) / 144 * 12.7**4 - inch(0.190) * 12.7**3 / 12
+    assert section_at(shaft, 50).i_height == pytest.approx(left, rel=1e-3)
+
+
 def off_centre_blind_hole() -> MadePart:
     shaft = HexShaft(length=100, corner_diameter=13.75, end_tap=TappedEnd("10-32", 4.0, 25))
     shaft.drill("flat1", 85, 1.5, Hole(5, depth=4))

@@ -49,6 +49,7 @@ from frccad.core.assembly import Assembly
 from frccad.core.features import DrilledHole, MadePart
 from frccad.core.frames import Vec3
 from frccad.core.part import Part
+from frccad.parts.fasteners import thread
 from frccad.parts.stock import HexShaft
 from frccad.values import MissingDataError, Sourced
 
@@ -161,7 +162,11 @@ def spans_of(part: Part) -> tuple[Span, ...]:
             "the cross-section of this shaft (give the duty a section, such as round_bar(12.7))",
             part.description,
         )
-    drills = [(h.x - h.hole.diameter / 2, h.x + h.hole.diameter / 2, _strip(part, h)) for h in part.holes]
+    drills = []
+    for h in part.holes:
+        # A thread is cut out to its major diameter, which is wider than the tap drill.
+        size = thread(h.hole.thread).major if h.hole.thread else h.hole.diameter
+        drills.append((h.x - size / 2, h.x + size / 2, _strip(part, h, size)))
     out = []
     for piece in pieces:
         edges = {e for d in drills for e in d[:2] if piece.start < e < piece.end}
@@ -171,15 +176,15 @@ def spans_of(part: Part) -> tuple[Span, ...]:
     return tuple(out)
 
 
-def _strip(part: MadePart, hole: DrilledHole) -> Outline:
-    """What a drill clears of the cross-section, looking along the shaft: a strip from the face inwards."""
+def _strip(part: MadePart, hole: DrilledHole, size: float) -> Outline:
+    """What a hole clears of the cross-section, looking along the shaft: a strip from the face inwards."""
     face = part.faces()[hole.face]
     out, across, at = (np.array(v[:2]) for v in (face.z_axis, face.y_axis, face.origin))
     radius = float(at @ out)
     # The same depths as the parts' build(): "wall" goes right through solid shaft, and half through a tube.
     half = hole.through == "wall" and not isinstance(part, HexShaft)
     depth = hole.hole.depth if hole.hole.depth is not None else radius * (1 if half else 2) + 1
-    r = hole.hole.diameter / 2
+    r = size / 2
     corners = ((-depth, r), (-depth, -r), (1, -r), (1, r))
     return np.array([at + u * out + (hole.y + v) * across for u, v in corners])
 
