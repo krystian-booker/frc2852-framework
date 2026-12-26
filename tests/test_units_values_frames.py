@@ -8,6 +8,7 @@ from frccad.units import (
     _TO_INTERNAL,
     UnitError,
     foot,
+    format_length,
     gram,
     inch,
     kg,
@@ -32,10 +33,15 @@ from frccad.values import MissingDataError, Sourced, Status, weakest
 @pytest.mark.parametrize(
     ("text", "expected"),
     [("1/2 in", 12.7), ("1-1/2in", 38.1), ("1 1/2 in", 38.1), ("0.5in", 12.7), ("12.7 mm", 12.7),
-     (".196 in", 4.9784), ("-3 mm", -3.0), ("2 ft", 609.6)],
+     (".196 in", 4.9784), ("-3 mm", -3.0), ("2 ft", 609.6),
+     ("-1-1/2 in", -38.1), ("-1 1/2 in", -38.1)],  # the minus sign belongs to the fraction too
 )  # fmt: skip
 def test_parse_length(text: str, expected: float) -> None:
     assert parse_length(text) == pytest.approx(expected)
+
+
+def test_a_length_is_written_in_inches_and_in_millimetres() -> None:
+    assert format_length(-38.1) == "-1.500 in (-38.10 mm)"
 
 
 @pytest.mark.parametrize("text", ["5", "abc", "", "3 kg", "1/2"])

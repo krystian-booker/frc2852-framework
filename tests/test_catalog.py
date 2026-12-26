@@ -111,6 +111,32 @@ def test_every_drill_has_the_size_that_its_number_or_letter_stands_for() -> None
     assert seen > 100
 
 
+# Typed in from the two tables of jobber drills on page tTTE-305 of AutomationDirect's catalog, the columns
+# "Flute Length" and "Overall Length":
+# https://cdn.automationdirect.com/static/specs/oldspec/jobberdrillbits_2026_11_04.pdf
+JOBBER_DRILLS = {
+    "5/64": ("1", "2"), "3/32": ("1 1/4", "2 1/4"), "7/64": ("1 1/2", "2 5/8"), "1/8": ("1 5/8", "2 3/4"),
+    "9/64": ("1 3/4", "2 7/8"), "5/32": ("2", "3 1/8"), "11/64": ("2 1/8", "3 1/4"),
+    "3/16": ("2 5/16", "3 1/2"), "13/64": ("2 7/16", "3 5/8"), "7/32": ("2 1/2", "3 3/4"),
+    "1/4": ("2 3/4", "4"), "17/64": ("2 7/8", "4 1/8"), "9/32": ("2 15/16", "4 1/4"),
+    "5/16": ("3 3/16", "4 1/2"), "11/32": ("3 7/16", "4 3/4"), "3/8": ("3 5/8", "5"),
+    "25/64": ("3 3/4", "5 1/8"), "7/16": ("4 1/16", "5 1/2"), "1/2": ("4 1/2", "6"),
+    "#7": ("2", "3 3/8"), "#21": ("1 5/8", "2 15/16"), "#25": ("1 5/8", "2 15/16"),
+    "#29": ("1 9/16", "2 7/8"), "#36": ("1 1/4", "2 3/8"), "F": ("2 3/8", "4"),
+}  # fmt: skip
+
+
+def test_every_jobber_drill_is_as_long_as_its_maker_says() -> None:
+    """The overall length decides whether a drill gets through a part with a guide on it."""
+    rows = [r for c in catalog().values() for r in c.record.options if "flute_length_in" in r]
+    assert len(rows) == len(JOBBER_DRILLS) == 25
+    found = {r["drill"]: (r["flute_length_in"], r["overall_length_in"]) for r in rows}
+    assert found == {
+        name: tuple(float(sum(map(Fraction, size.split()))) for size in sizes)
+        for name, sizes in JOBBER_DRILLS.items()
+    }
+
+
 def test_a_size_in_inches_and_in_millimetres_is_one_size() -> None:
     pairs = [
         (c.id, key, value * 25.4, row[f"{key[:-3]}_mm"])
