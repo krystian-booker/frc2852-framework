@@ -8,6 +8,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from frccad.checks.context import Context
+from frccad.checks.findings import run_checks
 from frccad.checks.interference import find_overlaps, intended_contacts
 from frccad.core import geometry
 from frccad.core.assembly import Assembly, Joint, Node
@@ -20,6 +22,7 @@ from frccad.generators.fastening import (
     fasten,
     mount_and_fasten,
     rivet,
+    roomy_hole,
 )
 from frccad.parts.battery import Battery
 from frccad.parts.electrical import PDH, Systemcore, device
@@ -65,6 +68,34 @@ def head_at(a: Assembly, node: Node) -> tuple[Frame, Screw | BlindRivet]:
 
 
 # What it builds ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("only", "fit", "size"), [(None, "auto", 7 / 32), ([0], "auto", 0.196), (None, "close", 0.196)]
+)
+def test_only_a_group_of_screws_into_bought_threads_gets_the_normal_size(only, fit, size) -> None:
+    """ASME B18.3 gives 0.221 in for it. Unbrako's guide says when, on page 82. One screw finds its thread."""
+    a = Assembly("plug")
+    plate = a.add(Plate(thickness=QUARTER, size=(80, 80)), "plate", at=Frame.identity())
+    plug = a.add(TubePlug(part_number="REV-21-3613"), "plug")
+    a.mount(plug["mount"], plate["bottom"])
+    fasten(a, plug["mount"], [plate], only=only, fit=fit)
+    assert [h.hole.diameter for h in plate.item.holes] == pytest.approx(
+        [inch(size)] * (len(only) if only else 3)
+    )
+    assert run_checks(Context(a), only=["fastening"]).ok
+
+
+def test_parts_that_are_drilled_through_each_other_keep_their_close_holes() -> None:
+    a, tube, plate = tube_and_plate()
+    fasten(a, plate["top"], [tube], points=[(-25.4, 0), (25.4, 0)])
+    assert all(h.hole.diameter == CLOSE for h in (*plate.item.holes, *tube.item.holes))
+
+
+def test_the_normal_size_of_each_thread() -> None:
+    assert roomy_hole("10-32").diameter == pytest.approx(inch(7 / 32))
+    assert roomy_hole("1/4-20").diameter == pytest.approx(inch(9 / 32))
+    assert roomy_hole("M4").diameter == pytest.approx(4.5)
 
 
 def test_through_bolt_is_measured_across_the_hollow() -> None:

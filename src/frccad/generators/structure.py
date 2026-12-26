@@ -162,6 +162,6 @@ def brace(
         plug = assembly.add(TubePlug.for_tube(tube.item), f"{name}_{which}_plug")
         assembly.mount(plug["flush"], tube[which])
         for side in ("left", "right"):
-            fasten(assembly, plug[side], [tube])
+            fasten(assembly, plug[side], [tube], fit="roomy")  # even one: the far side has another
         fasten(assembly, plug["mount"], [plate])
     return tube

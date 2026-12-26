@@ -92,6 +92,8 @@ has looked at those results yet.
 ## Drill guides
 
 - A guide holds about 0.3 mm (assumed). A #10 clearance hole forgives 0.15 mm. The card warns where that matters.
+- A bolt pattern far from the edges of a plate is right in itself, but may be 0.9 mm from its place. A belt or chain with
+  no tensioner can then be too tight or too loose. The card names it. Nothing puts the two shafts right for you.
 - Some hole sizes have no drill bushing in the catalog. The card then says to mark those by hand.
 - Print the card, drawing, template and guide of one part together. Do not mix them with older prints.
 

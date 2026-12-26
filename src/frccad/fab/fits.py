@@ -20,9 +20,11 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from frccad.calc.transmission import LoopError, fit_loop
 from frccad.checks.context import Context
 from frccad.checks.fastening import _Fastener, _Layer, _made, _study
 from frccad.checks.manufacturing import position_needed
+from frccad.checks.power import BELT_SLACK, BELT_TIGHT, CHAIN_SLACK, CHAIN_TIGHT, power_model
 from frccad.core.assembly import Placed
 from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame, Vec3
@@ -30,10 +32,14 @@ from frccad.core.part import Mirrored, Origin, Part
 from frccad.export.bom import hub_screws
 from frccad.export.step import shop_number
 from frccad.fab.order import PRESSED_IN, gripped, on_shaft, put_on
+from frccad.fab.sheets import both
 from frccad.fab.shop import HoleRow, hole_table
 from frccad.parts.bearings import Bearing
+from frccad.parts.belts import Belt
 from frccad.parts.bought import BoughtPart
+from frccad.parts.elevator import Turnbuckle
 from frccad.parts.fasteners import HARDWARE, BlindRivet
+from frccad.parts.gussets import TubePlug
 from frccad.parts.rollers import RollerHub, RollerTube
 from frccad.values import MissingDataError
 
@@ -73,6 +79,9 @@ class Through:
     then: Literal["", "open", "mark", "pen"] = ""
     hole: float = 0.0  # mm: the size of its holes. 0 when nobody said
     seats: tuple[Seat, ...] = ()  # one for each group; empty for a part that has no card of its own
+    behind: bool = False  # "try": its threads go right through, so a pen reaches these holes from behind
+    # "try", one for each group: what the belts and chains need that run from its shaft without a tensioner
+    loops: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +105,15 @@ class PartUse:
             r.tag: use.words
             for h, use in zip(part.holes, self.holes, strict=True) for r in rows if r.is_for(part, h)
         }  # fmt: skip
+
+    def room(self, t: Through) -> float | None:
+        """How far each hole of a "try" may be from its place among the others, in mm. None if nobody knows.
+
+        It is the gap round the screw: half of what a hole and a screw differ. Two clearance holes share an
+        error between them, but a thread that somebody else has cut takes none of it.
+        """
+        needs = [w for g in t.groups for i in g if (w := self.holes[i].within) is not None]
+        return min(needs) / 2 if needs else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +164,7 @@ def find_uses(ctx: Context) -> dict[tuple[str, str], PartUse]:
         p.path: first.setdefault(shop_number(whole(p.part)) or called(p.part), called(p.part))
         for p in study.parts
     }
+    loops = list(_fixed_loops(ctx))
     out = {}
     for key, placed in groups.items():
         base = _made(placed[0].part)
@@ -153,7 +172,7 @@ def find_uses(ctx: Context) -> dict[tuple[str, str], PartUse]:
         holes = [_hole_use(placed, i, at_hole, inside, names) for i in range(len(base.holes))]
         marked = dict.fromkeys(m for p in placed for m in _marked(p, study.parts))
         out[key] = PartUse(
-            tuple(p.path for p in placed), tuple(holes), _plan(placed, at_hole, names), tuple(marked)
+            tuple(p.path for p in placed), tuple(holes), _plan(placed, at_hole, names, loops), tuple(marked)
         )
     return out
 
@@ -282,15 +301,53 @@ def _needs(f: _Fastener) -> list[float]:
     return out
 
 
+def _fixed_loops(ctx: Context) -> Iterator[tuple[str, Frame]]:
+    """Belts and chains between two shafts that nothing can move: what each needs, once for each shaft."""
+    model = power_model(ctx)
+    for run in model.loops:
+        joined = [k.other(run.path).part for k in model.by_part[run.path]]
+        if len(run.wheels) != 2 or any(isinstance(p, Turnbuckle) for p in joined):
+            continue  # a third wheel, a cam or a turnbuckle takes up what the shafts are off
+        a, b = run.wheels
+        way = (b.x - a.x, b.y - a.y)
+        try:
+            right = math.hypot(*way) + fit_loop(run.wheels, run.part.nominal_length, 1, way)
+        except (LoopError, MissingDataError):
+            continue  # power.belt-length and power.chain-length report it
+        belt = isinstance(run.part, Belt)
+        tight, slack = (BELT_TIGHT, BELT_SLACK) if belt else (CHAIN_TIGHT, CHAIN_SLACK)
+        name = run.path.rpartition("/")[2].replace("_", " ")
+        words = f"the {name} needs its two shafts {both(right - slack)} to {both(right + tight)} apart"
+        yield from ((words, end.frame) for end in run.ends)
+
+
+def _runs_from(p: Placed, holes: set[int], loops: Sequence[tuple[str, Frame]]) -> Iterator[str]:
+    """What the belts and chains need whose shaft comes out between these holes."""
+    base = _made(p.part)
+    assert base is not None
+    axes = [p.frame @ _axis(p, base, i) for i in holes]
+    face = axes[0].inverse()
+    spots = [face.point(a.origin)[:2] for a in axes]
+    x, y = (sum(v) / len(v) for v in zip(*spots, strict=True))
+    wide = max(math.dist((x, y), s) for s in spots)
+    for words, shaft in loops:
+        there = face.point(shaft.origin)
+        if abs(face.direction(shaft.z_axis)[2]) > 0.999 and math.dist((x, y), there[:2]) < wide:
+            yield words
+
+
 def _plan(
-    placed: list[Placed], at_hole: dict[tuple[str, int], list[_Fastener]], names: dict[str, str]
-) -> tuple[Through, ...]:
+    placed: list[Placed], at_hole: dict[tuple[str, int], list[_Fastener]], names: dict[str, str],
+    loops: Sequence[tuple[str, Frame]],
+) -> tuple[Through, ...]:  # fmt: skip
     """Which holes are drilled through which part. One screw alone always finds its hole and needs no plan."""
     base = _made(placed[0].part)
     assert base is not None
     found: dict[tuple[str, str], list[tuple[int, ...]]] = {}
     sizes: dict[tuple[str, str], tuple[float, float]] = {}  # of the other part's holes, and of these
     away: set[str] = set()  # the parts that no drill may come near
+    behind: set[str] = set()
+    runs: dict[tuple[str, str], list[tuple[str, ...]]] = defaultdict(list)
     seats: dict[tuple[str, str], list[Seat]] = defaultdict(list)
     for p in placed:
         groups: dict[tuple[str, str], set[int]] = defaultdict(set)
@@ -301,6 +358,7 @@ def _plan(
                     groups[how, m.placed.path].add(i)
                     sizes[how, names[m.placed.path]] = m.diameter, base.holes[i].hole.diameter
                     away |= {names[m.placed.path]} if keeps_drills_away(m.placed.part) else set()
+                    behind |= {names[m.placed.path]} if _open_behind(m.placed.part) else set()
                     if seat := _seat(p, i, f, m.placed):
                         lies.setdefault((how, m.placed.path), (seat[0], {}))[1].setdefault(i, seat[1])
         for (how, path), holes in groups.items():
@@ -309,12 +367,17 @@ def _plan(
                 known.append(tuple(sorted(holes)))
                 side, tags = lies.get((how, path), ("", {}))
                 seats[how, names[path]].append(Seat(side, tuple(sorted(tags.items()))))
+                if how == "try":
+                    runs[how, names[path]].append(tuple(_runs_from(p, holes, loops)))
     out = []
     for (how, other), times in sorted(found.items()):
         theirs, ours = sizes[how, other]
         if times:
             then = _then(how, theirs, ours, other in away)
-            out.append(Through(how, other, tuple(times), then, theirs, tuple(seats[how, other])))
+            out.append(Through(
+                how, other, tuple(times), then, theirs, tuple(seats[how, other]),
+                behind=other in behind, loops=tuple(runs[how, other]),
+            ))  # fmt: skip
     return tuple(out)
 
 
@@ -350,6 +413,16 @@ def keeps_drills_away(part: Part) -> bool:
     """Whether a bought part has electronics, a motor or gears inside."""
     base = part.base if isinstance(part, Mirrored) else part
     return isinstance(base, BoughtPart) and base.component.category in NO_DRILL_NEAR
+
+
+def _open_behind(part: Part) -> bool:
+    """Whether the threads of a bought part go right through to where a pen or a punch can reach them.
+
+    REV's drawings of the MAXTube endcaps say "10-32 UNF THRU ALL" (REV-21-3611-DR, -3612-DR and -3613-DR, at
+    revrobotics.com/content/docs). The end holes go through 0.2 in of metal into a hollow that is open at the
+    back. The STEP files agree. Once the plug is in its tube nothing reaches them.
+    """
+    return isinstance(part, TubePlug) and not part.guesses()
 
 
 def _then(how: str, theirs: float, ours: float, away: bool) -> Literal["", "open", "mark", "pen"]:

@@ -45,7 +45,9 @@ if TYPE_CHECKING:
 
 Style = Literal["clip_on", "slip_on", "corner"]
 Use = Literal["drill", "pilot", "pin"]
-Locate = Literal["stop", "pin"]
+# How a guide finds its place: against the work's own end or edges, by a pin in a hole that another guide has
+# drilled, or by a hole that was marked and drilled by hand, and a line to turn it to.
+Locate = Literal["stop", "pin", "hole"]
 
 # Sizes of the printed guide itself, in mm. They are design choices, not measurements of anything.
 MIN_WEB = 2.4  # plastic between two pockets: six 0.4 mm lines
@@ -103,7 +105,7 @@ class Setup:
     shift: float = 0.0  # from that end of the part to the guide's own X=0
     locate: Locate = "stop"
     chain: int = 0  # how many times the guide has been moved along by a pin to get here
-    tags: tuple[str, ...] = ()  # the hole label under each bushing, in station order
+    tags: tuple[str, ...] = ()  # the hole label under each bushing, in station order. "hole": by hand first
 
 
 @dataclass(eq=False, kw_only=True)
@@ -543,7 +545,11 @@ class PlateGuide(DrillGuide):
     """A guide that covers one corner of a plate, with a fence along its two datum edges.
 
     On a plate that is larger than the printer, more guides follow. Each has a fence along one of the edges
-    and slides along it to a pin, or to a scribed line.
+    and slides along it to a pin.
+
+    A guide with no fence is for holes that are far from every edge. One hole is drilled by hand and takes the
+    drill through this guide, and the side marked LINE is turned to a line that is drawn on the plate. All its
+    holes are then right beside each other, and together as far off as that first hole.
     """
 
     thickness: float  # of the plate
@@ -563,6 +569,11 @@ class PlateGuide(DrillGuide):
     def fence(self) -> float:
         """How far the fence reaches down the plate's edge. It must not touch the drill table."""
         return min(0.7 * self.thickness, 8.0)
+
+    @property
+    def line(self) -> int | None:
+        """Which of ``edges`` the side marked LINE is parallel to: the longer side. None with a fence."""
+        return None if any(self.fences) else int(self.size[0] > self.size[1])
 
     def clamp_pads(self) -> tuple[tuple[float, float], ...]:
         return self.pads
@@ -595,7 +606,8 @@ class PlateGuide(DrillGuide):
             solids.append(box(at, (-i * SIDE, 0), y, (-self.fence, self.top)))
         if self.fences[1]:
             solids.append(box(at, x, (-j * SIDE, 0), (-self.fence, self.top)))
-        near, far = RELIEF, RELIEF + LAND
+        near = RELIEF if any(self.fences) else 0.0  # the LINE side goes right down to the plate
+        far = near + LAND
         solids += [
             box(at, (i * near, i * far), (j * near, j * dy), (0, over)),
             box(at, (i * near, i * dx), (j * near, j * far), (0, over)),
@@ -635,7 +647,20 @@ class PlateGuide(DrillGuide):
             Frame.looking((x, cy - j * SIDE, (self.top - self.fence) / 2), (0, -j, 0), (j, 0, 0)),
         ]
         out: list[Any] = []
-        if self.fences[1]:
+        first = [0.0, 0.0]  # where the room for the names of the holes starts, along both edges
+        if self.line is not None:
+            band, long = LAND + EDGE - 1, max(dx, dy)  # clear of every bushing
+            first[self.line] = band + 2
+            z = (self.chip_gap + self.top) / 2
+            if self.line == 0:
+                here = Frame.at(cx + i * band / 2, cy + j * dy / 2, self.top).turned(90)
+                back = Frame.looking((cx + i * dx, cy + j * dy / 2, z), (i, 0, 0), (0, i, 0))
+            else:
+                here = Frame.at(cx + i * dx / 2, cy + j * band / 2, self.top)
+                back = Frame.looking((cx + i * dx / 2, cy + j * dy, z), (0, j, 0), (-j, 0, 0))
+            out += engrave(["LINE      LINE      LINE"], here, (long - 4, band - 1), 5.0)
+            out += engrave([line], back, (long - 4, self.roof - 2), 6.0)
+        elif self.fences[1]:
             out += engrave([line], front, (dx, SIDE - 2), 5.0)
             out += engrave([self.edges[1].upper()], outside[1], (dx, tall), 6.0)
             if self.fences[0]:
@@ -649,7 +674,7 @@ class PlateGuide(DrillGuide):
             r = (s.part.head or (s.part.body, 0))[0] / 2 + 3.2
             for tx, ty in ((0, r), (0, -r), (r + 1.5, 0), (-r - 1.5, 0)):
                 x, y = s.x + tx, s.y + ty
-                inside = 0 < i * (x - cx) < dx - 3 and 0 < j * (y - cy) < dy - 3
+                inside = first[0] < i * (x - cx) < dx - 3 and first[1] < j * (y - cy) < dy - 3
                 clear = all(math.hypot(o.x - x, o.y - y) > o.part.body / 2 + 3 for o in self.stations)
                 if inside and clear:
                     out += engrave([tag], Frame.at(x, y, self.top), (9, 5), 4.0, 2.5)

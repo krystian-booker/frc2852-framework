@@ -64,9 +64,9 @@ from frccad.fab.assembly_sheets import ASSEMBLY, assembly_sheets
 from frccad.fab.drawings import drawing, hole_cells, stock_lines, view_frame
 from frccad.fab.fits import PartUse, find_uses, part_key
 from frccad.fab.fixtures import MiterGuide, miter_guide
-from frccad.fab.guides import DrillGuide, Setup, ShaftGuide, Style, TubeGuide
+from frccad.fab.guides import DrillGuide, PlateGuide, Setup, ShaftGuide, Style, TubeGuide
 from frccad.fab.index import Entry, Pictures, read_first
-from frccad.fab.planning import drill_guides, drilled_by, not_drilled
+from frccad.fab.planning import drill_guides, drilled_by, group_error, group_guides, not_drilled
 from frccad.fab.sheets import GREY, MARGIN, Sheet, line_step, look, wrap
 from frccad.fab.shop import (
     FabError,
@@ -74,6 +74,7 @@ from frccad.fab.shop import (
     as_drilled,
     code_version,
     datum,
+    face_limits,
     hole_table,
     is_drilled_on_lathe,
     is_drilled_with_guide,
@@ -82,12 +83,12 @@ from frccad.fab.shop import (
     stamp,
     tag_list,
 )
-from frccad.fab.steps import Step, WorkPlan, drilled_through, plan_work, shop_notes
+from frccad.fab.steps import Step, WorkPlan, drilled_through, must_fit, plan_work, shop_notes
 from frccad.fab.templates import has_template, paper_template
-from frccad.fab.validate import NOT_DRILLED, check_guides
+from frccad.fab.validate import NOT_DRILLED, DrillPath, check_guides
 from frccad.parts.bought import BoughtPart
 from frccad.parts.stock import HexShaft, RectTube
-from frccad.team.profile import TeamProfile, load_profile
+from frccad.team.profile import Accuracy, TeamProfile, load_profile
 from frccad.values import MissingDataError
 
 MANIFEST = "package.json"
@@ -393,10 +394,30 @@ def _plan_guides(
     part: MadePart, use: PartUse | None, team: TeamProfile, style: Style = "clip_on"
 ) -> tuple[list[DrillGuide], list[str]]:
     """Guides for as many holes as possible, and notes. A hole that no bushing suits is marked from paper."""
-    notes: list[str] = []
     if not any(is_drilled_with_guide(h) and not is_drilled_on_lathe(part, h) for h in part.holes):
-        return [], notes
+        return [], []
     skip = _later(part, use, team)
+    guides, notes = _edge_guides(part, skip, team, style)
+    if use is None or part.stock().get("form") != "sheet":
+        return guides, notes
+    # A bolt pattern that must fit bought threads, and that no guide from the edges drills in one go.
+    far = [
+        tags
+        for room, tags, _, _ in must_fit(part, use)
+        if group_error(part, guides, tags, team) > max(room, team.accuracy[Accuracy.GUIDE].value)
+    ]
+    by_line = group_guides(part, far, skip=skip, team=team) if far else []
+    if by_line:
+        made = [t for g in by_line for s in g.setups for t, _ in drilled_by(part, g, s)]
+        guides, notes = _edge_guides(part, [*skip, *made], team, style)
+    return [*guides, *by_line], notes
+
+
+def _edge_guides(
+    part: MadePart, skip: list[str], team: TeamProfile, style: Style
+) -> tuple[list[DrillGuide], list[str]]:
+    """The guides that are pushed against an end or an edge, or pinned to the holes of one that was."""
+    notes, skip = list[str](), list(skip)
     while True:
         try:
             return drill_guides(part, skip=skip, style=style, team=team), notes
@@ -615,14 +636,20 @@ class _Writer:
             self.tools.append((base if names[base] == 1 else f"{base}-{names[base]}", tool))
 
     def _good(self, kind: str, tools: Sequence[Tool]) -> list[Tool]:
-        """These tools, or none when one fails its checks, because guides are pinned to each other's holes."""
+        """These tools without those that fail their checks.
+
+        Guides are pinned to each other's holes, so one that fails takes the others along. Only a guide that
+        is put on a hole of its own, and turned to a line, has nothing to do with the rest.
+        """
         if not tools:
             return []
         said: dict[str, tuple[float, str]] = {}  # the worst case of each thing there is to say
         for f in check_guides(self.part, tools, self.team).findings():
             if f.severity is Severity.ERROR:
                 self.notes.append(f"No {kind}: it failed its own check {f.check}: {f.message}")
-                return []
+                bad = tools[int(re.findall(r"guide(\d+)_", f.parts[0])[0]) - 1]
+                alone = _is_alone(bad)
+                return self._good(kind, [t for t in tools if t is not bad and (alone or _is_alone(t))])
             if f.message.startswith(NOT_DRILLED) and self.later:
                 left = [
                     p for p in not_drilled(self.part, _drilled(self.part, tools)) if p[0] not in self.later
@@ -699,11 +726,17 @@ def _drilled(part: MadePart, tools: Sequence[Tool]) -> set[tuple[str, str]]:
     return {d for g in tools if isinstance(g, DrillGuide) for s in g.setups for d in drilled_by(part, g, s)}
 
 
+def _is_alone(tool: Tool) -> bool:
+    return isinstance(tool, DrillGuide) and tool.setups[0].locate == "hole"
+
+
 def _tool_name(tool: Tool) -> str:
     if isinstance(tool, MiterGuide):
         return f"saw-{tool.end}"
     s = tool.setups[0]
     faces = "-".join(dict.fromkeys(x.face for x in tool.setups))
+    if _is_alone(tool):
+        return f"{faces}-line"
     if isinstance(tool, (TubeGuide, ShaftGuide)):
         ends = "-".join(dict.fromkeys(x.end for x in tool.setups)) if s.locate == "stop" else "middle"
         return f"{faces}-{ends}"
@@ -738,6 +771,13 @@ def on_short_stock(part: MadePart, tool: Tool, setup: int = 0, room: float = 60.
     for i, b in enumerate(bushings, 1):
         assert isinstance(tool, DrillGuide)
         scene.add(b.part, f"bushing{i}", at=where @ tool.pocket(b))
+    if isinstance(tool, PlateGuide) and tool.line is not None:  # the line that the student draws
+        limits = face_limits(part, tool.setups[0].face)
+        start = [tool.corner[0], tool.corner[1]]
+        start[1 - tool.line], far = limits[1 - tool.line]
+        way = (0.0, 1.0, 0.0) if tool.line == 0 else (1.0, 0.0, 0.0)
+        drawn = DrillPath(diameter=1.5, length=far - start[1 - tool.line])
+        scene.add(drawn, "line", at=where @ Frame.looking((start[0], start[1], 0.0), way))
     return scene, where
 
 
@@ -836,11 +876,12 @@ class _JobCard:
         return min(at, low) - 2
 
     def _stop(self, s: Sheet, y: float) -> float:
-        """Errors from the manufacturing checks, before anybody cuts metal."""
-        if not self.job.problems:
+        """Holes that nothing here can place, and errors from the manufacturing checks, before any cut."""
+        problems = [*self.plan.stop, *self.job.problems]
+        if not problems:
             return y
-        shown = self.job.problems[:5]
-        if more := len(self.job.problems) - len(shown):
+        shown = problems[:5]
+        if more := len(problems) - len(shown):
             shown.append(f"... and {more} more, listed in {MANIFEST}")
         lines = [t for p in shown for t in wrap(p, s.right - MARGIN - 8, 9)]
         tall = line_step(9) * len(lines) + 10

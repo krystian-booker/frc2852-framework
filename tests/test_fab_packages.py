@@ -10,7 +10,7 @@ import random
 import re
 import sys
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -42,11 +42,13 @@ from frccad.fab import packages as packages_module
 from frccad.fab.fits import HoleUse, PartUse, Through, called, find_uses, keeps_drills_away, part_key, whole
 from frccad.fab.guides import PlateGuide
 from frccad.fab.packages import PackagesError, next_letter, on_short_stock
+from frccad.fab.planning import group_error
 from frccad.fab.sheets import Sheet, spread, wrap
 from frccad.fab.shop import bushing_choices, datum, hole_table, is_shaped, place_list, tag_list
-from frccad.fab.steps import plan_work
+from frccad.fab.steps import must_fit, plan_work
 from frccad.fab.templates import AIR, TILE, _cuts, _marks, has_template, pieces
 from frccad.generators.fastening import fasten, mount_and_fasten
+from frccad.generators.structure import brace
 from frccad.generators.winch import plan_winch
 from frccad.parts.electrical import PDH
 from frccad.parts.elevator import StopPuck
@@ -784,6 +786,30 @@ def test_guide_that_fails_its_checks_is_never_written(
     assert "No guide covers A1, A2" in words(package.index)
 
 
+def test_a_bad_guide_for_one_group_costs_the_others_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One of them is moved by 3 mm, and the plate has guides from its corner and for another group."""
+    robot = far_brace()
+    low, high = robot.nodes["low"], robot.nodes["high"]
+    brace(robot, low["top"].shifted(180, 60), high["bottom"], name="second")
+    assert isinstance(low.item, Plate)
+    low.item.drill("top", -240, -210, NINE)  # beside the corner
+    honest = packages_module.group_guides
+
+    def careless(*args: Any, **more: Any) -> list[PlateGuide]:
+        first, *others = honest(*args, **more)
+        moved = tuple(replace(s, x=s.x + 3) for s in first.stations)
+        return [replace(first, stations=moved), *others]
+
+    monkeypatch.setattr(packages_module, "group_guides", careless)
+    package = next(p for p in part_packages(robot, tmp_path, pictures=False) if p.folder.name == "F-6")
+    card = words(package.index)
+    assert sorted(f.name for f in package.folder.glob("*.stl")) == ["F-6-top-line.stl", "F-6-top.stl"]
+    assert [n for n in package.notes if n.startswith("No drill guide: it failed its own check fixture.holes")]
+    assert card.count("by hand marks alone") == 1
+
+
 def test_part_without_a_possible_guide_still_gets_a_card(tmp_path: Path) -> None:
     pan = Plate(thickness=inch(0.25), size=(inch(24), inch(24)), part_id="P-1")
     pan.drill("top", 0, 0, NINE)  # 12 in from every edge, and the printer is 10 in wide
@@ -1224,7 +1250,108 @@ def test_a_bought_plug_is_tried_and_never_marked_through(tmp_path: Path) -> None
     [step] = [s for s in plan.steps if s.title == "Try Endcap"]
     assert titles.index("Take off the sharp edges") < titles.index("Try Endcap") < titles.index("Check it")
     assert "through each of A1, A2 into it" in step.words
-    assert "nothing can be marked or drilled through it" in step.words
+    assert "Do not drill through its threads" in step.words
+    # No guide was given, and marks made by hand are 0.80 mm off where the screws have 0.075 mm of room.
+    [stop] = plan.stop
+    assert "Do not make A1, A2 by hand marks alone. They must fit the threads of Endcap (REV-21-3613)" in stop
+    assert "must be within 0.003 in (0.07 mm) of its place" in stop
+    assert "only good to 0.031 in (0.80 mm)" in stop
+    assert not any(t.startswith("Mark and drill") for t in titles)
+
+
+def far_brace() -> Assembly:
+    """Two plates with a tube between them, far from every edge."""
+    robot = Assembly("far brace")
+    sheet: dict[str, Any] = {"thickness": inch(0.25), "size": (535, 480), "material": "polycarbonate"}
+    low = robot.add(Plate(**sheet, part_id="F-6", name="Low"), "low", at=Frame.at())
+    high = robot.add(Plate(**sheet, part_id="F-7", name="High"), "high", at=Frame.at(z=250))
+    brace(robot, low["top"].shifted(90, 60), high["bottom"])
+    return robot
+
+
+def test_the_holes_of_a_far_plug_are_drilled_with_a_guide_and_never_from_marks_alone(tmp_path: Path) -> None:
+    """The card asked for 0.15 mm, and for marks made by hand that are 0.8 mm off."""
+    packages = part_packages(far_brace(), tmp_path, pictures=False)
+    low = next(p for p in packages if p.folder.name == "F-6")
+    card = words(low.index)
+    assert (low.folder / "F-6-top-line.stl").exists()
+    order = [card.index(t) for t in (
+        "Center punch A2 through it, and only A2", "draw a straight line through the two marks",
+        "with its LINE side towards", "Put the shank of a second #21 drill through its bushing A2",
+        "lies on the line, or is equally far from it at both ends", "Drill A1, A3 with #21 as a pilot",
+        "within 0.014 in (0.35 mm) of its place beside the others", "A tube between two plates then leans",
+        "to 7/32 in, through", "Try REV MAXTube Endcap",
+    )]  # fmt: skip
+    assert order == sorted(order)
+    assert "No guide covers" not in card
+    assert "Do not make this part yet" not in card
+    assert "That can happen here" not in card  # 0.35 mm off, and there is 0.36 mm of room
+    assert "before the plug goes into its tube" in card
+    assert "push a fine pen from behind through the empty thread" in card
+    assert "long straight ruler" in card
+
+
+def test_a_card_says_before_the_first_cut_what_no_guide_can_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(packages_module, "group_guides", lambda *a, **k: [])
+    packages = part_packages(far_brace(), tmp_path, pictures=False)
+    card = words(next(p for p in packages if p.folder.name == "F-6").index)
+    assert card.index("Do not make A1 to A3 by hand marks alone") < card.index("Cut the blank")
+    assert "Mark and drill" not in card
+
+
+def test_a_maker_gives_a_hole_that_a_guide_cannot_promise() -> None:
+    """A #7 hole leaves 0.14 mm round the screw, and a guide is good to 0.30. In 7/32 in there is 0.36."""
+    rail = RectTube(length=inch(12), part_id="F-8")
+    for x in (inch(1), inch(2)):
+        rail.drill("top", x, 0, Hole(inch(0.201), for_fastener="10-32"), through="wall")
+    use = PartUse(("rail",), (HoleUse("screw", 0.279),) * 2, (Through("try", "Swerve", ((0, 1),)),))
+    [guide] = drill_guides(rail)
+    plan = plan_work(rail, [("top-start", guide)], load_profile(), use)
+    [step] = [s for s in plan.steps if s.title == "Try Swerve"]
+    assert (
+        "each of these holes may be only 0.005 in (0.14 mm) off, and ours may be 0.012 in (0.30" in step.words
+    )
+    assert "With a mentor, open them to 7/32 in. Then each may be 0.014 in (0.37 mm) off" in step.words
+    assert plan.stop == []
+
+
+def test_the_card_says_what_a_belt_from_a_far_gearbox_needs() -> None:
+    """Its group may be 0.95 mm from its place, and the shafts of this chain only 2 mm in all."""
+    robot = load_design("demo_intake").assembly
+    uses = find_uses(Context(robot))
+    [key] = [k for k in uses if k[0] == "DMC-003"]
+    part = next(m.as_cut() for p in robot.parts() if (m := made(p.part)) and part_key(m) == key)
+    guides, _ = packages_module._plan_guides(part, uses[key], load_profile())
+    plan = plan_work(part, [(f"g{n}", g) for n, g in enumerate(guides)], load_profile(), uses[key])
+    said = [s.words for s in plan.steps if "the roller drive chain needs its two shafts" in s.words]
+    [words_] = said  # and not at the plugs of the same plate
+    assert "D1 with F as a pilot" in words_  # the shaft's own hole goes with the gearbox
+    assert "Measure it when both shafts are in" in words_
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", [d.stem for d in sorted(DESIGNS.glob("*.py")) if d.stem != "__init__"])
+def test_no_card_asks_for_holes_that_its_own_numbers_forbid(name: str) -> None:
+    """Of 119 groups of screws into bought threads in these designs, not one could be drilled well enough."""
+    team, robot = load_profile(), load_design(name).assembly
+    uses, seen = find_uses(Context(robot, team=team)), set()
+    for part in (m.as_cut() for p in robot.parts() if (m := made(p.part))):
+        use = uses.get(part_key(part))
+        if use is None or part_key(part) in seen or part.origin is Origin.PRINTED:
+            continue
+        seen.add(part_key(part))
+        guides, _ = packages_module._plan_guides(part, use, team)
+        plan = plan_work(part, [(f"g{n}", g) for n, g in enumerate(guides)], team, use)
+        tries = " ".join(s.words for s in plan.steps if s.title.startswith("Try"))
+        by_hand = " ".join(s.title + s.words for s in plan.steps if s.title.startswith("Mark and drill"))
+        for room, tags, t, _ in must_fit(part, use):
+            off = group_error(part, guides, tags, team)
+            assert off <= room or (t.other in tries and "With a mentor, open them to 7/32 in" in tries)
+            assert off <= 0.3651, (part, tags)  # what a #10 screw has in a 7/32 in hole
+            assert not any(re.search(rf"\b{tag}\b", by_hand) for tag in tags), (part, tags)
+        assert plan.stop == []
 
 
 def test_a_roller_tube_says_that_its_hub_screws_need_holes(tmp_path: Path) -> None:
