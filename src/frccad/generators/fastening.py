@@ -341,16 +341,18 @@ def declared_hole(
     return miss if miss < NEAR_MISS else None
 
 
-def nearest_hole(leaf: Placed, axis: Frame) -> tuple[float, Hole] | None:
-    """How far beside a line the nearest hole is that runs along it, and that hole."""
+def nearest_hole(leaf: Placed, axis: Frame, wall: Interval) -> tuple[float, Hole] | None:
+    """How far beside a line the nearest hole is that runs along it through this wall, and that hole."""
     line, best = axis.inverse(), None
-    for frame, points, hole, _ in _declared_holes(leaf.part):
+    for frame, points, hole, one_wall in _declared_holes(leaf.part):
         world = leaf.frame @ frame
         if abs(_dot(world.z_axis, axis.z_axis)) < 0.9999:
             continue
         for x, y in points:
             local = line.point(world.point((x, y, 0.0)))
             off = math.hypot(local[0], local[1])
+            if one_wall and not wall[0] <= local[2] <= wall[1]:
+                continue
             if best is None or off < best[0]:
                 best = off, hole
     return best

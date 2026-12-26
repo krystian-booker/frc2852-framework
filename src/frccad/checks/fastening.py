@@ -608,8 +608,11 @@ def threads(ctx: Context) -> Iterator[Finding]:
 )
 def threadlocker(ctx: Context) -> Iterator[Finding]:
     loose: list[str] = []
-    stuck: dict[str, list[str]] = defaultdict(list)
+    stuck: dict[str, list[tuple[str, str]]] = defaultdict(
+        list
+    )  # (screw, what has the thread), by kind of part
     study = _study(ctx)
+    parts = {p.path: p.part for p in study.parts}
     soft = {p.path for p in study.parts if _soft(p.part)}
     for f in ctx.examine(study.screws):
         assert isinstance(f.item, (Screw, ShoulderScrew))
@@ -628,17 +631,20 @@ def threadlocker(ctx: Context) -> Iterator[Finding]:
         elif not nuts and any(h.kind == "rivet nut" or h.path not in soft for h in f.holders):
             if any(h.kind == "insert" for h in f.holders):
                 continue
-            blind = [h.path for h in f.holders if h.bottom is not None or h.depth_unknown]
-            if clear and blind:
-                stuck[blind[0]].append(f.path)
+            shut = [
+                h.path for h in f.holders if h.bottom is not None or h.depth_unknown or _shut(study, f, h)
+            ]
+            if clear and shut:
+                stuck[parts[shut[0]].key].append((f.path, shut[0]))
             else:
                 loose.append(f.path)
     yield from _unnamed(study)
-    for path, names in stuck.items():
+    for cases in stuck.values():
+        names, holders = [name for name, _ in cases], list(dict.fromkeys(path for _, path in cases))
         yield warning(
-            f"nothing stops {_short(names)} shaking loose from {path}: threadlocker would crack the "
-            f"polycarbonate, and no nut can go on",
-            path, *names,
+            f"nothing stops {_short(names)} shaking loose from {_short(holders, 2)}: threadlocker would "
+            f"crack the polycarbonate, and no nut can go on",
+            *holders, *names,
             fix="put lock washers under the heads, or make the polycarbonate part from aluminium",
         )  # fmt: skip
     if loose:
@@ -647,6 +653,14 @@ def threadlocker(ctx: Context) -> Iterator[Finding]:
             *loose,
             fix="use a nylon locknut, or threadlocker=True where no polycarbonate is near",
         )
+
+
+def _shut(study: _Study, f: _Fastener, h: _Holder) -> bool:
+    """Whether a locknut has no way onto the tip of a screw, behind the threaded hole that it comes out of."""
+    if isinstance(f.item, BlindRivet) or h.kind != "tapped":
+        return False
+    room = Nut(thread=f.item.thread).widest / 2 - 0.1
+    return bool(_in_the_way(study, f, room, h.end + 0.05, h.end + TOOL_BEHIND_NUT))
 
 
 def _unnamed(study: _Study) -> Iterator[Finding]:
@@ -706,8 +720,9 @@ def _through(f: _Fastener) -> Iterator[Finding]:
                 f.path, path, at=f.placed.frame.point((0.0, 0.0, max(inside[0][0], 0.0))),
                 fix="call fasten() after the parts are in their final place, or use a shorter screw",
             )  # fmt: skip
-        elif any(_overlap(t, free) > 0.2 for t in n.tight):
-            off, hole = nearest_hole(n.placed, f.placed.frame) or (0.0, None)
+        elif cut := [t for t in n.tight if _overlap(t, free) > 0.2]:
+            wall = cut[0][0] - LOOSE, cut[0][1] + LOOSE
+            off, hole = nearest_hole(n.placed, f.placed.frame, wall) or (0.0, None)
             if hole is not None and off > (hole.diameter + size) / 2:
                 hole = None  # it has nothing to do with this screw
             if hole is None or (hole.diameter < size and not hole.thread):
