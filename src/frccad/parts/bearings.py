@@ -49,7 +49,8 @@ class Bearing(CatalogRow):
 
     Choose it by ``part_number``, or by ``bore``, ``outside_diameter`` and ``flanged``. Some catalog rows
     list several outside diameters, so give the one you want. Raises ``MissingDataError`` when its width is
-    asked for and no supplier publishes it.
+    asked for and no supplier publishes it. When the catalog does not say whether there is a flange, it is
+    drawn without one, and :meth:`guesses` says so.
     """
 
     bore: str | None = None
@@ -57,13 +58,36 @@ class Bearing(CatalogRow):
     flanged: bool | None = None
 
     def _matches(self, row: Mapping[str, Any]) -> bool:
-        if self.bore is not None and "bore" in row and not same_bore(row["bore"], self.bore):
+        if self.bore is not None and not self._has_bore(row, self.bore):
             return False
         if self.outside_diameter is not None and not any(
             abs(d - self.outside_diameter) <= SIZE_TOLERANCE for d in self._diameters(row)
         ):
             return False
-        return self.flanged is None or self.flanged in _flange_choices(row)
+        return self.flanged is None or self.flanged in (self._flanges(row) or {True, False})
+
+    def _choices(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            "bore": row.get("bore"),
+            "outside_diameter": [round(d, 3) for d in self._diameters(row)],
+            "flanged": sorted(self._flanges(row)),
+        }
+
+    def _has_bore(self, row: Mapping[str, Any], wanted: str) -> bool:
+        stated = row.get("bore") or self.component.text("bore")
+        if stated is not None:
+            return same_bore(stated, wanted)
+        inner, want = row_number(self.component, row, "inner_diameter").value, read_bore(wanted)
+        return (
+            inner is not None and want.profile is Profile.ROUND and abs(inner - want.size) <= SIZE_TOLERANCE
+        )
+
+    def _flanges(self, row: Mapping[str, Any]) -> set[bool]:
+        """Whether a row is sold with a flange, without one, or both. Empty when the catalog does not say."""
+        kind = str(row.get("type") or self.component.text("type") or "")
+        if kind:
+            return {True, False} if "or flanged" in kind else {"flanged" in kind}
+        return {True} if row_number(self.component, row, "flange_od").known else set()
 
     def _diameters(self, row: Mapping[str, Any]) -> list[float]:
         single = row_number(self.component, row, "outer_diameter").value
@@ -72,7 +96,7 @@ class Bearing(CatalogRow):
         return out + [inch(d) for d in row.get("outer_diameters_in", ())]
 
     def _fill(self) -> None:
-        self.bore = self._row.get("bore", self.bore)
+        self.bore = self._row.get("bore") or self.component.text("bore")
         choices = self._diameters(self._row)
         if self.outside_diameter is None:
             if len(choices) != 1:
@@ -81,12 +105,12 @@ class Bearing(CatalogRow):
         else:
             self.outside_diameter = min(choices, key=lambda d: abs(d - (self.outside_diameter or 0)))
         if self.flanged is None:
-            flange = _flange_choices(self._row)
-            if len(flange) != 1:
+            flange = self._flanges(self._row)
+            if len(flange) == 2:
                 raise CatalogError(
                     f"{self.label} is sold with and without a flange: give flanged=True or False"
                 )
-            self.flanged = next(iter(flange))
+            self.flanged = True in flange
 
     # Sizes ----------------------------------------------------------------------------------------------
 
@@ -115,6 +139,9 @@ class Bearing(CatalogRow):
 
     def guesses(self) -> list[str]:
         out = []
+        if not self._flanges(self._row):
+            shown = "with one" if self.flanged else "without one"
+            out.append(f"flange: the catalog does not say whether it has one, and it is drawn {shown}")
         if self.flanged and not self.number("flange_od").known:
             out.append("flange diameter: taken as 9 % over the outside diameter, as on REV-21-1915")
         if self.flanged and not self.number("flange_thickness").known:
@@ -169,16 +196,6 @@ class Bearing(CatalogRow):
             diameter, thickness = self._flange
             body += disc(diameter, self.width - thickness, self.width)
         return bored(body, self.bore_size, self.width)
-
-
-def _flange_choices(row: Mapping[str, Any]) -> set[bool]:
-    """Whether a row is sold with a flange, without one, or both."""
-    kind = str(row.get("type", ""))
-    if kind:
-        return {True, False} if "or flanged" in kind else {"flanged" in kind}
-    if row.get("flange_od_mm") or row.get("flange_od_in"):
-        return {True}
-    return {False}
 
 
 def _list(values: list[float]) -> str:

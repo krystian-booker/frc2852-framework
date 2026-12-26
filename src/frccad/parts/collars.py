@@ -66,7 +66,7 @@ def read_bore(text: str) -> BoreSize:  # noqa: PLR0911 - one return per kind of 
     """
     main = re.sub(r"\(.*?\)", " ", text.lower())  # what is in brackets says what the bore is used with
     if " or " in main:
-        raise MissingDataError(f"one bore size (the catalog says {text!r}; choose one of them)")
+        raise MissingDataError(f"one bore size ({text!r} gives more than one; choose one of them)")
     if "maxspline" in main:
         across = component("rev.maxhubs").get("outside_diameter")  # a MAXHub fills a MAXSpline bore
         return BoreSize(Profile.SPLINE, across, "MAXSpline")
@@ -80,8 +80,10 @@ def read_bore(text: str) -> BoreSize:  # noqa: PLR0911 - one return per kind of 
     if "splinexl" in main or "square" in main:
         raise MissingDataError(f"the size of a {text!r} bore")
     sizes = [_length(*found) for found in _SIZE.findall(main)]
+    if not sizes and re.search(r"\d", main):
+        raise MissingDataError(f"the unit in {text!r} (write it like '1/2 in hex' or '8 mm keyed')")
     if not sizes:
-        raise MissingDataError(f"a bore size (the catalog says only {text!r})")
+        raise MissingDataError(f"a bore size ({text!r} does not give one)")
     if "rounded hex" in main:
         corners = [_length(*found) for found in _SIZE.findall(text.lower()) if found[1] == "mm"]
         if not corners and abs(sizes[0] - inch(0.5)) < SIZE_TOLERANCE:
@@ -158,6 +160,9 @@ class CatalogRow(BoughtPart):
 
     Subclasses say which rows count with :meth:`_matches`. After construction every identifying field is
     filled in from the row, so two ways of naming the same part give equal keys.
+
+    A component with several rows can have a part number for the whole family. It does not say which row, so
+    it never becomes the part number of one.
     """
 
     def __post_init__(self) -> None:
@@ -169,8 +174,17 @@ class CatalogRow(BoughtPart):
         if len(rows) != 1:
             raise CatalogError(self._not_one(rows))
         self._row: dict[str, Any] = dict(rows[0])
-        self.part_number = self._row.get("part_number") or self.component.record.part_number
+        self.part_number = self._row.get("part_number") or self._only_number
         self._fill()
+
+    @property
+    def _only_number(self) -> str | None:
+        """The component's own part number, when it is sold in one version only."""
+        return None if self.component.record.options else self.component.record.part_number
+
+    @property
+    def order_number(self) -> str | None:
+        return self.part_number or self._only_number
 
     def _matches(self, row: Mapping[str, Any]) -> bool:
         raise NotImplementedError
@@ -182,15 +196,26 @@ class CatalogRow(BoughtPart):
     def _fill(self) -> None:
         """Copy the row's identity into the fields."""
 
+    def _choices(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        """What to write in this class's own fields to get a row. A list means any of its values."""
+        return {}
+
     def _not_one(self, found: list[dict[str, Any]]) -> str:
         asked = ", ".join(
             f"{k}={v!r}" for k, v in self.parameters().items() if v is not None and k != "component_id"
         )
-        if found:
-            some = "; ".join(_label(r) for r in found[:6])
-            return f"{self.component_id}: {len(found)} rows match {asked}. Add a field to choose one: {some}"
-        some = "; ".join(_label(r) for r in self.component.record.options[:40])
-        return f"{self.component_id} has no row with {asked}. It lists: {some}"
+        if not found:
+            some = "; ".join(_label(r) for r in self.component.record.options[:40]) or self.component.name
+            return f"{self.component_id} has no row with {asked}. It lists: {some}"
+        fields = [self._choices(r) for r in found]
+        apart = [k for k in fields[0] if any(f[k] != fields[0][k] for f in fields)]
+        how = " or ".join(apart) or "part_number"
+        some = "; ".join(
+            f"{_label(r)} ({', '.join(_wanted(k, f[k]) for k in apart)})" if apart else _label(r)
+            for f, r in zip(fields[:12], found, strict=False)
+        )
+        match = f"match {asked}" if asked else "to choose from"
+        return f"{self.component_id}: {len(found)} rows {match}. Add {how}: {some}"
 
     @property
     def option(self) -> dict[str, Any]:
@@ -215,6 +240,12 @@ class CatalogRow(BoughtPart):
     def label(self) -> str:
         """What to call this part in a message: its number, or its family and row."""
         return self.part_number or f"{self.component_id} {_label(self._row)}"
+
+
+def _wanted(name: str, value: Any) -> str:
+    """``belt_width=9 or 15``, to show a user what to write."""
+    values = value if isinstance(value, list) else [value]
+    return f"{name}={' or '.join(repr(v) for v in values) or 'not stated'}"
 
 
 def _label(row: Mapping[str, Any]) -> str:
@@ -327,6 +358,9 @@ class Spacer(_Ring):
         width = row_number(self.component, row, "width").value
         return width is not None and abs(width - self.width) <= SIZE_TOLERANCE
 
+    def _choices(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        return {"width": row_number(self.component, row, "width").value}
+
     def _fill(self) -> None:
         self.width = self.dim("width")
 
@@ -356,6 +390,21 @@ class ToothedWheel(CatalogRow):
             return False
         return self.bore is None or same_bore(row.get("bore"), self.bore)
 
+    def _choices(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        return {k: row.get(k) for k in ("teeth", "bore", "material")}
+
+    def _not_one(self, found: list[dict[str, Any]]) -> str:
+        if (
+            not found
+            and self.bore is not None
+            and not any(r.get("bore") == self.bore for r in self.component.record.options)
+        ):
+            try:
+                read_bore(self.bore)
+            except MissingDataError as problem:
+                return f"{super()._not_one(found)}. Also, {problem}"
+        return super()._not_one(found)
+
     def _narrow(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         exact = [r for r in rows if r.get("bore") == self.bore]  # so "1/2 in hex" is not "1/2 in hex MotionX"
         return exact or rows
@@ -375,6 +424,11 @@ class ToothedWheel(CatalogRow):
         """The number of teeth. Always known once the part exists."""
         assert self.teeth is not None  # set by _fill
         return self.teeth
+
+    @property
+    def _unnumbered(self) -> str:
+        """The material, for the name of a part that can only be ordered by its description."""
+        return f", {self.material}" if self.part_number is None and self.material else ""
 
     @property
     def bore_size(self) -> BoreSize:

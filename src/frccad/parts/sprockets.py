@@ -73,6 +73,9 @@ class Sprocket(ToothedWheel):
             return False
         return super()._matches(row) and self.chain in (None, self._chain_of(row))
 
+    def _choices(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        return {**super()._choices(row), "chain": self._chain_of(row)}
+
     def _chain_of(self, row: Mapping[str, Any]) -> str:
         text = f"{row.get('chain', '')} {row.get('kind', '')}"
         for size in PITCHES:
@@ -173,7 +176,7 @@ class Sprocket(ToothedWheel):
 
     @property
     def description(self) -> str:
-        return self.name or f"{self.count}T {self.size} sprocket, {self.bore}"
+        return self.name or f"{self.count}T {self.size} sprocket, {self.bore}{self._unnumbered}"
 
     def _centers(self) -> list[float]:
         s = self._sizes()[0]
