@@ -654,7 +654,7 @@ def test_a_slippery_wall_leaves_a_ball_between_two_turning_rollers() -> None:
 
 # The demonstration ------------------------------------------------------------------------------------------
 
-GRIPPING = "*/wheel*,floor*/drum*"
+GRIPPING = "*/wheel*,*/drum*"
 
 
 @pytest.fixture(scope="module")
@@ -664,19 +664,22 @@ def indexer() -> tuple[Mechanism, float]:
     return mechanism(robot), max(p.frame.origin[2] for p in robot.parts() if "roller4/wheel" in p.path)
 
 
-def pour(indexer: tuple[Mechanism, float], how: Feel, seed: int, floor_rpm: float = -1300) -> Count:
+def pour(
+    indexer: tuple[Mechanism, float], how: Feel, seed: int, floor_rpm: float = -1300, balls: int = 16
+) -> Count:
+    """Drop a heap into the hopper and give it time. The box in the air is as high as the heap needs."""
     model, top = indexer
-    low, high = (-540, -160, 560), (-90, 160, 1300)
+    low, high = (-540, -160, 560), (-90, 160, 775 + 165 * math.ceil(balls / 4))
     scene = Scene(
-        mechanism=model, feel=how, pieces=heap(FUEL, low=low, high=high, count=16, seed=seed),
-        speeds={"roller2/shaft": 900, "floor3/shaft": floor_rpm}, obstacles=fence(low, high),
+        mechanism=model, feel=how, pieces=heap(FUEL, low=low, high=high, count=balls, seed=seed),
+        speeds={"roller2/shaft": 900, "floor6/shaft": floor_rpm}, obstacles=fence(low, high),
         exit=Frame.looking((226, 0, top + 20), "+Z"), exit_radius=180,
     )  # fmt: skip
-    return count(run(scene, 6))
+    return count(run(scene, 2 + balls / 4))
 
 
 def test_a_heap_empties_through_the_indexer_for_many_grips(indexer) -> None:
-    """None of these numbers is measured. About 1 start in 50 does jam: the guide has the whole table.
+    """None of these numbers is measured. The guide has the whole table.
 
     A heap is touchy, and another computer rounds differently, so two of the fourteen may jam here.
     """
@@ -695,6 +698,26 @@ def test_a_heap_empties_through_the_indexer_for_many_grips(indexer) -> None:
     assert all(c.per_second and c.per_second > 3 for c in empty)
     assert np.median([c.per_second for c in empty if c.per_second]) > 6
     assert all("TRIAL" in str(c) for c in found)
+
+
+STICKY = feel(0.6, grip=1.4, on_ball=0.8, rollers=GRIPPING)
+SLICK = feel(0.15, on_ball=0.15, rollers=GRIPPING)
+SOFT = feel(mm=20, rollers=GRIPPING)
+LOW = feel(grip=0.4, rollers=GRIPPING)
+# Heaps that jammed in the first version of this design, with a still front wall and three floor rollers.
+DEEP = [
+    (24, STICKY, 4), (24, STICKY, 6), (24, STICKY, 8), (24, SOFT, 6), (32, LOW, 4),
+    (32, LOW, 6), (32, SLICK, 2), (32, SLICK, 8), (32, STICKY, 1), (32, STICKY, 6),
+]  # fmt: skip
+
+
+def test_a_deep_heap_empties_as_well(indexer) -> None:
+    """The first version was only ever tried with 16 balls. These ten heaps all jammed in it."""
+    found = [pour(indexer, how, seed, balls=balls) for balls, how, seed in DEEP]
+    empty = [c for c in found if c.passed == c.fed]
+    assert len(empty) >= 8, "\n\n".join(str(c) for c in found if c.left or c.lost)
+    assert np.median([c.per_second for c in empty if c.per_second]) > 6
+    assert sum(len(c.lost) for c in found) == 0  # none slipped through between two rollers
 
 
 def test_the_same_hopper_jams_when_its_floor_rollers_stand_still(indexer) -> None:
