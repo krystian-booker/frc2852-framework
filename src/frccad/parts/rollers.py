@@ -196,6 +196,19 @@ class RollerTube(MadePart):
 
 
 @dataclass(eq=False, kw_only=True)
+class TubeSpacer(RollerTube):
+    """A spacer for 1/2 in hex shaft, sawn from 3/4 in roller tube. It is loose on the shaft."""
+
+    stock_id: str = "wcp.aluminium-roller-tube"
+    outside_diameter: float = inch(0.75)
+    inside_diameter: float = inch(0.625)
+
+    @property
+    def description(self) -> str:
+        return self.name or f"Tube spacer, {to_inch(self.length):.3f} in long"
+
+
+@dataclass(eq=False, kw_only=True)
 class RollerHub(BoughtPart):
     """Thrifty Bot's live-axle hub: plugs into 1-1/8 in ID tube and is driven by 1/2 in hex.
 

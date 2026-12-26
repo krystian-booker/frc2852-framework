@@ -18,7 +18,9 @@ from frccad.values import MissingDataError
 
 def test_whole_and_decimal_lengths_are_one_part_number() -> None:
     assert RectTube(length=300).key == RectTube(length=300.0).key
+    assert RectTube(length=0.1 + 0.2).key == RectTube(length=0.3).key  # rounding noise is not a new part
     assert RectTube(length=300).key != RectTube(length=301).key
+    assert RectTube(length=300).key != RectTube(length=300.001).key
 
 
 PART = """
@@ -146,6 +148,13 @@ def test_a_round_bearing_fits_on_the_outside_of_a_keyed_shaft() -> None:
     assert _fit(motor, Bore(Profile.ROUND, 8.0, 7)).ok
     assert not _fit(motor, Bore(Profile.ROUND, 8.0, 7, drives=True)).ok
     assert not _fit(motor, Bore(Profile.ROUND, 7.0, 7)).ok
+
+
+def test_a_round_spacer_slides_over_a_rounded_hex_shaft() -> None:
+    shaft = Shaft(Profile.ROUNDED_HEX, inch(0.5), 50)  # corners not given, so they are taken as sharp
+    assert _fit(shaft, Bore(Profile.ROUND, 15.0, 5)).ok
+    assert not _fit(shaft, Bore(Profile.ROUND, 14.0, 5)).ok
+    assert not _fit(shaft, Bore(Profile.ROUND, 15.0, 5, drives=True)).ok
 
 
 def test_home_cannot_be_redefined() -> None:

@@ -187,7 +187,7 @@ def _shaft_in_bore(shaft: Shaft, bore: Bore, tol: float) -> Fit:  # noqa: PLR091
         return Fit(gap >= -tol, f"{names}: {'fits' if gap >= -tol else 'shaft is too big'}", gap)
     if shaft.profile is bore.profile:
         return Fit(gap >= -tol, f"{names}: {'fits' if gap >= -tol else 'shaft is too big'}", gap)
-    if bore.profile is Profile.ROUND and (shaft.profile is Profile.HEX or shaft.corner):
+    if bore.profile is Profile.ROUND and shaft.profile in hexes:  # corners are taken as sharp unless given
         corner_gap = bore.size - (shaft.corner or shaft.size * 2 / 3**0.5)
         if bore.drives:
             return Fit(False, f"{names}: a round bore cannot drive a hex shaft", corner_gap)

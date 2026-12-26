@@ -149,13 +149,13 @@ class Part:
 
 
 def _canonical(value: Any) -> Any:  # noqa: PLR0911 - one return per kind of value
-    """Plain data that is the same for the same part: 300 and 300.0 are one length."""
+    """Plain data that is the same for the same part: 300, 300.0 and 300.00000000000006 are one length."""
     if isinstance(value, Part):
         return [class_name(type(value)), _canonical(value.parameters())]
     if value is None or isinstance(value, (bool, str)):
         return str(value) if isinstance(value, StrEnum) else value
     if isinstance(value, (int, float)):
-        return float(value)
+        return float(f"{value:.10g}")
     if isinstance(value, Frame):
         return _canonical(value.rounded())
     if isinstance(value, Mapping):
