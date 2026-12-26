@@ -228,6 +228,24 @@ def test_a_turnbuckle_answers_for_a_long_chain() -> None:
     assert len(look(a, ADJUSTER)) == 2
 
 
+def test_a_level_chain_is_eased_at_both_ends() -> None:
+    """One end is bolted to the frame and the other to the claw: neither is on a motor's side."""
+    a, bar = rig.arm(amps=64)
+    rig.claw(a, bar)
+    fix = about(a, LOAD, "level_chain").fix
+    assert "larger sprockets at both ends, in the same ratio to each other, or #35 chain" in fix
+    assert "motor's side" not in fix
+    assert "a larger sprocket on the motor's side" in about(a, LOAD, "drive_chain").fix
+
+
+def test_a_level_chain_behind_a_motor_without_a_limit_is_not_passed() -> None:
+    a, bar = rig.arm(amps=None)
+    rig.claw(a, bar)
+    found = about(a, LOAD, "level_chain")
+    assert found.severity is UNRESOLVED
+    assert "drive_box/motor has no current limit" in found.message
+
+
 # Teeth -----------------------------------------------------------------------------------------------------
 
 TEETH = "power.chain-teeth"

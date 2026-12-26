@@ -27,7 +27,7 @@ from frccad.calc.loads import Carries
 from frccad.calc.shafts import declared
 from frccad.catalog.materials import density
 from frccad.checks.context import Context
-from frccad.checks.drives import Band, Body, Drive, Drives, Step, drives_of
+from frccad.checks.drives import Band, Body, Clamp, Drive, Drives, Step, drives_of
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
 from frccad.checks.geometry import counted, end_of, listed, model_of
 from frccad.checks.whole_robot import masses_of
@@ -67,6 +67,7 @@ class Need:
     most: float
     turns: dict[str, float]  # radians of each motor for each degree or mm
     each: dict[str, float] = field(default_factory=dict)  # the most that each unknown part adds to ``share``
+    limited: bool = True  # False when a motor has no current limit: then the shares only compare parts
 
 
 @dataclass
@@ -97,6 +98,7 @@ class Loads:
         self.carried: list[tuple[Body, str]] = []
         self.hung: dict[str, tuple[float, str]] = {}  # ropes: the mass on the end, and what it is
         self.unweighed: list[Placed] = []  # things carried whose mass is not known
+        self.dropped: list[tuple[str, str]] = []  # loads that nothing here lifts, and the part they are on
         masses = masses_of(ctx)
         for p, kg, centre in masses.known:
             known[p.moves_with].append((kg, p.frame.point(centre)))
@@ -114,11 +116,17 @@ class Loads:
             end = end_of(prefix, duty.at)
             on = parts[end.path]
             says = f"{duty.what}, {duty.mass_kg:g} kg" if duty.mass_kg else ""
+            body, at = on.moves_with, (on.frame @ end.frame).origin
             if isinstance(on.part, WoundRope):
-                self.hung[on.path] = duty.mass_kg, says
-                continue
-            known[on.moves_with].append((duty.mass_kg, (on.frame @ end.frame).origin))
-            self.carried.append((on.moves_with, says))
+                held = self._pulled_by(on.path)
+                if held is None:
+                    self.hung[on.path] = duty.mass_kg, says
+                    continue
+                body, at = held.body, held.point  # what the rope pulls is drawn, and this is on it
+            if says and not self._travels(body):
+                self.dropped.append((says, on.path))
+            known[body].append((duty.mass_kg, at))
+            self.carried.append((body, says))
         self.known = {
             b: Pieces(np.array([m for m, _ in rows]), np.array([c for _, c in rows]))
             for b, rows in known.items() if b
@@ -127,11 +135,24 @@ class Loads:
         self._still = all(j.curve() is None for j in self.moves.joints.values()) and not self.drives.ropes
         self._ratios: dict[str, dict[str, float]] = {}
 
+    def _pulled_by(self, rope: str) -> Clamp | None:
+        """What a rope pulls, when that is drawn and a joint lets it move."""
+        clamps = (c for r in self.drives.ropes if r.path == rope for c in r.clamps)
+        return next((c for c in clamps if self._travels(c.body)), None)
+
+    def _travels(self, body: Body) -> bool:
+        """Whether some joint with room to move moves this body."""
+        return any(self.drives.can_move(j) for j in self._leads(body))
+
     def _heaviest(self, p: Placed) -> float:
         """What the part would weigh in solid steel: more than anything it could be made of here."""
         model = model_of(self.ctx)
         solid = model.solid(p.part) if model.usable(p.part) else None
         return math.inf if solid is None else abs(solid.volume()) * self.steel
+
+    def _middle(self, p: Placed) -> tuple[float, float, float]:
+        """Where a part that nobody weighed is, as near as can be told when its shape cannot be built."""
+        return p.frame.point(p.part.bounds_center()) if model_of(self.ctx).usable(p.part) else p.frame.origin
 
     # One pose -------------------------------------------------------------------------------------------
 
@@ -146,10 +167,7 @@ class Loads:
     def climb(self, step: Step) -> tuple[float, NDArray[np.float64]]:
         """N-mm that one unit of this step lifts, and the same for a kg of each part that nobody weighed."""
         total = sum(float(m.kg @ step.climbs(b, m.at)) for b, m in self.known.items())
-        each = [
-            float(step.climbs(p.moves_with, np.array([p.frame.point(p.part.bounds_center())]))[0])
-            for p, _ in self.unknown
-        ]
+        each = [float(step.climbs(p.moves_with, np.array([self._middle(p)]))[0]) for p, _ in self.unknown]
         return total * STANDARD_GRAVITY, np.array(each) * STANDARD_GRAVITY
 
     def need(self, joint: str, group: list[str], pose: Mapping[str, float]) -> Need | None:
@@ -163,11 +181,15 @@ class Loads:
             load.append(lifts)
             extra.append(each)
         motors = [d for d in self.drives.motors if any(abs(r.get(d.motor, 0.0)) > 1e-9 for r in rows)]
-        able = np.array([(d.push or 0.0) * d.efficiency for d in motors])
-        if not motors or not able.all():
+        if not motors:
             return None
+        limited = all(d.push for d in motors)
+        able = np.array([(d.push if limited and d.push else 1.0) * d.efficiency for d in motors])
         ways = np.array([[r.get(d.motor, 0.0) for d in motors] for r in rows]) * able
-        solve = np.linalg.pinv(ways)
+        # Each motor gives the same share of what it can, so that a weak one does not hold a strong one back.
+        # Where joints share motors this is one way to hold them all, and perhaps not the easiest.
+        even = np.sqrt(np.abs(ways).sum(axis=0))
+        solve = np.linalg.pinv(ways / even) / even[:, None]
         shares = solve @ np.array(load)
         mine = [i for i, d in enumerate(motors) if abs(rows[group.index(joint)].get(d.motor, 0.0)) > 1e-9]
         i = max(mine, key=lambda k: abs(shares[k]))
@@ -181,7 +203,7 @@ class Loads:
         least = share + sum(v for v in each.values() if v < 0)
         most = share + sum(v for v in each.values() if v > 0)
         turns = {motors[k].motor: abs(rows[group.index(joint)][motors[k].motor]) for k in mine}
-        return Need(dict(pose), load[group.index(joint)], share, least, most, turns, each)
+        return Need(dict(pose), load[group.index(joint)], share, least, most, turns, each, limited)
 
     # The worst pose ---------------------------------------------------------------------------------------
 
@@ -259,9 +281,8 @@ class Loads:
             motors = [d for d in self.drives.motors if d.motor in tied[j]]
             worst = self.worst(j, group)
             slides = self.moves.joints[j].kind == "prismatic"
-            if worst is None:  # a motor without a current limit
-                pose = self._free(self.ctx.poses["home"])
-                worst = Need(pose, self.climb(self.drives.step(pose, j))[0], math.nan, math.nan, math.nan, {})
+            if worst is None:
+                continue  # in no pose does a motor turn with it
             on = [b for b in self._bodies if j in self._leads(b)]
             found = Lifted(j, "N" if slides else "N-m", motors, worst)
             found.unknown = [p for p, _ in self.unknown if p.moves_with in on]
@@ -290,7 +311,7 @@ class Loads:
     def _room(self, found: Lifted, on: list[Body]) -> None:
         """How much more it could carry in its worst pose, on the part of it that is hardest to lift."""
         worst = found.worst
-        if not worst.share or math.isnan(worst.share):
+        if not worst.share or not worst.limited:
             return
         step = self.drives.step(worst.pose, found.name)
         arms = [(abs(float(step.climbs(p.moves_with, np.array([p.frame.origin]))[0])), p.path)
@@ -301,18 +322,20 @@ class Loads:
 
     def _roped(self, rope: Band) -> Lifted | None:
         """A winch whose rope goes to something that no joint moves."""
-        if rope.clamps:
+        if self._pulled_by(rope.path):
             return None
         turned = self.drives.spread(None, rope=rope.path).motors
         motors = [d for d in self.drives.motors if abs(turned.get(d.motor, 0.0)) > 1e-9]
-        if not motors:
-            return None
         kg, says = self.hung.get(rope.path, (0.0, ""))
-        load = kg * STANDARD_GRAVITY
-        able = np.array([(d.push or 0.0) * d.efficiency * abs(turned[d.motor]) for d in motors])
-        share = load / float(able.sum()) if able.all() else math.nan
-        need = Need({}, load, share, share, share, {d.motor: abs(turned[d.motor]) for d in motors})
-        room = float(able.sum()) / COMFORTABLE_MARGIN / STANDARD_GRAVITY - kg
+        if not motors:
+            if says:
+                self.dropped.append((says, rope.path))
+            return None
+        load, limited = kg * STANDARD_GRAVITY, all(d.push for d in motors)
+        able = sum((d.push or 1.0) * d.efficiency * abs(turned[d.motor]) for d in motors)
+        share, turns = load / able, {d.motor: abs(turned[d.motor]) for d in motors}
+        need = Need({}, load, share, share, share, turns, limited=limited)
+        room = able / COMFORTABLE_MARGIN / STANDARD_GRAVITY - kg if limited else 0.0
         return Lifted(rope.path, "N", motors, need, [], [says] if says else [], rope.path in self.hung,
                       max(0.0, room), f"the end of {rope.path}")  # fmt: skip
 
@@ -389,6 +412,12 @@ def motor_strength(ctx: Context) -> Iterator[Finding]:
             measured=load if slides else load * PER_DEGREE, unit="N" if slides else "N-m",
             data={"joint": joint},
         )  # fmt: skip
+    for says, path in loads.dropped:
+        yield unresolved(
+            f"{says}, is declared on {path}, which nothing moves, so no motor was asked to lift it", path,
+            fix="declare it on the part that lifts it. If this is that part, draw the joint that it moves on "
+            "and join it to its motor",
+        )  # fmt: skip
     for p in loads.unweighed:
         yield unresolved(
             f"nobody knows what {p.path} weighs, and it is carried", p.path,
@@ -403,8 +432,8 @@ def _judge(item: Lifted, loads: Loads) -> Iterator[Finding]:
     worst, names = item.worst, [d.motor for d in item.motors]
     per = PER_DEGREE if item.unit == "N-m" else 1.0
     load = abs(worst.load) * per
-    if math.isnan(worst.share):
-        which = [d.motor for d in item.motors if d.push is None]
+    if not worst.limited:
+        which = [d.motor for d in item.motors if d.push is None] or names
         yield unresolved(
             f"cannot tell whether {listed(which)} can move {item.name}: no current limit is given",
             *which, fix="pass current_limit_a, the same number that the robot code will set",
@@ -492,9 +521,10 @@ def _where(pose: Mapping[str, float], joint: str, loads: Loads) -> str:
 
 def _nothing_said(items: list[Lifted]) -> Finding:
     room = (
-        f"room for about {i.room_kg:.1f} kg at {i.room_at}" if i.room_kg > 0 else "nothing to spare"
+        f"room for about {i.room_kg:.1f} kg at {i.room_at}" if i.room_kg > 0
+        else "nothing to spare" if i.worst.limited else "no current limit, so its room is not known"
         for i in items
-    )
+    )  # fmt: skip
     says = [f"{i.name} ({r})" for i, r in zip(items, room, strict=True)]
     return unresolved(
         f"nothing says what {', '.join(says)} carries, so only its own parts were weighed"

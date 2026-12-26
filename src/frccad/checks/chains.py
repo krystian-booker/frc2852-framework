@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 
 import numpy as np
@@ -224,7 +224,15 @@ def pull_of(band: Band, loads: Loads, ties: _Ties) -> Pull | None:
     amps = " and ".join(dict.fromkeys(f"{d.amps:g} A" for d, _ in on))
     out = Pull(by_motor, by_motor, f"a jam at {amps}", on) if on else None
     tied = ties.pull(band)
-    return tied if tied is not None and (out is None or tied.most > out.most) else out
+    return tied if tied is not None and tied.silent else _harder(out, tied)
+
+
+def _harder(one: Pull | None, other: Pull | None) -> Pull | None:
+    """The harder of two pulls. What nobody weighed counts whichever that is."""
+    if one is None or other is None:
+        return one or other
+    first, second = (one, other) if one.newtons >= other.newtons else (other, one)
+    return replace(first, most=max(first.most, second.most))
 
 
 def _run(drives: Drives, drive: Drive, path: str) -> float:
@@ -252,15 +260,18 @@ class _Ties:
         """The harder of two: the weight at rest, and what holds the follower when it runs into something."""
         if band.path not in self.ends:
             return None
+        turned = {m for lead in self.leads for m in self._turns(lead, {})}  # at home
+        if silent := [d.motor for d in self.drives.motors if d.push is None and d.motor in turned]:
+            return Pull(math.nan, math.nan, "", silent=silent)
         rest = self.loads.search(self.leads, lambda pose: self._weight(band, pose)[1])
-        out = Pull(*self._weight(band, rest), "the weight behind it, at rest,")
+        out: Pull | None = Pull(*self._weight(band, rest), "the weight behind it, at rest,")
         for lead in self.leads:
             jam = self.loads.search([lead], lambda pose, lead=lead: self._jam(band, lead, pose))
             newtons = self._jam(band, lead, jam)
-            if newtons > out.most:
-                on = [(d, 0.0) for d in self.drives.motors if self._turns(lead, jam).get(d.motor)]
-                amps = " and ".join(dict.fromkeys(f"{d.amps:g} A" for d, _ in on))
-                out = Pull(newtons, newtons, f"what it moves, when that runs into something at {amps},", on)
+            on = [(d, 0.0) for d in self.drives.motors if self._turns(lead, jam).get(d.motor)]
+            amps = " and ".join(dict.fromkeys(f"{d.amps:g} A" for d, _ in on))
+            hit = Pull(newtons, newtons, f"what it moves, when that runs into something at {amps},", on)
+            out = _harder(out, hit)
         return out
 
     def _solve(self, band: Band, steps: list[Step]) -> NDArray[np.float64]:
@@ -272,9 +283,11 @@ class _Ties:
         steps = [self.drives.alone(pose, j) for j in self.held]
         climbs, solve = [self.loads.climb(s) for s in steps], self._solve(band, steps)
         known = float(solve @ [c for c, _ in climbs])
-        each = solve @ np.array([e for _, e in climbs]) * [kg for _, kg in self.loads.unknown]
         way = 1.0 if known >= 0 else -1.0
-        return abs(known), abs(known) + float(np.clip(way * each, 0, None).sum())
+        arms = way * (solve @ np.array([e for _, e in climbs]))
+        # Only what hangs on this chain: a part whose shape says nothing may weigh anything, even infinity.
+        more = sum(float(a) * kg for a, (_, kg) in zip(arms, self.loads.unknown, strict=True) if a > 1e-9)
+        return abs(known), abs(known) + more
 
     def _turns(self, lead: str, pose: Mapping[str, float]) -> dict[str, float]:
         return self.loads.turns(lead, self.drives.step(pose, lead))
@@ -367,13 +380,14 @@ def _ease(pull: Pull, share: float) -> str:
     """What to do about a pull that has to come down to this share."""
     if not pull.on:
         return "use larger sprockets, or #35 chain, or carry less"
+    # A chain that no motor runs: it holds a follower, and its two sprockets set how far that turns.
+    larger = "a larger sprocket on the motor's side" if any(v for _, v in pull.on) else (
+        "larger sprockets at both ends, in the same ratio to each other,"
+    )  # fmt: skip
     first = pull.on[0][0]
     push = share * (first.push or 0.0) / 1000
     amps = math.floor(first.curve.free_current_a + push / first.curve.torque_per_amp)
-    return (
-        f"set the current limit of {listed(pull.motors)} to {amps} A or less, or use a larger sprocket on "
-        "the motor's side or #35 chain"
-    )
+    return f"set the current limit of {listed(pull.motors)} to {amps} A or less, or use {larger} or #35 chain"
 
 
 def _judge_belt(band: Band, belt: Belt, pull: Pull) -> Iterator[Finding]:
