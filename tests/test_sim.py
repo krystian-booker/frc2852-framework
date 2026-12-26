@@ -5,8 +5,10 @@ The numbers for grip and squash in here are made up. They only have to give the 
 
 import json
 import math
+import re
 import subprocess
 import sys
+from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import numpy as np
@@ -109,10 +111,13 @@ def test_a_ball_on_a_slope_rolls_or_slides(slope, friction, slides) -> None:
     assert down.speed_m_s[-1, 0, 0] == pytest.approx(slips if slides else rolls, rel=0.005)
 
 
-@pytest.mark.parametrize(("force", "mm"), [(20, 6), (20, 12)])
-def test_a_resting_ball_is_squashed_by_its_own_weight(force, mm) -> None:
-    rest = run(ball_on(how=feel(squash=(force, mm))), 3)
-    assert RADIUS - rest.where[-1, 0, 2] == pytest.approx(KG * G * mm / 2 / force, rel=1e-3)
+@pytest.mark.parametrize(("mm", "soft"), [(6, None), (12, None), (6, 9)])
+def test_a_resting_ball_is_squashed_by_its_own_weight(mm, soft) -> None:
+    """Two hard boards squash both sides alike. What a soft floor adds to that is all on its own side."""
+    floor = Surface(0.5, Squash(20, soft) if soft else None)
+    rest = run(ball_on(how=feel(squash=(20, mm), surfaces={"*": floor})), 3)
+    give = mm / 2 if soft is None else soft - mm / 2
+    assert RADIUS - rest.where[-1, 0, 2] == pytest.approx(KG * G * give / 20, rel=1e-3)
 
 
 def test_two_boards_squash_a_ball_as_measured() -> None:
@@ -307,6 +312,21 @@ def test_shafts_joined_by_a_joint_only_turn_when_something_carries_them() -> Non
     assert mechanism(a).moving == ()
 
 
+def test_the_roller_runs_on_its_own_motor_once_its_pulley_is_weighed(intake) -> None:
+    m = mechanism(intake, masses={"arm/roller_drive_driven": 0.05})
+    spun = run(Scene(mechanism=m, volts={"arm/roller/shaft": -12}), 1)
+    free = MotorCurve.from_catalog("rev.neo-vortex").free_speed_rpm / 3
+    assert spun.rates["arm/roller/shaft"][-1] == pytest.approx(-free, rel=0.01)
+    assert any("rotor inertia" in n for n in spun.notes)  # it is not published, so the start is too quick
+
+
+def test_swerve_modules_are_reported_and_not_driven() -> None:
+    m = mechanism(load_design("drive_base", {}).assembly)
+    assert len(m.moving) == 4
+    assert not m.actuators
+    assert sum("swerve modules are not modelled yet" in p for p in m.problems) == 8
+
+
 # Unknown stays unknown --------------------------------------------------------------------------------------
 
 
@@ -450,6 +470,19 @@ def test_the_example_asks_for_the_measurements(capsys) -> None:
     assert all(
         f"--{n}" in needed for n in ("roller-friction", "wall-friction", "squash", "bounce", "measured-by")
     )
+
+
+def test_the_code_in_the_guide_runs(tmp_path, monkeypatch, capsys) -> None:
+    pytest.importorskip("mujoco", reason="needs `uv sync --extra sim`")
+    guide = Path(__file__).parents[1] / "docs/guides/simulation.md"
+    code = "\n".join(re.findall(r"```python\n(.*?)```", guide.read_text(), re.DOTALL))
+    monkeypatch.setattr("frccad.viewer.contact_sheet", lambda source, out: out)
+    exec(code.replace('Path("out', f'Path("{tmp_path}'), {})
+    said = capsys.readouterr().out
+    assert "3 of 3 pieces came through" in said
+    assert "TRIAL" in said
+    assert (tmp_path / "intake.xml").exists()
+    assert (tmp_path / "Robot_Intake/config.json").exists()
 
 
 def test_a_picture_shows_the_balls_where_they_were(intake) -> None:
