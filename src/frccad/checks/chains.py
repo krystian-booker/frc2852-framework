@@ -11,24 +11,27 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import numpy as np
 from numpy.typing import NDArray
 
 from frccad.calc.transmission import rate_belt, teeth_in_mesh
 from frccad.checks.context import Context
-from frccad.checks.drives import Band, Drive, Drives, Step, apart, drives_of
+from frccad.checks.drives import Band, Drive, Drives, On, Step, apart, drives_of
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
 from frccad.checks.geometry import listed
 from frccad.checks.loads import Loads, loads_of
-from frccad.checks.power import power_model
+from frccad.checks.power import LoopRun, power_model
 from frccad.parts.belts import Belt
-from frccad.parts.chain import Chain
+from frccad.parts.chain import Chain, ChainCam, roller_seat
+from frccad.parts.collars import ToothedWheel
 from frccad.parts.elevator import Turnbuckle
 from frccad.parts.sprockets import chain_standard
 from frccad.units import inch, to_inch
 
 LONG = inch(18)  # mm: a chain with a longer straight run needs a tensioner (docs/research/07, section 7)
+OFF_LEVEL = 0.5  # degrees: less than what holes that are drilled by hand give anyway. An estimate
 SURE = 1e-6  # mm for each degree: a joint that moves a chain by less does not move it
 
 
@@ -92,6 +95,102 @@ def follower_ratio(ctx: Context) -> Iterator[Finding]:
                 fix="draw the chain, belt or gears and join them to both sides, or check it by hand",
                 data={"joint": j},
             )  # fmt: skip
+
+
+# Teeth ------------------------------------------------------------------------------------------------------
+
+
+@check(
+    "power.chain-teeth",
+    "A chain between two sprockets that are both bolted down meets the teeth of both",
+    Method.CALCULATION,
+    assumes=[
+        "whole links have to fit from a tooth of the one sprocket to a tooth of the other. A sprocket on a "
+        "motor or on a bearing turns until they do, and one that is bolted to an arm, a claw or the frame "
+        "cannot",
+        f"under {OFF_LEVEL:g} degrees is less than what holes that are drilled by hand give anyway (our own "
+        "estimate)",
+        "a turnbuckle or a cam takes up what is left over in its own run, and not in the other one",
+    ],
+    limits=[
+        "looks at the pose at home. With the right ratio, all other poses are the same",
+        "looks at one chain at a time, and not at two that are tied to one shaft",
+        "does not know which way round a sprocket is really bolted on: it can fit its holes in several ways",
+        "chain that wears gets longer, and then what it holds sinks",
+    ],
+)
+def chain_teeth(ctx: Context) -> Iterator[Finding]:
+    drives = drives_of(ctx)
+    held = [(b, [on for on in b.wheels if on.spinner.fixed and not on.spinner.round]) for b in drives.bands]
+    for band, wheels in ctx.examine([(b, w) for b, w in held if len(w) > 1]):
+        run = band.run
+        assert run is not None
+        assert run.route is not None
+        names = [on.end.path for on in wheels]
+        seats = _seats(run, wheels)
+        if seats is None:
+            yield unresolved(
+                f"nobody can tell whether {band.path} meets the teeth of {listed(names)}. None of them can "
+                "turn, and nothing says where their teeth are",
+                band.path, *names,
+                fix="measure in the maker's CAD where a roller sits, from the line through a screw hole, and "
+                "add it to the catalog as roller_seat_angle. Or run the chain round them before you drill "
+                "the holes of the last one",
+            )  # fmt: skip
+            continue
+        # From each of them to the next. One run may be left slack: the one with the adjuster, if any.
+        ways = list(pairwise([i for i in run.route.order if i in seats] * 2))[: len(wheels)]
+        loose = _adjusted(band, drives)
+        firm = [(i, j) for i, j in ways if not loose & {*_between(run.route.order, i, j)}]
+        offs = {(i, j): run.route.teeth_off(i, j, (seats[i], seats[j]), run.part.pitch) for i, j in firm}
+        judged = sorted(firm, key=lambda way: abs(offs[way]))[: len(wheels) - 1]
+        if not judged:
+            continue  # adjusters on both sides can turn the one against the other
+        off, ends = abs(offs[judged[-1]]), [run.ends[i] for i in judged[-1]]
+        stands = max(ends, key=lambda e: len(e.placed.moves_with))
+        assert isinstance(stands.part, ToothedWheel)
+        if (turn := off * 360 / stands.part.count) > OFF_LEVEL:
+            yield error(
+                f"{band.path} does not meet the teeth of both {ends[0].path} and {ends[1].path}: neither can "
+                f"turn, and the links between them come out {off:.2f} of a tooth wrong. To fit the chain, "
+                f"{stands.path} and all that is bolted to it has to stand {turn:.2f} degrees off",
+                band.path, *(e.path for e in ends),
+                fix=f"move one of the two axes by {off * run.part.pitch:.2f} mm, so that whole links fit "
+                f"between them, or turn the holes of one sprocket by {turn:.2f} degrees. "
+                "frccad.generators.level.keep_level does both",
+                measured=turn, limit=OFF_LEVEL, unit="deg", data={"teeth_off": off},
+            )  # fmt: skip
+
+
+def _seats(run: LoopRun, wheels: list[On]) -> dict[int, float] | None:
+    """Where a roller sits on each wheel, in degrees in the plane of the loop. None: nobody knows."""
+    out = {}
+    for on in wheels:
+        part = on.end.part
+        angle = roller_seat(part) if isinstance(part, ToothedWheel) else None
+        if angle is None:
+            return None
+        x, y, _ = (run.placed.frame.inverse() @ on.end.placed.frame.turned(angle)).x_axis
+        out[run.ends.index(on.end)] = math.degrees(math.atan2(y, x))
+    return out
+
+
+def _between(order: tuple[int, ...], start: int, end: int) -> list[int]:
+    """The straight pieces of a loop from one wheel to another, each named by the wheel that it leaves."""
+    out, k = [start], order.index(start)
+    while (i := order[k := (k + 1) % len(order)]) != end:
+        out.append(i)
+    return out
+
+
+def _adjusted(band: Band, drives: Drives) -> set[int]:
+    """The same names, for the pieces that a turnbuckle or a cam makes longer or shorter."""
+    assert band.run is not None
+    out = {i for i, end in enumerate(band.run.ends) if isinstance(end.part, ChainCam)}
+    for link in drives.model.by_part[band.path]:
+        if isinstance(link.other(band.path).part, Turnbuckle):
+            out.add(int(link.end(band.path).interface.name.removeprefix("strand")) - 1)
+    return out
 
 
 # Loads ------------------------------------------------------------------------------------------------------

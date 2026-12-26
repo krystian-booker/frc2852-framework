@@ -14,7 +14,7 @@ from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Joint, Node
 from frccad.core.frames import Frame
 from frccad.export.bom import build_bom
-from frccad.generators.level import ears_apart, keep_level, level_gap, level_length
+from frccad.generators.level import TEETH, ears_apart, keep_level, level_gap, level_length
 from frccad.generators.pivots import Pivot, pivot, plan_pivot_drive, stop_block, uprights_apart
 from frccad.generators.structure import brace
 from frccad.parts.stock import Plate
@@ -58,11 +58,12 @@ def a_claw(apart: float) -> Assembly:
 
 
 def hung(
-    long: float = LONG, gap: float = level_gap(), swing: Joint | None = None
+    long: float = LONG, gap: float = level_gap(), swing: Joint | None = None, leans: float = 0.0
 ) -> tuple[Assembly, Pivot, Node]:
     robot = Assembly("level arm")
     apart = uprights_apart(WIDE, gap)
-    right = robot.add(plate("Upright right", (300, 400)), "right", at=LIE.shifted(y=-400, z=-THICK))
+    stands = LIE.shifted(y=-400, z=-THICK).turned(leans)
+    right = robot.add(plate("Upright right", (300, 400)), "right", at=stands)
     left = robot.add(plate("Upright left", (300, 400)), "left", at=LIE.shifted(y=-400, z=apart))
     arm = robot.add(an_arm(long), "arm")
     turning = pivot(
@@ -73,13 +74,13 @@ def hung(
 
 
 def leveled(
-    reach: float = 120, apart: float = ears_apart(WIDE), kg: float = 3, **settings
+    reach: float = 120, apart: float = ears_apart(WIDE), kg: float = 3, teeth: int = TEETH, **settings
 ) -> tuple[Assembly, Pivot, Node]:
     robot, turning, left = hung(**settings)
     claw = robot.add(a_claw(apart), "claw")
     keep_level(
         robot, turning, claw, arm_faces=("wrist_right", "wrist_left"), ears=("ear_right", "ear_left"),
-        mass_kg=kg, reach=reach,
+        mass_kg=kg, reach=reach, teeth=teeth,
     )  # fmt: skip
     return robot, turning, left
 
@@ -182,18 +183,66 @@ def test_the_uprights_can_be_the_other_way_round() -> None:
     assert errors(robot, "structure.claims", "motion.travel", "power.chain-length", "power.coplanar") == []
 
 
+# Teeth ----------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("teeth", [48, 64])
+@pytest.mark.parametrize("leans", [0.0, 2.0, 25.0, -100.0])
+@pytest.mark.parametrize("reach", [120, -120])
+def test_whole_links_go_from_the_teeth_of_one_sprocket_to_the_teeth_of_the_other(teeth, leans, reach) -> None:
+    """REV's CAD has a roller's place in line with a screw hole of each plate: at 0, and then every tooth.
+
+    So the holes of the two may be turned against each other by whole teeth only, and the run between them has
+    to be whole links. The upright may lean: then the holes in it have to make up for that.
+    """
+    robot, *_ = leveled(reach, teeth=teeth, leans=leans)
+    fixed, claw = (at(robot, path, 0) for path in ("level_fixed_sprocket", "claw/level_sprocket"))
+    x, y, _ = fixed.inverse().direction(claw.x_axis)
+    turned = math.degrees(math.atan2(y, x)) / (360 / teeth)
+    assert turned == pytest.approx(round(turned), abs=1e-6)
+    x, y, _ = fixed.inverse().point(claw.origin)
+    assert math.hypot(x, y) / inch(0.25) == pytest.approx(80, abs=1e-6)
+    assert validate(robot, only=["power.chain-teeth"]).results[0].outcome == "pass"
+    leaning = at(robot, "right", 0)
+    off = leaning.angle_to(fixed) % 180  # the least turn that does it, so the holes stay nearly square
+    assert min(off, 180 - off) <= 180 / teeth + 1e-6
+
+
+def test_a_sprocket_that_is_drilled_half_a_tooth_out_is_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Half of 360 / 48 degrees is 3.75, and that is how far off level the claw would hang."""
+    monkeypatch.setattr("frccad.generators.level._twist", lambda *_: 3.75)
+    (found,) = errors(leveled()[0], "power.chain-teeth")
+    assert "0.50 of a tooth wrong" in found
+    assert "claw/level_sprocket and all that is bolted to it has to stand 3.75 degrees off" in found
+
+
+def test_a_wrist_that_is_half_a_link_too_far_is_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What this generator drew until 26 December 2026: 80.5 links, and every check passed."""
+    monkeypatch.setattr("frccad.generators.level._check_length", lambda long: None)
+    robot, *_ = leveled(long=80.5 * inch(0.25))
+    (found,) = errors(robot, "power.chain-teeth")
+    assert "has to stand 3.75 degrees off" in found
+
+
+def test_it_says_which_way_round_a_sprocket_goes_on() -> None:
+    """Six holes are 8 teeth apart on 48 teeth, and 10.67 on 64: there only half a turn gives whole teeth."""
+    assert "Each of the six ways" in " ".join(leveled()[0].notes)
+    assert "Only 2 of the six ways" in " ".join(leveled(teeth=64)[0].notes)
+
+
 # What people are told -------------------------------------------------------------------------------------
 
 
 def test_it_says_how_long_to_cut_the_chain_and_what_nobody_knows(robot: Assembly) -> None:
-    """161 links go from axis to axis and back, 48 round the sprockets, and the turnbuckle takes 10."""
+    """160 links go from axis to axis and back, 48 round the sprockets, and the turnbuckle takes 11."""
     notes = " ".join(robot.notes)
-    assert "cut its chain to 199 links (49.75 in, 1264 mm)" in notes
-    assert 2 * LONG / inch(0.25) + 48 == pytest.approx(199 + 10)
+    assert "cut its chain to 197 links (49.25 in, 1251 mm)" in notes
+    assert 2 * LONG / inch(0.25) + 48 == pytest.approx(197 + 11)
+    assert "Set that to 57.1 mm from pin to pin" in notes  # 9 links. REV: from 41.3 to 60.3 mm
     assert "pulls 73 N on the chain, which is 12% of" in notes  # 3 kg x 9.807 x 120 mm / 48.5 mm
     assert "REV does not say how much its turnbuckle holds" in notes
     parts = {line.name: line.quantity for line in build_bom(robot).lines}
-    assert parts["#25 chain, cut to 199 links (49.75 in, 1264 mm)"] == 1
+    assert parts["#25 chain, cut to 197 links (49.25 in, 1251 mm)"] == 1
     assert parts["#25 Chain Turnbuckle"] == 1
     assert parts["#25 connecting link"] == 2
 
@@ -204,11 +253,11 @@ def test_it_says_how_long_to_cut_the_chain_and_what_nobody_knows(robot: Assembly
 @pytest.mark.parametrize(
     ("wrong", "says"),
     [
-        ({"long": 508.0}, "508.00 mm from the pivot.* Make it 504.82 or 511.17 mm"),
+        ({"long": 505.0}, "505.00 mm from the pivot.* Make it 501.65 or 508.00 mm"),
         ({"gap": 20.0}, "20.0 mm from the start upright.* needs 33.7"),
         ({"apart": 210.0}, "ears are 210.0 mm apart, and an arm 200.0 mm wide needs 215.0"),
         ({"kg": 12.0, "reach": 300.0}, "pulls 727 N on the chain, and #25 chain is rated for 623"),
-        ({"long": level_length(130)}, "turnbuckle would run onto a sprocket. Make the arm at least 149.2 mm"),
+        ({"long": level_length(130)}, "turnbuckle would run onto a sprocket. Make the arm at least 158.8 mm"),
     ],
 )
 def test_what_cannot_work_is_refused_with_what_to_change(wrong: dict, says: str) -> None:
@@ -217,8 +266,8 @@ def test_what_cannot_work_is_refused_with_what_to_change(wrong: dict, says: str)
 
 
 def test_what_a_refusal_asks_for_is_enough() -> None:
-    leveled(long=149.225)
-    leveled(long=504.825)
+    leveled(long=158.75)
+    leveled(long=501.65)
 
 
 def test_a_claw_that_is_placed_already_is_refused() -> None:

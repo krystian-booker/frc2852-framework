@@ -13,6 +13,10 @@
 A sprocket is bolted to the start upright round the arm's axle, and never turns. An equal one is bolted to the
 claw. The chain between them goes round with the arm, so the claw turns back exactly as far as the arm turns.
 
+**Teeth.** Neither sprocket can turn to let the chain fit, so whole links have to go from the teeth of the one
+to the teeth of the other. That is why only some lengths of arm work, and why the holes of the fixed sprocket
+are turned a little when the upright's X axis is not in line with the claw's. ``power.chain-teeth`` checks it.
+
 **From the start upright inwards:** the chain with its two sprockets, the claw's start ear, the arm. The drive
 of :func:`~frccad.generators.pivots.plan_pivot_drive` is on the other side of the arm. The chain sweeps the
 whole start side, so put the hard stops on the other upright: ``stop_block(..., on=left["bottom"])``.
@@ -29,6 +33,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -60,18 +65,30 @@ from frccad.units import STANDARD_GRAVITY, inch
 CHAIN = "ansi.25-chain"
 EAR_GAP = 9.0  # mm between the arm and the claw's start ear: the heads of the sprocket's screws stand there
 TEETH = 48  # of both sprockets: the smallest from REV that bolts to a plate
-TURNBUCKLE = 8  # links that REV's turnbuckle replaces in the middle of its range
+TURNBUCKLE = 9  # links that the turnbuckle replaces: see LevelBuckle
 SPLICE = TURNBUCKLE + 2  # links that it replaces together with its two connecting links
 
 
-def level_length(about: float) -> float:
-    """The distance from pivot to wrist nearest to ``about`` that a level chain fits, in mm.
+@dataclass(eq=False, kw_only=True)
+class LevelBuckle(Turnbuckle):
+    """REV's turnbuckle, set to an odd number of links.
 
-    Every quarter inch there is one. With the turnbuckle in the middle of its range, both ends of the chain
-    are then inner links, as the connecting links need.
+    The loop has an even number, so both cut ends of the chain are then inner links, as the connecting links
+    need. Of the two odd numbers in its range, this one leaves it more room to get shorter as the chain wears.
+    """
+
+    @property
+    def span(self) -> float:
+        return TURNBUCKLE * component(CHAIN).get("pitch")
+
+
+def level_length(about: float) -> float:
+    """The distance from pivot to wrist nearest to ``about`` that a level chain fits: whole links, in mm.
+
+    Every quarter inch there is one. In between, the claw would hang up to half a tooth off level.
     """
     pitch = component(CHAIN).get("pitch")
-    return (math.floor(about / pitch) + 0.5) * pitch
+    return max(1, round(about / pitch)) * pitch
 
 
 def level_gap(ear: float = inch(0.25)) -> float:
@@ -129,42 +146,52 @@ def keep_level(
     _hang(assembly, turning, claw, wrist, inside, name)
     fixed = assembly.add(sprocket, f"{name}_fixed_sprocket")
     turned = item.add(sprocket, f"{name}_sprocket")
-    for owner, node, face, gap in (
-        (assembly, fixed, turning.start, off),
-        (item, turned, other_side(item, inside[0]), SPROCKET_GAP),
+    forward = (assembly.locate(claw) @ _place(item, inside[0])).x_axis
+    # Both sprockets have the same teeth over the same holes, so whole links fit when they stand the same way.
+    twist = _twist(_place(assembly, turning.start), forward, 360 / teeth)
+    for owner, node, face, gap, turn in (
+        (assembly, fixed, turning.start, off, twist),
+        (item, turned, other_side(item, inside[0]), SPROCKET_GAP, 0.0),
     ):
         mount_and_fasten(
-            owner, node["mount"], face, gap=gap, crush="sleeve", head_on=face.node, reason=f"{name} sprocket"
-        )
+            owner, node["mount"], face, gap=gap, turn=turn, crush="sleeve", head_on=face.node,
+            reason=f"{name} sprocket",
+        )  # fmt: skip
     item.expose(f"{name}_teeth", turned["pitch"])
 
-    links = round(2 * math.dist(here.origin, there.origin) / sprocket.pitch) + teeth
+    links = 2 * round(math.dist(here.origin, there.origin) / sprocket.pitch) + teeth
     chain = chain_around(
-        assembly, CHAIN, links=links, on=[fixed, claw[f"{name}_teeth"]], name=f"{name}_chain",
-        half_link=True, carried_by=arm,
-    )  # fmt: skip
-    # The count is odd, and still no half link is needed: the turnbuckle takes the place of an even number.
-    assert isinstance(chain.item, Chain)
-    cut = LiftChain(
-        component_id=CHAIN, links=links, half_link=True, wheels=chain.item.wheels, pieces=(links - SPLICE,)
+        assembly, CHAIN, links=links, on=[fixed, claw[f"{name}_teeth"]], name=f"{name}_chain", carried_by=arm
     )
+    assert isinstance(chain.item, Chain)
+    cut = LiftChain(component_id=CHAIN, links=links, wheels=chain.item.wheels, pieces=(links - SPLICE,))
     chain.item = cut
 
     # Seen along the axle, the weight turns the claw one way, and only one of the two runs holds it back.
     axis = (assembly.locate(turning.axle) @ turning.axle["axis"].frame).z_axis
-    forward = (assembly.locate(claw) @ _place(item, inside[0])).x_axis
     tips = float(np.dot(np.cross(np.multiply(forward, reach), (0, 0, -1)), axis))
     long = np.subtract(there.origin, here.origin)
     _adjuster(assembly, turning, chain, tuple(long), tips, name)
     share = pull / component(CHAIN).get("rated_working_load")
+    ways = "Each of the six ways that a sprocket fits its holes will do"
+    if (right := math.gcd(teeth, 6)) < 6:
+        ways = (
+            f"Only {right} of the six ways that a sprocket fits its holes are right: lay one on the other "
+            "with teeth and holes in line, draw a line across both, and keep the two lines parallel"
+        )
+    droop = math.degrees(1 / (sprocket.pitch_diameter / 2))
     assembly.notes += [
+        f"{name}: the claw hangs level only when the chain meets the teeth of both sprockets, so drill their "
+        f"holes with the drill guides. {ways}",
         f"{name}: cut its chain to {cut.cut_to}, and leave an inner link at both ends. A connecting link "
-        f"joins each end to the turnbuckle. Set that to {Turnbuckle().span:.1f} mm from pin to pin, then "
+        f"joins each end to the turnbuckle. Set that to {LevelBuckle().span:.1f} mm from pin to pin, then "
         "turn it until the claw no longer rocks",
         f"{name}: the claw's weight pulls {pull:.0f} N on the chain, which is {share:.0%} of what #25 chain "
         "is rated for. Hitting something with the claw adds to that",
         f"{name}: REV does not say how much its turnbuckle holds. It is in the run that the weight does not "
         "pull. Pull hard on the claw, both ways, before you drive with it",
+        f"{name}: for each mm that the run without the turnbuckle gets longer as it wears, the claw hangs "
+        f"{droop:.1f} degrees lower. The turnbuckle cannot correct that: it only takes up the slack",
     ]
     return chain
 
@@ -173,13 +200,20 @@ def _place(owner: Assembly, ref: Ref) -> Frame:
     return owner.locate(ref.node) @ ref.frame
 
 
+def _twist(face: Frame, forward: Vec3, tooth: float) -> float:
+    """The least turn on ``face`` that puts teeth where a sprocket whose X axis is ``forward`` has them."""
+    x, y, _ = face.inverse().direction(forward)
+    turn = math.degrees(math.atan2(y, x))
+    return turn - round(turn / tooth) * tooth
+
+
 def _check_length(long: float) -> None:
     if abs(long - level_length(long)) > 0.05:
-        step = component(CHAIN).get("pitch")
-        near = sorted((level_length(long + d) for d in (-step, 0, step)), key=lambda n: abs(n - long))[:2]
+        pitch = component(CHAIN).get("pitch")
+        near = math.floor(long / pitch) * pitch, math.ceil(long / pitch) * pitch
         raise ValueError(
             f"the wrist is {long:.2f} mm from the pivot, and no chain of whole links fits there. Make it "
-            f"{min(near):.2f} or {max(near):.2f} mm: level_length() gives the nearest"
+            f"{near[0]:.2f} or {near[1]:.2f} mm: level_length() gives the nearest"
         )
 
 
@@ -255,7 +289,7 @@ def _adjuster(assembly: Assembly, turning: Pivot, chain: Node, along: Vec3, tips
         return np.cross(axis, np.subtract(_place(arm.item, run).origin, pivot))  # type: ignore[arg-type]
 
     run = min((chain["strand1"], chain["strand2"]), key=lambda r: math.copysign(1, tips) * surface(r) @ along)
-    room, buckle = run.interface.spec, Turnbuckle()
+    room, buckle = run.interface.spec, LevelBuckle()
     assert isinstance(room, Bore)
     # Seen from the arm, the sprocket on the upright turns back as far as the arm turns.
     ratio = -math.radians(float(surface(run) @ _place(arm.item, run).z_axis))
@@ -297,4 +331,4 @@ def _adjuster(assembly: Assembly, turning: Pivot, chain: Node, along: Vec3, tips
         )
 
 
-__all__ = ["ears_apart", "keep_level", "level_gap", "level_length"]
+__all__ = ["LevelBuckle", "ears_apart", "keep_level", "level_gap", "level_length"]

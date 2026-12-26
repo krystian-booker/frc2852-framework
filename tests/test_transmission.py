@@ -362,3 +362,47 @@ def test_center_tolerance_is_read_or_unknown():
     """Gates table 11: 0.25 mm for belts up to 508 mm long."""
     found = center_distance_tolerance(450)
     assert found.value is None or found.value == pytest.approx(0.25, abs=0.005)
+
+
+def test_a_chain_misses_the_teeth_by_what_is_left_over_from_whole_links():
+    """Two 48 tooth sprockets, so many pitches apart that the run between them has that many links."""
+    p = inch(0.25)
+
+    def off(apart: float, turned: float = 0.0, ways: tuple[int, int] = (0, 1)) -> float:
+        loop = wrap_loop([Wheel.sprocket(0, 0, 48, p), Wheel.sprocket(apart * p, 0, 48, p)])
+        return loop.teeth_off(*ways, (0.0, turned)[:: 1 if ways == (0, 1) else -1], p)
+
+    assert off(80) == pytest.approx(0, abs=1e-9)
+    assert abs(off(80.5)) == pytest.approx(0.5)
+    assert abs(off(80.5, turned=3.75)) == pytest.approx(0, abs=1e-9)
+    # A quarter of a tooth further round: a longer way for the one run, and a shorter one for the other.
+    there, back = off(80, 1.875), off(80, 1.875, (1, 0))
+    assert there == pytest.approx(-back)
+    assert abs(there) == pytest.approx(0.25)
+    # Both runs together, with the teeth that they pass, make the whole loop.
+    a, b = off(80.3), off(80.3, ways=(1, 0))
+    assert (a + b - 2 * 80.3) % 1 == pytest.approx(0, abs=1e-9)
+
+
+def test_the_tooth_sum_agrees_with_pins_laid_one_by_one():
+    """From a pin in a seat of 16 teeth, along the straight run, to the first pin that lies on 48 teeth."""
+    p = inch(0.25)
+    small, large = Wheel.sprocket(0, 0, 16, p), Wheel.sprocket(200, 30, 48, p)
+    loop = wrap_loop([small, large])
+    k = loop.order.index(0)
+    leave, enter = np.array(loop.contacts[0].leave), np.array(loop.contacts[1].enter)
+    along = (enter - leave) / loop.spans[k]
+    leaves = loop.contacts[0].start_deg + loop.contacts[0].wrap_deg
+    angle = math.radians(leaves - 10)  # the last pin that lies on the small sprocket
+    pin = small.radius * np.array([math.cos(angle), math.sin(angle)])
+    aside = np.array([along[1], -along[0]])  # from a wheel's middle towards the run
+    way = float(pin @ along) + math.sqrt(p**2 - (small.radius - float(pin @ aside)) ** 2)
+    end = float(enter @ along)
+    while way + p <= end:
+        way += p
+    # The next pin is on the big sprocket: a pitch from the last one, and on the pitch circle.
+    last = way * along + small.radius * aside
+    turn = np.linspace(0, math.radians(8), 80001) + math.radians(loop.contacts[1].start_deg)
+    circle = np.array([200, 30]) + large.radius * np.stack([np.cos(turn), np.sin(turn)], axis=1)
+    seat = math.degrees(turn[np.argmin(np.abs(np.linalg.norm(circle - last, axis=1) - p))])
+    assert loop.teeth_off(0, 1, (math.degrees(angle), seat), p) == pytest.approx(0, abs=0.02)

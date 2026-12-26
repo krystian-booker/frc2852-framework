@@ -25,7 +25,7 @@ from frccad.core.interfaces import Face, Interface, Profile, Shaft
 from frccad.core.part import LOD, Origin
 from frccad.parts.belts import LoopPart, band, loop_wheels, place_loop
 from frccad.parts.bought import BoughtPart
-from frccad.parts.collars import disc
+from frccad.parts.collars import ToothedWheel, disc
 from frccad.parts.sprockets import chain_size, chain_standard
 from frccad.parts.stock import drill_all
 from frccad.values import Sourced
@@ -137,6 +137,16 @@ def _teeth(wheel: Wheel, pitch: float) -> int:
     return round(2 * math.pi * wheel.length_radius / pitch)
 
 
+def roller_seat(wheel: ToothedWheel) -> float | None:
+    """The direction from a sprocket's middle to a place where a roller sits, in degrees from its X axis.
+
+    There is another one every tooth. None when nobody has measured where the teeth are: a bolt circle or a
+    hex bore says nothing about them. The splines of a bore are not drawn, so they have no direction either.
+    """
+    splined = (wheel.bore or "").strip().lower() == "maxspline"
+    return None if splined else wheel.component.value("roller_seat_angle").value
+
+
 def chain_around(
     assembly: Assembly,
     chain: str = "ansi.25-chain",
@@ -241,4 +251,4 @@ class ChainCam(MadePart):
         return drill_all(body, self.faces(), self.holes, dict.fromkeys(self.faces(), depth))
 
 
-__all__ = ["Chain", "ChainCam", "chain_around", "chain_length", "chain_wheels", "even_links"]
+__all__ = ["Chain", "ChainCam", "chain_around", "chain_length", "chain_wheels", "even_links", "roller_seat"]

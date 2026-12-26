@@ -64,6 +64,8 @@ little less.
   chain that keeps a claw level is judged by the weight behind it, and by what happens when the claw hits something.
 - **`power.follower-ratio`** finds a joint that says `follows=..., ratio=...` when its chain turns it another way. Then the
   pictures of every pose are wrong too.
+- **`power.chain-teeth`** finds a chain between two sprockets that are both bolted down, such as the one that keeps a
+  claw level, when whole links do not fit from the teeth of the one to the teeth of the other.
 - **`power.chain-adjuster`** warns of a chain that runs more than 18 in and has no turnbuckle or idler.
 - **`motion.hard-stops`** warns when a motor drives a joint into something that is not called a stop. If the part is
   made for that, put the word "stop" in its name.

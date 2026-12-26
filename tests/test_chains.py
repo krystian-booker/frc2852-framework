@@ -226,3 +226,37 @@ def test_a_turnbuckle_answers_for_a_long_chain() -> None:
         assert isinstance(node, Assembly)
     a.joins = [j for j in a.joins if "turnbuckle" not in f"{j.moving}{j.fixed}"]
     assert len(look(a, ADJUSTER)) == 2
+
+
+# Teeth -----------------------------------------------------------------------------------------------------
+
+TEETH = "power.chain-teeth"
+
+
+def test_a_level_chain_whose_links_do_not_reach_the_teeth_is_found() -> None:
+    """The rig's claw is 560 mm from its arm's axis: 88.19 links, so 48 teeth stand 1.42 degrees off."""
+    (found,) = look(level(), TEETH)
+    assert found.severity is ERROR
+    assert found.measured == pytest.approx((560 / 6.35 - 88) * 360 / 48, abs=1e-3)
+    assert "turns and all that is bolted to it has to stand 1.42 degrees off" in found.message
+    assert "move one of the two axes by 1.20 mm" in found.fix
+
+
+def test_a_level_chain_of_whole_links_is_not_complained_about(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rig, "LAST", rig.FIRST + 88 * 6.35)
+    assert look(level(), TEETH) == []
+    monkeypatch.setattr(rig, "LAST", rig.FIRST + 88.05 * 6.35)  # 0.4 degrees: no better by hand
+    assert look(level(), TEETH) == []
+
+
+def test_where_the_teeth_are_is_asked_for_when_nobody_measured_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only REV's #25 sprockets were measured."""
+    monkeypatch.setattr("frccad.checks.chains.roller_seat", lambda wheel: None if wheel.count == 64 else 0.0)
+    (found,) = look(level(teeth=(BIG, rig.BOLTED), ratio=-4 / 3), TEETH)
+    assert found.severity is UNRESOLVED
+    assert "nothing says where their teeth are" in found.message
+
+
+def test_a_chain_from_a_motor_turns_until_it_fits() -> None:
+    a, _ = rig.arm()
+    assert validate(a, only=[TEETH]).results[0].outcome == "not_applicable"
