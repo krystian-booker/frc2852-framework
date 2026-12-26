@@ -42,10 +42,11 @@ import frccad
 from frccad.checks.context import Context
 from frccad.checks.findings import Severity, run_checks
 from frccad.checks.manufacturing import hole_name
+from frccad.core import geometry
 from frccad.core.assembly import Assembly
 from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame
-from frccad.core.part import Origin, Part
+from frccad.core.part import LOD, Origin, Part
 from frccad.fab.drawings import drawing, hole_cells, stock_lines, view_frame
 from frccad.fab.fixtures import MiterGuide, miter_guide
 from frccad.fab.guides import DrillGuide, Setup, ShaftGuide, Style, TubeGuide
@@ -221,7 +222,8 @@ def _code() -> str:
 
 
 def _digest(part: MadePart, *settings: Any) -> str:
-    words = [part.key, part.part_id, _code()]
+    shape = geometry._entry(part, LOD.MECHANICAL)  # changes with the file that the part's class is in
+    words = [part.key, part.part_id, _code(), shape]
     words += [s.model_dump_json() if isinstance(s, TeamProfile) else repr(s) for s in settings]
     return hashlib.sha256("\n".join(words).encode()).hexdigest()[:20]
 
@@ -661,7 +663,7 @@ class _JobCard:
             y = s.top - 14
         s.text(MARGIN, y - 4, "Holes", size=13, bold=True)
         heads, body, _ = hole_cells(rows, datum(self.job.part, rows[0].face).end)
-        return s.table(MARGIN, y - 7, heads, body, [11, 13, 35, 45, 56, 33.9], size=8) - 4
+        return s.table(MARGIN, y - 7, heads, body, [11, 13, 33, 49, 54, 33.9], size=8) - 4
 
     def _inspect(self, s: Sheet, y: float) -> None:
         checks = self.plan.checks

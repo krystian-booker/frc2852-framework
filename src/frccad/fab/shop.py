@@ -44,7 +44,7 @@ BUSHINGS = "mcmaster.press-fit-drill-bushing"
 # The three pocket sizes and the one length that docs/research/09 section 4.1 recommends keeping in stock.
 STOCKED_OD_IN = (0.3125, 0.375, 0.5)
 STOCKED_LENGTH_IN = 0.5
-STRAIGHT = 15.0  # mm: the shortest edge of a plate that a guide can be pushed against
+STRAIGHT = 15.0  # mm: the shortest finished edge of a plate that is worth measuring from
 
 
 class FabError(ValueError):
@@ -121,7 +121,7 @@ class Datum:
 
     ``x0`` is the datum end, and ``y0`` the datum edge, in the face's own X and Y. ``way`` is +1 when the part
     lies on the +X side of the datum end, and ``side`` when it lies on the +Y side of the datum edge. A plate
-    without two straight edges is measured from the edges of its blank, and then ``firm`` is False.
+    without two straight edges is measured from the edges of its blank.
     """
 
     end: str
@@ -130,7 +130,6 @@ class Datum:
     y0: float
     side: int
     way: int = 1
-    firm: bool = True
 
     def measure(self, x: float, y: float) -> tuple[float, float]:
         """Distances from the datum end and from the datum edge, both positive on the part."""
@@ -156,20 +155,20 @@ def datum(part: MadePart, face: str) -> Datum:
         side = -1 if towards > 0 else 1
         return Datum("start", edge, 0.0, -side * half, side)
     if form == "sheet":
-        (x, way), (y, side), firm = _plate_corner(part)
+        (x, way), (y, side) = _plate_corner(part)
         names = ("left edge" if way > 0 else "right edge", "lower edge" if side > 0 else "upper edge")
         seen = 1 if face == "top" else -1  # Y reads mirrored on the bottom
-        return Datum(*names, x, seen * y, seen * side, way, firm)
+        return Datum(*names, x, seen * y, seen * side, way)
     if form == "round bar" and face in {"start", "end"}:
         return Datum("middle", "middle", 0.0, 0.0, 1)
     return Datum("start", "centreline", 0.0, 0.0, 1)
 
 
-def _plate_corner(part: MadePart) -> tuple[tuple[float, int], tuple[float, int], bool]:
+def _plate_corner(part: MadePart) -> tuple[tuple[float, int], tuple[float, int]]:
     """(x, way), (y, side) of the two outermost edges of the top face to measure from.
 
     The left and lower edges, when both are straight for at least 15 mm. Otherwise the pair with the longest
-    straight edges. False at the end means that no pair is good enough.
+    straight edges.
     """
     lines = [e for e in face_outline(part, "top") if not isinstance(e, Circle)]
     xs, ys = face_limits(part, "top")
@@ -182,7 +181,7 @@ def _plate_corner(part: MadePart) -> tuple[tuple[float, int], tuple[float, int],
     best = max(pairs, key=lambda p: p[0])
     first = pairs[0]
     use = first if first[0] >= STRAIGHT or best[0] < STRAIGHT else best
-    return use[1], use[2], use[0] >= STRAIGHT
+    return use[1], use[2]
 
 
 def is_shaped(part: MadePart) -> bool:

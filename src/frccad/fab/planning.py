@@ -103,7 +103,8 @@ def drill_guides(
     A long part gets several guides: one at each end, then guides that are moved along with a pin through
     a hole already drilled. When a repeated pattern allows it, the same guide is moved along again.
 
-    A plate larger than the printer gets guides that slide along one of its two datum edges. A hole too far
+    A plate is drilled as a square blank, before its outline is cut, so its shape does not matter. A plate
+    larger than the printer gets guides that slide along one of its two datum edges. A hole too far
     from both edges is left out, and ``check_guides`` says which.
 
     A hole through both walls of a tube is drilled in one go when a normal drill reaches the far wall. If it
@@ -122,6 +123,8 @@ def drill_guides(
         raise FabError(f"no hole named {', '.join(sorted(unknown))}; see hole_table(part)")
     _refuse_missing_metal(part, skip)
     job = _Job(part, printer, material, style, frozenset(skip))
+    if not job.shots():  # every hole is left out, or needs another tool than a drill
+        return []
     if form == "rectangular tube":
         while True:
             guides = _tube(job, faces, together)
@@ -728,11 +731,6 @@ def _plate(job: _Job, faces: Sequence[str] | None) -> list[DrillGuide]:
 def _plate_face(job: _Job, face: str, items: Sequence[Shot]) -> list[DrillGuide]:
     """One guide in the datum corner when the printer is large enough for it, or several along one edge."""
     d = datum(job.part, face)
-    if not d.firm:
-        raise FabError(
-            f"{job.part.description} has no two straight edges at a right angle to push a guide against; "
-            "use a paper template"
-        )
     corner = _Corner(face, (d.x0, d.y0), (d.way, d.side), (d.end, d.edge))
     beds = [job.printer.build_mm[0] - 6, job.printer.build_mm[1] - 6]
     whole = _plate_guide(

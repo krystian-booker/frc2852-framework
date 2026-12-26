@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import math
 import re
+import sys
 import zlib
 from dataclasses import dataclass
 from itertools import pairwise
@@ -15,6 +17,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from frccad.checks.findings import Severity
 from frccad.core.assembly import Assembly
 from frccad.core.features import Process
 from frccad.core.frames import Frame
@@ -23,6 +26,7 @@ from frccad.core.part import LOD, Mirrored
 from frccad.export.reports import write_part_files
 from frccad.fab import (
     FabError,
+    check_guides,
     drawing,
     drill_guides,
     hole_table,
@@ -568,6 +572,41 @@ def test_package_is_complete_and_only_rebuilt_when_something_changed(tmp_path: P
     assert make(small_tube(), tmp_path, quantity=3).rebuilt  # a missing file is made again
 
 
+def test_a_part_whose_class_has_changed_gets_a_new_package(tmp_path: Path) -> None:
+    """The part has the same parameters, so its key is the same. Only the code of the design is different."""
+    code = """
+from frccad.core.interfaces import Hole
+from frccad.parts.stock import Plate
+
+
+class Lid(Plate):
+    def __post_init__(self):
+        super().__post_init__()
+
+
+def lid():
+    return Lid(thickness=6, size=(100, 60), part_id="L-1")
+"""
+
+    def make_lid(text: str) -> bool:
+        path = tmp_path / "lid_design.py"
+        path.write_text(text)
+        spec = importlib.util.spec_from_file_location("lid_design", path)
+        assert spec is not None
+        assert spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["lid_design"] = module
+        exec(compile(text, path, "exec"), module.__dict__)  # not from Python's cache of the old file
+        return make(module.lid(), tmp_path / "shop").rebuilt
+
+    try:
+        assert make_lid(code)
+        assert not make_lid(code)
+        assert make_lid(code + "\n# the lid is built in another way now\n")
+    finally:
+        del sys.modules["lid_design"]
+
+
 def test_design_change_gets_a_new_revision_and_removes_old_guides(tmp_path: Path) -> None:
     make(small_tube(), tmp_path)
     note = tmp_path / "T-1" / "notes-from-the-shop.txt"
@@ -623,12 +662,43 @@ def test_guide_that_fails_its_checks_is_never_written(
 
 
 def test_part_without_a_possible_guide_still_gets_a_card(tmp_path: Path) -> None:
-    disc = Plate(thickness=inch(0.25), outline=((0, 0), (40, -12), (60, 30), (15, 45)), part_id="P-1")
-    disc.drill("top", 30, 15, NINE)
-    package = make(disc, tmp_path)
+    pan = Plate(thickness=inch(0.25), size=(inch(24), inch(24)), part_id="P-1")
+    pan.drill("top", 0, 0, NINE)  # 12 in from every edge, and the printer is 10 in wide
+    package = make(pan, tmp_path)
     assert not [f for f in package.files if f.endswith(".stl")]
     assert any("paper template" in n for n in package.notes)
     assert "No guide covers A1" in words(package.index)
+
+
+def test_a_plate_with_no_square_corner_is_drilled_with_a_guide_as_a_blank(
+    tmp_path: Path,
+) -> None:
+    """Its blank has two square edges, and the card says to drill the blank first."""
+    diamond = Plate(thickness=6, outline=((-90, 0), (0, -70), (90, 0), (0, 70)), part_id="P-1")
+    for x in (-60, 0, 60):
+        diamond.drill("top", x, 0, NINE)
+    (guide,) = drill_guides(diamond)
+    assert not [f for f in check_guides(diamond, guide).findings() if f.severity is Severity.ERROR]
+    package = make(diamond, tmp_path)
+    assert "P-1-top.stl" in package.files
+    card = words(package.index)
+    assert (
+        card.index("Do not cut the shape yet")
+        < card.index("Drill with guide top")
+        < card.index("Cut the outline")
+    )
+
+
+def test_card_says_which_edge_of_a_plate_is_the_long_one() -> None:
+    """The blank is ``long x short``. With LEFT EDGE on the wrong side every hole would be wrong."""
+
+    def mark(x: float, y: float) -> str:
+        steps = plan_work(Plate(thickness=6, size=(x, y)), [], load_profile()).steps
+        return next(s.words for s in steps if s.title == "Mark the edges")
+
+    assert "The LEFT EDGE is a longer side, 12.000 in (304.80 mm) long." in mark(inch(5), inch(12))
+    assert "The LOWER EDGE is a longer side, 12.000 in (304.80 mm) long." in mark(inch(12), inch(5))
+    assert "longer side" not in mark(100, 100.2)
 
 
 def test_one_crowded_hole_does_not_cost_the_part_its_guide(tmp_path: Path) -> None:
@@ -649,6 +719,13 @@ def test_a_hole_that_no_bushing_suits_does_not_cost_the_part_its_guide(tmp_path:
         package.notes
     )
     assert "Mark and drill B1" in words(package.index)
+
+
+def test_a_part_whose_holes_are_all_too_small_for_a_guide_says_only_that(tmp_path: Path) -> None:
+    tab = Plate(thickness=3, size=(50, 30), part_id="P-1")
+    tab.drill("top", 0, 0, Hole(inch(3 / 32)))
+    assert drill_guides(tab, skip=["A1"]) == []
+    assert not [n for n in make(tab, tmp_path).notes if "No drill guide" in n]
 
 
 def test_packages_of_an_assembly_count_the_parts(tmp_path: Path) -> None:
@@ -804,7 +881,7 @@ def test_a_round_plate_is_drawn_whole_on_its_template(tmp_path: Path) -> None:
     disc.drill("top", inch(3), 0, NINE)
     assert is_shaped(disc)
     d = datum(disc, "top")
-    assert (d.x0, d.y0, d.firm) == pytest.approx((-inch(4), -inch(4), False))
+    assert (d.x0, d.y0) == pytest.approx((-inch(4), -inch(4)))
     assert pieces(disc, "top", [])[0].x == pytest.approx((-inch(4), inch(4)))
     text = words(paper_template(disc, tmp_path / "t.pdf"))
     assert "TOP FACE" in text

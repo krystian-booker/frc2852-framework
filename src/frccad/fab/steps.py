@@ -29,6 +29,7 @@ from frccad.fab.sheets import both, inches
 from frccad.fab.shop import (
     HoleRow,
     datum,
+    face_limits,
     hole_table,
     is_drilled_on_lathe,
     is_drilled_with_guide,
@@ -182,6 +183,10 @@ def _mark(part: MadePart, rows: Sequence[HoleRow]) -> list[Step]:
             f"Pick the good face and write TOP on it. Write {d.end.upper()} and {d.edge.upper()} on the two "
             "square edges that match the drawing. Everything is measured from those two edges."
         )
+        (left, right), (low, high) = face_limits(part, "top")
+        if abs((right - left) - (high - low)) > 0.5:  # else nobody can tell the sides apart by measuring
+            long, size = (d.edge, right - left) if right - left > high - low else (d.end, high - low)
+            words += f" The {long.upper()} is a longer side, {both(size)} long."
         if isinstance(part, FlatSheet):
             words += " TOP will be the inside of the curve."
         return [Step("Mark the edges", words)]
@@ -259,8 +264,8 @@ def _through_the_mate(rows: Sequence[HoleRow], team: TeamProfile) -> list[Step]:
         f"{tag_list(list(needs))} must be within {both(min(needs.values()))} of the holes they meet, and a "
         f"guide only gives {both(guide)}. So if the other part has its holes already, clamp it on in its "
         "place, and drill through its holes instead of a guide. If its holes are threaded, do not drill "
-        "through them: mark their centers through it. If it is not drilled yet, go on, and drill that part "
-        "through this one.",
+        "through them: mark their centers on this part. If it is not drilled yet, go on, and drill that "
+        "part through this one later.",
     )]  # fmt: skip
 
 
