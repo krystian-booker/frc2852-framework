@@ -408,6 +408,26 @@ def test_an_idler_may_not_press_one_run_onto_the_other():
     assert found.limit == pytest.approx(2 * 2.40, abs=0.01)  # teeth face teeth
 
 
+@pytest.mark.parametrize(("belt", "outcome"), [(9, "pass"), (15, "warn")])
+def test_a_smooth_idler_must_be_as_wide_as_the_belt_on_it(belt: int, outcome: str) -> None:
+    """A tube of 11.79 mm on a belt's back. An edge of a 15 mm belt hangs over each end."""
+    tube = RollerTube(
+        stock_id="wcp.aluminium-roller-tube", outside_diameter=inch(1), inside_diameter=inch(0.875),
+        length=11.79,
+    )  # fmt: skip
+    a, (first, last) = shafts((pulley(24), 0, 0), (pulley(24), 160, 0))
+    idler = a.add(tube, "idler", at=Frame.at(80, 25, 20))
+    belt_around(
+        a, f"wcp.htd-5m-belt-{belt}mm", teeth=90, on=[first, idler["axis"], last], outside=[idler["axis"]],
+        any_length=True,
+    )  # fmt: skip
+    result = run(a)["power.belt-match"]
+    about = [f for f in result.findings if "idler" in f.parts]
+    assert [f.severity for f in about] == ([] if outcome == "pass" else [Severity.WARNING]), text(result)
+    if about:
+        assert "15 mm wide, but idler, which its back runs on, is only 11.79 mm long" in about[0].message
+
+
 def idler_drive(**tags) -> Assembly:
     """The idler touches the belt over 25 degrees, which is enough to guide it."""
     wheels = [Wheel.pulley(0, 0, 24, 5), Wheel.pulley(163, 0, 24, 5), Wheel.pulley(81.5, 8, 18, 5)]

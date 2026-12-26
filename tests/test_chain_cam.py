@@ -6,7 +6,7 @@ import re
 import pytest
 from test_pivots import hung
 
-from frccad.calc.transmission import Wheel, wrap_loop
+from frccad.calc.transmission import CHAIN_SLACK, CHAIN_TIGHT, Wheel, wrap_loop
 from frccad.checks.context import Context
 from frccad.checks.findings import Severity
 from frccad.checks.power import power_model
@@ -72,11 +72,14 @@ def test_the_gearbox_moves_closer_and_the_cam_makes_up_for_what_its_note_says(dr
     if (disc.x - x0) * square[0] + (disc.y - y0) * square[1] < 0:
         square = -square[0], -square[1]
     reach = ChainCam.OFF - 0.8  # the hole for its screw may be off by a mark made by hand
-    for pressed, moved in ((reach, -near), (-reach, far)):
-        cam = Wheel(disc.x - pressed * square[0], disc.y - pressed * square[1], disc.radius, outside=True)
+    # Pressed in, the chain may still hang as loose as it may without a cam. At the other end the cam is off:
+    # this chain is longer than the way over a cam that is turned away from it.
+    cam = Wheel(disc.x - reach * square[0], disc.y - reach * square[1], disc.radius, outside=True)
+    for between, moved, allows in (([cam], -near, -2 * CHAIN_SLACK), ([], far, 2 * CHAIN_TIGHT)):
         share = moved / apart
         away = Wheel(a.x + share * (a.x - b.x), a.y + share * (a.y - b.y), a.radius, False, a.length_radius)
-        assert wrap_loop((away, cam, b)).length == pytest.approx(chain.nominal_length, abs=0.12)
+        length = wrap_loop((away, *between, b)).length
+        assert length == pytest.approx(chain.nominal_length + allows, abs=0.12)
 
 
 def test_the_check_and_the_card_read_how_far_the_cam_reaches(drive: PivotDrive) -> None:

@@ -6,23 +6,35 @@ let an idler press on its back. The idler's screw goes through a hole much wider
 against the belt, and tighten the nut::
 
     drive = plan_drive(..., kinds=["belt"], idler=1)               # for a motor's own belt
-    option = Tightened.of(link.option, plate=left, side=-1)        # for a belt between two rollers
-    link_rollers(arm, first, second, Link(option), lane=1)
+    link = plan_link(..., kinds=["belt"], idler=1)                 # for a belt between two rollers
+    link_rollers(arm, first, second, link, plate=left)
 
-It is a short tube on two bearings, and everything in it is in the catalog. For a chain, use a printed cam:
-:mod:`frccad.generators.cams`.
+These choose a distance at which an idler has room and reaches far enough. For wheels of your own there is
+:class:`Tightened`. The idler is a short tube on two bearings, and everything in it is in the catalog. For a
+chain, use a printed cam: :mod:`frccad.generators.cams`.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, fields, replace
 from functools import cache
 from typing import Literal, Self
 
 from frccad.calc.shafts import declare
-from frccad.calc.transmission import Adjuster, LoopError, Pass, Wheel, fit_loop, take_up
+from frccad.calc.transmission import (
+    BELT_SLACK,
+    BELT_TIGHT,
+    Adjuster,
+    LoopError,
+    Pass,
+    Wheel,
+    fit_loop,
+    take_up,
+    wrap_in_order,
+)
+from frccad.catalog.registry import component
 from frccad.core.assembly import Assembly, Contact, Node, Ref
 from frccad.core.interfaces import Shaft
 from frccad.core.part import Part
@@ -32,22 +44,29 @@ from frccad.parts.bearings import Bearing
 from frccad.parts.belts import Belt, belt_around
 from frccad.parts.fasteners import Nut, Screw, Washer, thread
 from frccad.parts.rollers import RollerTube
-from frccad.parts.spacers import spacer
+from frccad.parts.spacers import Spacer, TurnedSpacer, spacer
 from frccad.parts.stock import Plate
 from frccad.select.transmission import DriveOption
 from frccad.team.profile import Accuracy, load_profile
-from frccad.units import inch
+from frccad.units import inch, to_inch
 
 SCREW = "10-32"
 HOLE = inch(0.5)  # for that screw, so that it can be moved
 TRAVEL = (HOLE - thread(SCREW).major) / 2  # mm each way
 PAD = (inch(1.25), inch(0.125))  # the square plates that clamp the screw: side and thickness
 OUTSIDE, INSIDE = inch(1), inch(0.875)  # aluminium tube that a 7/8 in bearing fits
-LENGTH = 11.8  # mm: 0.1 less than there is between the flanges of its two bearings
+PLAY = 0.1  # mm between the tube, as it is drawn, and the flanges of its two bearings
 THREAD = inch(1 / 32)  # of the screw
 LEAST = 1.3  # mm: a thinner spacer cannot be printed or turned reliably
-ALONG = 10.0  # mm that the idler presses in when we begin to look: the belt then lies on its right side
-FURTHER = (0.0, 1.0, 2.0, 3.0, 4.0)  # mm that the motor may stand further away, for the idler to have room
+ALONG = 10.0  # mm to the idler's side from the line between the pulleys, where we begin to look
+OVER = (2, 1, 0)  # the belt from the first pulley to the last and back over the idler: it is on the left
+ALIKE = 0.05  # mm: two ways round the idler that differ by less could be taken for each other
+FLANGE = 2.5  # mm: a pulley's flange stands 2 mm out from its pitch circle at most, and a little room
+FURTHER = 4  # mm that the motor may stand further away, for the idler to have room
+NEAR = 40  # mm further apart that we look for a distance that works, for somebody whose distance does not
+TRIED = 6  # kinds of pulleys for which we look for a distance that works, for the text of an error
+BESIDE = inch(2)  # what a printed guide needs beyond the middles of its two outer holes. Our estimate
+FROM_A_HOLE = 0.1  # mm more error between two shafts when their guide starts from one of the holes
 CLAMPED = (
     "retained: friction, when the nut of the belt's idler is tight. It slides in its wide hole until then"
 )
@@ -55,8 +74,7 @@ USE = (
     "belt idlers: put each belt on, loosen the idler's nut, push the idler against the belt, and tighten the "
     "nut. Do it again when a belt has become loose. How tight a belt must be is not in the catalog. Try it: "
     "hold the last wheel and turn the first one by hand. The belt must not jump a tooth",
-    "belt idlers: file an end of the short tube until it turns freely with the nut tight. Too long, it "
-    "pushes the flanges of its bearings apart",
+    "belt idlers: if a belt is too tight with its idler pushed all the way back, take the idler off",
 )
 
 type Side = Literal[-1, 0, 1]
@@ -92,17 +110,21 @@ class Tightened(DriveOption):
         )
         away = math.dist((x0, y0), (x1, y1))
         across = self.side * (y0 - y1) / away, self.side * (x1 - x0) / away
-        fit = _fit(belt.component_id, belt.count, *_radii(self), round(away, 3))
-        if fit is None:
+        first, last = _radii(self)
+        fit = _fit(belt.component_id, first, last, round(away, 3))
+        if fit is None or fit.least <= off_in_a_guide():
+            why = _with_cure(*_trouble(belt.component_id, first, last, away))
             raise ValueError(
-                f"there is no room for an idler between the pulleys of {name}: they are {away:.0f} mm apart, "
-                f"and their belt has {belt.count} teeth. Put them further apart"
+                f"no idler can tighten {name}: {why}. Or give idler=1 or -1 to plan_link, plan_drive or "
+                "plan_belt, which choose the distance"
             )
         x, y = ((p + q) / 2 + fit.depth * a for p, q, a in zip((x0, y0), (x1, y1), across, strict=True))
-        idler = belt_idler(assembly, face.shifted(x=x, y=y), middle=middle, name=f"{name}_idler")
+        idler = belt_idler(
+            assembly, face.shifted(x=x, y=y), middle=middle, belt=belt.band_width, name=f"{name}_idler"
+        )
         assembly.notes.append(
-            f"{name}: this belt is longer than its pulleys need, and its idler takes up the rest. It makes "
-            f"up for shafts that are up to {fit.closer:.1f} mm too close together or {fit.apart:.1f} mm too "
+            f"{name}: this belt is longer than its pulleys need, and its idler takes up the rest. The belt "
+            f"fits shafts that are up to {fit.closer:.1f} mm too close together or {fit.apart:.1f} mm too "
             "far apart"
         )
         return belt_around(
@@ -123,34 +145,54 @@ class Tightened(DriveOption):
         return self.plate[near.name]
 
 
-def with_room(options: Sequence[DriveOption], driver: tuple[float, float]) -> list[DriveOption]:
-    """Those whose belt fits with an idler, with the shafts up to 4 mm further apart if it needs that room.
+def with_room(
+    options: Sequence[DriveOption], driver: tuple[float, float], *, nearest: int = -6, further: int = FURTHER
+) -> list[DriveOption]:
+    """Those whose pulleys get a belt with an idler, with the shafts moved to where the idler has room.
 
-    ``driver`` is where the first shaft is, as it was given to ``select_drive``. If there are any, only those
-    that fit even with both shafts where marks made by hand put them. A chain has no idler, so it stays.
+    ``driver`` is where the first shaft is, as it was given to ``select_drive``. The shafts come up to
+    ``nearest`` mm closer together than was asked for (that is below 0), or ``further`` mm further apart than
+    was asked for or than the belt alone needs. If there are any, only those are given that fit even with both
+    shafts where marks made by hand put them, and otherwise those that fit when one printed guide drills both
+    holes. A chain has no idler. It stays, but comes last when it is too long for one guide.
     """
-    accuracy = load_profile().accuracy
-    hand, guide = (2 * accuracy[how].value for how in (Accuracy.HAND, Accuracy.GUIDE))
-    good, enough = [], []
+    hand = off_by_hand()
+    good, enough, far = [], [], []
     for o in options:
-        if o.kind != "belt" or o.loop is None or o.loop_teeth is None:
-            good.append(o)
+        if o.kind != "belt" or o.loop is None:
+            (good if o.center_distance <= one_guide() else far).append(o)
             continue
-        best, most = 0.0, 0.0
-        for further in FURTHER:
-            fit = _fit(o.loop.component_id, o.loop_teeth, *_radii(o), round(o.center_distance + further, 3))
-            if fit is not None and (least := min(fit.closer, fit.apart)) > most:
-                best, most = further, least
+        most, best = 0.0, o
+        for more in _moves(o.shift, nearest, further):
+            away = round(o.center_distance + more, 3)
+            fit = _fit(o.loop.component_id, *_radii(o), away)
+            if fit is not None and fit.least > max(most, needed(away)):
+                most, best = fit.least, _moved(o, more, driver)
             if most > hand:
                 break
-        if most > guide:
-            (good if most > hand else enough).append(_moved(o, best, driver))
-    if options and not good and not enough:
+        if most:
+            (good if most > hand else enough).append(best)
+    for group in (good, enough, far):
+        if any(not o.problems for o in group):
+            return group
+    found = good or enough or far
+    if options and not found:
+        asked = options[0].center_distance - options[0].shift
+        kinds = dict.fromkeys((o.loop.component_id, *_radii(o)) for o in options if o.loop)
+        reasons = [_trouble(*kind, asked) for kind in list(kinds)[:TRIED]]
+        why, works = min(reasons, key=lambda r: abs((r[1] or 0.0) - asked))
         raise LookupError(
-            f"none of the {len(options)} belts that fit here has a longer one that an idler can tighten. "
-            "Move the motor nearer or further away"
+            f"none of the {len(options)} belts that fit here can have an idler that reaches far enough: "
+            f"{_with_cure(why, works)}"
         )
-    return good or enough
+    return found
+
+
+def _moves(shift: float, nearest: int, further: int) -> list[float]:
+    """How far to move the shafts of a belt that is ``shift`` mm from what was asked for, best first."""
+    first = [float(i) for i in range(further + 1) if shift + i >= nearest]
+    places = range(nearest, math.floor(max(further, shift + further)) + 1)
+    return first + [at - shift for at in sorted(places, key=abs) if at - shift not in first]
 
 
 def _moved(option: DriveOption, further: float, driver: tuple[float, float]) -> DriveOption:
@@ -164,39 +206,142 @@ def _radii(option: DriveOption) -> tuple[float, float]:
     return option.driver.pitch_diameter / 2, option.driven.pitch_diameter / 2
 
 
+# How far an idler reaches -----------------------------------------------------------------------------------
+
+
+def off_by_hand() -> float:
+    """How far the distance of two shafts may be off when both holes are marked by hand, in mm."""
+    return 2 * load_profile().accuracy[Accuracy.HAND].value
+
+
+def off_in_a_guide() -> float:
+    """The same when one printed guide drills both holes. It may start from one of them."""
+    return 2 * load_profile().accuracy[Accuracy.GUIDE].value + FROM_A_HOLE
+
+
+def one_guide() -> float:
+    """How far apart two shafts can be for one printed guide to drill the holes of both, in mm."""
+    return max(max(p.build_mm[:2]) for p in load_profile().printers) - BESIDE
+
+
+def needed(away: float) -> float:
+    """How far off shafts at this distance may be at best, with the holes of both in one plate."""
+    return off_in_a_guide() if away <= one_guide() else off_by_hand()
+
+
 @dataclass(frozen=True)
 class _Fit:
-    """The next longer belt that is on sale, and the idler that makes it tight."""
+    """A belt that is on sale, and the idler that makes it tight."""
 
     teeth: int
     depth: float  # mm to the idler from the line between the pulleys. Below 0 it is on the belt's other side
-    closer: float  # mm that the shafts may be too close together, with the idler as far in as it goes
-    apart: float  # mm that they may be too far apart, with the idler all the way back
+    closer: float  # mm that the shafts may be too close together
+    apart: float  # mm that they may be too far apart. The idler may have to come off for that
+    free: bool  # it does not hit a pulley before it has gone as far as that
+
+    @property
+    def least(self) -> float:
+        return min(self.closer, self.apart)
 
 
 @cache
-def _fit(belt_id: str, teeth: int, first: float, last: float, away: float) -> _Fit | None:
-    """For pulleys with these pitch radii, this far apart. None when there is no such belt, or no room."""
-    belt = Belt(component_id=belt_id, teeth=teeth)
-    more = [int(row["teeth"]) for row in belt.component.record.options if row["teeth"] > teeth]
-    if not more:
-        return None
-    length = min(more) * belt.pitch
-    reach = TRAVEL - load_profile().accuracy[Accuracy.HAND].value  # its own hole may be that far off
+def _fit(belt_id: str, first: float, last: float, away: float) -> _Fit | None:
+    """The shortest belt that fits even by hand marks, for pulleys with these pitch radii, this far apart.
 
-    def wheels(depth: float) -> list[Wheel]:
-        idler = Wheel(away / 2, depth, OUTSIDE / 2 + belt.back, outside=True)
-        return [Wheel(0, 0, first), idler, Wheel(away, 0, last)]
+    Otherwise the one whose idler reaches furthest. None when no belt has room for an idler.
+    """
+    best = None
+    for fit in _belts(belt_id, first, last, away):
+        if fit.free and (best is None or fit.least > best.least):
+            best = fit
+        if best and best.least > off_by_hand():
+            break
+    return best if best and best.least > 0 else None
 
-    def room(past: Pass) -> float:
-        return 2 * (belt.tooth_tip if past.wheel == 1 else belt.back) if past.covered else belt.tooth_tip
 
-    try:
-        depth = ALONG + fit_loop(wheels(ALONG), length, 1, (0, 1), limit=away)
+def _belts(belt_id: str, first: float, last: float, away: float) -> Iterator[_Fit]:
+    """Each belt that is longer than these pulleys need, until one is too long for an idler to tighten."""
+    for teeth in sorted({int(row["teeth"]) for row in component(belt_id).record.options}):
+        belt = Belt(component_id=belt_id, teeth=teeth)
+        length = belt.nominal_length
+        if length <= _around(first, last, away):
+            continue
+        reach = TRAVEL - load_profile().accuracy[Accuracy.HAND].value  # its own hole may be that far off
+
+        def wheels(depth: float, belt: Belt = belt) -> list[Wheel]:
+            idler = Wheel(away / 2, depth, OUTSIDE / 2 + belt.back, outside=True)
+            return [Wheel(0, 0, first), idler, Wheel(away, 0, last)]
+
+        def room(past: Pass, belt: Belt = belt) -> float:
+            return 2 * (belt.tooth_tip if past.wheel == 1 else belt.back) if past.covered else belt.tooth_tip
+
+        try:
+            depth = ALONG + fit_loop(wheels(ALONG), length, 1, (0, 1), limit=away, order=OVER)
+            if any(p.gap < room(p) for p in wrap_in_order(wheels(depth), OVER).passes):
+                return
+        except LoopError:
+            return
+        if _either_way(wheels(depth), length):
+            continue
         ends = (away / 2, depth - reach), (away / 2, depth + reach)
-        return _Fit(min(more), depth, *take_up(wheels(depth), 1, length, *ends, room))
+        closer, apart = take_up(
+            wheels(depth), 1, length, *ends, room, slack=BELT_SLACK, tight=BELT_TIGHT, order=OVER
+        )
+        x, y = away / 2, depth - reach
+        beside = min(math.hypot(x - max(closer, 0.0), y) - last, math.hypot(x, y) - first)
+        yield _Fit(teeth, depth, closer, apart, beside > OUTSIDE / 2 + FLANGE)
+
+
+def _around(first: float, last: float, away: float) -> float:
+    """The length of a belt that is exactly tight without an idler."""
+    return wrap_in_order([Wheel(0, 0, first), Wheel(away, 0, last)], (0, 1)).length
+
+
+def _either_way(wheels: Sequence[Wheel], length: float) -> bool:
+    """Whether the belt is as tight on the wrong side of the idler. Nobody could then tell where it runs."""
+    try:
+        return abs(wrap_in_order(wheels, OVER[::-1]).length - length) < ALIKE
     except LoopError:
-        return None
+        return False
+
+
+def idler_distance(
+    belt_id: str, first: float, last: float, away: float, off: float | None = None
+) -> float | None:
+    """The distance nearest to ``away``, in whole mm, at which an idler makes a belt of this kind fit.
+
+    ``first`` and ``last`` are the pitch radii of its pulleys. ``off`` is how far off the shafts may be there;
+    without it, as much as :func:`needed` says. None when nothing up to 40 mm further apart works, nor
+    anything nearer.
+    """
+    middle, least = round(away), math.floor(first + last) + 1  # nearer than that the pulleys touch
+    for there in sorted(range(least, middle + NEAR + 1), key=lambda at: (abs(at - middle), at)):
+        fit = _fit(belt_id, first, last, float(there))
+        if fit is not None and fit.least > (needed(there) if off is None else off):
+            return float(there)
+    return None
+
+
+def _trouble(belt_id: str, first: float, last: float, away: float) -> tuple[str, float | None]:
+    """Why no idler can tighten a belt here, and the nearest distance at which one can."""
+    fit = _fit(belt_id, first, last, round(away, 3))
+    longest = max(int(row["teeth"]) for row in component(belt_id).record.options)
+    if fit is not None:
+        why = f"it could only make up for {fit.least:.1f} mm, and holes can be {needed(away):.1f} mm off"
+    elif Belt(component_id=belt_id, teeth=longest).nominal_length <= _around(first, last, away):
+        why = "no belt that is longer than that needs is on sale"
+    elif any(f.least > needed(away) for f in _belts(belt_id, first, last, away)):
+        why = "the idler would hit a pulley"
+    else:
+        why = "the next longer belt is so long that its two runs would touch before the idler makes it tight"
+    works = idler_distance(belt_id, first, last, away)
+    return f"at {away:.1f} mm {why}", works
+
+
+def _with_cure(why: str, works: float | None) -> str:
+    return f"{why}. " + (
+        "Use other pulleys" if works is None else f"Put the shafts {works:.0f} mm apart: there it can"
+    )
 
 
 def _middle_of_teeth(pulley: Node) -> tuple[float, float, float]:
@@ -206,16 +351,38 @@ def _middle_of_teeth(pulley: Node) -> tuple[float, float, float]:
     return pitch.frame.point((0, 0, pitch.interface.spec.length / 2))
 
 
-def belt_idler(assembly: Assembly, spot: Ref, *, middle: float, name: str = "idler") -> Ref:
+def _seat(bearing: Bearing) -> float:
+    """How much of a bearing is in the tube: all but its flange."""
+    spec = bearing.interface("seat").spec
+    assert isinstance(spec, Shaft)
+    return spec.length
+
+
+@dataclass(eq=False, kw_only=True)
+class IdlerTube(RollerTube):
+    """The tube of an idler. ``room`` is what there is between the flanges of its two bearings, in mm."""
+
+    room: float
+
+    def shop_notes(self) -> list[str]:
+        return [
+            f"It turns between the flanges of two bearings, which are {to_inch(self.room):.3f} in "
+            f"({self.room:.2f} mm) apart. A longer one jams there, and a shorter one does no harm. Cut it a "
+            "little shorter than drawn, or file one end until it is short enough"
+        ]
+
+
+def belt_idler(assembly: Assembly, spot: Ref, *, middle: float, belt: float, name: str = "idler") -> Ref:
     """A short tube on two bearings, on a screw through a plate. Returns the face that the belt runs on.
 
-    ``spot`` is on the face of the plate that looks at the belt, and ``middle`` is how far the middle of the
-    belt is from there. The hole for the screw is much wider than the screw. The pads cover it, and friction
-    between them and the plate holds the screw when its nut is tight. On the other face of the plate a pad and
-    the screw's head stick out, 8 mm together.
+    ``spot`` is on the face of the plate that looks at the belt, ``middle`` is how far the middle of the belt
+    is from there, and ``belt`` is how wide it is. The hole for the screw is much wider than the screw. The
+    pads cover it, and friction between them and the plate holds the screw when its nut is tight. On the other
+    face of the plate a pad and the screw's head stick out, 8 mm together.
 
-    A small washer keeps the bearings apart inside the tube, so the nut presses on their inner rings only. A
-    wide washer under the nut would rub on the seal.
+    A small washer, or a spacer for a wide belt, keeps the bearings apart inside the tube, so the nut presses
+    on their inner rings only. A wide washer under the nut would rub on the seal. Even the shortest tube that
+    its card accepts is as wide as the belt.
     """
     plate, (x, y, _), (side, thick) = spot.node.item, spot.local.origin, PAD
     if not isinstance(plate, Plate):
@@ -235,10 +402,15 @@ def belt_idler(assembly: Assembly, spot: Ref, *, middle: float, name: str = "idl
     def bearing() -> Bearing:
         return Bearing(component_id="rev.bearing", part_number="REV-21-3199-PK4")
 
-    between, nut, wide, out = Washer(style="small"), Nut(), bearing().width, plate.thickness + thick
+    nut, wide, out = Nut(), bearing().width, plate.thickness + thick
+    saw, inside = load_profile().accuracy[Accuracy.SAW].value, 2 * _seat(bearing())
+    between: Washer | Spacer | TurnedSpacer = Washer(style="small")
+    if (apart := belt + saw + PLAY - inside) > between.thickness:
+        between = spacer(round(max(apart, LEAST), 3))
+    gap = between.thickness if isinstance(between, Washer) else between.length
     # From here on, distances are from the far face of the plate, where the head of the screw is.
     middle += plate.thickness
-    end = middle + between.thickness / 2 + wide
+    end = middle + gap / 2 + wide
     if (space := 2 * middle - end - out) < LEAST:
         raise ValueError(
             f"the belt of {name} runs too near to {spot.node.name} for an idler: there are {space:.1f} mm "
@@ -260,20 +432,25 @@ def belt_idler(assembly: Assembly, spot: Ref, *, middle: float, name: str = "idl
 
     put(spacer(round(space, 3)), "spacer", out)
     near = put(bearing(), "near_bearing", 2 * middle - end + wide, flip=True)
-    put(between, "washer", 2 * middle - end + wide)
+    put(between, "washer" if isinstance(between, Washer) else "middle_spacer", 2 * middle - end + wide)
     far = put(bearing(), "far_bearing", end - wide)
     put(nut, "nut", end, contact="thread")
-    tube = RollerTube(
-        stock_id="wcp.aluminium-roller-tube", outside_diameter=OUTSIDE, inside_diameter=INSIDE, length=LENGTH,
-        name="Belt idler",
+    room = inside + gap  # between the flanges
+    long = room - PLAY
+    tube = IdlerTube(
+        stock_id="wcp.aluminium-roller-tube", outside_diameter=OUTSIDE, inside_diameter=INSIDE, length=long,
+        room=room, name="Belt idler",
     )  # fmt: skip
     turning = add(tube, "tube", {"idle"})
-    half = (LENGTH + between.thickness) / 2  # from a bearing's inner end to the other end of the tube
+    half = (long + gap) / 2  # from a bearing's inner end to the other end of the tube
     assembly.on_shaft(turning["bore"], far["seat"], at=-half)
-    assembly.on_shaft(near["seat"], turning["bore"], at=LENGTH - half, flip=True)
+    assembly.on_shaft(near["seat"], turning["bore"], at=long - half, flip=True)
     declare(assembly, Adjuster(turning["axis"], TRAVEL))
     assembly.notes += [n for n in USE if n not in assembly.notes]
     return turning["axis"]
 
 
-__all__ = ["Side", "Tightened", "belt_idler", "with_room"]
+__all__ = [
+    "IdlerTube", "Side", "Tightened", "belt_idler", "idler_distance", "needed", "off_by_hand",
+    "off_in_a_guide", "one_guide", "with_room",
+]  # fmt: skip

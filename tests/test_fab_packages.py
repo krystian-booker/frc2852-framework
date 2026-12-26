@@ -1652,7 +1652,9 @@ def axles(apart: float, loop: Loop, *, both: bool = True) -> tuple[list[DrillGui
     )
 
 
-CHAIN = Loop("long chain", False, 1.524, 0.457, "4 in to 5 in")
+CHAIN = Loop(
+    "long chain", False, 1.524, 0.457, "4 in to 5 in", cure="move them", cure_apart="put them in one plate"
+)
 
 
 @pytest.mark.parametrize(
@@ -1665,8 +1667,7 @@ def test_a_chain_that_nothing_can_adjust_is_named_before_anything_is_cut(apart: 
     [said] = plan.stop
     assert said.startswith("The chain 'long chain' may not fit. Its two shafts must be 4 in to 5 in apart.")
     assert f"Nothing can adjust it, and these holes can put them {off} off" in said
-    assert "bring its two shafts nearer together, so that one printed guide drills the holes for both" in said
-    assert "something that takes up its slack, such as a printed cam: see docs/guides/mechanisms.md" in said
+    assert said.endswith("The designer has to move them. See docs/guides/mechanisms.md.")
     assert any(what == "Shafts of the long chain, middle to middle" for what, _ in plan.checks)
 
 
@@ -1742,11 +1743,11 @@ def test_a_long_row_of_rollers_gets_a_guide_that_starts_from_the_hole_of_the_one
 
 
 def test_nobody_promises_the_length_of_a_belt_whose_other_shaft_sits_in_another_part() -> None:
-    belt = Loop("belt one", True, 5, 5, "4 in to 5 in")
+    belt = Loop("belt one", True, 5, 5, "4 in to 5 in", cure="move them", cure_apart="put them in one plate")
     [said] = axles(100, belt, both=False)[1].stop
     assert said.startswith("The belt 'belt one' may not fit")
     assert "Nothing can adjust it, and one of its shafts sits in another part" in said
-    assert "The designer has to give it an idler on a screw that can move" in said
+    assert "The designer has to put them in one plate. See docs/guides/mechanisms.md" in said
     assert axles(100, replace(belt, by="Idler"), both=False)[1].stop == []
 
 
@@ -1758,7 +1759,10 @@ def test_what_tightens_a_belt_or_a_chain_is_compared_with_the_holes() -> None:
     assert by["roller drive chain"] == ("", pytest.approx(0.991), pytest.approx(0.991))
     cam, low, high = by["deploy drive chain"]
     assert "cam" in cam
-    assert (low, high) == (pytest.approx(2.0, abs=0.05), pytest.approx(1.42, abs=0.05))
+    # Too close, the cam takes up 2.0 mm, and the chain may then still be 3.05 mm too long. Its way over the
+    # cam goes up and down, so that is worth 2.0 mm of distance too. Too far apart is without the cam: the
+    # sprockets are drawn 3.0 mm closer than exact, and a chain may be 0.46 mm too tight.
+    assert (low, high) == (pytest.approx(4.02, abs=0.05), pytest.approx(3.46, abs=0.05))
     for name in ("belt1", "belt2", "belt3"):
         assert "Belt idler" in by[name][0]
         assert min(by[name][1:]) > 1.7

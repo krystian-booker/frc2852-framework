@@ -7,7 +7,7 @@ the bumper's face, round its corner and over its top, and some roller presses on
 The rollers' bearing holes lie too far apart for one drill guide, so the distance between two of them may be
 2 mm off. Each belt is therefore one size longer than its pulleys need, and an idler takes up the rest. Its
 screw goes through a hole much wider than itself, so that it can be pushed against the belt and clamped there:
-:class:`~frccad.generators.idlers.Tightened`.
+``idler=`` in :func:`~frccad.generators.conveyor.plan_link`.
 
 :func:`intake` is the whole mechanism on two uprights. They bolt to the inside faces of a frame's side rails,
 into rivet nuts, so nothing sticks out behind the bumpers. :func:`design` puts it on a stand of two such
@@ -19,6 +19,7 @@ forward, and z is the height above the floor.
 
 import math
 from collections.abc import Callable
+from dataclasses import replace
 
 from frccad.calc.loads import Carries
 from frccad.calc.rollers import rpm_for_surface_speed
@@ -27,10 +28,9 @@ from frccad.core.assembly import Assembly, Joint, Node, Ref
 from frccad.core.features import MadePart
 from frccad.core.frames import Frame
 from frccad.design import Design
-from frccad.generators.conveyor import Link, link_rollers, plan_link
+from frccad.generators.conveyor import link_rollers, plan_link
 from frccad.generators.drives import flange_thickness
 from frccad.generators.fastening import fasten
-from frccad.generators.idlers import Tightened
 from frccad.generators.pivots import pivot, plan_pivot_drive, stop_block, uprights_apart
 from frccad.generators.rollers import END_ROOM, Drum, hang, plan_drive, roller
 from frccad.generators.structure import brace, gusset_joint
@@ -266,7 +266,9 @@ def _rollers(
     assert sleeve is not None
     size = sleeve.outside_diameter
     rpm = rpm_for_surface_speed(diameter=size, speed_m_s=speed)
-    link = plan_link(spacing=SPACING, torque_nm=2.5, speed_rpm=rpm, kinds=["belt"], availability=availability)
+    link = plan_link(
+        spacing=SPACING, torque_nm=2.5, speed_rpm=rpm, kinds=["belt"], idler=1, availability=availability
+    )
     axes = rollers(link.spacing)
     (x0, y0), (x1, y1) = on_arm(axes[2]), on_arm(MOTOR)
     # The belts between the rollers must survive a jam at this current limit. The motor's own link is a chain,
@@ -287,8 +289,8 @@ def _rollers(
     # The motor pulls on one run of each belt. The idler presses on the other one: on the side away from the
     # ball for the two belts below the driven roller, and towards it for the one above.
     for i, lane, side in ((0, 1, 1), (2, 1, -1), (1, 2, 1)):
-        option = Tightened.of(link.option, plate=plate_of_belts, side=side)
-        link_rollers(arm, nodes[i], nodes[i + 1], Link(option), lane=lane, name=f"belt{i + 1}")
+        belt = replace(link, idler=side)
+        link_rollers(arm, nodes[i], nodes[i + 1], belt, lane=lane, plate=plate_of_belts, name=f"belt{i + 1}")
 
 
 # What it stands on ----------------------------------------------------------------------------------------

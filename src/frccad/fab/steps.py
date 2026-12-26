@@ -24,7 +24,7 @@ from frccad.checks.manufacturing import (
 )
 from frccad.core.features import MadePart
 from frccad.fab.drawings import miter_words, stock_lines
-from frccad.fab.fits import Loop, PartUse, Seat, Through, called, tags_of
+from frccad.fab.fits import PartUse, Seat, Through, called, tags_of
 from frccad.fab.fixtures import MiterGuide
 from frccad.fab.guides import DrillGuide, PlateGuide, Setup, Station, TubeGuide
 from frccad.fab.planning import (
@@ -55,6 +55,7 @@ from frccad.fab.shop import (
 )
 from frccad.fab.templates import has_template
 from frccad.generators.fastening import roomy_hole
+from frccad.generators.idlers import IdlerTube
 from frccad.parts.curved_sheet import FlatSheet
 from frccad.parts.rollers import SiliconeSleeve
 from frccad.parts.spacers import TurnedSpacer
@@ -278,31 +279,19 @@ def _loose_loops(
         elif len(holds) < 2:  # another part has the other shaft, and nobody knows how well the two meet
             if loop.by:
                 continue  # the checklist says how far it reaches
-            why, what = "Nothing can adjust it, and one of its shafts sits in another part", _cure(loop)
+            why, what = "Nothing can adjust it, and one of its shafts sits in another part", loop.cure_apart
         elif (off := shafts_error(part, guides, holds[0], holds[1], team)) > least:
             by = f"Its {_short_name(loop.by)} takes up no more" if loop.by else "Nothing can adjust it"
             why = f"{by}, and these holes can put them {both(off)} off"
-            what = _cure(loop)
+            what = loop.cure
         else:
             continue
         out.append(
             f"The {kind} {loop.name!r} may not fit. Its two shafts must be {loop.needs} apart. {why}. Show "
-            f"this to a mentor before you cut anything. The designer has to {what}: see "
+            f"this to a mentor before you cut anything. The designer has to {what or 'find out why'}. See "
             "docs/guides/mechanisms.md."
         )
     return out
-
-
-def _cure(loop: Loop) -> str:
-    """What a designer can do about a belt or a chain that does not surely fit."""
-    if loop.by:
-        return "bring its two shafts nearer together, so that one printed guide drills the holes for both"
-    if loop.belt:
-        return "give it an idler on a screw that can move"
-    return (
-        "bring its two shafts nearer together, so that one printed guide drills the holes for both, or to "
-        "give it something that takes up its slack, such as a printed cam"
-    )
 
 
 def _pins(through: Sequence[DrilledThrough], by_hand: set[str]) -> dict[str, float]:
@@ -1135,7 +1124,11 @@ def _sizes(part: MadePart, team: TeamProfile) -> list[tuple[str, str]]:
             ("Outside diameter", both(float(s["diameter"]))),
         ]
         return [*out, ("Hole", both(part.bore))] if isinstance(part, TurnedSpacer) else out
-    out = [("Overall length", f"{both(float(s['length']))}, within {both(saw)}")]
+    length = both(float(s["length"]))
+    out = [("Overall length", f"{length}, within {both(saw)}")]
+    if isinstance(part, IdlerTube):  # it must turn between two bearings
+        shortest, longest = both(part.length - saw), both(part.room)
+        out = [("Overall length", f"{length}. Never more than {longest}, and at least {shortest}")]
     if s.get("form") == "sheet":
         out.append(("Width", f"{both(float(s['width']))}, within {both(saw)}"))
     if is_shaped(part):
