@@ -11,7 +11,8 @@ import yaml
 from pydantic import ValidationError
 
 from frccad.catalog.schema import CatalogFile, ComponentRecord
-from frccad.values import Sourced, Status
+from frccad.units import to_internal
+from frccad.values import MissingDataError, Sourced, Status
 
 DATA = Path(__file__).resolve().parent / "data"
 
@@ -53,6 +54,13 @@ class Component:
         record = self.record.values.get(name)
         return None if record is None or record.value is None else str(record.value)
 
+    def table(self, name: str) -> Any:
+        """A list or table value with its numbers in internal units, such as hole positions."""
+        record = self.record.values.get(name)
+        if record is None or record.value is None:
+            raise MissingDataError(name, self.id)
+        return _converted(record.value, record.unit)
+
     def option(self, **match: Any) -> dict[str, Any]:
         """The one option whose fields equal ``match``, for example ``option(teeth=24, width_mm=9)``."""
         found = [o for o in self.record.options if all(o.get(k) == v for k, v in match.items())]
@@ -66,6 +74,16 @@ class Component:
 
     def __repr__(self) -> str:
         return f"Component({self.id!r})"
+
+
+def _converted(value: Any, unit: str) -> Any:
+    if isinstance(value, dict):
+        return {k: _converted(v, unit) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_converted(v, unit) for v in value]
+    return (
+        to_internal(value, unit) if isinstance(value, (int, float)) and not isinstance(value, bool) else value
+    )
 
 
 def read_file(path: Path) -> list[Component]:

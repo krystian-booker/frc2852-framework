@@ -53,6 +53,25 @@ def test_shaft_in_an_undersized_bore_is_a_collision(bore) -> None:
     assert hit.depth == pytest.approx((12 - bore) / 2, rel=0.05)
 
 
+def test_a_zero_from_the_kernel_does_not_clear_a_real_overlap(monkeypatch) -> None:
+    """Open CASCADE was measured returning zero, with no error, for parts that do intersect."""
+    from frccad.checks import interference
+
+    monkeypatch.setattr(interference, "exact_overlap", lambda a, b: (0.0, 0.0, (0.0, 0.0, 0.0)))
+    a, b = Plate(thickness=10, size=(50, 50)), Plate(thickness=10, size=(50, 50))
+    (hit,) = overlaps((a, Frame.identity()), (b, Frame.at(z=9)))
+    assert not hit.exact
+    assert hit.volume == pytest.approx(2500)
+    shaft = HexShaft(length=60, start_turn=TurnedEnd(12, 30))
+    assert overlaps((drilled_plate(12), Frame.identity()), (shaft, Frame.at(z=-5).turned(7))) == []
+
+
+def test_small_interference_is_found() -> None:
+    shaft = HexShaft(length=60, start_turn=TurnedEnd(12, 30))
+    (hit,) = overlaps((drilled_plate(11.9), Frame.identity()), (shaft, Frame.at(z=-5)))
+    assert hit.depth == pytest.approx(0.05, rel=0.1)
+
+
 def test_part_floating_inside_a_tube_is_not_a_collision() -> None:
     inner = HexShaft(length=100, across_flats=10)
     assert overlaps((RectTube(length=200), Frame.identity()), (inner, Frame.looking((50, 0, 0), "+X"))) == []

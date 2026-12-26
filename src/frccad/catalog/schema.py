@@ -78,7 +78,9 @@ class SourceRecord(Strict):
 
 
 class ValueRecord(Strict):
-    value: float | str | bool | None = None
+    """One value. Lists and tables keep the unit for every number in them, such as hole positions."""
+
+    value: float | str | bool | list[Any] | dict[Any, Any] | None = None
     unit: str = ""
     status: Status
     source: str | None = None
@@ -102,11 +104,28 @@ class InterfaceRecord(Strict):
     values: dict[str, ValueRecord] = Field(default_factory=dict)
     count: int | None = None
     hole: str | None = None
+    position: str | None = None
+    cable_exit: str | None = None
+    note: str = ""
+
+
+class CadFile(Strict):
+    """A manufacturer CAD file. The file itself is never stored in this repository."""
+
+    name: str
+    url: str
+    format: str = "step"
+    bytes: int | None = None
+    sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
+    retrieved: dt.date | None = None
     note: str = ""
 
 
 class PriceRecord(Strict):
+    """``value`` is the lowest price when the page gives a range, and ``high`` the highest."""
+
     value: float
+    high: float | None = None
     currency: str = Field(pattern="^[A-Z]{3}$")
     source: str | None = None
     retrieved: dt.date | None = None
@@ -121,13 +140,15 @@ class ComponentRecord(Strict):
     part_number: str | None = None
     product_url: str | None = None
     cad_url: str | None = None
+    cad_files: list[CadFile] = Field(default_factory=list)
     datasheet_url: str | None = None
     revision: str | None = None
     sources: dict[str, SourceRecord] = Field(default_factory=dict)
     values: dict[str, ValueRecord] = Field(default_factory=dict)
     interfaces: list[InterfaceRecord] = Field(default_factory=list)
     options: list[dict[str, Any]] = Field(default_factory=list)
-    price: PriceRecord | None = None
+    options_complete: bool | None = None  # False when the vendor sells sizes that are not listed here
+    prices: list[PriceRecord] = Field(default_factory=list)
     compatible_with: list[str] = Field(default_factory=list)
     unknown: list[str] = Field(default_factory=list)
     license: str | None = None
@@ -155,8 +176,8 @@ class ComponentRecord(Strict):
         """A numeric record converted to internal units, with its source attached."""
         if record.value is None:
             return Sourced.unknown(record.note)
-        if isinstance(record.value, (str, bool)):
-            raise TypeError(f"{self.id}: {record.value!r} is not a number")
+        if isinstance(record.value, (str, bool, list, dict)):
+            raise TypeError(f"{self.id}: {record.value!r} is not a single number")
         cited = self.sources.get(record.source) if record.source else None
         source = Source(cited.url, cited.kind, cited.retrieved.isoformat(), cited.note) if cited else None
         number = to_internal(record.value, record.unit)

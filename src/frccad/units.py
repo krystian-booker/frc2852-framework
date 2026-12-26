@@ -131,14 +131,39 @@ _TO_INTERNAL: dict[str, tuple[str, float]] = {
     "rpm/V": ("velocity_constant", 1.0),
     "N*m/A": ("torque_constant", 1.0),
     "": ("ratio", 1.0),
+    "%": ("ratio", 0.01),
+    "mA": ("current", 1e-3),
+    "Msi": ("stress", 1e6 * N_PER_LBF / MM_PER_INCH**2),
+    "us": ("time", 1e-6),
+    "mohm": ("resistance", 1e-3),
+    "Hz": ("frequency", 1.0),
+    "A*h": ("charge", 1.0),
+    "Mbit/s": ("data_rate", 1.0),
+    "lb/ft3": ("density", KG_PER_LB / 0.3048**3),
+    "kg/m": ("linear_density", 1.0),
+    "lb/ft": ("linear_density", KG_PER_LB / 0.3048),
+    "oz/ft": ("linear_density", KG_PER_LB / 16 / 0.3048),
+    "lb/1000ft": ("linear_density", KG_PER_LB / 304.8),
+    "ohm/1000ft": ("linear_resistance", 1 / 304.8),
+    "um/(m*K)": ("thermal_expansion", 1e-6),
+    "in/in/degF": ("thermal_expansion", 1.8),
+    "mm/rev": ("feed", 1.0),
+    "twists/m": ("twist_rate", 1.0),
+    # Scales with no conversion. The number is kept as written.
+    "AWG": ("wire_gauge", 1.0),
+    "HRC": ("hardness", 1.0),
+    "teeth/in": ("tooth_pitch", 1.0),
+    "text": ("text", 1.0),
 }
 
 _UNIT_ALIASES = {
-    "inch": "in", "inches": "in", '"': "in", "lbs": "lb", "pound": "lb", "grams": "g",
-    "Nm": "N*m", "N-m": "N*m", "N·m": "N*m", "in-lb": "lbf*in", "in-lbs": "lbf*in", "in*lbf": "lbf*in",
-    "ft-lb": "lbf*ft", "ft-lbs": "lbf*ft", "RPM": "rpm", "Kv": "rpm/V", "degree": "deg", "degrees": "deg",
-    "C": "degC", "ratio": "", "count": "", "none": "", "mm^2": "mm2", "in^2": "in2", "g/cc": "g/cm3",
-    "kg/m^3": "kg/m3", "kg*m^2": "kg*m2", "lb*in^2": "lb*in2", "Ohm": "ohm", "volt": "V", "amp": "A",
+    "inch": "in", "inches": "in", '"': "in", "lbs": "lb", "pound": "lb", "grams": "g", "Nm": "N*m",
+    "N-m": "N*m", "N·m": "N*m", "in-lb": "lbf*in", "in-lbs": "lbf*in", "in*lbf": "lbf*in", "ft-lb":
+    "lbf*ft", "ft-lbs": "lbf*ft", "RPM": "rpm", "Kv": "rpm/V", "degree": "deg", "degrees": "deg", "C":
+    "degC", "teeth": "", "cycles": "", "bit": "", "counts/rev": "", "cycles/rev": "", "percent": "%",
+    "fps": "Hz", "bool": "text", "ratio": "", "count": "", "none": "", "mm^2": "mm2", "in^2": "in2",
+    "g/cc": "g/cm3", "kg/m^3": "kg/m3", "kg*m^2": "kg*m2", "lb*in^2": "lb*in2", "Ohm": "ohm", "volt":
+    "V", "amp": "A",
 }  # fmt: skip
 
 

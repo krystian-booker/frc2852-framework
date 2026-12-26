@@ -71,10 +71,10 @@ the interference check does that.
 from pathlib import Path
 from frccad.viewer import close_up, contact_sheet, render, travel
 
-render(robot, ["iso", "front"], Path("out"))        # out/iso.png and out/front.png
-contact_sheet(robot, Path("out/sheet.png"))         # iso, front, right and top in one picture
-travel(robot, "arm/pivot", Path("out/pivot.png"))   # six positions of one joint, at one scale
-close_up(robot, finding, Path("out/clash.png"))     # outside, then cut on X, Y and Z at the problem
+render(robot, ["iso", "front"], Path("out"))  # out/iso.png and out/front.png
+contact_sheet(robot, Path("out/sheet.png"))  # iso, front, right and top in one picture
+travel(robot, "arm/pivot", Path("out/pivot.png"))  # six positions of one joint, at one scale
+close_up(robot, finding, Path("out/clash.png"))  # outside, then cut on X, Y and Z at the problem
 ```
 
 The first argument is an `Assembly` or the path of a GLB file. `close_up` takes a `Finding` or an `Overlap`.

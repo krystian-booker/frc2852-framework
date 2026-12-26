@@ -5,7 +5,9 @@ Three stages, each cheaper than the next and each passing on only what it cannot
 1. **Envelope**: world bounding boxes that do not overlap cannot collide.
 2. **Mesh**: triangle meshes are intersected. Two parts that merely touch give a sliver no thicker than
    the mesh error, because a faceted shaft never matches a faceted bore. Such slivers are contact.
-3. **Exact**: anything thicker is measured on the true solids, so a reported collision is real.
+3. **Confirm**: anything thicker is measured on the true solids. If those report no overlap, a much finer
+   mesh decides, because the kernel's boolean can return zero for solids that really do intersect (seen on
+   threaded screws in vendor CAD). A zero from the kernel never clears a pair on its own.
 
 Parts meant to overlap say so on their join: ``contact="press"`` for a press fit, ``"thread"`` for a screw
 in a tapped hole, ``"mesh"`` for gear teeth, ``"compress"`` for a soft wheel. Those overlaps are listed
@@ -26,8 +28,9 @@ from frccad.core.assembly import Assembly, Placed
 from frccad.core.part import LOD
 
 MESH_TOLERANCE = 0.05  # mm between a mesh and the true surface
-CONTACT_DEPTH = 0.12  # mm: a thinner mesh overlap is two faces touching (both meshes contribute error)
-EXACT_DEPTH = 0.02  # mm: a thinner exact overlap is rounding, not material
+CONTACT_DEPTH = 0.03  # mm: a thinner mesh overlap is two faces touching; thicker ones are confirmed
+FINE_TOLERANCE = 0.01  # mm: the mesh used to confirm; a seated shaft then overlaps by about 0.002
+CONFIRMED_DEPTH = 0.02  # mm: a thinner confirmed overlap is rounding, not material
 INTENDED = frozenset({"press", "thread", "mesh", "compress"})
 
 
@@ -42,6 +45,13 @@ class Overlap:
     at: tuple[float, float, float]
     exact: bool
     intended: str = ""  # the declared reason, when there is one
+
+
+class UncheckedPairError(RuntimeError):
+    """Two parts could not be compared, because a mesh has gaps and the exact solids gave no answer."""
+
+    def __init__(self, a: str, b: str) -> None:
+        super().__init__(f"could not tell whether {a} and {b} overlap: a mesh is not watertight")
 
 
 def intended_contacts(assembly: Assembly) -> dict[frozenset[str], str]:
@@ -160,13 +170,18 @@ def find_overlaps(
         meshed = scene.overlap(a, b)
         if meshed is not None and meshed[1] < CONTACT_DEPTH:
             continue
-        if meshed is None or (exact and not reason):
-            volume, depth, at = exact_overlap(a, b)
-            if depth < EXACT_DEPTH:
-                continue
-            out.append(Overlap(a.path, b.path, volume, depth, at, True, reason))
-        else:
+        if meshed is not None and (reason or not exact):
             out.append(Overlap(a.path, b.path, *meshed, False, reason))
+            continue
+        solid = exact_overlap(a, b)
+        if solid[1] >= CONFIRMED_DEPTH:
+            out.append(Overlap(a.path, b.path, *solid, True, reason))
+            continue
+        fine = Scene(FINE_TOLERANCE).overlap(a, b)
+        if fine is None:
+            raise UncheckedPairError(a.path, b.path)
+        if fine[1] >= CONFIRMED_DEPTH:
+            out.append(Overlap(a.path, b.path, *fine, False, reason))
     return sorted(out, key=lambda o: -o.depth)
 
 

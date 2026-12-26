@@ -54,3 +54,24 @@ def test_bad_data_is_refused_with_a_clear_message(tmp_path, old, new, message) -
     assert old in GOOD
     with pytest.raises(CatalogError, match=message):
         load(tmp_path, GOOD.replace(old, new))
+
+
+def test_every_catalog_file_loads_and_numbers_convert() -> None:
+    from frccad.catalog.registry import catalog
+
+    assert len(catalog()) > 300
+    for c in catalog().values():
+        for name, record in c.record.values.items():
+            if isinstance(record.value, (int, float)) and not isinstance(record.value, bool):
+                assert c.value(name).value is not None
+            elif isinstance(record.value, (list, dict)):
+                c.table(name)
+
+
+def test_permitted_hardware_is_in_the_catalog() -> None:
+    from frccad.catalog.registry import catalog
+    from frccad.team.profile import load_profile
+
+    team = load_profile()
+    wanted = [*team.motors.allowed, *team.controllers.allowed, team.drivetrain.module]
+    assert [w for w in wanted if w not in catalog()] == []

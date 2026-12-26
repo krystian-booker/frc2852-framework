@@ -72,7 +72,9 @@ fasteners:
   allowed: [10-32, 1/4-20, 8-32, 5/16-18, 3/8-16, M3, M4, M5, M6]
 
 motors:
-  allowed: [rev.neo-vortex, rev.neo, rev.neo-550]
+  # "NEO" is two motors that do not interchange. V1.1 has an 8 mm keyed shaft; 2.0 has a 15-tooth spline.
+  # Both are allowed until the team says which it owns.
+  allowed: [rev.neo-vortex, rev.neo-v1-1, rev.neo-2-0, rev.neo-550]
 controllers:
   allowed: [rev.spark-flex, rev.spark-max]
 drivetrain:

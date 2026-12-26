@@ -1,0 +1,1405 @@
+# FRC season rules as data: 2026 (REBUILT), 2025 (REEFSCAPE) and the officially announced parts of
+# 2027 (BIOCORE). Companion to docs/research/08-season-rules.md.
+#
+# How to read a rule
+#   id             Official rule number. In 2027 no numbers exist yet, so ids look like "2027-P01".
+#   evergreen      true when the manual marks the rule with an asterisk (its number is expected to stay).
+#   quote          The short controlling phrase, copied from the manual text.
+#   parameters     Limits as {value, unit}. A *_checklist value is the limit with the inspection tolerance
+#                  already applied; design to the plain value and report the checklist value separately.
+#   checkable      automatic: a program can decide it from CAD plus the bill of materials.
+#                  partial:   a program can catch some violations, a person must confirm the rest.
+#                  manual:    a person must decide.
+#   updated_by     Team Updates that changed the rule during the season (TU00 is issued at Kickoff).
+#   status         Applies to every parameter of the rule. For rules, manufacturer_verified means "read in
+#                  the document of the issuing authority, FIRST". provisional means announced but not final.
+#   source         doc is a key of `sources`; page is the page number printed in the footer.
+
+schema_version: 1
+retrieved: 2026-12-25
+units: {in: inch, lb: pound mass, psi: gauge pressure, A: ampere, AWG: American wire gauge}
+
+sources:
+  manual_2026:
+    title: 2026 FIRST Robotics Competition Game Manual (REBUILT), version TU22, 166 pages
+    url: https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf
+    last_modified: 2026-05-07
+    sha256: 5c67300fc412a1eed8ca9dc37fb6644aee05795a2befed1f69736643cbf95139
+    retrieved: 2026-12-25
+  updates_2026:
+    title: 2026 combined Team Updates TU00 to TU22, 46 pages
+    url: https://firstfrc.blob.core.windows.net/frc2026/Manual/TeamUpdates/REBUILT_TeamUpdate-Combined.pdf
+    sha256: 8ec2754d157b7f35cf93b4be301ebdf576f2abf2650975731dcc3cdf5ab0ecb1
+    retrieved: 2026-12-25
+  qa_2026:
+    title: 2026 Q&A export
+    url: https://firstfrc.blob.core.windows.net/frc2026/FRC2026REBUILT-QandAExport.pdf
+    retrieved: 2026-12-25
+  checklist_2026:
+    title: 2026 FRC Inspection Checklist, Rev. 0
+    url: https://firstfrc.blob.core.windows.net/frc2026/Manual/2026FRCInspectionChecklist.pdf
+    retrieved: 2026-12-25
+  field_drawings_2026:
+    title: 2026 field dimension drawings, FE-2026 Rev B
+    url: https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/2026-field-dimension-dwgs.pdf
+    retrieved: 2026-12-25
+  field_acceptance_2026:
+    title: 2026 field acceptance checklist, welded field
+    url: https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/2026-field-acceptance-welded.pdf
+    retrieved: 2026-12-25
+  field_step_2026:
+    title: 2026 REBUILT playing field, STEP AP242
+    url: https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/FE-2026-rev-rebuilt-playing-field.step
+    sha256: 2ad90e42f2c2db0fab5b22bb65aa0851089e414d568d4ebd127624fa230c7671
+    retrieved: 2026-12-25
+  fuel_whitepaper_2026:
+    title: 2026 scoring element whitepaper (AndyMark, hosted by FIRST)
+    url: https://www.firstinspires.org/hubfs/blog/frc/2026-scoring-element-whitepaper-am.pdf
+    retrieved: 2026-12-25
+  manual_2025:
+    title: 2025 FIRST Robotics Competition Game Manual (REEFSCAPE), final file, 164 pages, section 8 at V11
+    url: https://firstfrc.blob.core.windows.net/frc2025/Manual/2025GameManual.pdf
+    last_modified: 2025-04-08
+    sha256: dc6aa9ddbeba25c679c58bae746bde14dba2af79a61a65d8c5f575ca6cdfd523
+    retrieved: 2026-12-25
+  updates_2025:
+    title: 2025 combined Team Updates TU00 to TU21, 44 pages
+    url: https://firstfrc.blob.core.windows.net/frc2025/Manual/TeamUpdates/TeamUpdate-Combined.pdf
+    retrieved: 2026-12-25
+  checklist_2025:
+    title: 2025 FRC Inspection Checklist, Rev. 2
+    url: https://firstfrc.blob.core.windows.net/frc2025/Manual/2025FRCInspectionChecklist.pdf
+    retrieved: 2026-12-25
+  field_step_2025:
+    title: 2025 REEFSCAPE field, zipped STEP (FE-2025.STEP)
+    url: https://firstfrc.blob.core.windows.net/frc2025/FieldAssets/2025Field-STEP.zip
+    sha256: 085bb016261bdc850986427f571f646f7f562641a5c6f0f4f6ff32a511084bb1
+    retrieved: 2026-12-25
+  season_materials:
+    title: FIRST season materials page
+    url: https://www.firstinspires.org/resources/library/frc/season-materials
+    retrieved: 2026-12-25
+  playing_field:
+    title: FIRST playing field page
+    url: https://www.firstinspires.org/resources/library/frc/playing-field
+    retrieved: 2026-12-25
+  game_and_season:
+    title: FIRST Robotics Competition game and season page
+    url: https://www.firstinspires.org/programs/frc/game-and-season
+    retrieved: 2026-12-25
+  preview_part_1:
+    title: 2027 Event & Robot Rule Preview, Part 1 (2026-08-31)
+    url: https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-1
+    retrieved: 2026-12-25
+  preview_part_2:
+    title: 2027 Event & Robot Rule Preview, Part 2 (2026-10-22)
+    url: https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2
+    retrieved: 2026-12-25
+  manual_changes_2027:
+    title: 2027 Game Manual Updates (2026-12-17)
+    url: https://www.firstinspires.org/community-blog/2027-game-manual-updates
+    retrieved: 2026-12-25
+  systemcore_date:
+    title: Systemcore On-sale Date Update (2026-11-17)
+    url: https://www.firstinspires.org/community-blog/2026-systemcore-on-sale-date-update
+    retrieved: 2026-12-25
+  systemcore_price:
+    title: Systemcore Pricing and Availability (2026-09-23)
+    url: https://www.firstinspires.org/community-blog/2026-systemcore-pricing-and-availability
+    retrieved: 2026-12-25
+  scoring_element_2027:
+    title: Pre-orders for 2027 Scoring Elements (2026-06-08)
+    url: https://www.firstinspires.org/community-blog/2026-pre-orders-for-2027-scoring-elements
+    retrieved: 2026-12-25
+  carpet_2027:
+    title: Carpet Sales Open (2026-05-20)
+    url: https://www.firstinspires.org/community-blog/2026-carpet-sales-open
+    retrieved: 2026-12-25
+  kitbot_2027:
+    title: 2027 KitBot Shopping List (2026-12-09, updated 2026-12-16)
+    url: https://www.firstinspires.org/community-blog/2026-kitbot-shopping-list-for-2027
+    retrieved: 2026-12-25
+  a301_intro:
+    title: Introducing the FIRST A301 (2025-12-09)
+    url: https://www.firstinspires.org/community-blog/introducing-the-first-a301
+    retrieved: 2026-12-25
+  wpilib_fields:
+    title: WPILib field layout files and coordinate notes, main branch
+    url: https://github.com/wpilibsuite/allwpilib/blob/main/fields/README.md
+    retrieved: 2026-12-25
+
+team_update_process:
+  statement: >-
+    Section 1.8 of the 2026 manual (page 11) and section 1.9 of the 2025 manual (page 11) describe the same
+    process: updates come out each Tuesday and Friday from the first Tuesday after Kickoff until the Tuesday
+    before Week 1 events, then each Tuesday until the week after the last District Championship.
+  schedule:
+    - {phase: kickoff, issue: TU00, note: lists the evergreen-rule changes since the previous season}
+    - {phase: build_season, days: [Tuesday, Friday]}
+    - {phase: competition_season, days: [Tuesday]}
+  posted_where: {source: {doc: season_materials}}
+  posted_time: generally before 5 pm Eastern
+  markup: {additions: yellow highlight, deletions: strikethrough}
+  markup_warning: >-
+    Plain text extraction loses the highlight and the strikethrough, so old and new words run together. Diff
+    the text of the whole manual between revisions; use the update PDF only as the reviewer's guide.
+  manual_replacement: >-
+    The manual PDF is replaced at the same URL and its footer version changes (for example "Version: TU22").
+    The footer alone is not enough: the 2026 file was re-posted on 2026-05-07 while still labelled TU22, the
+    update of 2026-04-21. Track the file hash too.
+  qa: >-
+    Q&A answers explain rules but "do not supersede the text in the manual" (2026 manual page 11). Store them
+    as interpretation notes on a rule, never as a rule.
+  numbering: >-
+    Asterisked (evergreen) rules are "expected to go relatively unchanged from season to season" (2026 manual
+    page 10). R104 to R108 are not evergreen, and those are the size and extension limits.
+  source: {doc: manual_2026, page: 11}
+  robot_rule_log_2026:
+    - {id: TU00, date: 2026-01-10, rules: [R203, R205, R304, R401, R402, R406, R409, R412, R501, R504, R505, R601, R609, R615, R616, R617, R619, R701, R703, R901, R904]}
+    - {id: TU01, date: 2026-01-13, rules: [R501, R502, R621]}
+    - {id: TU02, date: 2026-01-16, rules: [R106, R404, R409]}
+    - {id: TU03, date: 2026-01-20, rules: [R106, G415, G416]}
+    - {id: TU06, date: 2026-01-30, rules: [G413]}
+    - {id: TU07, date: 2026-02-03, rules: [R615, R617]}
+    - {id: TU09, date: 2026-02-10, rules: [R904]}
+    - {id: TU11, date: 2026-02-17, rules: [R402, R601]}
+    - {id: TU13, date: 2026-02-24, rules: [R106, G413]}
+    - {id: TU14, date: 2026-02-27, rules: [G413, G415, G416]}
+    - {id: TU16, date: 2026-03-10, rules: [G415, G416]}
+    - {id: TU17, date: 2026-03-17, rules: [G415, G416, G417]}
+    - {id: TU19, date: 2026-03-31, rules: [G415, G416]}
+  robot_rule_log_2025:
+    - {id: TU00, date: 2025-01-04, rules: [R101, R103, R302, R304, R501, R504, R602, R609, R614, R619, R701, R702, R703, R704, R707, R901, R907], note: bumper section rewritten, weight limit fell from 125 lb to 115 lb and FRAME PERIMETER became ROBOT PERIMETER}
+    - {id: TU01, date: 2025-01-07, rules: [R402, R406, G415]}
+    - {id: TU03, date: 2025-01-14, rules: [R402, R407]}
+    - {id: TU06, date: 2025-01-24, rules: [R404]}
+    - {id: TU08, date: 2025-01-31, rules: [R622, R626, R703]}
+    - {id: TU09, date: 2025-02-04, rules: [R405, R411, R412, R703]}
+    - {id: TU10, date: 2025-02-07, rules: [R703]}
+    - {id: TU11, date: 2025-02-11, rules: [R710, R712, R715]}
+    - {id: TU12, date: 2025-02-14, rules: [R610]}
+    - {id: TU13, date: 2025-02-18, rules: [R904]}
+    - {id: TU14, date: 2025-02-21, rules: [R904]}
+    - {id: TU16, date: 2025-03-04, rules: [R609, R620]}
+
+seasons:
+
+# =====================================================================================================
+  - season: 2026
+    game: REBUILT
+    manual_revision: TU22
+    url: https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf
+    state: final
+    tolerance_policy:
+      quote: All dimensions specified in this section are nominal and will be measured during inspection with a tolerance of 0.25in
+      applies_to: section 8.4, bumper rules R401 to R412
+      value: {value: 0.25, unit: in}
+      interpretation: Design to the nominal number. The tolerance is for manufacturing error, not for design.
+      source: {doc: manual_2026, page: 85}
+    rules:
+      # --- general design -----------------------------------------------------------------------------
+      - id: R101
+        evergreen: true
+        title: Robot perimeter must be fixed
+        quote: contained within the BUMPER ZONE and established while in the ROBOT'S STARTING CONFIGURATION, that is comprised of fixed, non-articulated structural elements of the ROBOT
+        parameters: {minor_protrusion_max: {value: 0.25, unit: in}}
+        interpretation: >-
+          The perimeter is a taut string round the outermost fixed structure at bumper height, so it is the
+          convex hull of the horizontal slice through the bumper zone, without bumpers, moving parts or
+          protrusions of 0.25 in or less. Q&A 103 says flexible parts cannot define it but rigid polycarbonate can.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 78}
+      - id: R102
+        evergreen: true
+        title: No overhang in the starting configuration
+        quote: no part of the ROBOT shall extend outside the vertical projection of the ROBOT PERIMETER, with the exception of its BUMPERS and minor protrusions
+        parameters: {overhang_max: {value: 0, unit: in}}
+        interpretation: >-
+          Project every solid in the starting configuration onto the floor and subtract the perimeter polygon.
+          Only bumpers and small protrusions such as bolt heads may remain.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 78}
+      - id: R103
+        evergreen: true
+        title: Robot weight limit
+        quote: The ROBOT weight must not exceed 115.0lb
+        parameters: {robot_weight_max: {value: 115.0, unit: lb}}
+        excluded: [bumpers, battery with its half of the Anderson connector and that wire, event location tags]
+        interpretation: >-
+          Weigh every mechanism that could be fitted in one configuration together. A mass estimate from CAD
+          must state how many parts have unknown mass, and an unknown mass makes the check unresolved.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 78-79}
+      - id: R104
+        evergreen: false
+        title: Starting configuration maximum size
+        quote: may not have a ROBOT PERIMETER greater than 110.0in (2.794m) and may not be more than 30in (76.2cm) tall
+        parameters:
+          perimeter_max: {value: 110.0, unit: in}
+          starting_height_max: {value: 30.0, unit: in}
+        interpretation: Perimeter length is the length of the R101 hull, not the sum of the frame rails.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 79}
+      - id: R105
+        evergreen: false
+        title: Horizontal extension limit
+        quote: may not extend more than 12in (30.48cm) beyond the vertical projection of their ROBOT PERIMETER
+        parameters: {horizontal_extension_max: {value: 12.0, unit: in}}
+        interpretation: >-
+          Check every pose the mechanism can physically reach. The manual accepts limits "implemented with
+          either hardware or software", so record which one is relied on.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 79}
+      - id: R106
+        evergreen: false
+        title: Extension in one direction at a time
+        quote: in more than one direction (i.e. over more than 1 side of the ROBOT) at a time. The extension may not reach outside the projection of that side
+        parameters: {simultaneous_extension_sides_max: {value: 1, unit: count}}
+        interpretation: >-
+          The allowed region beyond a side is a rectangle: that side times R105, bounded by perpendicular lines
+          (Q&A 122 confirms this for an octagon). A round section has infinitely many sides, so nothing may
+          extend over it. G413 allows flex within 1.5 in of the perimeter during a match.
+        checkable: automatic
+        updated_by: [TU02, TU03, TU13]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 79-80}
+      - id: R107
+        evergreen: false
+        title: Vertical extension limit
+        quote: may not extend such that their total height exceeds 30.0in (76.2cm)
+        parameters: {total_height_max: {value: 30.0, unit: in}}
+        interpretation: >-
+          Applies during the whole match, measured perpendicular to the perimeter polygon as if the robot stood
+          on a flat floor. Q&A 16 says held FUEL does not count as robot, but nets and mechanisms do.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 81}
+      - id: R108
+        evergreen: false
+        title: Extensions must not lift the bumpers
+        quote: may not interact with the carpet, BUMPS, or TOWER BASE such that the BUMPERS are lifted out of the BUMPER ZONE
+        parameters: {}
+        interpretation: Flag any extension whose lowest reachable point is below the wheel contact plane.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 81}
+      # --- safety -------------------------------------------------------------------------------------
+      - id: R201
+        evergreen: true
+        title: Traction devices must not damage the field
+        quote: Traction devices must not have surface features that could damage the ARENA
+        parameters: {banned_examples: {value: [metal, sandpaper, inflexible studs, cleats, hook-loop fasteners], unit: list}}
+        interpretation: Tag wheel tread materials in the catalog and reject the listed ones.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 81}
+      - id: R202
+        evergreen: true
+        title: No exposed sharp edges
+        quote: exposed surfaces on the ROBOT shall not pose hazards to the ARENA elements (including SCORING ELEMENTS) or people
+        parameters: {}
+        interpretation: A program can list unbroken sheet-metal corners near the outside; a person decides.
+        checkable: manual
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 81}
+      - id: R203
+        evergreen: true
+        title: General safety
+        quote: ROBOT parts shall not be made from hazardous materials, be unsafe, cause an unsafe condition, or interfere with the operation of other ROBOTS
+        parameters: {}
+        interpretation: The rule's list names lasers, lead and imitation 36h11 AprilTags. Keep a material block list.
+        checkable: partial
+        updated_by: [TU00]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 81-82}
+      # --- cost and fabrication -----------------------------------------------------------------------
+      - id: R301
+        evergreen: true
+        title: Individual item cost limit
+        quote: No individual, non-KOP item or software shall have a Fair Market Value (FMV) that exceeds $600 USD
+        parameters: {item_fmv_max: {value: 600, unit: USD}}
+        interpretation: >-
+          A limit per item, not for the whole robot. Compare the catalog price of each purchased item, and treat
+          a missing price as unresolved. Kit of Parts items are exempt.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 82}
+      - id: R302
+        evergreen: true
+        title: Major mechanisms are built after Kickoff
+        quote: MAJOR MECHANISMS, as defined in I101, created before Kickoff are not permitted
+        parameters: {}
+        interpretation: About physical assemblies. Keep build dates outside the CAD model.
+        checkable: manual
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 84}
+      - id: R303
+        evergreen: true
+        title: Pre-Kickoff designs and software must be public
+        quote: only permitted if the source files (complete information sufficient to produce the design) are available publicly prior to Kickoff
+        parameters: {}
+        interpretation: >-
+          Mechanism generators, part designs and robot code written before Kickoff may be used on the robot only
+          if they were published before Kickoff. This applies to the framework itself.
+        checkable: manual
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 84}
+      # --- bumpers ------------------------------------------------------------------------------------
+      - id: R401
+        evergreen: true
+        title: Bumper coverage
+        quote: A single gap larger than 1.25in (3.17cm) is permitted, as long as at least 5.0in (12.7cm) of ROBOT PERIMETER on each side of each corner is protected by BUMPER
+        parameters:
+          small_gap_max: {value: 1.25, unit: in}
+          small_gap_max_checklist: {value: 1.5, unit: in}
+          large_gaps_allowed: {value: 1, unit: count}
+          corner_coverage_min: {value: 5.0, unit: in}
+          corner_coverage_min_checklist: {value: 4.75, unit: in}
+        interpretation: >-
+          Walk round the perimeter polygon and list the uncovered intervals. Any number below 1.25 in is legal,
+          at most one may be larger, and every polygon corner needs 5.0 in of bumper on both sides. An arc has
+          infinitely many corners, so the large gap cannot be in one.
+        checkable: automatic
+        updated_by: [TU00]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 85}
+      - id: R402
+        evergreen: true
+        title: Bumper construction
+        quote: any vertical cross section of the BUMPER must include parts A, B, and C
+        parameters:
+          padding_depth_min: {value: 2.25, unit: in}
+          padding_depth_min_checklist: {value: 2.0, unit: in}
+          padding_height_min: {value: 4.5, unit: in}
+          backing_height_min: {value: 4.5, unit: in}
+          backing_height_min_checklist: {value: 4.25, unit: in}
+          polyethylene_foam_density: {value: [1.5, 3.0], unit: lb/ft3}
+          eva_foam_density: {value: [2.0, 6.0], unit: lb/ft3}
+          padding_materials: {value: [solid pool noodle or backer rod, solid closed-cell polyethylene, solid closed-cell EVA, foam floor tile], unit: list}
+          fastening_banned: {value: [hook-and-loop, tape, cable ties], unit: list}
+        interpretation: >-
+          A is padding, B is backing and C is cloth cover. Sweep vertical sections along each segment and check
+          all three; corners and segment ends are exempt. Hollow noodles were legal in 2025 and are not in 2026.
+        checkable: partial
+        updated_by: [TU00, TU11]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 86-87}
+      - id: R403
+        evergreen: true
+        title: Bumper extension limit
+        quote: BUMPERS must not extend more than 4.0in (10.16cm) from the ROBOT PERIMETER
+        parameters:
+          bumper_extension_max: {value: 4.0, unit: in}
+          bumper_extension_max_checklist: {value: 4.25, unit: in}
+        interpretation: Measured perpendicular to the perimeter face (Q&A 93 and 172).
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 88}
+      - id: R404
+        evergreen: true
+        title: Hard parts of bumpers
+        quote: Hard parts of BUMPERS must not extend more than 1.25in (3.17cm) out from the ROBOT PERIMETER
+        parameters:
+          hard_part_extension_max: {value: 1.25, unit: in}
+          hard_part_extension_max_checklist: {value: 1.5, unit: in}
+          padding_beyond_hard_parts_min: {value: 2.0, unit: in}
+        interpretation: >-
+          Include bolt heads, brackets and any gap between frame and plywood in the 1.25 in. There is no limit on
+          how far hard parts reach inside the perimeter.
+        checkable: automatic
+        updated_by: [TU02]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 88}
+      - id: R405
+        evergreen: true
+        title: Bumper zone
+        quote: entirely filling the BUMPER ZONE, a space between 2.5in (6.35cm) and 5.75in (14.61cm) from the floor
+        parameters:
+          zone_bottom: {value: 2.5, unit: in}
+          zone_top: {value: 5.75, unit: in}
+          zone_bottom_checklist: {value: 2.75, unit: in}
+          zone_top_checklist: {value: 5.5, unit: in}
+        interpretation: >-
+          The padding and backing must cover the zone and may be taller. Check in every configuration used while
+          driving, relative to the surface being driven on, with loaded wheels.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 89}
+      - id: R406
+        evergreen: true
+        title: Filled corners
+        quote: filled with uncompressed padding material extending at least 2.25in (5.72cm) from the corner with no gaps or voids
+        parameters:
+          corner_padding_min: {value: 2.25, unit: in}
+          corner_padding_min_checklist: {value: 2.0, unit: in}
+        interpretation: >-
+          Figure 8-10 measures this diagonally from the outer corner of the backing. Two separately covered
+          segments that meet in a mitre do not fill the corner, because of the cloth between them.
+        checkable: automatic
+        updated_by: [TU00]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 89-90}
+      - id: R407
+        evergreen: true
+        title: Bumpers must not be wedges
+        quote: BUMPERS must not act as wedges when interacting with other BUMPERS
+        parameters: {}
+        interpretation: >-
+          No number is given. Q&A 4 accepts the rounding of a pool noodle of about 2.5 in diameter and warns that
+          larger radii or chamfers invite scrutiny. Warn when the profile is not symmetric about its mid-height.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 90}
+      - id: R408
+        evergreen: true
+        title: Weight with bumpers
+        quote: with BUMPERS must not exceed 135.0lb (61.23kg)
+        parameters: {robot_and_bumpers_weight_max: {value: 135.0, unit: lb}}
+        interpretation: Check each bumper set separately, using the heavier one. The battery stays excluded.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 90}
+      - id: R409
+        evergreen: true
+        title: Bumpers are passive
+        quote: BUMPERS must be fixed relative to the ROBOT PERIMETER. BUMPERS may not contain any elements which move during the MATCH or electrical elements
+        parameters: {}
+        interpretation: No joint in the model may move a part that is tagged as bumper.
+        checkable: automatic
+        updated_by: [TU00, TU02]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 91}
+      - id: R410
+        evergreen: true
+        title: Removable bumpers
+        quote: BUMPERS must be designed for installation and removal to facilitate inspection and weighing
+        parameters: {removal_time_guideline: {value: 5, unit: minute}, people_guideline: {value: 2, unit: count}}
+        interpretation: >-
+          The time is a guideline in a blue box, not a limit. Check for a clear removal path and tool access.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 91}
+      - id: R412
+        evergreen: true
+        title: Team number on bumpers
+        quote: in at least 3 locations approximately 90 degrees apart
+        parameters:
+          locations_min: {value: 3, unit: count}
+          number_height_min: {value: 3.75, unit: in}
+          number_height_min_checklist: {value: 3.5, unit: in}
+          stroke_width_min: {value: 0.5, unit: in}
+          stroke_width_min_checklist: {value: 0.25, unit: in}
+        interpretation: >-
+          The large gap allowed by R401 must still leave three faces wide enough for the number. R411 adds red
+          and blue covers.
+        checkable: partial
+        updated_by: [TU00]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 91}
+      # --- motors and actuators -----------------------------------------------------------------------
+      - id: R501
+        evergreen: true
+        title: Allowable motors
+        quote: The only motors and actuators permitted include the following (in any quantity)
+        parameters:
+          motor_count_max: {value: null, unit: count}
+          neo_part_numbers: {value: [REV-21-1650, REV-21-1653, am-4258, am-4258a], unit: part_number}
+          neo_550_part_numbers: {value: [REV-21-1651, am-4259], unit: part_number}
+          neo_vortex_part_numbers: {value: [REV-21-1652, am-5275], unit: part_number}
+          servo_stall_current_max: {value: 4, unit: A}
+          servo_power_max: {value: 8, unit: W}
+        interpretation: >-
+          There was no total motor limit in 2026; null means "no limit in this season", not "unknown". Table 8-1
+          lists more motors than the team uses. Match by part number.
+        checkable: automatic
+        updated_by: [TU00, TU01]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 92-93}
+      - id: R502
+        evergreen: true
+        title: Four propulsion motors
+        quote: A ROBOT may not have more than 4 propulsion motors
+        parameters: {propulsion_motors_max: {value: 4, unit: count}}
+        interpretation: Swerve drive motors count. Swerve steering motors do not (example A in the rule).
+        checkable: automatic
+        updated_by: [TU01]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 94}
+      - id: R504
+        evergreen: true
+        title: Approved power regulating devices
+        quote: each actuator must be controlled by a power regulating device
+        parameters:
+          spark_flex_part_numbers: {value: [REV-11-2159, am-5276], unit: part_number}
+          spark_max_part_numbers: {value: [REV-11-2158, am-4261], unit: part_number}
+          servo_hub_part_numbers: {value: [REV-11-1855], unit: part_number}
+        interpretation: Reject any motor in the bill of materials that is not paired with a listed controller.
+        checkable: automatic
+        updated_by: [TU00]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 95}
+      - id: R505
+        evergreen: true
+        title: One load per controller
+        quote: each power regulating device shall control 1 and only 1 electrical load
+        parameters: {brushless_motors_per_controller_max: {value: 1, unit: count}}
+        interpretation: Table 8-2 lists exceptions for some small brushed motors. None is a NEO motor.
+        checkable: automatic
+        updated_by: [TU00]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 95-96}
+      # --- power --------------------------------------------------------------------------------------
+      - id: R601
+        evergreen: true
+        title: Robot battery
+        quote: must be 1 and only 1 non-spillable sealed lead acid (SLA) battery
+        parameters:
+          nominal_voltage: {value: 12, unit: V}
+          capacity_20h: {value: [17.0, 18.2], unit: Ah}
+          dimensions: {value: [7.1, 3.0, 6.6], unit: in}
+          dimension_tolerance: {value: 0.1, unit: in}
+          weight: {value: [11.0, 14.5], unit: lb}
+        interpretation: >-
+          Size the battery box for 7.2 x 3.1 x 6.7 in. R606 requires the battery to stay in place in any
+          orientation, and R607 requires insulated terminals.
+        checkable: automatic
+        updated_by: [TU00, TU11]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 96-97}
+      - id: R609
+        evergreen: true
+        title: Main power path
+        quote: a single main 120-Amp (120A) surface mount circuit breaker
+        parameters:
+          main_wire_min: {value: 6, unit: AWG}
+          main_breaker_rating: {value: 120, unit: A}
+          main_breaker_part_numbers: {value: [CB185-120, CB185F-120, CB285-120, CB285F-120, CB285120F, '153120', '253120'], unit: part_number}
+          power_distribution_part_numbers: {value: [am-2856, 217-4244, 14-806880, 24-806880, WCP-1690, REV-11-1850, am-5754], unit: part_number}
+        interpretation: Exactly one battery, one SB connector pair, one breaker and one distribution device.
+        checkable: automatic
+        updated_by: [TU00]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 98}
+      - id: R610
+        evergreen: true
+        title: One breaker per circuit
+        quote: must connect to, and have power sourced solely by, a single protected connector pair of the PD
+        parameters: {circuits_per_channel_max: {value: 1, unit: count}}
+        interpretation: The number of powered devices cannot exceed the channels of the distribution device.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 99}
+      - id: R611
+        evergreen: true
+        title: Frame isolation
+        quote: All wiring and electrical devices shall be electrically isolated from the ROBOT frame
+        parameters: {isolation_resistance_min: {value: 120, unit: ohm}}
+        interpretation: Measured on the real robot. The CAD can only warn about bare metal mounting.
+        checkable: manual
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 99}
+      - id: R612
+        evergreen: true
+        title: Main breaker access
+        quote: The 120A circuit breaker must be quickly and safely accessible from the exterior of the ROBOT
+        parameters: {}
+        interpretation: >-
+          Test for a straight open path from outside to the breaker in every configuration, and warn if a moving
+          part passes next to it. Panels and doors in front of it fail.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 99}
+      - id: R613
+        evergreen: true
+        title: Electrical system visible for inspection
+        quote: The PD, associated wiring, and all circuit breakers must be visible for inspection
+        parameters: {}
+        interpretation: It need not be visible in the starting configuration if the team can make it so.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 100}
+      - id: R621
+        evergreen: true
+        title: Branch circuit breakers
+        quote: Each branch circuit must be protected by 1 and only 1 circuit breaker or fuse on the PD per Table 8-3
+        parameters:
+          motor_controller_breaker_max: {value: 40, unit: A}
+          motor_controllers_per_breaker_max: {value: 1, unit: count}
+          servo_hub_breaker_max: {value: 20, unit: A}
+          pneumatics_controller_with_compressor_breaker_max: {value: 20, unit: A}
+        interpretation: Read the breaker of each circuit from the bill of materials and compare.
+        checkable: automatic
+        updated_by: [TU01]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 101-102}
+      - id: R622
+        evergreen: true
+        title: Minimum wire size
+        quote: All circuits shall be wired with appropriately sized insulated copper wire
+        parameters:
+          wire_for_31_to_40_a_breaker: {value: 12, unit: AWG}
+          wire_for_21_to_30_a_breaker: {value: 14, unit: AWG}
+          wire_for_6_to_20_a_breaker: {value: 18, unit: AWG}
+          wire_for_up_to_5_a_breaker: {value: 22, unit: AWG}
+          wire_for_pwm_outputs: {value: 26, unit: AWG}
+          wire_for_signal_level: {value: 28, unit: AWG}
+        interpretation: >-
+          A larger AWG number is a thinner wire, so the check is wire AWG <= limit. Wires fitted by the device
+          maker are exempt.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 102-103}
+      # --- control system ----------------------------------------------------------------------------
+      - id: R701
+        evergreen: true
+        title: Main robot controller
+        quote: ROBOTS must be controlled via 1 programmable NI roboRIO or roboRIO 2.0
+        parameters: {controller_part_numbers: {value: [am3000, am3000a], unit: part_number}}
+        interpretation: Replaced by Systemcore in 2027, see 2027-P02. Never carry this rule forward.
+        checkable: automatic
+        updated_by: [TU00]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 104}
+      - id: R702
+        evergreen: true
+        title: Robot radio
+        quote: is the only permitted device for communicating to and from the ROBOT during the MATCH
+        parameters: {radio_part_numbers: {value: [VH-109, WCP-1538], unit: part_number}}
+        interpretation: Events in China use an OpenMesh radio instead.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 104}
+      - id: R708
+        evergreen: true
+        title: Radio lights visible
+        quote: mounted on the ROBOT such that the diagnostic lights are visible to FIELD STAFF
+        parameters: {}
+        interpretation: Ray-cast from outside the robot to the light face of the radio.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 106}
+      - id: R709
+        evergreen: true
+        title: Robot signal light
+        quote: easily visible while standing 36.0in (91.44cm) away from at least one side of the ROBOT
+        parameters:
+          signal_light_count: {value: [1, 2], unit: count}
+          signal_light_part_numbers: {value: [855PB-B12ME522, am-3583], unit: part_number}
+          viewing_distance: {value: 36.0, unit: in}
+        interpretation: Ray-cast from a ring of eye positions 36 in away. At least one side must see the light.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 106}
+      # --- pneumatics --------------------------------------------------------------------------------
+      - id: R802
+        evergreen: true
+        title: Pneumatic pressure ratings
+        quote: All pneumatic items must be COTS pneumatic devices
+        parameters:
+          rating_min: {value: 125.0, unit: psi}
+          rating_min_downstream_of_regulator: {value: 70.0, unit: psi}
+        interpretation: No printed or machined tanks or cylinders.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 109}
+      - id: R806
+        evergreen: true
+        title: One onboard compressor
+        quote: must be provided by its 1 onboard compressor only
+        parameters: {compressors_max: {value: 1, unit: count}, compressor_flow_max: {value: 1.1, unit: cfm}}
+        interpretation: Count compressors in the bill of materials.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 111}
+      - id: R807
+        evergreen: true
+        title: Stored air pressure
+        quote: must be no greater than 120.0psi
+        parameters: {stored_pressure_max: {value: 120.0, unit: psi}}
+        interpretation: Use this for storage volume calculations.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 112}
+      - id: R808
+        evergreen: true
+        title: Working air pressure
+        quote: must be no greater than 60.0psi (413.7kPa, 4.137Bar) and must be provided through a single primary adjustable, relieving, pressure regulator
+        parameters: {working_pressure_max: {value: 60.0, unit: psi}}
+        interpretation: Cylinder force calculations must use at most 60 psi.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 112}
+      # --- inspection and match play that constrain geometry -----------------------------------------
+      - id: I103
+        evergreen: true
+        title: Everything inspected together
+        quote: may not exceed 150.0lb (68.04kg)
+        parameters: {inspected_weight_max: {value: 150.0, unit: lb}}
+        interpretation: Covers all swappable mechanisms together. Q&A 224 says identical spares do not count.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 116}
+      - id: G413
+        evergreen: false
+        title: Expansion limits in a match
+        quote: may not extend beyond any of the horizontal or vertical expansion limits described in R105, R106, and R107
+        parameters: {flex_allowance: {value: 1.5, unit: in}, violation: {value: MAJOR FOUL, unit: text}}
+        interpretation: Visible damage, momentary motion and flex within 1.5 in are excused. The flex case covers R106 only.
+        checkable: partial
+        updated_by: [TU06, TU13, TU14]
+        status: manufacturer_verified
+        source: {doc: manual_2026, page: 67}
+    possession_limit:
+      value: null
+      unit: count
+      note: No control limit for FUEL was found in the 2026 manual. Up to 8 FUEL may be preloaded per robot.
+      status: manufacturer_verified
+      source: {doc: manual_2026, page: 43}
+    field:
+      frame: {quote: approximately 317.7in (~8.07m) by 651.2in (~16.54m) carpeted area, source: {doc: manual_2026, page: 18}}
+      width: {value: 317.7, unit: in, status: manufacturer_verified}
+      length: {value: 651.2, unit: in, status: manufacturer_verified}
+      variants:
+        - {id: welded, width: {value: 317.69, unit: in}, length: {value: 651.22, unit: in}, status: manufacturer_verified, source: {doc: field_drawings_2026}}
+        - {id: andymark, width: {value: 316.64, unit: in}, length: {value: 650.12, unit: in}, status: manufacturer_verified, source: {doc: field_drawings_2026}}
+      drawing_tolerance: {two_decimals: {value: 1.0, unit: in}, three_decimals: {value: 0.25, unit: in}, status: manufacturer_verified, source: {doc: field_drawings_2026}}
+      surface: {value: 'low pile carpet, Shaw Neyland II 20, "66561 Medallion"', status: manufacturer_verified, source: {doc: manual_2026, page: 19}}
+      elements:
+        - {id: HUB, footprint: {value: [47, 47], unit: in}, opening_across: {value: 41.7, unit: in}, opening_shape: hexagon, opening_front_edge_height: {value: 72, unit: in}, distance_from_alliance_wall: {value: 158.6, unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 22-23}}
+        - {id: BUMP, width: {value: 73.0, unit: in}, depth: {value: 44.4, unit: in}, height: {value: 6.513, unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 25}}
+        - {id: TRENCH, width: {value: 65.65, unit: in}, depth: {value: 47.0, unit: in}, height: {value: 40.25, unit: in}, passage_width: {value: 50.34, unit: in}, passage_height: {value: 22.25, unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 25}}
+        - {id: TRENCH_ACCEPTANCE, passage_height_range: {value: [22.0, 22.5], unit: in}, status: manufacturer_verified, source: {doc: field_acceptance_2026}}
+        - {id: TOWER, width: {value: 49.25, unit: in}, depth: {value: 45.0, unit: in}, height: {value: 78.25, unit: in}, rung_diameter: {value: 1.66, unit: in}, rung_heights: {value: [27.0, 45.0, 63.0], unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 27}}
+        - {id: DEPOT, width: {value: 42.0, unit: in}, depth: {value: 27.0, unit: in}, barrier_height: {value: 1.0, unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 26}}
+        - {id: OUTPOST_OPENING, width: {value: 31.8, unit: in}, height: {value: 7.0, unit: in}, bottom_height: {value: 28.1, unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 31}}
+        - {id: GUARDRAIL, height: {value: 20.0, unit: in}, gate_width: {value: 38.0, unit: in}, status: manufacturer_verified, source: {doc: manual_2026, page: 19}}
+      cad:
+        - format: STEP AP242
+          url: https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/FE-2026-rev-rebuilt-playing-field.step
+          size_bytes: 35707894
+          measured:
+            bounding_box: {value: [888.0, 426.0, 120.6], unit: in}
+            origin: field centre, Z up, carpet surface at Z = 0, X along the field length
+            fuel_diameter: {value: 5.91, unit: in}
+            import_seconds: 5.3
+            status: measured_from_cad
+            note: Read with build123d import_step. The bounding box includes carpet outside the field. Import units are correct.
+        - {format: Onshape document, url: 'https://cad.onshape.com/documents/8a691e28680da30504859fce/w/c6aa636fb23edb3f1e272fb1/e/c043973ea96914e2eaa1e8fc'}
+        - {format: Fusion zip, url: 'https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/2026-autodesk-fusion-files.zip'}
+        - {format: PDF dimension drawings, url: 'https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/2026-field-dimension-dwgs.pdf'}
+      apriltags:
+        family: 36h11
+        count: {value: 32, unit: count, status: manufacturer_verified}
+        tag_size: {value: 8.125, unit: in, status: manufacturer_verified}
+        panel_size: {value: 10.5, unit: in, status: manufacturer_verified}
+        centre_heights: {value: {HUB: 44.25, TOWER: 21.75, OUTPOST: 21.75, TRENCH: 35.0}, unit: in, status: manufacturer_verified}
+        source: {doc: manual_2026, page: 33-35}
+        layout_files:
+          - {branch: main, frame: origin at field centre, path: fields/src/main/native/resources/org/wpilib/fields/frc/2026-rebuilt-welded.json}
+          - {branch: main, frame: origin at field centre, path: fields/src/main/native/resources/org/wpilib/fields/frc/2026-rebuilt-andymark.json}
+          - {branch: v2026.2.1, frame: origin at blue right corner, path: apriltag/src/main/native/resources/edu/wpi/first/apriltag/2026-rebuilt-welded.json}
+        layout_repository: https://github.com/wpilibsuite/allwpilib
+    game_piece:
+      - id: FUEL
+        shape: sphere
+        part_number: am-5801
+        diameter: {value: 5.91, unit: in, status: manufacturer_verified, source: {doc: manual_2026, page: 32}}
+        mass: {value: [0.448, 0.500], unit: lb, status: manufacturer_verified, source: {doc: manual_2026, page: 33}}
+        mass_average_measured: {value: 216, unit: g, status: manufacturer_verified, note: mean of 210 balls, source: {doc: fuel_whitepaper_2026}}
+        material: {value: high density foam, status: manufacturer_verified, source: {doc: manual_2026, page: 32}}
+        foam_type: {value: null, status: unknown}
+        spring_rate: {value: null, status: unknown, note: the whitepaper says it varies but the text gives no number}
+        note: The manual says FUEL wears during an event, so intakes need compression margin.
+
+# =====================================================================================================
+  - season: 2025
+    game: REEFSCAPE
+    manual_revision: TU21 (no revision on the cover; section 8 footer reads V11)
+    url: https://firstfrc.blob.core.windows.net/frc2025/Manual/2025GameManual.pdf
+    state: final
+    tolerance_policy:
+      quote: Rules in this section have the ¼ in. tolerance applied
+      applies_to: bumper section of the inspection checklist
+      value: {value: 0.25, unit: in}
+      interpretation: Same 0.25 in inspection tolerance as 2026.
+      source: {doc: checklist_2025, page: 1}
+    rules:
+      - id: R101
+        evergreen: true
+        title: Robot perimeter must be fixed
+        quote: comprised of fixed, non-articulated structural elements of the ROBOT
+        parameters: {minor_protrusion_max: {value: 0.25, unit: in}}
+        interpretation: Same taut-string definition as 2026.
+        checkable: automatic
+        updated_by: [TU00]
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 77}
+      - id: R102
+        evergreen: true
+        title: No overhang in the starting configuration
+        quote: no part of the ROBOT shall extend outside the vertical projection of the ROBOT PERIMETER
+        parameters: {overhang_max: {value: 0, unit: in}}
+        interpretation: Same as 2026.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 78}
+      - id: R103
+        evergreen: true
+        title: Robot weight limit
+        quote: The ROBOT weight must not exceed 115 lbs.
+        parameters:
+          robot_weight_max: {value: 115.0, unit: lb}
+          excluded_battery_cable_per_leg_max: {value: 12.0, unit: in}
+        interpretation: The battery lead exclusion was limited to 12 in of cable per leg. 2026 dropped that detail.
+        checkable: partial
+        updated_by: [TU00]
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 78}
+      - id: R104
+        evergreen: false
+        title: Starting configuration maximum size
+        quote: may not have a ROBOT PERIMETER greater than 120 in. (~304 cm) and may not be more than 3 ft. 6 in. (~106 cm) tall
+        parameters:
+          perimeter_max: {value: 120.0, unit: in}
+          starting_height_max: {value: 42.0, unit: in}
+        interpretation: 3 ft 6 in is stored as 42 in.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 78}
+      - id: R105
+        evergreen: false
+        title: Extension limit
+        quote: may not extend more than 1 ft. 6 in. (~457 mm) beyond the vertical projection of their ROBOT PERIMETER
+        parameters:
+          horizontal_extension_max: {value: 18.0, unit: in}
+          simultaneous_extension_sides_max: {value: null, unit: count}
+          total_height_max: {value: null, unit: in}
+        interpretation: >-
+          2025 had no one-direction rule and no height limit after the match started; null means "no limit in
+          this season". A rules engine must accept a missing limit without treating it as unknown.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 78}
+      - id: R301
+        evergreen: true
+        title: Individual item cost limit
+        quote: No individual, non-KOP item or software shall have a Fair Market Value (FMV) that exceeds $600 USD
+        parameters: {item_fmv_max: {value: 600, unit: USD}}
+        interpretation: Same as 2026.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 80}
+      - id: R303
+        evergreen: true
+        title: Pre-Kickoff designs and software must be public
+        quote: only permitted if the source files (complete information sufficient to produce the design) are available publicly prior to Kickoff
+        parameters: {}
+        interpretation: Same text in both seasons.
+        checkable: manual
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 82}
+      - id: R401
+        evergreen: true
+        title: Bumper coverage
+        quote: ROBOTS are required to use BUMPERS to protect the entire ROBOT PERIMETER. Gaps of less than 1 ¼ in. (~31 mm) between adjacent segments are permitted
+        parameters:
+          small_gap_max: {value: 1.25, unit: in}
+          small_gap_max_checklist: {value: 1.5, unit: in}
+          large_gaps_allowed: {value: 0, unit: count}
+        interpretation: No intake opening in the bumper. 2026 introduced the single large gap.
+        checkable: automatic
+        updated_by: [TU00]
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 84}
+      - id: R402
+        evergreen: true
+        title: Bumper construction
+        quote: A minimum of 2 ¼ in. (~58 mm) depth of foam padding, at least 4 ½ in. (~114 mm) tall
+        parameters:
+          padding_depth_min: {value: 2.25, unit: in}
+          padding_depth_min_checklist: {value: 2.0, unit: in}
+          padding_height_min: {value: 4.5, unit: in}
+          backing_height_min: {value: 4.5, unit: in}
+          backing_height_min_checklist: {value: 4.25, unit: in}
+          padding_materials: {value: [pool noodle hollow or solid, backer rod, solid closed-cell polyethylene, solid closed-cell EVA, foam floor tile], unit: list}
+        interpretation: Hollow noodles were legal in 2025 only.
+        checkable: partial
+        updated_by: [TU00, TU01, TU03]
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 84-85}
+      - id: R403
+        evergreen: true
+        title: Bumper extension limit
+        quote: BUMPERS must not extend more than 4 in. (~101 mm) from the ROBOT PERIMETER
+        parameters: {bumper_extension_max: {value: 4.0, unit: in}, bumper_extension_max_checklist: {value: 4.25, unit: in}}
+        interpretation: Same as 2026.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 86}
+      - id: R404
+        evergreen: true
+        title: Hard parts of bumpers
+        quote: Hard parts of BUMPERS must not extend more than 1 ¼ in. (~31 mm) from the ROBOT PERIMETER
+        parameters:
+          hard_part_extension_max: {value: 1.25, unit: in}
+          hard_part_extension_max_checklist: {value: 1.5, unit: in}
+          padding_beyond_hard_parts_min: {value: 2.0, unit: in}
+        interpretation: Same as 2026.
+        checkable: automatic
+        updated_by: [TU06]
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 86}
+      - id: R405
+        evergreen: true
+        title: Bumper zone
+        quote: entirely filling the BUMPER ZONE, a space between 2 ½ in. (~63 mm) and 5 ¾ in. (~146 mm) from the floor
+        parameters:
+          zone_bottom: {value: 2.5, unit: in}
+          zone_top: {value: 5.75, unit: in}
+          zone_bottom_checklist: {value: 2.75, unit: in}
+          zone_top_checklist: {value: 5.5, unit: in}
+        interpretation: Same numbers as 2026. 2025 measures as if on a flat floor, 2026 relative to the surface driven on.
+        checkable: automatic
+        updated_by: [TU09]
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 86}
+      - id: R406
+        evergreen: true
+        title: Filled corners
+        quote: filled with uncompressed padding material extending at least 2 ¼ in. (~58 mm) from the corner with no gaps or voids
+        parameters: {corner_padding_min: {value: 2.25, unit: in}, corner_padding_min_checklist: {value: 2.0, unit: in}}
+        interpretation: The checklist says "measured diagonally".
+        checkable: automatic
+        updated_by: [TU01]
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 87}
+      - id: R408
+        evergreen: true
+        title: Weight with bumpers
+        quote: with BUMPERS must not exceed 135 lbs.
+        parameters: {robot_and_bumpers_weight_max: {value: 135.0, unit: lb}}
+        interpretation: The 2025 checklist cites R407 for this by mistake. The manual number is R408.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 88}
+      - id: R409
+        evergreen: true
+        title: Bumpers must not be articulated
+        quote: BUMPERS must not be articulated, relative to the ROBOT PERIMETER
+        parameters: {}
+        interpretation: 2026 widened this to ban moving and electrical elements inside bumpers.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 88}
+      - id: R412
+        evergreen: true
+        title: Team number on bumpers
+        quote: can unambiguously tell the team's number from any point of view
+        parameters: {number_height_min: {value: 3.75, unit: in}, stroke_width_min: {value: 0.5, unit: in}}
+        interpretation: Any point of view in 2025, most points of view with at least 3 locations in 2026.
+        checkable: partial
+        updated_by: [TU09]
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 89}
+      - id: R501
+        evergreen: true
+        title: Allowable motors
+        quote: The only motors and actuators permitted include the following (in any quantity)
+        parameters: {motor_count_max: {value: null, unit: count}}
+        interpretation: No total limit. NEO, NEO 550 and NEO Vortex were all listed.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 89-90}
+      - id: R502
+        evergreen: true
+        title: Four propulsion motors
+        quote: A ROBOT may not have more than 4 propulsion motors
+        parameters: {propulsion_motors_max: {value: 4, unit: count}}
+        interpretation: Same as 2026.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 91}
+      - id: R601
+        evergreen: true
+        title: Robot battery
+        quote: must be 1 and only 1 non-spillable sealed lead acid (SLA) battery
+        parameters:
+          dimensions: {value: [7.1, 3.0, 6.6], unit: in}
+          dimension_tolerance: {value: 0.1, unit: in}
+          capacity_20h: {value: [17.0, 18.2], unit: Ah}
+          weight: {value: [11.0, 14.5], unit: lb}
+        interpretation: Same battery as 2026.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 94}
+      - id: R609
+        evergreen: true
+        title: Main power path
+        quote: the 1 main 120-Amp (120A) surface mount circuit breaker
+        parameters:
+          main_wire_min: {value: 6, unit: AWG}
+          main_breaker_rating: {value: 120, unit: A}
+          power_distribution_part_numbers: {value: [am-2856, 217-4244, 14-806880, 24-806880, REV-11-1850], unit: part_number}
+        interpretation: 2026 added the AndyMark distribution device am-5754.
+        checkable: automatic
+        updated_by: [TU16]
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 96}
+      - id: R622
+        evergreen: true
+        title: Minimum wire size
+        quote: All circuits shall be wired with appropriately sized insulated copper wire
+        parameters:
+          wire_for_31_to_40_a_breaker: {value: 12, unit: AWG}
+          wire_for_21_to_30_a_breaker: {value: 14, unit: AWG}
+          wire_for_6_to_20_a_breaker: {value: 18, unit: AWG}
+          wire_for_up_to_5_a_breaker: {value: 22, unit: AWG}
+        interpretation: Same values as 2026.
+        checkable: automatic
+        updated_by: [TU08]
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 101-102}
+      - id: R701
+        evergreen: true
+        title: Main robot controller
+        quote: ROBOTS must be controlled via 1 programmable NI roboRIO or roboRIO 2.0
+        parameters: {controller_part_numbers: {value: [am3000, am3000a], unit: part_number}}
+        interpretation: Same hardware as 2026, different image version.
+        checkable: automatic
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 103}
+      - id: R807
+        evergreen: true
+        title: Stored air pressure
+        quote: must be no greater than 120 psi
+        parameters: {stored_pressure_max: {value: 120.0, unit: psi}}
+        interpretation: Same as 2026.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 110}
+      - id: R808
+        evergreen: true
+        title: Working air pressure
+        quote: must be no greater than 60 psi
+        parameters: {working_pressure_max: {value: 60.0, unit: psi}}
+        interpretation: Same as 2026.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 110}
+      - id: I103
+        evergreen: true
+        title: Everything inspected together
+        quote: may not exceed 150 lbs.
+        parameters: {inspected_weight_max: {value: 150.0, unit: lb}}
+        interpretation: Same as 2026.
+        checkable: partial
+        updated_by: []
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 116}
+      - id: G409
+        evergreen: false
+        title: Control limit for game pieces
+        quote: A ROBOT may not simultaneously CONTROL more than 1 CORAL and 1 ALGAE
+        parameters: {coral_max: {value: 1, unit: count}, algae_max: {value: 1, unit: count}}
+        interpretation: The model needs a possession limit per game piece type.
+        checkable: partial
+        updated_by: [TU02, TU03]
+        status: manufacturer_verified
+        source: {doc: manual_2025, page: 66}
+    possession_limit:
+      value: {CORAL: 1, ALGAE: 1}
+      unit: count
+      status: manufacturer_verified
+      source: {doc: manual_2025, page: 66}
+    field:
+      frame: {quote: approximately 26 ft. 5 in. (~805 cm) by 57 ft. 6⅞ in. (~1 755 cm) carpeted area, source: {doc: manual_2025, page: 19}}
+      width: {value: 317.0, unit: in, status: calculated, note: 26 ft 5 in converted to inches}
+      length: {value: 690.875, unit: in, status: calculated, note: 57 ft 6 7/8 in converted to inches}
+      surface: {value: 'low pile carpet, Shaw Neyland II 20, "66561 Medallion"', status: manufacturer_verified, source: {doc: manual_2025, page: 20}}
+      elements:
+        - {id: REEF, across_flats: {value: 65.5, unit: in}, shape: hexagon, distance_from_alliance_wall: {value: 144, unit: in}, pipe_spacing: {value: 13.0, unit: in}, level_1_height: {value: 18.0, unit: in}, level_2_height: {value: 31.875, unit: in}, level_3_height: {value: 47.625, unit: in}, level_4_height: {value: 72.0, unit: in}, status: manufacturer_verified, note: 'feet and inches converted to inches; the manual says "5 ft. 5 1/2 in. hexagonal" without naming the direction; the CAD bounding box of 65.74 x 75.24 in fits 65.5 in across the flats', source: {doc: manual_2025, page: 23-24}}
+        - {id: BARGE, width: {value: 350, unit: in}, depth: {value: 44, unit: in}, height: {value: 101, unit: in}, status: manufacturer_verified, source: {doc: manual_2025, page: 25}}
+        - {id: CAGE, height: {value: 24, unit: in}, width: {value: 7.375, unit: in}, shallow_bottom_height: {value: 30.125, unit: in}, deep_bottom_height: {value: 3.125, unit: in}, status: manufacturer_verified, source: {doc: manual_2025, page: 26}}
+      cad:
+        - format: STEP in a zip
+          url: https://firstfrc.blob.core.windows.net/frc2025/FieldAssets/2025Field-STEP.zip
+          size_bytes: 6833726
+          measured:
+            bounding_box: {value: [888.0, 101.25, 450.2], unit: in}
+            origin: field centre, Y up (not Z), X along the field length
+            coral_size: {value: [4.5, 11.88, 4.5], unit: in}
+            algae_diameter: {value: 16.25, unit: in}
+            import_seconds: 4.0
+            status: measured_from_cad
+            note: Read with build123d import_step. The vertical axis differs from the 2026 file, so each season needs its own transform.
+        - {format: SolidWorks zip, url: 'https://firstfrc.blob.core.windows.net/frc2025/FieldAssets/2025Field-Solidworks.zip'}
+      apriltags:
+        family: 36h11
+        count: {value: 22, unit: count, status: manufacturer_verified}
+        tag_size: {value: 8.125, unit: in, status: manufacturer_verified}
+        panel_size: {value: 10.5, unit: in, status: manufacturer_verified}
+        source: {doc: manual_2025, page: 35-36}
+        layout_files:
+          - {branch: main, frame: origin at field centre, path: fields/src/main/native/resources/org/wpilib/fields/frc/2025-reefscape-welded.json}
+          - {branch: main, frame: origin at field centre, path: fields/src/main/native/resources/org/wpilib/fields/frc/2025-reefscape-andymark.json}
+        layout_repository: https://github.com/wpilibsuite/allwpilib
+    game_piece:
+      - id: CORAL
+        shape: pipe
+        part_number: am-5601
+        length: {value: 11.875, unit: in, status: manufacturer_verified}
+        inner_diameter: {value: 4.0, unit: in, status: manufacturer_verified}
+        outer_diameter: {value: 4.5, unit: in, status: manufacturer_verified}
+        mass: {value: [1.1, 1.8], unit: lb, status: manufacturer_verified}
+        material: {value: 4 in Schedule 40 cellular (foam) core PVC pipe, status: manufacturer_verified}
+        source: {doc: manual_2025, page: 33}
+      - id: ALGAE
+        shape: sphere
+        part_number: am-5602
+        diameter: {value: 16.25, tolerance: 0.25, unit: in, status: manufacturer_verified}
+        mass: {value: null, unit: lb, status: unknown, note: not stated in the manual}
+        material: {value: rubber playground ball, status: manufacturer_verified}
+        note: A 2025 Team Update says two ALGAE types exist that may vary in texture, weight and size.
+        source: {doc: manual_2025, page: 34}
+
+# =====================================================================================================
+  - season: 2027
+    game: BIOCORE
+    manual_revision: not published
+    url: null
+    state: provisional
+    warning: >-
+      No 2027 manual exists as of 2026-12-25. FIRST has published no 2027 number for bumpers, robot weight,
+      perimeter, height, extension, field size or AprilTags. Everything below is an announcement and may
+      change at Kickoff. A check that uses this package must label its result provisional.
+    kickoff: {value: '2027-01-09T12:00:00-05:00', status: manufacturer_verified, note: confirmed date and time, source: {doc: season_materials}}
+    qa_opens: {value: '2027-01-13T12:00:00-05:00', status: manufacturer_verified, note: confirmed date, source: {doc: season_materials}}
+    rule_philosophy:
+      quote: emphasizes a mix of the “spirit of the rule” philosophy
+      interpretation: >-
+        Some rules will no longer be decided by a number alone, and those rules "have specific language". Give
+        each 2027 rule a nature field: objective or spirit. A spirit rule can never pass automatically.
+      status: provisional
+      source: {doc: manual_changes_2027}
+    rules:
+      - id: 2027-P01
+        equivalent_2026: R501
+        title: Total motor limit
+        quote: Teams will be limited to a maximum of 18 motors
+        parameters: {motor_count_max: {value: 18, unit: count}}
+        interpretation: >-
+          New in 2027. Unknown whether servos, linear actuators, fans or the compressor count. Until the manual
+          is out, count every motor and list the doubtful ones separately. A swerve drive uses 8.
+        checkable: automatic
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_1}
+      - id: 2027-P02
+        equivalent_2026: R701
+        title: Systemcore is the only main controller
+        quote: Systemcore is the only legal main robot controller for use in official FIRST® Robotics Competition events in 2027
+        parameters: {controller: {value: Systemcore, unit: text}}
+        interpretation: Settled. The roboRIO must not appear in a 2027 bill of materials. Final part number unknown.
+        checkable: automatic
+        updated_by: []
+        status: provisional
+        confirmed: true
+        source: {doc: systemcore_date}
+      - id: 2027-P03
+        equivalent_2026: R504
+        title: Relays removed
+        quote: Relays will be removed from the approved power regulating devices
+        parameters: {}
+        interpretation: Reject relay modules in the bill of materials.
+        checkable: automatic
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_2}
+      - id: 2027-P04
+        equivalent_2026: R506
+        title: Servo power sources
+        quote: Systemcore is not designed to power servos directly
+        parameters: {servo_power_part_numbers: {value: [REV-11-1855, REV-11-1144, 3125-0001-0001, '75006'], unit: part_number}}
+        interpretation: Every servo needs one of the four listed devices.
+        checkable: automatic
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_2}
+      - id: 2027-P05
+        equivalent_2026: R623
+        title: Only purchased connectors on power circuits
+        quote: custom PCB connections are prohibited on all motor circuits
+        parameters: {}
+        interpretation: COTS connectors are required except on signal-level and custom circuits.
+        checkable: partial
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_2}
+      - id: 2027-P06
+        equivalent_2026: R504
+        title: Motor controllers added and removed
+        quote: We are removing the original Talon
+        parameters:
+          added: {value: [REV-11-3350 (SPARK Lite), Koors40 CAN], unit: part_number}
+          removed: {value: [CTRE_Talon, CTRE_Talon_SR, am-2195, 217-9090, am-2855, 14-868380], unit: part_number}
+        interpretation: SPARK MAX and SPARK Flex are not mentioned as removed. The final list is in the manual.
+        checkable: automatic
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_1}
+        source_added: {doc: preview_part_2}
+      - id: 2027-P07
+        equivalent_2026: R609
+        title: Main breaker and distribution devices added
+        quote: The Thrifty PowerHub is a newly approved main power distribution device
+        parameters: {added_main_breaker: {value: ['185120'], unit: part_number}, added_power_distribution: {value: [Thrifty PowerHub], unit: text}, powerhub_channels: {value: 24, unit: count}}
+        interpretation: Additions only. No announcement removes the REV PDH.
+        checkable: automatic
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_2}
+      - id: 2027-P08
+        equivalent_2026: R501
+        title: BAG and Mini-CIM leave the motor list
+        quote: any brushed motor downstream of a 20A breaker
+        parameters: {removed: {value: [217-3351, 217-3371], unit: part_number}, brushed_motor_breaker_max: {value: 20, unit: A}}
+        interpretation: They stay usable below a 20 A breaker.
+        checkable: automatic
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_1}
+      - id: 2027-P09
+        equivalent_2026: R602
+        title: USB battery packs
+        quote: permitting all COTS USB batteries with capacity 100Wh or less
+        parameters: {usb_battery_capacity_max: {value: 100, unit: Wh}}
+        interpretation: The voltage and current limits are dropped.
+        checkable: automatic
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_1}
+      - id: 2027-P10
+        equivalent_2026: null
+        title: No heating or cooling for advantage
+        quote: Don’t heat or cool ROBOT components to gain an advantage
+        parameters: {}
+        interpretation: New. Do not design chillers. Whether ordinary fans are affected is not stated.
+        checkable: manual
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_1}
+      - id: 2027-P11
+        equivalent_2026: R717
+        title: CANivore allowed for one more season
+        quote: CANivore will be legal to add additional CAN bus(es) to Systemcore in 2027
+        parameters: {}
+        interpretation: FIRST says the rule will be removed for 2028.
+        checkable: automatic
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_1}
+      - id: 2027-P12
+        equivalent_2026: R802
+        title: Pneumatics unchanged
+        quote: we have decided to not make significant changes to the pneumatics rules for the 2027 season
+        parameters: {}
+        interpretation: The 2026 pressure limits are a reasonable planning assumption.
+        checkable: partial
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_1}
+      - id: 2027-P13
+        equivalent_2026: R702
+        title: Second version of the radio
+        quote: will continue to support the use of V1 and V1.5 models of the radio at official events
+        parameters: {}
+        interpretation: Provide mounting for V1, V1.5 and V2. The V2 dimensions were not checked.
+        checkable: automatic
+        updated_by: []
+        status: provisional
+        source: {doc: preview_part_2}
+    planning_values:
+      note: >-
+        NOT RULES. Placeholders so that example robots can be sized before Kickoff. Each takes the stricter of
+        the 2025 and 2026 values, or the common value when both agree. Delete this block when the manual is out.
+      status: estimated
+      basis: stricter of the 2025 and 2026 limits recorded above
+      perimeter_max: {value: 110.0, unit: in, from: 2026 R104}
+      starting_height_max: {value: 30.0, unit: in, from: 2026 R104}
+      horizontal_extension_max: {value: 12.0, unit: in, from: 2026 R105}
+      robot_weight_max: {value: 115.0, unit: lb, from: 2025 and 2026 R103}
+      robot_and_bumpers_weight_max: {value: 135.0, unit: lb, from: 2025 and 2026 R408}
+      bumper_zone: {value: [2.5, 5.75], unit: in, from: 2025 and 2026 R405}
+      large_bumper_gaps_allowed: {value: 0, unit: count, from: 2025 R401}
+      item_fmv_max: {value: 600, unit: USD, from: 2025 and 2026 R301}
+    possession_limit:
+      value: null
+      unit: count
+      status: unknown
+      note: FIRST says only that "the holding limit is more than one".
+      source: {doc: scoring_element_2027}
+    field:
+      width: {value: null, unit: in, status: unknown}
+      length: {value: null, unit: in, status: unknown}
+      surface: {value: same low pile carpet as 2026, status: provisional, source: {doc: carpet_2027}}
+      cad: []
+      apriltags: {family: null, count: {value: null, status: unknown}, note: nothing published}
+    game_piece:
+      - id: unnamed
+        types: {value: 1, unit: count, status: provisional, source: {doc: scoring_element_2027}}
+        part_number: [am-5901_kop, am-5901_partial]
+        dimensions: {value: null, status: unknown}
+        mass: {value: null, status: unknown}
+        material: {value: null, status: unknown}
+    excluded_unofficial_sources:
+      - {url: 'https://learnfrc.org/2027', reason: shows bumper and size numbers for 2027 that no FIRST page contains}
+      - {url: 'https://www.chiefdelphi.com/t/525009', reason: community mock game "BeforeCore" with an invented manual}
