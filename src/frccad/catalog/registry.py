@@ -93,7 +93,7 @@ def _converted(value: Any, unit: str) -> Any:
 
 def read_file(path: Path) -> list[Component]:
     try:
-        raw = yaml.safe_load(path.read_text())
+        raw = yaml.safe_load(path.read_text("utf-8"))
     except yaml.YAMLError as problem:
         raise CatalogError(f"{path.name} is not valid YAML: {problem}") from problem
     try:

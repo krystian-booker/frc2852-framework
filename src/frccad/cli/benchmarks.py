@@ -120,7 +120,7 @@ def run(*, save: bool = False) -> Answer:
     A run that has nothing to compare with ends with exit code 3, because it cannot say "not slower".
     """
     kept = geometry.cache_dir() / "benchmark.json"
-    before = json.loads(kept.read_text()) if kept.exists() else {}
+    before = json.loads(kept.read_text("utf-8")) if kept.exists() else {}
     now = measure()
     slower = {
         n: (before[n], s)
@@ -130,7 +130,7 @@ def run(*, save: bool = False) -> Answer:
     new = [] if save else [n for n in now if n not in before]
     if save:
         kept.parent.mkdir(parents=True, exist_ok=True)
-        kept.write_text(json.dumps(now, indent=2) + "\n")
+        kept.write_text(json.dumps(now, indent=2) + "\n", "utf-8")
     rows = [(f"  {n}", f"{s:.2f} s", f"was {before[n]:.2f} s" if n in before else "") for n, s in now.items()]
     lines = [f"{platform.system()} {platform.machine()}, Python {platform.python_version()}", table(rows)]
     lines += [f"SLOWER: {n} took {b:.2f} s, was {a:.2f} s" for n, (a, b) in slower.items()]

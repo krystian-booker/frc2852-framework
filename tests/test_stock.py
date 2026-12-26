@@ -135,6 +135,48 @@ def test_hex_shaft_operations() -> None:
     assert {Process.LATHE_TURN, Process.LATHE_GROOVE, Process.TAP} <= shaft.processes()
 
 
+def _areas(part, *heights: float) -> list[float]:
+    """The area of the metal when the solid is cut across at these heights, in mm2."""
+    from build123d import Plane, section
+
+    return [section(part.shape().solids()[0], section_by=Plane.XY.offset(z)).area for z in heights]
+
+
+def test_shoulders_and_grooves_are_in_the_metal_where_the_shaft_says() -> None:
+    """Drawings and cards use the numbers, but the clash check and the STEP file use this solid."""
+    shaft = HexShaft(
+        length=200,
+        start_turn=TurnedEnd(9.525, 15),
+        end_turn=TurnedEnd(8, 24),
+        start_tap=TappedEnd("10-32", 4.04, 20),
+        grooves=(Groove(60, 1.1, 11.5), Groove(120, 1.5, 11)),
+    )
+
+    def round_bar(d: float) -> float:
+        return math.pi * d * d / 4
+
+    whole = pytest.approx(HEX_AREA)  # 139.68 mm2
+    # The end is turned from 200 - 24 = 176 to 200. The first groove goes from 60 to 61.1.
+    assert _areas(shaft, 0.05, 14.95) == pytest.approx([round_bar(9.525) - round_bar(4.04)] * 2)
+    assert _areas(shaft, 15.05, 19.95) == pytest.approx([HEX_AREA - round_bar(4.04)] * 2)
+    assert _areas(shaft, 20.05, 59.95, 61.15, 119.95, 121.55, 175.95) == [whole] * 6
+    assert _areas(shaft, 60.05, 61.05) == pytest.approx([round_bar(11.5)] * 2)
+    assert _areas(shaft, 120.05, 121.45) == pytest.approx([round_bar(11)] * 2)
+    assert _areas(shaft, 176.05, 199.95) == pytest.approx([round_bar(8)] * 2)
+    lo, hi = shaft.bounds()
+    assert (lo[2], hi[2]) == pytest.approx((0, 200))
+
+
+def test_a_hole_tapped_in_the_far_end_is_measured_from_the_far_end() -> None:
+    shaft = HexShaft(length=100, corner_diameter=13.75, end_tap=TappedEnd("1/4-20", 5.105, 25))
+    # Rounded hex: six arcs of the circle and six flats. Half a flat is seen at an angle of acos(r / R).
+    r, big = 6.35, 13.75 / 2
+    turn = math.acos(r / big)
+    area = 6 * (r * math.sqrt(big**2 - r**2) + big**2 * (math.pi / 6 - turn))
+    assert _areas(shaft, 0.05, 74.95) == pytest.approx([area] * 2, rel=1e-5)
+    assert _areas(shaft, 75.05, 99.95) == pytest.approx([area - math.pi * 5.105**2 / 4] * 2, rel=1e-5)
+
+
 def test_hex_shaft_has_a_flat_facing_x() -> None:
     lo, hi = HexShaft(length=50).bounds()
     assert hi[0] - lo[0] == pytest.approx(12.7, abs=1e-6)

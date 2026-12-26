@@ -435,7 +435,7 @@ def apriltag_frames(season: int, path: str | Path | None = None) -> dict[int, Fr
             urls = " or ".join(layout.url for layout in layouts)
             where = f"Download {urls} into {field_folder()}" if urls else "None is published yet"
             raise FieldFileError(f"there is no AprilTag layout file for {season}. {where}")
-    data = json.loads(Path(path).read_text())
+    data = json.loads(Path(path).read_text("utf-8"))
     if "field-tags" in data:  # the format from 2027 on, already in our frame
         return {t["ID"]: _tag_pose(t["pose"]) for t in data["field-tags"]}
     if "tags" not in data or "field" not in data:

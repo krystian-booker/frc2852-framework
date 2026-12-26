@@ -65,8 +65,8 @@ def write_robot(assembly: Assembly, folder: Path, *, name: str, lod: LOD = LOD.M
         "name": name, "isFTC": False, "disableSimplification": False, "rotations": UPRIGHT,
         "position": [0, 0, 0], "cameras": [], "components": components,
     }  # fmt: skip
-    (out / "config.json").write_text(json.dumps(config, indent=2) + "\n")
-    (out / "components.txt").write_text("\n".join(lines) + "\n")
+    (out / "config.json").write_text(json.dumps(config, indent=2) + "\n", "utf-8")
+    (out / "components.txt").write_text("\n".join(lines) + "\n", "utf-8")
     return out
 
 

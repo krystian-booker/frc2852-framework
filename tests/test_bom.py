@@ -596,6 +596,25 @@ def test_the_reserve_is_what_is_left_after_the_last_saw_cut(team, each, bars):
     assert all(bar.offcut >= inch(1) - 1e-6 for bar in stock.bars)
 
 
+def test_the_saw_blade_of_the_team_is_used_when_nobody_names_another(team):
+    """Four pieces of 17.5 in from a bar of 72 in, and five cuts: one squares the end, one follows each piece.
+
+    A 3.2 mm blade takes 5 x 0.12598 = 0.630 in, which leaves 72 - 70 - 0.630 = 1.370 in. Without a blade it
+    would be 2 in. A blade of 5 mm takes 5 x 0.19685 = 0.984 in and leaves 1.016 in.
+    """
+    robot = assembly("robot", **{f"t{i}": tube(inch(17.5)) for i in range(4)})
+    for blade, left in ((3.2, 1.370), (5.0, 1.016)):
+        kerf = team.limits["saw_kerf_mm"].model_copy(update={"value": blade})
+        own = team.model_copy(update={"limits": {**team.limits, "saw_kerf_mm": kerf}})
+        cuts = cut_list(robot, team=own)
+        assert cuts.kerf_mm == blade
+        [bar] = cuts.stock[0].bars
+        assert (len(bar.pieces), bar.offcut / 25.4) == (4, pytest.approx(left, abs=5e-4))
+    unknown = team.model_copy(update={"limits": {}})
+    assert cut_list(robot, team=unknown).kerf_mm == 3.2  # assumed, and the list says so
+    assert any("kerf 3.2 mm is assumed" in a for a in cut_list(robot, team=unknown).assumptions)
+
+
 def test_kerf_can_need_another_bar(team):
     half = tube(inch(35.45))  # with the reserve of 1 in, two of them leave 0.1 in for the saw
     [bars] = cut_list(assembly("robot", a=half, b=half), team=team, kerf_mm=3).stock

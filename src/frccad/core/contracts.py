@@ -1256,4 +1256,4 @@ def parse_contract(text: str, name: str = "contract") -> Contract:
 def load_contract(path: str | Path) -> Contract:
     """Read a contract file."""
     path = Path(path)
-    return parse_contract(path.read_text(), path.name)
+    return parse_contract(path.read_text("utf-8"), path.name)

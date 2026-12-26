@@ -30,7 +30,7 @@ def test_unconfirmed_values_are_listed_as_assumptions() -> None:
 
 
 def test_profile_must_cover_every_process() -> None:
-    raw = yaml.safe_load(find_profile().read_text())
+    raw = yaml.safe_load(find_profile().read_text("utf-8"))
     del raw["processes"]["weld"]
     with pytest.raises(ValidationError, match="weld"):
         TeamProfile.model_validate(raw)

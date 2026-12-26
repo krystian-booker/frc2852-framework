@@ -59,7 +59,8 @@ class Parts(dict[str, dict[str, Any]]):
 
     def __init__(self, folder: Path) -> None:
         super().__init__()
-        self.files = {p: yaml.safe_load(p.read_text())["components"] for p in sorted(folder.glob("*.yaml"))}
+        paths = sorted(folder.glob("*.yaml"))
+        self.files = {p: yaml.safe_load(p.read_text("utf-8"))["components"] for p in paths}
         for records in self.files.values():
             self.update({r["id"]: r for r in records})
 
@@ -82,6 +83,6 @@ def editing(folder: Path = registry.DATA) -> Iterator[Parts]:
         except ValueError as problem:
             raise registry.CatalogError(f"{path.name} was not changed: {problem}") from problem
     for path, text in texts.items():
-        if path.read_text() != text:
-            path.write_text(text)
+        if path.read_text("utf-8") != text:
+            path.write_text(text, "utf-8", newline="\n")
     registry.catalog.cache_clear()

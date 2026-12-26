@@ -1,17 +1,28 @@
+# NOT PROVEN: nobody has seen this run on GitHub yet. Tried on a Mac: the commands, Python 3.12 to 3.14, a
+# copy with the line ends that Git makes on Windows, Windows' text encoding, and Chrome without the graphics
+# card. Never tried: Linux, real Windows, and whether the time limits suit GitHub's computers.
+# After the first run, correct this note and the limits.
 name: CI
 on:
   push:
+    branches: [main]  # a branch with a pull request is tested by its pull request
   pull_request:
+  workflow_dispatch:  # by hand, for any other branch
 
 permissions:
   contents: read
 
+concurrency:  # a newer push stops the run of the older one
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with: {enable-cache: true}
       - run: uv sync --locked
       - run: uv run ruff check .
@@ -22,17 +33,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.13"]
+        # All tests run once. Every system runs the browser, and every Python the rest.
         include:
-          - {os: ubuntu-latest, python: "3.12"}
-          - {os: ubuntu-latest, python: "3.14"}
+          - {os: ubuntu-latest, python: "3.13", tests: ""}
+          - {os: ubuntu-latest, python: "3.12", tests: "not slow and not browser"}
+          - {os: ubuntu-latest, python: "3.14", tests: "not slow and not browser"}
+          - {os: macos-latest, python: "3.13", tests: "not slow"}
+          - {os: windows-latest, python: "3.13", tests: "not slow"}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120  # an estimate: the whole suite takes 72 minutes of processor time on a fast Mac
     env:
       UV_PYTHON: ${{ matrix.python }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with: {enable-cache: true}
       - run: uv sync --locked
-      - run: uv run pytest -n auto
+      # Tests that need a browser are skipped without one, and a skip would look like a pass.
+      - run: uv run python -c "from frccad.viewer import find_browser; print(find_browser())"
+      # One test that hangs is stopped and named after 15 minutes. "-rs" lists what was skipped, and why.
+      - run: >-
+          uv run pytest -n auto -rs -m "${{ matrix.tests }}"
+          -o faulthandler_timeout=900 -o faulthandler_exit_on_timeout=true
