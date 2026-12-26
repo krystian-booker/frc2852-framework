@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     Body = Solid | Compound
 
 OVERSHOOT = 1.0  # cutters run this far past a surface so no paper-thin skin is left behind
+ROUNDING = 0.01  # mm: the CAD library needs at least a trace of straight edge between two round corners
 
 
 def drill_all(
@@ -66,6 +67,7 @@ class RectTube(MadePart):
             raise ValueError("tube sizes must be positive")
         if self.wall * 2 >= min(self.width, self.height):
             raise ValueError(f"a {self.wall:.2f} mm wall leaves no hollow in this tube")
+        _check_corners(self.description, self.corner_radius, min(self.width, self.height) / 2)
         for cut in (self.start_cut, self.end_cut):
             if cut and not (abs(cut.angle) < 75 and cut.face in {"top", "left"}):
                 raise ValueError("an end cut needs an angle under 75 degrees and face 'top' or 'left'")
@@ -165,6 +167,8 @@ class Plate(MadePart):
         # A clockwise polygon would be extruded downwards, and a clockwise window would not be cut.
         self.outline = _counter_clockwise(self.outline)
         self.cutouts = tuple(_counter_clockwise(c) for c in self.cutouts)
+        if self.corner_radius:
+            _check_corners(self.description, self.corner_radius, _roundest(self.outline))
 
     def faces(self) -> Mapping[str, Frame]:
         return {
@@ -215,6 +219,26 @@ def _counter_clockwise(points: Sequence[tuple[float, float]]) -> tuple[tuple[flo
     if len(given) < 3 or abs(area) < 1e-9:
         raise ValueError("a plate outline or cutout needs at least three points that are not on one line")
     return given if area > 0 else given[::-1]
+
+
+def _roundest(outline: Sequence[tuple[float, float]]) -> float:
+    """The corner radius at which two neighbouring round corners of a polygon meet and leave no straight."""
+    count, taken = len(outline), []  # of the edges beside each corner, for each mm of radius
+    for i, (x, y) in enumerate(outline):
+        (x0, y0), (x1, y1) = outline[i - 1], outline[(i + 1) % count]
+        turn = math.atan2(y1 - y, x1 - x) - math.atan2(y - y0, x - x0)
+        taken.append(math.tan(abs(math.remainder(turn, math.tau)) / 2))
+    sides = [(math.dist(outline[i - 1], outline[i]), taken[i - 1] + taken[i]) for i in range(count)]
+    return min((length / t for length, t in sides if t > 0), default=math.inf)
+
+
+def _check_corners(name: str, radius: float, most: float) -> None:
+    """Refuse a radius here, by name, because the CAD library only fails when the shape is built."""
+    if radius < 0 or radius > most - ROUNDING:
+        raise ValueError(
+            f"{name}: a corner_radius of {radius:g} mm does not fit. It must stay under {most:.2f} mm, where "
+            "two round corners would meet on one side"
+        )
 
 
 @dataclass(frozen=True, slots=True)

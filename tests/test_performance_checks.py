@@ -411,14 +411,14 @@ def test_joints_are_moved_when_no_pose_is_named():
     assert "Stance(poses=" in warned.fix
 
 
-def lifted_arm(lift: float = 900.0) -> Assembly:
+def lifted_arm(lift: float = 900.0, low: float = -80, high: float = 80) -> Assembly:
     """A plate, a crossbar that slides up from it, and an arm that swings 80 degrees each way from level."""
     a = Assembly("arm")
     base = a.add(Plate(size=(200, 200), thickness=10, material=ALLOY), "base", at=Frame.at(z=190))
     bar = RectTube(length=600, width=50, height=20, wall=5, material=ALLOY)
     slide = Joint("lift", "prismatic", 0, lift)
     a.mount(a.add(bar, "crossbar")["bottom"].shifted(x=300), base["top"], joint=slide)
-    swing = Joint("pivot", "revolute", -80, 80, home=80)
+    swing = Joint("pivot", "revolute", low, high, home=high)
     a.mount(a.add(bar, "arm")["right"], a.nodes["crossbar"]["left"].shifted(x=300), joint=swing)
     declare(a, Stance.rectangle(length=500, width=700, grip=1.1))
     return a
@@ -441,6 +441,13 @@ def test_the_worst_place_is_found_part_way_round_and_with_two_joints_at_once():
     assert warned.measured == pytest.approx(worst, rel=0.02)
     assert warned.pose["lift"] == 900
     assert abs(warned.pose["pivot"]) < 30
+
+
+def test_the_worst_place_lies_inside_the_limits_of_a_joint_with_more_than_a_turn():
+    """The arm is level at 360 and 540 degrees here. The joint cannot be at 0 or 180, which look the same."""
+    findings = run(lifted_arm(low=250, high=650), "tipping").findings
+    (warned,) = [f for f in findings if f.severity is Severity.WARNING]
+    assert min(abs(warned.pose["pivot"] - level) for level in (360, 540)) < 30
 
 
 def test_a_joint_without_an_end_leaves_tipping_unresolved():

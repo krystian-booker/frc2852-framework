@@ -84,6 +84,7 @@ class Slab(Part):
             "top": Interface("top", Frame.looking((self.at_x, 0, self.size[2]), "+Z", "+X"), holes),
             "under": Interface("under", Frame.looking((0, 0, 0), "-Z", "+X"), under),
             "plain": Interface("plain", Frame.looking((0, 0, 0), "-Z", "+X"), Face(10, 10)),
+            "hinge": Interface("hinge", Frame.looking((0, 0, 0), "+Y", "+X"), Face(10, 10)),
             "pin": Interface("pin", Frame.identity(), Shaft(Profile.ROUND, 12.0, 30.0)),
             "eye": Interface("eye", Frame.identity(), Bore(Profile.ROUND, 12.0, 10.0)),
         }
@@ -266,6 +267,87 @@ def test_part_outside_its_space_at_one_pose_only(contract: Contract) -> None:
     b = said(contract.check("lifter", a), "block sticks 60.0 mm out of its subsystem's space at pose half")
     assert b.parts == ("block",)
     assert b.pose == "half"
+
+
+def swinging(*, slide: bool = False) -> Assembly:
+    """An arm on the foot, 140 mm long and 20 wide. It lies along -X at 'in' and along +X at 'out'."""
+    a = Assembly("lifter")
+    foot = a.add(Slab(size=(60, 40, 10)), "foot", at=Frame.at(50, 0, 100))
+    a.expose("foot", foot["under"])
+    if slide:
+        turret = a.add(Slab(size=(10, 10, 10), kg=0.0), "turret")
+        a.mount(turret["plain"], foot["top"], joint=Joint("slide", "prismatic", 0, 20), contact="clear")
+    arm = a.add(Slab(size=(20, 20, 140)), "arm")
+    hinge = (turret["hinge"].shifted(y=-20) if slide else foot["hinge"].shifted(y=-30)).turned(90)
+    a.mount(arm["hinge"], hinge, joint=Joint("swing", "revolute", 0, 180), contact="clear")
+    a.configure("in", swing=0)
+    a.configure("out", swing=180, **({"slide": 5} if slide else {}))
+    return a
+
+
+LOW = SMALL.replace("max: [200, 100, 300]}", "max: [200, 100, 200]}").replace("poses: [up]", "poses: [in]")
+LOW = LOW.replace("max: [200, 100, 400]", "max: [200, 100, 200]")
+FOR_POSES = LOW.replace("max: [200, 100, 200]}", "max: [200, 100, 200], poses: [out]}")
+
+
+def test_a_part_that_leaves_its_space_on_the_way_between_two_poses() -> None:
+    """Hand-worked: from the hinge at z = 130 to a corner is (140^2 + 10^2)^0.5 = 140.4 mm, so it gets to 270.
+
+    The corner is right above the hinge at 86 degrees. The nearest place that is looked at is 87.
+    """
+    b = said(parse_contract(LOW).check("lifter", swinging()), "between poses in and out, at swing=87, arm")
+    assert "sticks 70.3 mm out of its subsystem's space" in b.message
+    assert b.parts == ("arm",)
+    assert b.at == pytest.approx((52.7, -10, 270.3), abs=0.1)
+    assert parse_contract(SMALL).check("lifter", swinging()) == []  # this space is 300 high
+    fixed = swinging()
+    fixed.configurations["out"] = fixed.configurations["in"]
+    assert parse_contract(LOW).check("lifter", fixed) == []  # it never goes to the other side
+
+
+def test_the_way_between_poses_needs_a_box_of_its_own_when_every_box_is_for_a_pose() -> None:
+    b = said(parse_contract(FOR_POSES).check("lifter", swinging()), "no box is for the way", known=False)
+    assert "arm sticks 70.3 mm out of every box" in b.message
+    assert "poses: [moving]" in b.fix
+    box = "      - {min: [-200, -100, 100], max: [200, 100, %s], poses: [moving]}\n    mass: 2 kg"
+    for height, known in (("300", []), ("260", [True])):
+        c = parse_contract(FOR_POSES.replace("    mass: 2 kg", box % height))
+        assert [b.known for b in c.check("lifter", swinging())] == known
+
+
+def test_a_way_that_several_joints_make_together_is_not_certain() -> None:
+    b = said(parse_contract(LOW).check("lifter", swinging(slide=True)), "arm sticks 7", known=False)
+    assert "when its joints move together" in b.message
+    assert "configure() a pose at each corner of the way" in b.fix
+
+
+def test_a_keep_out_that_is_only_crossed_between_two_poses() -> None:
+    """The keep-out starts at z = 250, and the arm's corner passes at 270.3. The arm is 20 mm thick."""
+    cable = "min: [-200, -100, 150]\n    max: [-150, 100, 200]"
+    c = parse_contract(SMALL.replace(cable, "min: [0, -100, 250]\n    max: [100, 100, 290]"))
+    said(c.check("lifter", swinging()), "arm gets 20.0 mm into keep-out")
+
+
+def test_the_whole_robot_is_checked_between_its_poses_as_well() -> None:
+    robot = Assembly("robot")
+    foot = robot.add(base(), "base", at=Frame.identity())
+    robot.mount(robot.add(swinging(), "lifter")["foot"], foot["foot"])
+    robot.configure("in", **{"lifter/swing": 0})
+    robot.configure("out", **{"lifter/swing": 180})
+    b = said(parse_contract(LOW).check_robot(robot), "at lifter/swing=87, lifter/arm sticks 70.3 mm out")
+    assert b.subsystem == "lifter"
+
+
+def test_a_box_for_the_way_must_not_be_somebody_elses_space() -> None:
+    """A box for one pose clashes only with boxes for that pose, and one for the way clashes with all."""
+    into = "{min: [-200, -100, 90], max: [200, 100, 200], poses: [%s]}\n    mass: 2 kg"
+    for pose, clash in (("moving", True), ("up", True)):
+        c = parse_contract(LOW.replace("    mass: 2 kg", "      - " + into % pose))
+        assert bool(c.conflicts()) is clash
+    both = LOW.replace("max: [200, 100, 100]}", "max: [200, 100, 100], poses: [down]}")
+    for pose, clash in (("moving", True), ("up", False)):
+        c = parse_contract(both.replace("    mass: 2 kg", "      - " + into % pose))
+        assert any("same space" in b.message for b in c.conflicts()) is clash
 
 
 def test_two_boxes_side_by_side_are_one_space(contract: Contract) -> None:

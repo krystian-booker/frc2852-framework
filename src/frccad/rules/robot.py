@@ -23,7 +23,7 @@ import numpy as np
 
 from frccad.catalog.registry import component
 from frccad.core import geometry
-from frccad.core.assembly import Assembly, Placed
+from frccad.core.assembly import Assembly, Joint, Placed
 from frccad.core.frames import Frame
 from frccad.core.part import Origin, Part
 from frccad.parts.bought import BoughtPart
@@ -392,11 +392,18 @@ class _Range:
     steps: int
 
 
-def _travel(name: str, joint) -> _Range:
+def turns_for_ever(joint: Joint) -> bool:
+    """Whether a joint has no ends: no limits, or a full circle and no more. One of 400 degrees has ends."""
     span = joint.upper - joint.lower
+    return joint.kind == "revolute" and (math.isinf(span) or abs(span - 360) < 1e-6)
+
+
+def _travel(name: str, joint: Joint) -> _Range:
+    span = joint.upper - joint.lower
+    if turns_for_ever(joint):
+        low = joint.lower if math.isfinite(joint.lower) else 0.0
+        return _Range(low, low + 360.0, 121)
     if joint.kind == "revolute":
-        if span >= 360:
-            return _Range(0.0, 360.0, 121)
         return _Range(joint.lower, joint.upper, max(2, math.ceil(span / 3) + 1))
     if not math.isfinite(span):
         raise CannotJudgeError(

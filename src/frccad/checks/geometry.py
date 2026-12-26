@@ -37,7 +37,7 @@ from frccad.checks.interference import (
     thick_part,
 )
 from frccad.core import geometry
-from frccad.core.assembly import Assembly, Placed, Ref
+from frccad.core.assembly import Assembly, Node, Placed, Ref
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Interface, Profile, Shaft
 from frccad.core.part import LOD, Origin, Part
@@ -73,6 +73,46 @@ def end_of(prefix: str, ref: Ref) -> End:
         inner = ref.node.item.exposed[ref.name]
         path, local, ref = f"{path}/{inner.node.name}", inner.local @ local, inner
     return End(path, ref.node.item, ref.interface.frame @ local, ref.interface)
+
+
+RETAINED = "retained"  # the tag, alone or with what holds the part: "retained: glued"
+
+
+@dataclass(frozen=True, slots=True)
+class Kept:
+    """What a ``retained`` tag says: something that is not drawn holds this part to what it was put on.
+
+    It says nothing about any other part, whether that is fastened to this one or stands beside it.
+    """
+
+    path: str
+    on: str | None  # None when the part was placed by numbers, so nobody can tell what holds it
+    by: str  # empty when the tag says only that something does
+    turns: bool = False  # it moves on a joint there
+
+
+def kept_by_tags(assembly: Assembly) -> list[Kept]:
+    """Every ``retained`` tag. On a subassembly it speaks for the part by which that was put on something."""
+    joins = [(end_of(prefix, j.moving).path, end_of(prefix, j.fixed).path, prefix, j)
+             for prefix, j in assembly.all_joins()]  # fmt: skip
+    joins.sort(key=lambda j: (not j[3].places, -j[2].count("/")))  # what placed a part comes before claims
+    out = []
+    for path, node in _nodes(assembly):
+        said = [tag.partition(":")[2].strip() for tag in node.tags if tag.partition(":")[0] == RETAINED]
+        if not said:
+            continue
+        whole = isinstance(node.item, Assembly)
+        mine = (j for j in joins if (j[2] + j[3].moving.node.name if whole else j[0]) == path)
+        moving, on, _, join = next(mine, (path, None, "", None))
+        out.append(Kept(moving, on, max(said, key=len), join is not None and join.joint is not None))
+    return out
+
+
+def _nodes(assembly: Assembly, prefix: str = "") -> Iterator[tuple[str, Node]]:
+    for node in assembly.nodes.values():
+        yield prefix + node.name, node
+        if isinstance(node.item, Assembly):
+            yield from _nodes(node.item, f"{prefix}{node.name}/")
 
 
 def category_of(part: Part) -> str:

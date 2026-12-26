@@ -731,7 +731,7 @@ class Balance:
 def _travel(joint: Joint) -> list[float]:
     """Both ends of a joint and steps between them, because an arm reaches furthest part of the way round."""
     lower, upper = joint.lower, joint.upper
-    if joint.kind == "revolute" and upper - lower > 360:
+    if joint.kind == "revolute" and math.isinf(upper - lower):
         lower, upper = -180.0, 180.0
     if not math.isfinite(upper - lower):
         return []

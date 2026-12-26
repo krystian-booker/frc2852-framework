@@ -42,6 +42,7 @@ from frccad.parts.pulleys import Pulley
 from frccad.parts.rollers import RollerHub, RollerTube
 from frccad.parts.sprockets import Sprocket
 from frccad.parts.stock import HexShaft, Plate, TappedEnd, TurnedEnd
+from frccad.select.fasteners import choose_rivet
 from frccad.units import inch
 
 CHECKS = [
@@ -658,17 +659,28 @@ def test_gears_whose_pressure_angle_is_not_known_are_not_passed(monkeypatch):
     assert "add pressure_angle to andymark.20dp-gear" in text(result)
 
 
-def test_a_gearbox_holds_one_end_of_a_shaft_and_turns_a_roller():
-    """MAXPlanetary, shaft in its socket, one bearing, and a roller tube on two hubs."""
+MAKERS_WAY = "retained: two 10-32 x 3/8 in screws in each hub"
+
+
+def driven_roller(tube: Part | None = None, *tags: str, hub: Part | None = None) -> tuple[Assembly, Node]:
+    """MAXPlanetary, shaft in its socket, and a roller tube on two hubs."""
     a = Assembly("roller")
     box = a.add(MaxPlanetary(motor="rev.neo-v1-1", stages=(5,)).assembly(), "gearbox", at=Frame.identity())
     s = a.add(HexShaft(length=300), "shaft")
     a.on_shaft(s["axis"], box["output"])
-    tube = a.add(RollerTube(stock_id="ttb.polycarbonate-tube", length=200), "tube", tags={"load"})
-    first, second = a.add(RollerHub(), "hub1"), a.add(RollerHub(), "hub2")
+    tube = tube or RollerTube(stock_id="ttb.polycarbonate-tube", length=200)
+    roller = a.add(tube, "tube", tags={"load", *tags})
+    first, second = a.add(hub or RollerHub(), "hub1"), a.add(hub or RollerHub(), "hub2")
     a.on_shaft(first["bore"], s["axis"], at=50)
-    a.on_shaft(tube["bore"], first["plug"])
-    a.on_shaft(second["plug"], tube["bore"], at=200, flip=True)
+    a.on_shaft(roller["bore"], first["plug"])
+    a.on_shaft(second["bore"], s["axis"], at=250, flip=True)
+    a.on_shaft(second["plug"], roller["bore"])
+    return a, s
+
+
+def test_a_gearbox_holds_one_end_of_a_shaft_and_turns_a_roller():
+    """With one bearing at the other end."""
+    a, s = driven_roller(None, MAKERS_WAY)
     results = run(a)
     assert "1 fixed bearing (gearbox/base_kit)" in text(results["power.shaft-support"])
     assert results["power.torque-path"].outcome == "pass", text(results["power.torque-path"])
@@ -677,6 +689,45 @@ def test_a_gearbox_holds_one_end_of_a_shaft_and_turns_a_roller():
     a.on_shaft(b["bore"], s["axis"], at=270 + THICK + flange_height(half_hex_bearing()), flip=False)
     a.mount(b["mount"], plate["top"])
     assert run(a)["power.shaft-support"].outcome == "pass"
+
+
+def test_a_roller_tube_that_is_only_slipped_over_its_hubs_is_not_known_to_turn():
+    """1.123 in of plug in 1.125 in of tube, and no screw. The hubs turn, and the tube may stand still."""
+    result = run(driven_roller()[0])["power.torque-path"]
+    (f,) = result.findings
+    assert f.severity is Severity.UNRESOLVED
+    assert "nothing drawn makes tube turn with hub1, hub2" in f.message
+    assert "0.05 mm of room" in f.message
+    assert "two 10-32 x 3/8 in button head screws from its kit" in f.fix  # as its maker does it
+    assert "a tag on tube:" in f.fix
+
+
+def test_a_tag_on_the_whole_roller_does_not_say_what_turns_its_tube():
+    """A tag speaks for the part it is on. On an assembly it says how that was put on its neighbour."""
+    unit, _ = driven_roller()
+    robot = Assembly("robot")
+    robot.add(unit, "unit", at=Frame.identity(), tags={"retained: bolted down"})
+    (f,) = run(robot)["power.torque-path"].findings
+    assert "nothing drawn makes unit/tube turn" in f.message
+
+
+@pytest.mark.parametrize("riveted", [False, True])
+def test_a_tube_slipped_over_a_driven_one_turns_when_a_drawn_rivet_goes_through_both(riveted):
+    a, _ = driven_roller(None, MAKERS_WAY)
+    inner = a.nodes["tube"]
+    big = RollerTube(
+        stock_id="wcp.polycarbonate-round-tube", length=150, outside_diameter=inch(1.5),
+        inside_diameter=inch(1.25),
+    )  # fmt: skip
+    outer = a.add(big, "outer")
+    a.on_shaft(outer["bore"], inner["axis"], at=20)
+    if riveted:
+        pop = choose_rivet(inch(0.1875))
+        for tube, x in ((big, 40), (inner.item, 60)):
+            tube.drill("side0", x, 0, pop.hole_range[1], through="wall")
+        a.add(pop, "rivet", at=a.locate(outer) @ big.faces()["side0"].shifted(x=40).flipped())
+    found = text(run(a)["power.torque-path"])
+    assert ("nothing drawn makes outer turn with tube" in found) is not riveted, found
 
 
 def test_a_motor_that_drives_nothing_and_a_roller_that_nothing_drives():

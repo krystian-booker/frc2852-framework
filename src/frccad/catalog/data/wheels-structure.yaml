@@ -1490,15 +1490,27 @@
           source: o1}}, prices: [{value: 10.99, currency: USD, source: p1, retrieved: 2026-12-25, note: 'provisional: seen only in a
             search result'}], unknown: [breaking strength, stretch]}, {id: ttb.roller-kit-live, category: roller, name: Live axle roller
         hub, manufacturer: The Thrifty Bot, part_number: TTB-0097, sources: {s1: {url: 'https://docs.thethriftybot.com/mechanical/thrifty-roller-kit/latest/overview--drawings',
-          kind: drawing, retrieved: '2026-12-25'}}, values: {plug_diameter: {value: 1.123, unit: in, status: manufacturer_verified,
-          source: s1}, flange_diameter: {value: 1.25, unit: in, status: manufacturer_verified, source: s1}, insertion_length: {value: 0.625,
-          unit: in, status: manufacturer_verified, source: s1}, bore_across_flats: {value: 0.504, unit: in, status: manufacturer_verified,
-          source: s1}, mass: {value: 0.25, unit: lb, status: manufacturer_verified, source: s1, note: drawing title block; may be for
-            a pair}, material: {value: 6061 aluminium, status: manufacturer_verified, source: s1, unit: text}}, interfaces: [{name: radial
-            screw holes, kind: hole_row, values: {tap_drill: {value: 0.159, unit: in, status: manufacturer_verified, source: s1}}, hole: '#10-32
-            tapped'}], compatible_with: [ttb.polycarbonate-tube, wcp.aluminium-roller-tube], unknown: [price], notes: Fits any tube
-        with 1.125 in inside diameter.}, {id: ttb.roller-kit-dead, category: roller, name: Dead axle roller hub with pulley, manufacturer: The
-        Thrifty Bot, part_number: TTB-0098, sources: {s1: {url: 'https://docs.thethriftybot.com/mechanical/thrifty-roller-kit/latest/overview--drawings',
+          kind: drawing, retrieved: '2026-12-25'}, o1: {url: 'https://docs.thethriftybot.com/mechanical/thrifty-roller-kit/latest/overview',
+          kind: manual, retrieved: '2026-12-26'}, g1: {url: 'https://docs.thethriftybot.com/mechanical/thrifty-roller-kit/latest/assembly-instructions--general-instructions',
+          kind: manual, retrieved: '2026-12-26'}, l1: {url: 'https://docs.thethriftybot.com/mechanical/thrifty-roller-kit/latest/assembly-instructions--live-axle-assembly',
+          kind: manual, retrieved: '2026-12-26'}}, values: {plug_diameter: {value: 1.123, unit: in, status: manufacturer_verified, source: s1},
+        flange_diameter: {value: 1.25, unit: in, status: manufacturer_verified, source: s1}, insertion_length: {value: 0.625, unit: in,
+          status: manufacturer_verified, source: s1}, bore_across_flats: {value: 0.504, unit: in, status: manufacturer_verified, source: s1},
+        mass: {value: 0.25, unit: lb, status: manufacturer_verified, source: s1, note: drawing title block; may be for a pair}, material: {
+          value: 6061 aluminium, status: manufacturer_verified, source: s1, unit: text}, length_with_flange: {value: 0.708, unit: in,
+          status: manufacturer_verified, source: s1, note: from the inner end to the outside of the flange}, length: {value: 0.739,
+          unit: in, status: manufacturer_verified, source: s1, note: 'with the low round boss outside the flange, whose diameter has
+            no dimension'}, flange_thickness: {value: 0.083, unit: in, status: calculated, source: s1, note: 0.708 less 0.625 on the
+            drawing}, tube_screws: {value: 'two 10-32 x 3/8 in button head screws from its kit, through 13/64 in holes in the tube',
+          unit: text, status: manufacturer_verified, source: l1, note: 'the kit has 4 screws for 2 hubs (overview page), and the picture
+            shows two opposite each other'}, tube_hole: {value: 0.203125, unit: in, status: manufacturer_verified, source: g1, note: '13/64
+            in, or a #10 clearance drill'}, tube_hole_marking: {value: 'press both hubs in, line them up with a hex shaft through both,
+            mark the holes on the tube, take the hubs out and drill', unit: text, status: manufacturer_verified, source: g1}}, interfaces: [
+        {name: radial screw holes, kind: hole_row, values: {tap_drill: {value: 0.159, unit: in, status: manufacturer_verified, source: s1}},
+          hole: '#10-32 tapped'}], compatible_with: [ttb.polycarbonate-tube, wcp.aluminium-roller-tube], unknown: [price, 'distance
+          of the screw holes from the flange: the drawing shows them without a dimension'], notes: Fits any tube with 1.125 in inside
+        diameter.}, {id: ttb.roller-kit-dead, category: roller, name: Dead axle roller hub with pulley, manufacturer: The Thrifty Bot,
+      part_number: TTB-0098, sources: {s1: {url: 'https://docs.thethriftybot.com/mechanical/thrifty-roller-kit/latest/overview--drawings',
           kind: drawing, retrieved: '2026-12-25'}}, values: {plug_diameter: {value: 1.123, unit: in, status: manufacturer_verified,
           source: s1}, insertion_length: {value: 0.875, unit: in, status: manufacturer_verified, source: s1}, screw_hole_from_flange: {
           value: 0.375, unit: in, status: manufacturer_verified, source: s1}, pulley_section_length: {value: 0.893, unit: in, status: manufacturer_verified,

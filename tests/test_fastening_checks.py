@@ -350,6 +350,20 @@ def test_a_plate_that_only_moves_about_in_a_room_is_not_off() -> None:
     assert not fastening._comes_off(study, lid, study.parts[:-1])
 
 
+def test_a_closed_case_does_not_come_off_over_what_is_in_it() -> None:
+    """Its walls are 5 mm thick and so is the plate, and the case is 200 to 400 mm wide."""
+    a = Assembly("t")
+    a.add(Plate(thickness=5, size=(40, 40)), "roof", at=Frame.at(100, 0, 60))
+    a.add(Case(), "case", at=Frame.at(100, 0, 60))
+    study = fastening._study(Context(a))
+    roof, case = study.parts
+    assert fastening._comes_off(study, case, study.parts) == {"roof"}
+    assert fastening._comes_off(study, roof, study.parts) == {"case"}
+    a.nodes["roof"].fixed_at = Frame.at(100, 0, 260)  # beside it, in one of the six directions
+    study = fastening._study(Context(a))
+    assert fastening._comes_off(study, study.parts[1], study.parts) == set()
+
+
 def test_a_screw_that_goes_in_early_still_needs_a_tool() -> None:
     """The lid comes off. The tube over it stays, because its own screw is shut in, so no driver fits."""
     a, _, r = covered()
@@ -399,8 +413,13 @@ def test_long_screw_that_hits_the_far_wall_on_its_way_in() -> None:
 
 
 def test_rivet_that_no_tool_reaches() -> None:
+    """The roof is shut in a case, so it is there when the rivet goes in."""
     a, node = riveted()
     a.add(Plate(thickness=5, size=(40, 40)), "roof", at=Frame.at(x=100, z=60))
+    (f,) = found(a, "access", I)
+    assert f"put {node.name} in before roof. It leaves no room for a tool" in f.message
+    assert found(a, "access", W) == []
+    a.add(Case(), "case", at=Frame.at(100, 0, 60))
     (f,) = found(a, "access", W)
     assert "roof leaves no straight line" in f.message
     assert node.name in f.parts
@@ -410,9 +429,45 @@ def test_room_for_the_screw_but_not_for_a_tool() -> None:
     a, _, plate, _ = joint(face="top", thick=0.125, crush=None, into="tapped")
     lid = a.add(Plate(thickness=5, size=(80, 40)), "lid")
     a.mount(lid["bottom"], plate["top"], gap=20)  # 13 mm of screw fits; a 5/32 key needs 24 mm
+    (f,) = found(a, "access", I)  # nothing holds the lid, so it can go on last
+    assert "in before lid. It leaves no room for a tool" in f.message
+    assert found(a, "access", W) == found(a, "access", U) == []
+    a.add(Case(), "case", at=Frame.at(150, 0, 40))  # now the lid is there first
     severity, text = (U, "no hex key") if hex_key_reach(inch(5 / 32)) is None else (W, "no straight driver")
     (f,) = found(a, "access", severity)
     assert text in f.message
+
+
+def test_a_plate_with_its_own_screws_goes_on_after_the_screws_that_face_it() -> None:
+    """A gearbox plate 20 mm inside an upright. Its screws face the upright, and hold only the plate."""
+    a, _, plate, r = joint(face="top", thick=0.125, crush=None, into="tapped")
+    upright = a.add(Plate(thickness=5, size=(120, 90)), "upright")
+    a.mount(upright["bottom"], plate["top"], gap=20)
+    post = a.add(Plate(thickness=6, size=(120, 20)), "post")
+    a.mount(post["bottom"], upright["top"].shifted(y=35))
+    fasten(a, post["top"], [upright], points=((-50, 0), (50, 0)), into="tapped")
+    assert found(a, "access", W) == found(a, "access", U) == []
+    (f,) = found(a, "access", I)
+    assert "in before upright. It leaves no room for a tool" in f.message
+    assert {n.name for n in r.fasteners} <= set(f.parts)
+
+
+def test_two_plates_that_leave_each_others_screws_no_room_for_a_tool() -> None:
+    """The heads fit in the 26 mm between them, but no tool reaches the screw of whichever goes on second."""
+    a = Assembly("t")
+    plate = lambda: Plate(thickness=6, size=(160, 120))  # noqa: E731
+    low = a.add(plate(), "low", at=Frame.identity())
+    one, two, high = (a.add(plate(), name) for name in ("one", "two", "high"))
+    a.mount(one["bottom"], low["top"])
+    a.mount(two["bottom"], one["top"], gap=26)
+    a.mount(high["bottom"], two["top"])
+    first = fasten(a, one["top"], [low], points=((0, -20),), into="tapped")
+    second = fasten(a, two["bottom"], [high], points=((0, 20),), into="tapped")
+    severity = U if hex_key_reach(inch(5 / 32)) is None else W
+    (f,) = found(a, "access", severity)
+    assert "no straight driver" in f.message
+    assert set(f.parts) == {first.fasteners[0].name, second.fasteners[0].name}
+    assert found(a, "access", I) == []
 
 
 def test_nut_inside_a_closed_tube() -> None:

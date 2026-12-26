@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -43,6 +43,8 @@ from frccad.values import MissingDataError
 
 FRAME_TOLERANCE = 0.1  # mm. A contract frame is exact; this only absorbs rounding in the file
 ANGLE_TOLERANCE = 0.1  # degrees
+MOVING = "moving"  # in a box's list of poses: it is for the way from one named pose to another
+MOVE_STEP = {"revolute": 3.0, "prismatic": 15.0}  # degrees or mm between the places looked at on the way
 
 EXAMPLE = """\
 robot: 2027 example
@@ -67,6 +69,7 @@ subsystems:
     space:
       - {min: [6 in, -13 in, 8 in], max: [14 in, 13 in, 20 in], poses: [stowed]}
       - {min: [6 in, -13 in, 2 in], max: [27 in, 13 in, 20 in], poses: [deployed]}
+      - {min: [6 in, -13 in, 2 in], max: [27 in, 13 in, 24 in], poses: [moving]}   # from one to the other
     shares_space_with: [drivetrain]
     mass: 12 lb
     current: 80 A
@@ -149,9 +152,17 @@ class Box(Strict):
 
 
 class Space(Box):
-    """Where a subsystem may be. ``poses`` limits it to named poses; empty means at every pose."""
+    """Where a subsystem may be. ``poses`` limits it to named poses; empty means at every pose.
+
+    The name ``moving`` stands for the way between the named poses. All the other boxes count there as well.
+    """
 
     poses: tuple[str, ...] = ()
+
+    @property
+    def always(self) -> bool:
+        """Whether it says where the subsystem may be on its way between two poses."""
+        return not self.poses or MOVING in self.poses
 
 
 class KeepOut(Box):
@@ -450,7 +461,7 @@ class Contract(Strict):
                 (size, one, two)
                 for one in a.space
                 for two in b.space
-                if (not one.poses or not two.poses or set(one.poses) & set(two.poses))
+                if (one.always or two.always or set(one.poses) & set(two.poses))
                 and (size := one.shared_with(two))
             ]
             if shared:
@@ -526,7 +537,7 @@ class Contract(Strict):
         base = at or Frame.identity()
         poses = _poses(assembly)
         placed = {pose: _parts(assembly, values, base) for pose, values in poses.items()}
-        return self._check(name, assembly, base, placed)
+        return self._check(name, assembly, base, placed, _on_the_way(assembly, poses, base))
 
     def check_robot(self, robot: Assembly) -> list[Breach]:
         """How the subsystems of a finished robot break the contract.
@@ -535,6 +546,7 @@ class Contract(Strict):
         """
         poses = _poses(robot)
         everything = {pose: _parts(robot, values, Frame.identity()) for pose, values in poses.items()}
+        ways = _on_the_way(robot, poses, Frame.identity())
         out: list[Breach] = []
         for name in self.subsystems:
             node = robot.nodes.get(name)
@@ -552,7 +564,8 @@ class Contract(Strict):
                 pose: [p for p in parts if p.path.startswith(f"{name}/")]
                 for pose, parts in everything.items()
             }
-            out += self._check(name, node.item, robot.locate(node), mine)
+            way = [replace(w, parts=[p for p in w.parts if p.path.startswith(f"{name}/")]) for w in ways]
+            out += self._check(name, node.item, robot.locate(node), mine, way)
         real = [n for n, node in robot.nodes.items() if not getattr(node.item, "is_hardware", False)]
         if strangers := [n for n in real if n not in self.subsystems]:
             out.append(
@@ -566,7 +579,12 @@ class Contract(Strict):
         return out
 
     def _check(
-        self, name: str, assembly: Assembly, base: Frame, placed: Mapping[str, Sequence[Placed]]
+        self,
+        name: str,
+        assembly: Assembly,
+        base: Frame,
+        placed: Mapping[str, Sequence[Placed]],
+        ways: Sequence[_Way],
     ) -> list[Breach]:
         terms = self.subsystem(name)
         out: list[Breach] = []
@@ -575,8 +593,8 @@ class Contract(Strict):
         parts = [p for p in next(iter(placed.values())) if p.part.origin is not Origin.REFERENCE]
         out += _check_mass(terms, parts)
         out += _check_electrical(terms, parts)
-        out += self._check_space(terms, placed)
-        return out
+        still = self._check_space(terms, placed)
+        return out + still + self._check_ways(terms, ways, {p for b in still for p in b.parts})
 
     def _check_space(self, terms: Subsystem, placed: Mapping[str, Sequence[Placed]]) -> list[Breach]:
         worst: dict[tuple[str, str], Breach] = {}
@@ -647,6 +665,92 @@ class Contract(Strict):
                 parts=tuple(blind),
             )
         return list(worst.values())
+
+    def _check_ways(self, terms: Subsystem, ways: Sequence[_Way], known: set[str]) -> list[Breach]:
+        """What leaves the subsystem's space, or enters a keep-out, on its way between two poses.
+
+        ``known`` are the parts that do so in a named pose, which is reported already.
+        """
+        zones = {n: z for n, z in self.keep_out.items() if terms.name not in z.allow}
+        worst: dict[str, dict[str, tuple[float, Vec3 | None, _Way, bool]]] = {}  # by zone, then by part
+        for way in ways:
+            for p in way.parts:
+                if p.path in known or p.part.origin is Origin.REFERENCE:
+                    continue
+                try:
+                    shape = _shape(p)
+                except Exception:  # _check_space has reported it
+                    continue
+                forced = len(way.joints & set(p.moves_with)) < 2  # one joint cannot go another way
+                found = {"": _sticks_out(shape, terms.space)}
+                found |= {name: _reaches_into(shape, zone) for name, zone in zones.items()}
+                for zone, (far, where) in found.items():
+                    mine = worst.setdefault(zone, {})
+                    if far > max(FRAME_TOLERANCE, mine[p.path][0] if p.path in mine else 0.0):
+                        mine[p.path] = far, where, way, forced
+        out = []
+        for zone, parts in worst.items():
+            if not parts:
+                continue
+            path, (far, where, way, forced) = max(parts.items(), key=lambda item: item[1][0])
+            more = f", and {len(parts) - 1} more parts do so too" if len(parts) > 1 else ""
+            agreed = bool(zone) or any(s.always for s in terms.space)
+            if zone:
+                text = f"{path} gets {far:.1f} mm into keep-out {zone} ({self.keep_out[zone].why})"
+                fix = "move it out of the way, or let the mechanism stop before it gets there"
+            elif agreed:
+                text = f"{path} sticks {far:.1f} mm out of its subsystem's space"
+                fix = "turn it in, or agree on a larger space with the other owners"
+            else:
+                text = f"{path} sticks {far:.1f} mm out of every box, and no box is for the way"
+                fix = f"agree on a box for the way with the other owners, and write it with poses: [{MOVING}]"
+            if not forced:
+                more += ". That is so when its joints move together"
+                fix += ". If they move one after another, configure() a pose at each corner of the way"
+            out.append(
+                Breach(
+                    terms.name, f"between poses {way.start} and {way.end}, at {way.at}, {text}{more}", fix,
+                    known=agreed and forced, parts=(path, *(p for p in parts if p != path)),
+                    measured=far, limit=0.0, unit="mm", at=where,
+                )
+            )  # fmt: skip
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class _Way:
+    """One place on the way between two named poses, with the parts that move there."""
+
+    start: str
+    end: str
+    at: str
+    joints: frozenset[str]
+    parts: Sequence[Placed]
+
+
+def _on_the_way(assembly: Assembly, poses: Mapping[str, Mapping[str, float]], base: Frame) -> list[_Way]:
+    """Places between every two poses that are neighbours. All joints are taken to move together."""
+    joints = {name: j for name, j in assembly.joints().items() if j.follows is None}
+    where = {pose: np.array([values[name] for name in joints]) for pose, values in poses.items()}
+    out = []
+    for (start, a), (end, b) in combinations(where.items(), 2):
+        path = b - a
+        if not path.any() or any(_is_between(c, a, path) for c in where.values()):
+            continue
+        steps = max(math.ceil(abs(d) / MOVE_STEP[j.kind]) for d, j in zip(path, joints.values(), strict=True))
+        turning = [n for n, d in zip(joints, path, strict=True) if d]
+        for k in range(1, steps):
+            values = dict(zip(joints, (a + path * k / steps).tolist(), strict=True))
+            at = ", ".join(f"{n}={values[n]:.0f}" for n in turning)
+            moving = [p for p in assembly.parts(values, at=base) if p.moves_with]
+            out.append(_Way(start, end, at, frozenset(turning), moving))
+    return out
+
+
+def _is_between(c: NDArray[np.float64], a: NDArray[np.float64], path: NDArray[np.float64]) -> bool:
+    """Whether a pose lies on the straight way that starts at ``a``."""
+    t = float((c - a) @ path / (path @ path))
+    return 0 < t < 1 and bool(np.allclose(c, a + t * path, atol=1e-6))
 
 
 def _keep_worst(store: dict[tuple[str, str], Breach], key: tuple[str, str], new: Breach) -> None:

@@ -5,17 +5,23 @@ and nobody has measured it, so the simulator tries a wide range. It shows that t
 """
 
 import math
+from dataclasses import replace
 from itertools import product
 
 import numpy as np
 import pytest
 from ball_path import RADIUS, bumper, drive_at_balls, solid, solids, trouble, without
 
+from frccad.calc.transmission import fit_loop
 from frccad.checks.context import Context
 from frccad.checks.whole_robot import masses_of
 from frccad.core.assembly import Assembly
 from frccad.design import load_design
+from frccad.parts.belts import Belt
+from frccad.parts.fasteners import thread
+from frccad.parts.stock import Plate
 from frccad.sim.mechanism import Mechanism, mechanism
+from frccad.team.profile import Accuracy, load_profile
 from frccad.units import inch
 
 WAYS = (-220, -120, 0, 75, 206)  # y of a ball: from one side plate to the other
@@ -76,6 +82,45 @@ def test_it_folds_inside_the_frame_and_stays_inside_the_2026_limits(intake: Asse
         assert box[:, 1, 0].max() <= inch(12)
         assert box[:, 1, 2].max() <= inch(30)
         assert box[:, 0, 2].min() > 8
+
+
+@pytest.mark.parametrize("name", ["arm/belt1", "arm/belt2", "arm/belt3"])
+def test_an_idler_takes_up_what_two_holes_marked_by_hand_are_off(intake: Assembly, name) -> None:
+    """No guide drills both bearing holes of a belt, so the distance between them may be this much off."""
+    parts = {p.path: p.part for p in intake.parts("extended")}
+    by_hand = load_profile().accuracy[Accuracy.HAND].value
+    belt, plate = parts[name], parts["arm/arm_plate_left"]
+    assert isinstance(belt, Belt)
+    assert isinstance(plate, Plate)
+    assert len(belt.wheels) == 3, "nothing can tighten this belt"
+    first, idler, last = belt.wheels
+    assert idler.outside
+    (hole,) = [h.hole.diameter for h in plate.holes if h.reason.startswith(f"{name[4:]} idler")]
+    room = (hole - thread("10-32").major) / 2 - by_hand  # the hole itself is marked by hand as well
+    away = np.array([last.x - first.x, last.y - first.y])
+    along = away / np.linalg.norm(away)
+    for off in (-2 * by_hand, 2 * by_hand):
+        moved = replace(last, x=last.x + off * along[0], y=last.y + off * along[1])
+        middle = replace(idler, x=idler.x + off / 2 * along[0], y=idler.y + off / 2 * along[1])
+        way = fit_loop([first, middle, moved], belt.nominal_length, 1, (-along[1], along[0]), limit=30)
+        assert abs(way) < room
+
+
+@pytest.mark.parametrize(
+    ("belt", "pulls", "follows"),
+    [
+        ("belt1", "front_roller", "low_roller"),
+        ("belt2", "roller", "front_roller"),
+        ("belt3", "roller", "inner_roller"),
+    ],
+)
+def test_each_idler_presses_on_the_run_that_the_motor_does_not_pull(intake, belt, pulls, follows) -> None:
+    """On that run the surface of the pulley that turns the belt moves away, towards the other pulley."""
+    at = {p.path: np.array(p.frame.origin) for p in intake.parts("extended")}
+    first, last = (at[f"arm/{belt}_{roller}_pulley"] for roller in (pulls, follows))
+    turning = (0, 1, 0)  # right-handed about +Y, as in drive_at_balls: the low side of a roller moves inwards
+    surface = np.cross(turning, at[f"arm/{belt}_idler_tube"] - (first + last) / 2)
+    assert surface @ (last - first) > 0
 
 
 def test_the_arm_is_no_heavier_than_its_drive_was_chosen_for(intake: Assembly) -> None:

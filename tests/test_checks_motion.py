@@ -382,6 +382,22 @@ def test_what_is_said_about_the_stops_of_a_turret() -> None:
     assert said(-270, 270) == [Severity.UNRESOLVED]
 
 
+@pytest.mark.parametrize(("turns", "hits"), [(1, False), (3, True)])
+def test_a_crank_with_several_turns_is_searched_to_its_end(turns: int, hits: bool) -> None:
+    """The slide goes 72 mm for each turn, and the wall is 150 mm away."""
+    a = Assembly("screw")
+    base = a.add(Block(size=(20, 20, 10)), "base", at=Frame.identity())
+    crank = Joint("crank", "revolute", 0, 360 * turns)
+    a.mount(a.add(Block(), "wheel")["bottom"], base["top"], joint=crank)
+    end = Joint("slide", "prismatic", 0, 72 * turns, follows="crank", ratio=0.2)
+    far = a.add(Block(size=(20, 20, 10)), "rail", at=Frame.at(100, 0, 0))
+    a.mount(a.add(Block(), "nut")["bottom"], far["top"], joint=end)
+    a.add(Block(), "wall", at=Frame.at(100, 0, 170))
+    found = [f for f in run(a).findings if f.severity is ERROR]
+    assert bool(found) is hits
+    assert all({"nut", "wall"} == {*f.parts} for f in found)
+
+
 def test_a_round_roller_is_left_out_and_named() -> None:
     a = turret(-170, 170)
     a.mount(a.add(Disc(), "roller")["under"], a.nodes["mast"]["end"], joint=Joint("roll", "revolute", 0, 360))

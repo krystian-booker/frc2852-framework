@@ -10,12 +10,14 @@ from frccad.checks.findings import Finding, Severity, run_checks
 from frccad.core.assembly import Assembly, Joint, Node
 from frccad.core.frames import Frame
 from frccad.generators.bumpers import BumperFoam
+from frccad.generators.electronics import cradle
 from frccad.generators.fastening import fasten, rivet
 from frccad.generators.rollers import hang, roller
 from frccad.generators.structure import brace
 from frccad.parts.battery import Battery, BatteryBox, BatteryStrap
 from frccad.parts.bearings import half_hex_bearing
 from frccad.parts.belts import belt_around
+from frccad.parts.controllers import SparkMax
 from frccad.parts.electrical import Radio, device
 from frccad.parts.fasteners import Screw
 from frccad.parts.motors import motor
@@ -27,7 +29,7 @@ from frccad.parts.wheels import Wheel
 from frccad.units import inch
 
 HEX = "1/2 in hex"
-E, U, I = Severity.ERROR, Severity.UNRESOLVED, Severity.INFO  # noqa: E741
+E, U, W, I = Severity.ERROR, Severity.UNRESOLVED, Severity.WARNING, Severity.INFO  # noqa: E741
 
 
 def found(a: Assembly, *severities: Severity) -> list[Finding]:
@@ -104,32 +106,118 @@ def test_a_screw_that_only_passes_through_a_big_hole_holds_nothing_there() -> No
     assert found(a) == []
 
 
+def test_a_screw_that_was_never_drilled_for_holds_nothing_there() -> None:
+    """It stands in the lid's way, which fastening.holes reports. It does not hold the lid as well."""
+    a = Assembly("t")
+    low = a.add(Plate(thickness=6, size=(80, 60)), "low", at=Frame.identity())
+    top = a.add(Plate(thickness=6, size=(80, 60)), "top")
+    a.mount(top["bottom"], low["top"])
+    fasten(a, low["bottom"], [top], length=inch(1))
+    lid = a.add(Plate(thickness=6, size=(80, 60)), "lid")
+    a.mount(lid["bottom"], top["top"], gap=inch(0.1))
+    assert [f.message.partition(":")[0] for f in found(a)] == ["nothing holds lid to top"]
+
+
+# What a tag says ---------------------------------------------------------------------------------------
+
+
+def glued(**where) -> tuple[Assembly, Node, Node]:
+    """The plate that nobody fastened to its tube, and a tab on it with a tag."""
+    a, tube, plate = two()
+    a.add(Plate(thickness=3, size=(20, 20)), "tab", tags={"retained: glued"}, **where)
+    return a, tube, plate
+
+
+def test_a_tag_speaks_only_for_its_own_part_and_what_it_was_put_on() -> None:
+    """It hides neither the plate under the tab, nor the plate with the tab when screws join those two."""
+    for screws in (False, True):
+        a, tube, plate = glued()
+        a.mount(a.nodes["tab"]["bottom"], plate["top"].shifted(x=30))
+        if screws:
+            rivet(a, a.nodes["tab"]["top"], [plate])
+        (f, note) = found(a)
+        assert (f.severity, note.severity) == (E, I)
+        assert "nothing holds plate, with the 1 part that is fastened to it, to tube" in f.message
+        fasten(a, plate["top"], [tube], points=[(-20, 0), (20, 0)], crush="sleeve")
+        assert [f.severity for f in found(a)] == [I]
+
+
+def test_a_tag_on_a_part_that_was_placed_by_numbers_does_not_say_what_it_is_held_to() -> None:
+    a, tube, plate = glued(at=Frame.at(100, 0, inch(1) + inch(0.25)))
+    fasten(a, plate["top"], [tube], points=[(-20, 0), (20, 0)], crush="sleeve")
+    (f, _) = found(a)
+    assert f.severity is U
+    assert "tab has the tag 'retained: glued', and nothing says what that holds it to" in f.message
+    a.mount(a.nodes["tab"]["bottom"], plate["top"])  # a claim says it as well
+    assert [f.severity for f in found(a)] == [I]
+
+
+def test_a_tag_on_a_subassembly_speaks_for_how_that_was_put_on_and_not_for_what_is_in_it() -> None:
+    unit, _, plate = two()  # inside it, the plate lies loose on its tube
+    unit.expose("foot", unit.nodes["tube"]["bottom"].shifted(x=100))
+    robot = Assembly("robot")
+    base = robot.add(Plate(thickness=6, size=(400, 300)), "base", at=Frame.identity())
+    robot.mount(robot.add(unit, "unit", tags={"retained: clamped"})["foot"], base["top"])
+    (f, note) = found(robot)
+    assert "nothing holds unit/plate to unit/tube" in f.message
+    assert "unit/tube (clamped)" in note.message
+    robot.nodes["unit"].tags = frozenset()
+    fasten(unit, plate["top"], [unit.nodes["tube"]], points=[(-20, 0), (20, 0)], crush="sleeve")
+    (f,) = found(robot)
+    assert "nothing holds unit/tube, with the 3 parts that are fastened to it, to base" in f.message
+
+
+def test_a_mechanism_from_a_generator_that_nobody_bolted_down_is_named() -> None:
+    """The generators tag what they hold with cable ties and end screws. The rest still needs its screws."""
+    a = Assembly("t")
+    rail = a.add(RectTube(length=300), "rail", at=Frame.identity())
+    a.mount(a.add(cradle(SparkMax()), "spark")["mount"], rail["left"].shifted(x=150))
+    (f, note) = found(a)
+    assert f.severity is E
+    assert "nothing holds spark/tray, with the 1 part that is fastened to it, to rail" in f.message
+    assert "spark/device (cable ties)" in note.message
+
+
 # Bought parts ------------------------------------------------------------------------------------------
 
 
-def geared(*, screws: bool) -> Assembly:
+def geared(*, screws: int = 4) -> Assembly:
     a = Assembly("t")
     plate = a.add(Plate(thickness=inch(0.25), size=(200, 120)), "plate", at=Frame.identity())
     box = a.add(MaxPlanetary(stages=[3], motor="rev.neo-vortex").assembly(), "box")
     a.mount(box["mount"], plate["bottom"])
     if screws:
-        fasten(a, box["mount"], [plate])
+        fasten(a, box["mount"], [plate], only=list(range(screws)))
     return a
 
 
+def test_a_gearbox_on_one_screw_turns_round_it() -> None:
+    (f,) = found(geared(screws=1))
+    assert f.severity is W
+    assert "a single screw, box_mount_screw_1, holds box/base_kit to plate" in f.message
+    for enough in (2, 4):
+        assert found(geared(screws=enough)) == []
+
+
+def test_one_screw_is_enough_for_what_no_motor_turns() -> None:
+    a, tube, plate = two()
+    fasten(a, plate["top"], [tube], points=[(0, 0)], crush="sleeve")
+    assert found(a) == []
+
+
 def test_a_gearbox_without_screws_is_named_and_not_its_plate() -> None:
-    (f,) = found(geared(screws=False))
+    (f,) = found(geared(screws=0))
     assert f.severity is E
     assert "no screw holds box/base_kit, with the" in f.message
     assert "to plate: its mounting holes are not used" in f.message
     assert "plate" not in f.parts
-    assert found(geared(screws=True)) == []
+    assert found(geared()) == []
 
 
 def test_a_gearbox_that_hangs_on_its_shaft() -> None:
     """The shaft runs in a bearing in the plate, so it cannot fall, but it turns instead of its shaft."""
     for screws in (False, True):
-        a = geared(screws=screws)
+        a = geared(screws=4 * screws)
         plate, box = a.nodes["plate"], a.nodes["box"]
         assert isinstance(plate.item, Plate)
         plate.item.drill("top", 0, 0, half_hex_bearing().housing_hole(), reason="bearing")

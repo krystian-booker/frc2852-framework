@@ -59,6 +59,29 @@ def test_miter_removes_half_the_wedge_and_keeps_overall_length(end, angle, face,
     assert Process.SAW_ANGLE in tube.processes()
 
 
+L_SHAPE = ((0, 0), (100, 0), (100, 30), (30, 30), (30, 90), (0, 90))
+TRIANGLE = ((0, 0), (100, 0), (0, 80))  # a circle of 25.97 mm touches all its sides: (a + b - c) / 2
+
+
+@pytest.mark.parametrize(
+    ("make", "most"),
+    [
+        (lambda r: Plate(thickness=6, size=(100, 100), corner_radius=r, name="disc"), 50),
+        (lambda r: Plate(thickness=6, size=(100, 160), corner_radius=r, name="disc"), 50),
+        (lambda r: Plate(thickness=6, outline=TRIANGLE, corner_radius=r, name="disc"), 25.97),
+        (lambda r: Plate(thickness=6, outline=L_SHAPE, corner_radius=r, name="disc"), 15),
+        (lambda r: RectTube(length=50, corner_radius=r, name="disc"), 12.7),
+    ],
+    ids=["square", "rectangle", "triangle", "L", "tube"],
+)
+def test_a_corner_radius_that_does_not_fit_is_refused_by_name(make, most) -> None:
+    """The CAD library makes everything just below the limit, so nothing that works is refused."""
+    assert make(most - 0.03).shape().volume > 0
+    for wrong in (most, most + 5, -1):
+        with pytest.raises(ValueError, match=r"disc: a corner_radius of .* does not fit"):
+            make(wrong)
+
+
 def test_drilling_twice_is_harmless_but_a_conflict_is_an_error() -> None:
     tube = RectTube(length=100)
     tube.drill("top", 20, 0, Hole(5), through="wall", reason="gusset")
