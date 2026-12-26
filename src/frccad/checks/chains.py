@@ -342,6 +342,7 @@ def chain_adjuster(ctx: Context) -> Iterator[Finding]:
                 f"{run.path} runs {to_inch(far):.1f} in from wheel to wheel, and nothing drawn tightens it",
                 run.path, *(e.path for e in run.ends),
                 fix="put a turnbuckle (frccad.parts.elevator.Turnbuckle) in a run that never reaches a "
-                "sprocket, or an idler on a slot. If a slot moves a shaft, write that down and go on",
+                "sprocket, or an idler on a slot. If a slot already moves a shaft, that will do: this check "
+                "cannot see it",
                 measured=far, limit=LONG, unit="mm",
             )  # fmt: skip

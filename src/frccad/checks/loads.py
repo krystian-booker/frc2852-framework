@@ -491,7 +491,8 @@ def _where(pose: Mapping[str, float], joint: str, loads: Loads) -> str:
 
 def _nothing_said(items: list[Lifted]) -> Finding:
     room = (
-        f"room for about {i.room_kg:.1f} kg at {i.room_at}" if i.room_kg > 0 else "no room" for i in items
+        f"room for about {i.room_kg:.1f} kg at {i.room_at}" if i.room_kg > 0 else "nothing to spare"
+        for i in items
     )
     says = [f"{i.name} ({r})" for i, r in zip(items, room, strict=True)]
     return unresolved(
