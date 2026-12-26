@@ -54,28 +54,31 @@
       manufacturer: ISO metric thread standard, sources: {s1: {url: 'https://unbrako.com/images/downloads/engguide.pdf', kind: manual,
           retrieved: '2026-12-25'}, s2: {url: 'https://web.mae.ufl.edu/designlab/Lab%20Assignments/EML2322L%20Tap%20Drill%20Chart.pdf',
           kind: third_party, retrieved: '2026-12-25'}, s3: {url: 'https://www.albanycountyfasteners.com/media/6b/b8/g0/1764944339/clearance-hole-chart.pdf',
-          kind: third_party, retrieved: '2026-12-25'}}, options: [{thread: M2, major_dia_mm: 2, pitch_mm: 0.4, pitch_dia_mm: 1.74, stress_area_mm2: 2.07,
+          kind: third_party, retrieved: '2026-12-25'}, s4: {url: 'https://law.resource.org/pub/in/bis/S01/is.1821.1987.pdf', kind: manual,
+          retrieved: '2026-12-26'}}, options: [{thread: M2, major_dia_mm: 2, pitch_mm: 0.4, pitch_dia_mm: 1.74, stress_area_mm2: 2.07,
           tap_drill_mm: 1.6, clearance_close_mm: 2.2, clearance_normal_mm: 2.4, clearance_loose_mm: 2.6, status: manufacturer_verified,
-          source: s1, tap_drill_source: s2, clearance_source: s3, clearance_status: provisional, pitch_dia_status: calculated}, {thread: M2.5,
-          major_dia_mm: 2.5, pitch_mm: 0.45, pitch_dia_mm: 2.208, stress_area_mm2: 3.39, tap_drill_mm: 2.05, clearance_close_mm: 2.7,
-          clearance_normal_mm: 2.9, clearance_loose_mm: 3.1, status: manufacturer_verified, source: s1, tap_drill_source: s2, clearance_source: s3,
-          clearance_status: provisional, pitch_dia_status: calculated}, {thread: M3, major_dia_mm: 3, pitch_mm: 0.5, pitch_dia_mm: 2.675,
+          source: s1, tap_drill_source: s2, clearance_source: s4, clearance_status: manufacturer_verified, pitch_dia_status: calculated},
+        {thread: M2.5, major_dia_mm: 2.5, pitch_mm: 0.45, pitch_dia_mm: 2.208, stress_area_mm2: 3.39, tap_drill_mm: 2.05, clearance_close_mm: 2.7,
+          clearance_normal_mm: 2.9, clearance_loose_mm: 3.1, status: manufacturer_verified, source: s1, tap_drill_source: s2, clearance_source: s4,
+          clearance_status: manufacturer_verified, pitch_dia_status: calculated}, {thread: M3, major_dia_mm: 3, pitch_mm: 0.5, pitch_dia_mm: 2.675,
           stress_area_mm2: 5.03, tap_drill_mm: 2.5, clearance_close_mm: 3.2, clearance_normal_mm: 3.4, clearance_loose_mm: 3.6, status: manufacturer_verified,
-          source: s1, tap_drill_source: s2, clearance_source: s3, clearance_status: provisional, pitch_dia_status: calculated}, {thread: M4,
-          major_dia_mm: 4, pitch_mm: 0.7, pitch_dia_mm: 3.545, stress_area_mm2: 8.78, tap_drill_mm: 3.3, clearance_close_mm: 4.3, clearance_normal_mm: 4.5,
-          clearance_loose_mm: 4.8, status: manufacturer_verified, source: s1, tap_drill_source: s2, clearance_source: s3, clearance_status: provisional,
-          pitch_dia_status: calculated}, {thread: M5, major_dia_mm: 5, pitch_mm: 0.8, pitch_dia_mm: 4.48, stress_area_mm2: 14.2, tap_drill_mm: 4.2,
-          clearance_close_mm: 5.3, clearance_normal_mm: 5.5, clearance_loose_mm: 5.8, status: manufacturer_verified, source: s1, tap_drill_source: s2,
-          clearance_source: s3, clearance_status: provisional, pitch_dia_status: calculated}, {thread: M6, major_dia_mm: 6, pitch_mm: 1.0,
-          pitch_dia_mm: 5.35, stress_area_mm2: 20.1, tap_drill_mm: 5.0, clearance_close_mm: 6.4, clearance_normal_mm: 6.6, clearance_loose_mm: 7.0,
-          status: manufacturer_verified, source: s1, tap_drill_source: s2, clearance_source: s3, clearance_status: provisional, pitch_dia_status: calculated},
-        {thread: M8, major_dia_mm: 8, pitch_mm: 1.25, pitch_dia_mm: 7.188, stress_area_mm2: 36.6, tap_drill_mm: 6.8, clearance_close_mm: 8.4,
-          clearance_normal_mm: 9.0, clearance_loose_mm: 10.0, status: manufacturer_verified, source: s1, tap_drill_source: s2, clearance_source: s3,
-          clearance_status: provisional, pitch_dia_status: calculated}], notes: 'Clearances are ISO 273 fine/medium/coarse as reprinted
-        by a distributor (s3). The screw maker (s1) prints slightly different values for M3 to M8 (for example M3 close 3.4, normal
-        3.7).'}, {id: unbrako.socket-head-cap-screw-inch, category: fastener, name: 'Socket head cap screw, inch, alloy steel (ASME
-        B18.3)', manufacturer: Unbrako, datasheet_url: 'https://unbrako.com/images/downloads/Unbrako_US_Product_Guide.pdf', sources: {
-        s1: {url: 'https://unbrako.com/images/downloads/engguide.pdf', kind: manual, retrieved: '2026-12-25'}, s2: {url: 'https://unbrako.com/images/downloads/Unbrako_US_Product_Guide.pdf',
+          source: s1, tap_drill_source: s2, clearance_source: s4, clearance_status: manufacturer_verified, pitch_dia_status: calculated},
+        {thread: M4, major_dia_mm: 4, pitch_mm: 0.7, pitch_dia_mm: 3.545, stress_area_mm2: 8.78, tap_drill_mm: 3.3, clearance_close_mm: 4.3,
+          clearance_normal_mm: 4.5, clearance_loose_mm: 4.8, status: manufacturer_verified, source: s1, tap_drill_source: s2, clearance_source: s4,
+          clearance_status: manufacturer_verified, pitch_dia_status: calculated}, {thread: M5, major_dia_mm: 5, pitch_mm: 0.8, pitch_dia_mm: 4.48,
+          stress_area_mm2: 14.2, tap_drill_mm: 4.2, clearance_close_mm: 5.3, clearance_normal_mm: 5.5, clearance_loose_mm: 5.8, status: manufacturer_verified,
+          source: s1, tap_drill_source: s2, clearance_source: s4, clearance_status: manufacturer_verified, pitch_dia_status: calculated},
+        {thread: M6, major_dia_mm: 6, pitch_mm: 1.0, pitch_dia_mm: 5.35, stress_area_mm2: 20.1, tap_drill_mm: 5.0, clearance_close_mm: 6.4,
+          clearance_normal_mm: 6.6, clearance_loose_mm: 7.0, status: manufacturer_verified, source: s1, tap_drill_source: s2, clearance_source: s4,
+          clearance_status: manufacturer_verified, pitch_dia_status: calculated}, {thread: M8, major_dia_mm: 8, pitch_mm: 1.25, pitch_dia_mm: 7.188,
+          stress_area_mm2: 36.6, tap_drill_mm: 6.8, clearance_close_mm: 8.4, clearance_normal_mm: 9.0, clearance_loose_mm: 10.0, status: manufacturer_verified,
+          source: s1, tap_drill_source: s2, clearance_source: s4, clearance_status: manufacturer_verified, pitch_dia_status: calculated}],
+      notes: 'Clearances are the fine, medium and coarse series of ISO 273-1979. IS 1821-1987 (s4) reprints that standard whole, and
+        a distributor (s3) gives the same numbers. The standard adds, for information, the tolerance H14 for the coarse series: 0.30
+        mm more for holes of 3 to 6 mm, and 0.36 mm for 6 to 10 mm. The screw maker (s1) prints slightly different values for M3 to
+        M8 (for example M3 close 3.4, normal 3.7).'}, {id: unbrako.socket-head-cap-screw-inch, category: fastener, name: 'Socket head
+        cap screw, inch, alloy steel (ASME B18.3)', manufacturer: Unbrako, datasheet_url: 'https://unbrako.com/images/downloads/Unbrako_US_Product_Guide.pdf',
+      sources: {s1: {url: 'https://unbrako.com/images/downloads/engguide.pdf', kind: manual, retrieved: '2026-12-25'}, s2: {url: 'https://unbrako.com/images/downloads/Unbrako_US_Product_Guide.pdf',
           kind: datasheet, retrieved: '2026-12-25'}}, values: {ultimate_tensile_min: {value: 190, unit: ksi, status: manufacturer_verified,
           source: s1, note: sizes through 1/2 in}, yield_min: {value: 170, unit: ksi, status: manufacturer_verified, source: s1}}, options: [
         {size: 4-40, head_dia_max_in: 0.183, head_dia_min_in: 0.176, head_height_max_in: 0.112, head_height_min_in: 0.108, hex_key: 3/32,
@@ -584,22 +587,27 @@
         at the corners, but a .519 groove would not touch the flats.'}, {id: mcmaster.press-fit-drill-bushing, category: tool, name: Press
         fit drill bushing (ANSI type P and H), manufacturer: McMaster-Carr, product_url: 'https://www.mcmaster.com/bearings/id~0-201/',
       sources: {s1: {url: 'https://www.mcmaster.com/bearings/id~0-201/', kind: product_page, retrieved: '2026-12-25'}, s2: {url: 'https://www.carrlane.com/engineering-resources/technical-information/manual-workholding/drill-bushings/installation-and-technical-data',
-          kind: manual, retrieved: '2026-12-25'}}, values: {bore_tolerance: {value: +.0001/+.0004, unit: in, status: manufacturer_verified,
-          source: s1, note: the .257 in (F) bore is +.0001/+.0005}, od_oversize_small: {value: +.0013/+.0016, unit: in, status: manufacturer_verified,
-          source: s1, note: '1/4, 5/16 and 3/8 in OD'}, od_oversize_half: {value: +.0014/+.0017, unit: in, status: manufacturer_verified,
-          source: s1, note: 1/2 in OD}, hardness: {value: 61, unit: HRC, status: manufacturer_verified, source: s1}, length_rule: {
-          value: 2.0, unit: '', status: manufacturer_verified, source: s2, note: times the hole diameter. recommended guide length},
-        chip_clearance_aluminum: {value: 1.0, unit: '', status: manufacturer_verified, source: s2, note: times the drill diameter. at
-            least one drill diameter for aluminium and steel}, steel_plate_hole_3_8: {value: .3757-.3760, unit: in, status: manufacturer_verified,
-          source: s2, note: 'reamed hole in steel or iron, not for printed plastic'}}, options: [{part_number: 8491A038, drill: '#30',
-          bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 0.25, style: headless press fit (P), status: manufacturer_verified,
-          source: s1}, {part_number: 8491A058, drill: '#30', bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 0.375, style: headless
-            press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A078, drill: '#30', bore_in: 0.1285, od: 1/4,
-          od_nominal_in: 0.25, length_in: 0.5, style: headless press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A067,
-          drill: '#30', bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 0.75, style: headless press fit (P), status: manufacturer_verified,
+          kind: manual, retrieved: '2026-12-25'}, s3: {url: 'https://www.mcmaster.com/bearings/id~0-1495/', kind: product_page, retrieved: '2026-12-26'}},
+      values: {bore_tolerance: {value: +.0001/+.0004, unit: in, status: manufacturer_verified, source: s1, note: the .257 in (F) bore
+            is +.0001/+.0005}, od_oversize_small: {value: +.0013/+.0016, unit: in, status: manufacturer_verified, source: s1, note: '1/4,
+            5/16 and 3/8 in OD'}, od_oversize_half: {value: +.0014/+.0017, unit: in, status: manufacturer_verified, source: s1, note: 1/2
+            in OD}, hardness: {value: 61, unit: HRC, status: manufacturer_verified, source: s1}, length_rule: {value: 2.0, unit: '',
+          status: manufacturer_verified, source: s2, note: times the hole diameter. recommended guide length}, chip_clearance_aluminum: {
+          value: 1.0, unit: '', status: manufacturer_verified, source: s2, note: times the drill diameter. at least one drill diameter
+            for aluminium and steel}, steel_plate_hole_3_8: {value: .3757-.3760, unit: in, status: manufacturer_verified, source: s2,
+          note: 'reamed hole in steel or iron, not for printed plastic'}}, options: [{part_number: 8491A038, drill: '#30', bore_in: 0.1285,
+          od: 1/4, od_nominal_in: 0.25, length_in: 0.25, style: headless press fit (P), status: manufacturer_verified, source: s1},
+        {part_number: 8491A058, drill: '#30', bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 0.375, style: headless press
+            fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A078, drill: '#30', bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25,
+          length_in: 0.5, style: headless press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A067, drill: '#30',
+          bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 0.75, style: headless press fit (P), status: manufacturer_verified,
           source: s1}, {part_number: 8491A779, drill: '#30', bore_in: 0.1285, od: 1/4, od_nominal_in: 0.25, length_in: 1.0, style: headless
             press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A032, drill: '#30', bore_in: 0.1285, od: 5/16,
-          od_nominal_in: 0.3125, length_in: 0.5, style: headless press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A094,
+          od_nominal_in: 0.3125, length_in: 0.5, style: headless press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A656,
+          drill: '#25', bore_in: 0.1495, od: 5/16, od_nominal_in: 0.3125, length_in: 0.375, style: headless press fit (P), status: manufacturer_verified,
+          source: s3}, {part_number: 8491A028, drill: '#25', bore_in: 0.1495, od: 5/16, od_nominal_in: 0.3125, length_in: 0.5, style: headless
+            press fit (P), status: manufacturer_verified, source: s3}, {part_number: 96511A503, drill: '#25', bore_in: 0.1495, od: 5/16,
+          od_nominal_in: 0.3125, length_in: 0.75, style: headless press fit (P), status: manufacturer_verified, source: s3}, {part_number: 8491A094,
           drill: '#21', bore_in: 0.159, od: 5/16, od_nominal_in: 0.3125, length_in: 0.375, style: headless press fit (P), status: manufacturer_verified,
           source: s1}, {part_number: 8491A104, drill: '#21', bore_in: 0.159, od: 5/16, od_nominal_in: 0.3125, length_in: 0.5, style: headless
             press fit (P), status: manufacturer_verified, source: s1}, {part_number: 8491A114, drill: '#21', bore_in: 0.159, od: 5/16,

@@ -43,7 +43,7 @@ from frccad.calc.fasteners import (
     material_kind,
 )
 from frccad.catalog.registry import component
-from frccad.checks.manufacturing import drill_for
+from frccad.checks.manufacturing import SAME_DRILL, drill_for
 from frccad.core import geometry
 from frccad.core.assembly import Assembly, Contact, Node, Placed, Ref
 from frccad.core.features import DrilledHole, MadePart, Through
@@ -878,14 +878,44 @@ def roomy_hole(screw_thread: str) -> Hole:
     the threads of a gearbox or a tube plug, and then ASME B18.3 gives the larger "normal fit": Unbrako
     Engineering Guide page 82. For a #10 that is 0.221 in, and 7/32 in is the drill that everybody has beside
     it. Each hole may be 0.37 mm off, against 0.08 mm in a #9 hole, and a printed guide is good to 0.30 mm.
-    The head of the screw still covers the hole all round. Metric threads get the medium fit of ISO 273.
+    The head of the screw still covers the hole all round. Metric threads get the medium series of ISO 273, or
+    the coarse one where medium forgives less than a guide needs: #25 for M3.
+
+    A larger hole is worth nothing when no guide can place it. So only sizes count that have a drill bushing
+    in the catalog, or a pilot. A thread that has no such size keeps its close hole.
     """
-    size = thread(screw_thread)
+    from frccad.team.profile import Accuracy, load_profile
+
+    size, needed = thread(screw_thread), load_profile().accuracy[Accuracy.GUIDE].value
+    guided = [d for low, high in _wide_holes(size.name) if (d := _guided_drill(low, high))]
+    if not guided:
+        return size.hole("close")
+    enough = [d for d in guided if (d - size.major) / 2 >= needed]
+    return Hole(min(enough, default=max(guided)), for_fastener=size.name)
+
+
+def _wide_holes(name: str) -> list[tuple[float, float]]:
+    """The standard's sizes above a close hole, each with the largest that it still allows."""
     for row in component("generic.thread-and-hole-table-inch").record.options:
-        if row["thread"] == size.name:
-            wide = inch(row["clearance_asme_normal_in"])
-            return Hole(drill_for(wide).diameter, for_fastener=size.name)
-    return size.hole("free")
+        if row["thread"] == name:
+            return [(inch(row["clearance_asme_normal_in"]),) * 2]
+    for row in component("generic.thread-and-hole-table-metric").record.options:
+        if row["thread"] == name:
+            medium, coarse = row["clearance_normal_mm"], row["clearance_loose_mm"]
+            return [(medium, medium), (coarse, coarse + (0.30 if coarse <= 6 else 0.36))]  # H14
+    return []
+
+
+def _guided_drill(low: float, high: float) -> float | None:
+    """A drill for a hole between these sizes that a printed guide can place, or None.
+
+    It has a bushing of its own, or one for a pilot of at most 80 % of its size, as ``fab.shop`` picks them.
+    """
+    bores = [inch(r["bore_in"]) for r in component("mcmaster.press-fit-drill-bushing").record.options]
+    if own := [b for b in bores if low - SAME_DRILL <= b <= high + SAME_DRILL]:
+        return min(own)
+    drill = drill_for(low).diameter
+    return drill if min(bores) <= 0.8 * drill else None
 
 
 def _is_threaded_by_a_maker(plan: _Plan) -> bool:
