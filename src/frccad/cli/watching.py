@@ -99,11 +99,7 @@ def _build(
                 if changed and (concerns(changed) or now - start > 5 * LONG):
                     _stop(child)
                     raise _OutdatedError
-                if (tens := int(now - start) // 10 * 10) >= 20:
-                    said = f"{message} It has taken {tens} s so far."
-                    if tens >= LONG:
-                        said += " If the design never ends, correct it and save it: then it starts again."
-                    server.status = "building", said
+                server.status = "building", message + _so_far(now - start)
     try:
         answer: dict[str, Any] = json.loads(out)
     except ValueError:  # it was stopped, or Python itself broke down
@@ -131,6 +127,14 @@ def _concerns(target: str) -> Callable[[Iterable[Path]], bool]:
     if text is None:
         return any
     return lambda changed: any(f == own or re.search(rf"\b{re.escape(f.stem)}\b", text) for f in changed)
+
+
+def _so_far(seconds: float) -> str:
+    tens = int(seconds) // 10 * 10
+    if tens < 20:
+        return ""
+    said = f" It has taken {tens} s so far."
+    return said if tens < LONG else said + " If the design never ends, correct it and save it: then it starts again."
 
 
 def _stop(child: subprocess.Popen[str]) -> None:

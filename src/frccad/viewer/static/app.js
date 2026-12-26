@@ -470,15 +470,16 @@ function showMeasurement() {
   } else {
     const m = measure(...picks);
     const slanted = m.faces > 0.005 && m.along > 0.005;
+    const say = (mm) => (m.rough ? "about " : "") + length(mm);
     lines.unshift(
-      el("p", { class: "big", id: "distance" }, (m.rough ? "about " : "") + length(m.distance)),
+      el("p", { class: "big", id: "distance" }, say(m.distance)),
       slanted ? el("p", { class: "note" }, "The two places are in different faces, so this is the slanted distance.") : "",
       list([
-        ["Between faces", m.faces === null ? null : length(m.faces)],
-        ["Along the faces", slanted ? length(m.along) : null],
-        ["Along X", length(m.delta.x)],
-        ["Along Y", length(m.delta.y)],
-        ["Along Z", length(m.delta.z)],
+        ["Between faces", m.faces === null ? null : say(m.faces)],
+        ["Along the faces", slanted ? say(m.along) : null],
+        ["Along X", say(m.delta.x)],
+        ["Along Y", say(m.delta.y)],
+        ["Along Z", say(m.delta.z)],
       ]),
       stage.explode ? el("p", { class: "note" }, "The parts are drawn pulled apart. These are the distances when assembled.") : "",
     );

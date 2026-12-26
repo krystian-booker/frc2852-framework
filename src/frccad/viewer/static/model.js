@@ -415,7 +415,7 @@ function getOrAdd(map, key, make) {
 
 /**
  * `points` are the ends of all sharp edges that are not on a circle, each with whether it is a `corner`: a place
- * where three or more edges meet. `circles` are the round edges, each with its `center`, `radius`, `axis` and `rim`,
+ * where three or more edges meet. `circles` are the round edges, each with its `center`, `radius`, `normal` and `rim`,
  * whether it is a `hole`, and the outward normal of the `face` that it lies in, or null when no flat face has it.
  */
 function snapPoints(shape) {
@@ -464,7 +464,7 @@ function snapPoints(shape) {
     if (!circle) continue;
     const inward = circle.center.clone().sub(n).normalize();
     n.fromArray(normal, i * 3);
-    if (Math.abs(n.dot(circle.axis)) > 0.9999) circle.face = n.clone();
+    if (Math.abs(n.dot(circle.normal)) > 0.9999) circle.face = n.clone();
     else if (n.dot(inward) > 0.05) circle.hole = true;
   }
   return {
@@ -484,7 +484,7 @@ function fitCircle(points) {
     .divideScalar(2 * n.lengthSq()).add(a);
   const radius = center.distanceTo(a);
   const round = points.every((p) => Math.abs(p.distanceTo(center) - radius) < 0.01);
-  return round ? { center, radius, axis: n.normalize(), rim: points, hole: false, face: null } : null;
+  return round ? { center, radius, normal: n.normalize(), rim: points, hole: false, face: null } : null;
 }
 
 /** A row-major 3x4 list, as the GLB stores frames. */

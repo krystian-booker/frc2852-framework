@@ -82,7 +82,7 @@ function roundEdge(view, part, circle) {
   const matrix = part.drawn();
   const center = circle.center.clone().applyMatrix4(matrix);
   if (!isKept(view, center) || awayFrom(view, center) > REACH + (1.5 * circle.radius) / stage.pixelAt(center)) return [];
-  const inward = circle.axis.clone().transformDirection(matrix);
+  const inward = circle.normal.clone().transformDirection(matrix);
   if (inward.dot(ray.direction) < 0) inward.negate();
   let depth = null;
   const mouth = circle.hole ? ray.intersectPlane(new Plane().setFromNormalAndCoplanarPoint(inward, center), new Vector3()) : null;
