@@ -842,10 +842,8 @@ def mouths(placed) -> list[tuple[list[float], list[float], float]]:
 
 
 @pytest.mark.browser
-@pytest.mark.parametrize(
-    ("design", "at_least"), [("demo_elevator", 1000), ("defects/mid_travel_collision", 1000)]
-)
-def test_measure_agrees_with_the_design_at_every_hole_of_its_made_parts(bench, design, at_least) -> None:
+@pytest.mark.parametrize("design", ["demo_elevator", "defects/mid_travel_collision"])
+def test_measure_agrees_with_the_design_at_every_hole_of_its_made_parts(bench, design) -> None:
     assembly = load_design(design, {}).assembly
     bench.start(assembly)
     made = {p.part.key: p for p in assembly.parts() if isinstance(p.part, MadePart) and p.part.holes}
@@ -863,7 +861,7 @@ def test_measure_agrees_with_the_design_at_every_hole_of_its_made_parts(bench, d
         if not (right or (beside and (not on_face or abs(np.dot(off, way)) < 0.03))):
             wrong.append((path, view, i, beside, kind, place, middle))
     assert not wrong
-    assert len(clicks) > at_least
+    assert len(clicks) > 3000
 
 
 @pytest.mark.browser

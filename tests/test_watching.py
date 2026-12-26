@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -166,6 +167,31 @@ def test_a_viewer_that_another_program_stops_leaves_nothing_behind(project) -> N
         viewer.terminate()
         assert viewer.wait(30) == 0
     assert not list((project / "temporary").glob("frccad-viewer-*"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a program without asking it")
+def test_a_command_that_another_program_stops_ends_tidily(project) -> None:
+    """The viewer stops a build that is out of date, and its helpers must not go on by themselves."""
+    (project / "designs" / "slow.py").write_text("""
+import time
+from pathlib import Path
+
+
+def design():
+    try:
+        Path("started").touch()
+        time.sleep(60)
+    finally:
+        Path("tidy").touch()
+""")
+    with subprocess.Popen([sys.executable, "-m", "frccad.cli.main", "build", "slow", "--json"]) as build:
+        end = time.monotonic() + 30
+        while not (project / "started").exists():
+            assert time.monotonic() < end
+            time.sleep(0.05)
+        build.terminate()
+        assert build.wait(20) == 128 + signal.SIGTERM
+    assert (project / "tidy").exists()
 
 
 def test_a_build_that_breaks_down_is_a_failure_and_not_an_endless_wait(project, monkeypatch) -> None:
