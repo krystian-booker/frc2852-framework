@@ -118,7 +118,7 @@ def _build(
 def _concerns(target: str) -> Callable[[Iterable[Path]], bool]:
     """Tells whether a change makes the build of a design useless: in its own file, or in one that it names.
 
-    Any other change waits for the end of the build, because somebody may be at work on another design all the time.
+    Any other change waits for the end of the build: somebody may be at work on another design all the time.
     """
     own = text = None
     with contextlib.suppress(DesignError, OSError):
@@ -133,8 +133,10 @@ def _so_far(seconds: float) -> str:
     tens = int(seconds) // 10 * 10
     if tens < 20:
         return ""
-    said = f" It has taken {tens} s so far."
-    return said if tens < LONG else said + " If the design never ends, correct it and save it: then it starts again."
+    advice = (
+        " If the design never ends, correct it and save it: then it starts again." if tens >= LONG else ""
+    )
+    return f" It has taken {tens} s so far.{advice}"
 
 
 def _stop(child: subprocess.Popen[str]) -> None:

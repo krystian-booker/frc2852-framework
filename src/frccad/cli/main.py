@@ -90,7 +90,7 @@ def _about(d: Any) -> dict[str, Any]:
 
 
 def _boxes(d: Any, season: int | None = None) -> list[Any]:
-    """What the viewer draws round a design: its keep-out zones, and the size limits when it names a season."""
+    """What the viewer draws round a design: its keep-out zones, and the size limits of its season."""
     from frccad.rules.overlays import season_overlays
     from frccad.rules.registry import SeasonDataError
     from frccad.values import MissingDataError
@@ -283,9 +283,7 @@ def render(
     hide: Annotated[list[str] | None, typer.Option("--hide", help="leave these parts out")] = None,
     explode: Annotated[float, typer.Option("--explode", min=0, help="0 is assembled, 1 is far apart")] = 0.0,
     travel: Annotated[str | None, typer.Option("--travel", help="show this joint in six places")] = None,
-    problems: Annotated[
-        int, typer.Option("--problems", min=0, help="close-ups of the N worst findings")
-    ] = 0,
+    problems: Annotated[int, typer.Option("--problems", min=0, help="close-ups of the N worst findings")] = 0,
     maker_cad: MakerCad = False,
     out: Out = None,
     as_json: Json = False,

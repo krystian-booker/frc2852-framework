@@ -12,6 +12,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -400,7 +401,7 @@ def test_heading_lists_only_the_joints_that_are_away_from_home(heading) -> None:
     for i in range(8):
         hand = a.add(block(RED), f"hand{i}")
         a.mount(hand["bottom"], base["top"].shifted(x=60 * i), joint=Joint(f"j{i}", "revolute", -90, 90))
-    small = {"size": (900, 400)}
+    small: dict[str, Any] = {"size": (900, 400)}
     assert "every joint at home" in heading(r.render, a, ["iso"], **small)
     said = heading(r.render, a, ["iso"], pose={"j6": 45, "j7": 100}, **small)
     assert "j7 100.0° OUTSIDE LIMITS, j6 45.0°" in said
@@ -490,7 +491,7 @@ def test_overlap_shows_in_a_section_and_contact_does_not(can_render, tmp_path) -
 
 @pytest.mark.browser
 def test_a_cut_beside_everything_is_refused(can_render, tmp_path) -> None:
-    small = {"size": (400, 300)}
+    small: dict[str, Any] = {"size": (400, 300)}
     with pytest.raises(BrowserError, match=r"x = 200\.5 mm misses .* from -120\.0 to 120\.0 mm"):
         r.render(markers(), ["right"], tmp_path, section="x=200.5", **small)
     with pytest.raises(BrowserError, match="misses everything"):
@@ -508,12 +509,13 @@ def test_a_cut_beside_everything_is_refused(can_render, tmp_path) -> None:
 
 @pytest.mark.browser
 def test_a_wrong_value_is_refused_and_does_not_spoil_the_next_picture(can_render, tmp_path) -> None:
-    look = {"size": (400, 300)}
+    look: dict[str, Any] = {"size": (400, 300)}
     before = r.render(markers(), ["iso"], tmp_path, **look)[0].read_bytes()
-    for wrong in (
+    mistakes: list[dict[str, Any]] = [
         {"style": "wire"}, {"show": ["axis"]}, {"explode": -1}, {"explode": float("nan")}, {"size": (0, 300)},
         {"section": "y=nan"}, {"pose": {"lift": float("inf")}},
-    ):  # fmt: skip
+    ]  # fmt: skip
+    for wrong in mistakes:
         with pytest.raises(ValueError, match=r"no style|no extra|explode|width|section|needs a number"):
             r.render(arm(), ["iso"], tmp_path, **{**look, **wrong})
     with pytest.raises(ValueError, match="no section axis 'q'"):
@@ -527,7 +529,8 @@ def test_a_wrong_value_is_refused_and_does_not_spoil_the_next_picture(can_render
 
 @pytest.mark.browser
 def test_a_close_up_without_its_parts_is_refused(heading, tmp_path) -> None:
-    problem, small = error("too close", "one", "inner/hub", at=(0, 0, 60)), {"size": (400, 300)}
+    problem = error("too close", "one", "inner/hub", at=(0, 0, 60))
+    small: dict[str, Any] = {"size": (400, 300)}
     with pytest.raises(r.NotShownError, match="one and inner/hub would not be in the picture"):
         r.close_up(arm(), problem, tmp_path / "a.png", isolate=["base"], **small)
     said = heading(r.close_up, arm(), problem, hide=["inner"], **small)
@@ -540,7 +543,7 @@ def test_legend_says_that_it_does_not_name_every_part(heading) -> None:
     a = Assembly("row")
     for i in range(8):
         a.add(block("#888888"), f"p{i}", at=Frame.at(x=60 * i))
-    small = {"size": (800, 400)}
+    small: dict[str, Any] = {"size": (800, 400)}
     said = heading(r.render, a, ["top"], highlight=[f"p{i}" for i in range(8)], **small)
     assert "p3 | and 4 more. Some share a colour" in said
     assert (
@@ -553,7 +556,7 @@ def test_legend_says_that_it_does_not_name_every_part(heading) -> None:
 @pytest.mark.browser
 def test_isolate_hide_highlight_and_their_mistakes(can_render, tmp_path) -> None:
     a = markers()
-    small = {"size": (400, 340)}
+    small: dict[str, Any] = {"size": (400, 340)}
     only = pixels(r.render(a, ["iso"], tmp_path / "1", isolate=["up", "forward"], hide=["for*"], **small)[0])
     assert blob(only, BLUE)[2]
     assert not blob(only, RED)[2]
@@ -963,9 +966,7 @@ def test_page_gives_the_real_size_of_what_is_selected(bench) -> None:
     for name in ("tube", "block"):
         bench.run(f"[...document.querySelectorAll('.row .label')].find(e => e.textContent === {name!r})"
                   f".dispatchEvent({shift})")  # fmt: skip
-    wide = (
-        20 + 200 * np.cos(np.pi / 6) + 12.7 * np.sin(np.pi / 6)
-    )  # the block, then the tube
+    wide = 20 + 200 * np.cos(np.pi / 6) + 12.7 * np.sin(np.pi / 6)  # the block, then the tube
     assert bench.selected() == ["tube", "block"]
     assert f"Overall size\nabout {wide / 25.4:.2f} × " in bench.text("#details").replace("\n\n", "\n")
 
