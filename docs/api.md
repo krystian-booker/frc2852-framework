@@ -12,6 +12,7 @@ Assemblies: parts joined by their interfaces.
 
 - `AssemblyError`: The assembly was described in a way that cannot be built.
 - `Joint(name, kind, lower, upper, home=, follows=, ratio=, offset=)`: A powered or free motion about, or along, the Z axis of the interface that is joined *to*.
+  - `.curve()`: (value, real degrees or mm) in small steps, when :meth:`motion` is not simply the value.
 - `Ref(node, name, local=)`: One interface of one node, optionally moved along its own axes.
   - `.frame`: The interface in its node's coordinates.
 - `Join(moving, fixed, link, style, places, joint=, contact=, note=)`: A relationship between two interfaces.
@@ -137,7 +138,51 @@ Bumpers for a rectangular frame: two U-shaped halves of plywood and foam that bo
   - `.from_season(season, *, allow_estimates=)`: Read the limits from a season package.
 - `BumperFoam(component_id=, length)`: A length of bumper foam lying along X, with its inner face at z=0 and its height along Y.
 - `GapPad(thickness, hole, size=)`: A printed pad that fills the gap between the frame and the board at a bolt.
-- `bumpers(*, length, width, rules, front_bolts, side_bolts, bolt_height, foam=, backing=, gap=, split=, screw=, backing_material=)`: Two equal halves, front and back, round a `length` x `width` frame (outside sizes, X and Y).
+- `TeeNut(component_id=, part_number=)`: A tee nut pressed into wood.
+  - `.for_board(thickness)`: The longest one that leaves 1/8 in of wood in front of its barrel.
+  - `.barrel`: Length of thread, from the wood's surface inwards.
+  - `.hole`: What to drill through the wood.
+  - `.mass()`: From its drawn shape, without the four small prongs.
+- `bumpers(*, length, width, rules, front_bolts, side_bolts, bolt_height, foam=, backing=, gap=, split=, backing_material=)`: Two equal halves, front and back, round a `length` x `width` frame (outside sizes, X and Y).
+
+### `frccad.generators.conveyor`
+
+Rollers in a row that move game pieces along a wall, linked so that one motor turns them all.
+
+- `PieceFlow(surface_speed_m_s, piece_speed_m_s, piece_spin_rpm, pieces_per_second)`: The most that a row of rollers can pass.
+- `piece_flow(*, surface_speed_m_s, piece, lanes=, wall_speed_m_s=)`: Speed of the pieces, and how many pass a point in a second at most.
+- `surface_speed_for(*, pieces_per_second, piece, lanes=, wall_speed_m_s=)`: The least surface speed, in m/s, at which this many pieces could pass: the opposite of piece_flow.
+- `longest_spacing(*, piece, squeeze, wheel, grip=)`: How far apart two rollers may be so that a ball never loses them both, in mm.
+- `hopper_lead_in(*, piece, squeeze, wheel, slope)`: How far the wall must reach back from the first roller to meet a hopper floor that slopes down to it.
+- `wall_stiffness(*, thickness, every, piece, material=)`: Newtons that push a flat wall back by 1 mm, halfway between two tubes that are `every` mm apart.
+- `Link(option)`: A belt or chain between two equal rollers.
+  - `.lane`: Length of shaft that one belt needs.
+  - `.room(lanes)`: Shaft to leave outside the start plate: `roller(start_outboard=link.room(2))`.
+- `plan_link(*, spacing, torque_nm, speed_rpm, kinds=, availability=)`: Choose a belt or chain that makes two rollers turn together, at `spacing` mm or a little closer.
+- `link_rollers(assembly, first, second, link, *, lane=, name=)`: Put a pulley on each of two placed rollers, outside the start plate, and run a belt round them.
+- `Row(rollers, belts, centres, headings, link, start, end, gap)`: What :func:`roller_row` built.
+  - `.wheel`: Diameter of the biggest thing on the rollers.
+  - `.spot(x, y)`: A point on the start plate.
+- `roller_row(assembly, start, end, *, link, headings, carries, at=, drive=, driven=, turn=, name=)`: Hang equal rollers between two plates, one `link.spacing` after the other, and link them all.
+- `Channel(row, piece, squeeze, side=, lead_in=, lead_out=)`: The space between a row and the wall opposite it.
+  - `.out`: +1 when the wall is on the left of the row, -1 when it is on the right.
+  - `.bends`: How far the row turns at each roller between two others.
+  - `.reach`: From a roller's axis to the wall.
+  - `.runs()`: The straight parts: (first roller, last roller, heading), with rollers counted from 0.
+  - `.beside(roller, heading, along, out)`: The point `along` mm further than a roller, and `out` mm from the row towards the wall.
+  - `.path(*, before=, after=, step=)`: Where the middle of a ball goes while it touches the wall.
+- `CurvedSheet(radius, angle, width, thickness, stations, material=)`: A flat polycarbonate rectangle that its screws hold in a curve.
+  - `.flat_length`: Along the curve before bending, at the middle of the thickness, which does not stretch.
+  - `.as_cut()`: The part as it lies on the bench: a flat plate, with `top` the side that will be the back.
+- `tightest_curve(thickness)`: The smallest radius that cold polycarbonate may be held in, from a sheet supplier's guide.
+- `flat_wall(assembly, start, end, line, *, thickness=, every=, name=)`: A polycarbonate sheet between two side plates, on tubes that hold it from behind.
+- `curved_wall(assembly, start, end, *, centre, radius, angles, thickness=, name=)`: A polycarbonate sheet sprung into part of a circle, on tubes behind it.
+- `wall(assembly, channel, *, thickness=, curve_thickness=, name=)`: The wall opposite a row: a flat sheet beside each straight part, and a curved one round each bend.
+- `Hopper(floor, front, path, rest)`: Two walls between the side plates.
+- `hopper(assembly, channel, *, slope, height, thickness=, name=)`: The walls of a hopper that feeds a channel whose wall lies level under the first roller.
+- `Step(at, wheels, blocked_by)`: What a piece touches at one place: the wheels that drive it, and anything else, which is in its way.
+- `walk(assembly, row, piece, path, *, across)`: Carry a piece along a path and note what it touches.
+- `trouble(steps)`: Where nothing drives the piece, and where something stops it.
 
 ### `frccad.generators.drives`
 
@@ -161,24 +206,53 @@ A swerve drivetrain from its outside size: frame, belly pan, four modules, batte
 
 - `Area(centre, size)`: A free rectangle on top of the belly pan, in drivetrain coordinates.
 - `SwerveDrivetrain`: What :func:`swerve_drivetrain` returns: an assembly that also knows its main sizes, in mm.
+  - `.circuits(prefix=, *, breaker_a=, wire_awg=)`: One circuit for each motor that carries its own controller.
   - `.wheel_contacts`: Where the wheels touch the floor, for `calc.stability`.
   - `.lowest`: The lowest part that is not a wheel, screws included, and its height above the floor on new tread.
   - `.ground_clearance`: Free height above the floor under everything but the wheels.
-- `swerve_drivetrain(*, length, width, ratio, motor, steer_motor=, wheel=, current_limit_a=, steer_current_limit_a=, wall=, rail_start=, crossmembers=, pan_thickness=, pan_material=, battery=, battery_at=, bumper_rules=, name=)`: A frame `length` (X) by `width` (Y) over the outside of its rails, with an MK4i in each corner.
+- `swerve_drivetrain(*, length, width, ratio, motor, steer_motor=, wheel=, current_limit_a=, steer_current_limit_a=, wall=, rail_start=, crossmembers=, pan_thickness=, pan_material=, battery=, battery_at=, bumper_rules=, front_bolts=, name=)`: A frame `length` (X) by `width` (Y) over the outside of its rails, with an MK4i in each corner.
 - `drill_at(unit, node, face, point, hole, why, through)`: Drill a made part where a point of the assembly lies on one of its faces.
 
 ### `frccad.generators.electronics`
 
-Printed trays and cradles for the control system.
+Trays, plates and cradles for the control system, and the cables between the devices.
 
 - `Spot(device, x, y, turn=)`: A device and where its centre goes on the tray.
-- `Seat(name, x, y, turn, size, holes=, hole=, fastener=, nut=, ties=)`: The place a tray gives one device.
+- `Seat(name, x, y, turn, size, holes=, hole=, fastener=, nut=, ties=, height=, screw=)`: The place a tray gives one device.
   - `.post`: Post diameter: the wall round the hole, or round the nut's corners where there is one.
   - `.corners(margin=)`: The footprint on the tray.
-- `seat_for(name, spot)`: Work out posts, nuts or cable ties from the device's `mount` interface.
+- `seat_for(name, spot, height=)`: Work out posts, nuts or cable ties from the device's `mount` interface.
 - `ElectronicsTray(size, seats, screws, screw=, thickness=, lift=)`: A flat printed plate with a seat for each device.
 - `electronics_tray(devices, *, size, screws=, screw=, thickness=, lift=, material=, name=)`: A printed tray carrying `devices`, centred on its own origin with its underside at z=0.
+- `fasten_devices(unit)`: Add the screws and nuts that hold the devices of a tray, plate or bracket, and return their names.
+- `electronics_plate(devices, *, size=, outline=, thickness=, material=, name=)`: A flat plate, cut by hand, that carries `devices` on its top face.
+- `cable(assembly, start, end, *, gauge_awg, via=, conductors=, straight=, name, tags=)`: A cable between two connectors, through the points `via` in the assembly's coordinates.
+- `LightBracket(light, drop=, wall=, apart=)`: A printed shelf that holds a robot signal light beside a post, with room for its terminals under it.
+  - `.reach`: From the post to the middle of the light, which leaves room for a rivet tool.
+- `radio_mast(assembly, rail, *, at, radio_from, front, radio=, light=, name=)`: A 2 x 1 tube standing on `rail`, with the radio on its front and the signal light behind its top.
 - `cradle(device, *, name=, screw=, material=)`: A small tray for one device, with a screw tab at each side.
+
+### `frccad.generators.elevator`
+
+An elevator of nested 1x2 tube stages on REV bearing blocks, lifted by chain from one MAXPlanetary.
+
+- `Stage`: Two uprights with cross tubes between them.
+  - `.inside`: Between the uprights.
+  - `.uprights`: Each upright, and which way along Y is outward from it.
+  - `.face(node, name, point)`: The spot on a part's face nearest to a point in this stage's coordinates.
+- `stage(name, *, outside, length, crosses, number=)`: A frame of 1x2 tube.
+- `bearing_blocks(frame, at, *, inward)`: A pair of REV bearing blocks on each upright, reaching towards the next stage in or out.
+- `stop_pucks(frame, at, *, inward, over_end=)`: A stop puck on each upright, in the gap to the next stage.
+- `slide(assembly, moving, landing, *, joint, gap=)`: Let a stage slide straight up from `landing`, the top of a cross tube it comes to rest on.
+- `rear_bar(frame, name, at)`: A cross tube behind the uprights, between two side plates, so that everything can pass in front.
+- `idler(frame, tube, face, y, *, out, name, tags)`: A sprocket on a short hex shaft that runs in two bearings, one in each wall of a cross tube.
+- `chain_loop(frame, links, on, name)`: A chain round two sprockets, with an interface for each straight run.
+- `chain_tab(frame, tube, face, y, *, out, beside, name, turnbuckle=, pitches=)`: A plate that takes both ends of a chain, held off a cross tube by a printed block.
+- `ride(assembly, stage_node, riders, strand)`: Claim that a tab and all that goes with it lies on a strand, at every height.
+- `Lift(fixed, stages, joint, travel, drive, model, strands, notes=)`: What :func:`elevator` built.
+  - `.motion()`: The motor and gearbox, for `lift` and `travel_time` of :mod:`frccad.calc.elevator`.
+  - `.seconds`: The least time from the bottom to a stop at the top, at the current limit throughout.
+- `elevator(assembly, *, width, travel, carried_kg, seconds, stages=, legs=, motors=, current_limit_a=, hold_unpowered=, availability=, at=, name=)`: Build a whole elevator into `assembly`: frame, moving stages, bearings, stops, chains and drive.
 
 ### `frccad.generators.fastening`
 
@@ -202,6 +276,38 @@ Bolting and riveting parts together: holes, screws, nuts and washers from one ho
 - `rivet(assembly, pattern, through, *, points=, only=, diameter=, body=, head_on=, only_here=, name=)`: Rivet parts together through a hole pattern, one wall of each part.
 - `mount_and_fasten(assembly, moving, onto, *, also_through=, gap=, turn=, **options)`: `assembly.mount(moving, onto)`, then `fasten` the two together.
 
+### `frccad.generators.linkage`
+
+A four-bar linkage: two bars that swing on the frame, and a coupler between their far ends.
+
+- `LinkageError`: The bars cannot be put together, or cannot reach a position.
+- `Mass(kg, x, y, on=)`: Something heavy on one member, at (x, y) with the linkage as drawn.
+- `Position(crank_pin, rocker_pin, coupler, rocker, transmission)`: The linkage with the crank turned.
+- `FourBar(rocker_pivot, crank_pin, rocker_pin)`: The four corners as drawn, in mm.
+  - `.of_lengths(*, rocker_pivot, crank, coupler, rocker, crank_deg, crossed=)`: From the lengths of the bars and the crank's direction.
+  - `.at(turn)`: Every corner with the crank `turn` degrees from where it is drawn.
+  - `.carried(point, on, turn)`: Where a point of one member goes.
+  - `.rates(turn)`: How fast the coupler and the rocker turn, for each degree of the crank.
+  - `.limits`: How far the crank can turn either way before the coupler and rocker come into line and it jams.
+  - `.dead_points`: Crank angles where the crank and the coupler are in line, so that the rocker stops and turns back.
+  - `.torque_nm(masses, turn, up=)`: Torque on the crank that holds the masses still, from the work they do.
+  - `.inertia_kg_m2(masses, turn)`: What the masses feel like at the crank.
+  - `.check_travel(lower, upper)`: Raise a LinkageError when the crank would jam between two angles.
+  - `.problems(lower, upper)`: What makes this a poor linkage over a travel that it can make.
+  - `.text(lower, upper)`: The linkage over a travel, in words.
+- `FollowingJoint(four=, member=)`: A joint whose angle comes from the crank through the closed loop.
+  - `.turned(crank)`: The real angle of this joint in degrees.
+  - `.motion(value)`: The turn, in the frame of the join.
+  - `.curve()`: (value, real angle) at every half degree of the crank, for programs that cannot call `motion`.
+- `bars(length, *, over, stock=, width=, thickness=, material=, end=, brace_at=, name=, part_ids=)`: Two equal bars side by side, `over` mm wide outside, with `length` between the corners.
+- `expose_corners(unit, start, end, far)`: Name the four places where the axles go, on a member that you built yourself, such as a tray.
+- `room(width, *, driven=)`: How wide an outer member must be inside, round an inner one `width` mm wide.
+- `Linkage(four, crank, rocker, crank_face, crank_at, motor_face, plane)`: What :func:`linkage` built.
+  - `.weigh(assembly)`: Every part that moves, as a :class:`Mass`, and the names of the parts whose mass nobody recorded.
+- `linkage(assembly, four, *, start, end, crank, coupler, rocker, joint, axle_thread=, name=)`: Hang three members on a frame that is already placed, and close the loop.
+- `plan_linkage_drive(four, masses, lower, upper, *, seconds, motor_at, up=, **more)`: Choose a gearbox and chain that move the masses from one crank angle to the other in a given time.
+- `drive_linkage(assembly, made, drive, *, turn=, name=)`: Bolt a sprocket to the crank and the gearbox to the frame's end side, and run the chain between them.
+
 ### `frccad.generators.pivots`
 
 An arm that swings on a fixed axle, turned by a chain and a sprocket bolted to the arm.
@@ -220,11 +326,12 @@ Rollers on 1/2 in hex shaft between two side plates, and a motor that drives one
 
 - `Drum(length, tube=, outside_diameter=, inside_diameter=, sleeve=, hub=)`: A plain tube roller on two hubs.
 - `Roller`: A finished roller.
+  - `.start_outboard_at`: Where the room outside the start plate begins.
   - `.touch_diameter`: The biggest diameter on the shaft, before any squeeze.
   - `.rpm_for(speed_m_s)`: Shaft speed at which the biggest wheel's surface moves at `speed_m_s`.
   - `.surface_speeds_m_s(rpm)`: One for each thing carried.
   - `.inertia()`: Of everything that turns, about the shaft, in kg-m^2.
-- `roller(*, gap, carries, at=, plate=, outboard=, play=, spacer_material=, name=)`: A shaft with bearings, collars, spacers and whatever it `carries`.
+- `roller(*, gap, carries, at=, plate=, outboard=, start_outboard=, play=, spacer_material=, name=)`: A shaft with bearings, collars, spacers and whatever it `carries`.
 - `hang(assembly, roller_node, start, end)`: Put a roller between two plates, and drill the bearing holes in both.
 - `RollerDrive`: A gearbox and a belt or chain for a roller.
   - `.width`: Shaft length to leave outside the end plate: `roller(outboard=...)`.
@@ -243,12 +350,74 @@ Printed mounts for sensors, with the space each sensor looks through.
   - `.outline()`: The plate's corners: round every bolt, and under the whole encoder.
 - `encoder_mount(encoder, *, bolts, shaft_hole=, thickness=, screw=, material=)`: A Through Bore Encoder on a printed plate.
 
+### `frccad.generators.shooter`
+
+Flywheel shooters: a hood that a ball rolls along, a drive for the wheels, and the best shot to hope for.
+
+- `HoodPath(wheel_diameter, piece_diameter, squeeze, launch_deg, feed_deg=)`: How a ball rolls round the wheels against a hood behind them.
+  - `.radius`: From the wheels' axis to the side of the hood that the ball rolls on.
+  - `.piece_radius`: From the axis to the middle of the squeezed ball, when wheel and hood dent it equally.
+  - `.start_deg`: Where the hood's curve starts, from x towards y.
+  - `.sweep`: Degrees of hood that the ball rolls along.
+  - `.friction_to_draw_in`: Friction with which the wheels draw a resting ball in, even if the hood is slippery.
+  - `.piece_at(angle)`: The middle of the ball when it is `angle` degrees round from x towards y.
+  - `.pull_needed_n(*, piece_mass_kg, exit_speed_m_s, piece_inertia_factor=)`: Average pull of the wheels on the ball for it to stop slipping just as it leaves.
+  - `.clear_beyond(diameter)`: How far from the ball's middle, along the shaft, a disc this big is out of its reach.
+- `CurvedSheet(radius, sweep, bays, width, lead_in=, thickness=, material=)`: Thin polycarbonate, cut and drilled flat, that its screws then hold in a curve.
+  - `.tightest`: Inside radius of the curve between two rows.
+  - `.rows`: (distance along the flat sheet, degrees round the curve) of each row of screws.
+  - `.length`: Of the flat sheet.
+  - `.row_at(i, above=)`: At row `i`, from 0, and `above` mm outside the inner surface: X along the sheet, Z outwards.
+  - `.flat()`: The part to cut and drill, before it is curved.
+- `HoodJournal(stand_off, plate=, material=)`: A printed flange with a stub that the side of a hood turns on.
+  - `.stub`: Diameter that the hood turns on: a sliding fit in the hole for a bearing.
+- `hood_sheet(path, *, width, thickness=, lead_in=, name=)`: The sheet for a path, with as many rows of screws as it needs.
+- `fit_hood(assembly, path, right, left, *, thickness=, lead_in=, wall=, name=)`: Put a curved sheet between two plates, on 1 in square tubes that are screwed to both.
+- `hood_room(lane)`: How far apart the uprights of a :func:`swinging_hood` must be for a lane between its side plates.
+- `lane_middle(lane)`: Where the middle of that lane is, from the `start` upright's inside face.
+- `cheek_outline(path, sheet)`: The side plate of a hood that turns: straight cuts round the axis and the tubes behind the sheet.
+- `swinging_hood(assembly, path, start, end, *, travel_deg, stops_at, thickness=, lead_in=, name=)`: A hood on two side plates that turn about the wheels' axis, so the squeeze is the same at every angle.
+- `edge_at(outline, radius, way)`: Where an outline crosses a circle round the axis, and the direction that its edge faces there.
+- `BeltDrive(motor, current_limit_a, link, motor_at)`: A motor with a pulley on its own shaft, and a belt to the wheels.
+  - `.width`: Shaft length to leave outside the end plate: `roller(outboard=...)`.
+  - `.power`: What it can do with no losses.
+  - `.install(assembly, roller_node, plate, *, turn=, name=)`: Bolt the motor to the inside face of the end plate, and connect it to the wheels outside it.
+- `declare_speed(roller_node, power)`: Tell the checks how fast the wheels could ever turn: at the motor's free speed.
+- `geared_power(drive)`: The same facts about a MAXPlanetary and its belt, from :func:`frccad.generators.rollers.plan_drive`.
+- `plan_belt(*, speed_rpm, motor_at, ratio=, motors=, current_limit_a=, plate=, availability=)`: Choose a motor and a belt that turn the wheels straight from the motor's shaft.
+- `Forecast(wheel_rpm, top_rpm, ideal, spin_up_s, recovery_s, stored_j, whirl_rpm, pull_needed_n, unknown)`: The best shot to hope for.
+  - `.speed_lost`: The share of the wheels' speed that one ball takes.
+- `forecast(unit, power, *, exit_speed_m_s, piece_mass_kg, path=, piece_diameter=)`: How fast the wheels must turn for an exit speed, and what one ball does to them.
+- `whirl_rpm(unit)`: The speed at which the shaft would bow out and shake itself apart: stay well below it.
+
 ### `frccad.generators.structure`
 
 Joints between tubes, and tubes between plates, made with commercial gussets and plugs.
 
 - `gusset_joint(assembly, rail, cross, *, at, face=, end=, kind=, turn=)`: Butt the `end` of `cross` against a rail, and rivet a gusset over the joint on both sides.
 - `brace(assembly, start, end, *, width=, height=, wall=, turn=, name=)`: A tube screwed between two parallel plates, with a tapped REV plug in each end.
+
+### `frccad.generators.winch`
+
+A winch: rope on a drum between two plates, turned by a MAXPlanetary.
+
+- `WoundRope(component_id=, part_number=, drum, turns, to, wound=, color=)`: Rope on a drum, and the run from there to the load.
+  - `.layer`: The layer that the rope leaves from.
+  - `.leaves`: Where the rope leaves the drum: the point in x and y, and the place along the drum.
+  - `.run`: From the drum to the load, in x and y.
+- `DrumFlange(bore=, printed=, material=, rope_hole=, rope_at=)`: A printed disc on 1/2 in hex shaft that keeps the rope on the drum.
+- `WinchPlan(rope, rope_id, drum, gearbox, mass_kg, travel, layers, spare_turns, safety_factor)`: A winch that does a job.
+  - `.load_n`: The weight on the rope, standing still.
+  - `.pull_at_limit_n`: The hardest that the winch pulls: the motor stalled at its current limit, on the first layer.
+  - `.breaks_at_n`: Where the rope breaks with a knot in it, on this drum.
+  - `.wrap_deg`: How far round the drum the rope still goes with all of `travel` let out.
+  - `.on_drum`: Rope on the drum with the load all the way up.
+  - `.turns_at(drawn_in)`: Turns on the drum with this much of the travel wound in, when each lies close to the last.
+  - `.crush_mpa`: Squeeze in the tube's wall at that hardest pull, if the hubs and the core did not help.
+  - `.problems`: What a person should change or accept.
+  - `.gap`: The least distance between the inside faces of the two plates.
+  - `.install(assembly, *, near, far, to, wound=, drawn_in=, turn=, name=)`: Build it between two plates that are already placed, and return the rope.
+- `plan_winch(*, mass_kg, travel, seconds, rope=, layers=, spare_turns=, safety_factor=, hold_unpowered=, motors=, current_limit_a=)`: Choose a gearbox and size the drum for a load that hangs on one run of rope.
 
 ## Choosing parts
 
@@ -521,6 +690,27 @@ Control system parts: Systemcore, power distribution, radio, breaker, signal lig
   - `.corners()`: Each corner: where it is, the turn in degrees, and the largest radius its straight parts allow.
   - `.tightest_bend()`: The sharpest corner as it will really be bent: (where, radius).
   - `.length()`: Length along the middle of the wire, with rounded corners.
+
+### `frccad.parts.elevator`
+
+Parts of an elevator: bearing blocks between its stages, and what joins a chain to a stage.
+
+- `ElevatorBlock(component_id=, part_number=)`: REV clamping elevator bearing block, as its maker's CAD file lies.
+  - `.gap()`: Between the tubes of two neighbouring stages.
+  - `.reach`: How far the block stands out from the tube's 1 in face.
+  - `.half_length`: From its middle to either end, along the tube.
+- `StopPuck(length=, diameter=, material=)`: A slice of 1 in aluminum bar for a hard stop.
+- `LiftChain()`: A chain whose straight runs are places for a tab.
+- `ChainTab(thickness=, pitches=, material=)`: A 1/8 in plate that both ends of a chain are pinned to, `pitches` apart along its Y axis.
+  - `.span`: From pin to pin.
+  - `.edge`: From a pin to the plate's edge: all the room there is before the next link of the chain.
+  - `.screws_at`: How far the plate's screws are to the side of the chain.
+  - `.screws`: Where the two screws are along Y.
+  - `.strength_n()`: The pull at which a pin tears out of the plate or crushes its hole.
+- `ConnectingLink(component_id=, part_number=)`: A #25 connecting link: one pin on the Z axis, the other one pitch along +X, both centred on z=0.
+- `Turnbuckle(component_id=)`: REV's #25 chain turnbuckle at the middle of its adjustment, lying along Z between its two pins.
+  - `.span`: From pin to pin as drawn: the middle of what it can be set to.
+  - `.adjust`: How far it can be set either way from there.
 
 ### `frccad.parts.fasteners`
 
@@ -1045,6 +1235,106 @@ Belt, chain and gear geometry, belt tension, and belt load ratings.
 
 ## Simulation
 
+### `frccad.sim.advantagescope`
+
+The robot as a 3D model for AdvantageScope, with one moving piece for each joint in the design.
+
+- `ComponentPose(joint, x, y, z, quaternion)`: A WPILib `Pose3d` in the robot's coordinates: metres, and a rotation as a quaternion.
+- `write_robot(assembly, folder, *, name, lod=)`: Write `Robot_<name>` in a folder and return it.
+- `component_poses(assembly, pose=)`: What to publish for each component, in order, with the joints at `pose`.
+
+### `frccad.sim.lane`
+
+Rollers that push balls along a wall, and a count of the balls that come out each second.
+
+- `Lane(rollers=, pitch=, diameter=, gap=, width=, climb_deg=)`: A straight lane between a wall and a row of rollers, going up at `climb_deg` from level.
+  - `.frame`: The lane in robot coordinates.
+  - `.touch(ball)`: How far a ball travels while one roller touches it.
+  - `.entry(ball)`: Where the middle of a ball of this diameter just touches the first roller and the wall.
+  - `.exit`: A plane across the lane, just past the last roller, looking the way the balls go.
+- `feed(part, *, at, speed_m_s=, count=, every_s=, wander=, seed=)`: Pieces that arrive one after another at `at`.
+- `Count(fed, passed, per_second, longest_wait_s, measured_by, notes=)`: Pieces that came out.
+- `count(run)`: How many pieces went out through the scene's `exit`, and how fast they came.
+- `most_per_second(*, ball, diameter, rpm)`: The most a lane can pass: balls that touch each other, rolling along the wall at half surface speed.
+
+### `frccad.sim.mechanism`
+
+The neutral model: a design as links, joints and motors, with nothing in it about any simulator.
+
+- `Mass(kg, centre, inertia)`: Mass, centre and inertia about the centre.
+  - `.about(frame)`: Inertia about the Z axis of a frame, in kg-m^2.
+- `Motion(kind, at, lower=, upper=, home=, follows=, ratio=, offset=)`: How a link moves in its parent: about or along Z of `at`, which is in the parent's coordinates.
+- `Link(name, parent=, motion=, parts=, mass=, unweighed=, colliders=)`: Parts that move together.
+- `Actuator(motor, curve, joint, turns, efficiency, current_limit_a, rotor_inertia_kg_m2, inertia_kg_m2=, diameter=)`: One motor and the joint it moves.
+- `Mechanism(name, links, actuators=, problems=, notes=, poses=)`: Links in an order in which each parent comes before its children.
+  - `.moving`: Every joint.
+  - `.pose(values=)`: The value of every joint, with followers worked out.
+  - `.place(values=)`: Where each link is, in robot coordinates.
+  - `.with_actuators(*more)`: The same mechanism with motors that the power model cannot see, such as one that winds a rope.
+  - `.describe()`: What moves, what drives it, and what is missing, for a person to read.
+- `mechanism(assembly, *, masses=, rotor_inertias=)`: Read links, joints and motors from a design.
+- `as_placed(name, parts)`: The same parts in one flat assembly, each fixed where it is now.
+- `mass_of(part, kg=)`: Mass, centre and inertia of one part, or the reason why its mass is not known.
+- `combined(masses)`: Several masses, in the same coordinates, as one.
+
+### `frccad.sim.mjcf`
+
+A scene as an MJCF file, the format of the MuJoCo physics engine.
+
+- `to_mjcf(scene)`: The scene as MJCF text.
+- `contact(feel, step_s, *kg, surface=)`: MuJoCo's attributes for a piece of a mass on a surface or, with two masses, for two pieces.
+- `drive_ratio(a, link)`: Radians, or metres, that the joint moves for each radian of the motor.
+
+### `frccad.sim.run`
+
+Runs a scene in MuJoCo and records what moved.
+
+- `SimulationError`: The simulation could not start, or its result is not physical.
+- `Run(scene, times, where, speed_m_s, values, rates, amps, released, left, notes)`: What happened.
+  - `.picture(assembly=, *, every=, at=)`: The design with the pieces drawn where they were, as in a photograph with a flashing light.
+- `engine()`: The `mujoco` module, or an error that says how to install it.
+- `load(scene)`: The scene as MuJoCo's `MjModel` and `MjData`, at its start.
+- `simulate(scene, seconds)`: Run a scene for a time, recording it 100 times a second.
+
+### `frccad.sim.scene`
+
+What to simulate: a mechanism, how its joints move, the game pieces, and how those grip and squash.
+
+- `Squash(force_n, mm)`: A push and how much flatter it made the piece.
+- `Surface(friction, squash=)`: One surface that pieces touch.
+- `Feel(squash, bounce, friction, surfaces, measured_by)`: How a game piece grips, squashes and bounces: numbers that a person has measured.
+  - `.stiffness(surface=, name=)`: N for each metre that one side of a piece gives way on a surface; on a hard one when not given.
+  - `.damping_ratio`: Of a piece on a hard floor: 0 bounces for ever and 1 hardly at all.
+- `Piece(part, at, speed_m_s=, when=)`: A game piece that starts with its own origin `at` a point, in robot coordinates in mm.
+- `Scene(mechanism, feel=, pose=, speeds=, volts=, free=, pieces=, obstacles=, exit=, gravity_m_s2=)`: Everything that a simulator needs.
+  - `.moves(joint)`: `"set"`, `"volts"`, `"free"` or `"held"`.
+  - `.speed(joint)`: The set speed in rpm, or mm/s for a slide, worked out for a follower.
+  - `.mass_of_piece(piece)`: A solid piece of even density: a ball then resists spinning with 2/5 m r^2.
+  - `.step_s`: Short enough for the stiffest contact in the scene, and a whole number of them in each record.
+- `hold_speed(actuator, rpm)`: Volts that keep a joint near `rpm`, as a simple speed loop in robot code does.
+
+### `frccad.sim.shapes`
+
+A part as the few simple solids that a physics engine can collide quickly.
+
+- `Box(frame, size)`: `frame` is at the middle.
+- `Cylinder(frame, diameter, length)`: `frame` is at the middle, with Z along the axis.
+- `Hull(frame, points)`: The convex solid round some points, which are in the coordinates of `frame`.
+- `moved(shape, by)`: The same shape after `by` is applied to it, for example to go from part to robot coordinates.
+- `corners(shape)`: Points whose convex hull is the shape.
+- `ShapePart(kind, size=, points=)`: A shape as a part, for a picture of what the simulator sees.
+- `shapes_of(part, *, hollow=)`: Simple solids that cover a part, in its own coordinates.
+
+### `frccad.sim.trains`
+
+What each motor turns, how fast, and which parts turn together.
+
+- `Turning(name, parts, axis, moves_with, is_load)`: Parts that turn as one on bearings.
+- `Reach(name, turns)`: One thing that a motor moves: a design joint, or a :class:`Turning` by name.
+- `Train(motor, efficiency, reaches=, between=)`: One motor and everything it turns, nearest first.
+- `find_trains(ctx, axes)`: `axes` holds the frame of each design joint, in robot coordinates at home.
+- `rotor_inertia(motor)`: Of one motor, in kg-m^2.
+
 ## Rules and contracts
 
 ### `frccad.rules.robot`
@@ -1158,6 +1448,9 @@ Run every check on a design and report the result in words, in JSON and as an ex
 - `ranked(report)`: Every finding, the one that matters most first.
 - `exit_code(report)`: 0 clear, 1 problems, 3 nothing wrong found but something was not checked.
 - `not_covered(report)`: What this report does not tell you, by reason.
+- `Entry(findings, more)`: One numbered line of the printed report: findings that one change to the design puts right.
+  - `.text()`: The first finding in full, then the words in which each of the others differs from it.
+- `entries(findings)`: Findings of one check that have the same fix, together.
 - `summary(report, *, most=)`: The report as plain text, worst first.
 - `to_dict(report)`: The report as plain data.
 
@@ -1174,10 +1467,11 @@ What a check can see: the design, the poses to examine, and the team, season and
 What a check reports, and how checks are registered and run.
 
 - `Method`: How a check reaches its answer, so an approximation is never read as an exact result.
-- `Finding(severity, message, parts=, fix=, measured=, limit=, unit=, at=, pose=, data=, check=)`: One result.
+- `Finding(severity, message, parts=, fix=, measured=, limit=, unit=, at=, pose=, data=, check=, repeats=)`: One result.
 - `Check(id, title, method, assumptions, limitations, run)`: A registered check and the documentation every check must carry.
 - `check(id, title, method, *, assumes=, limits)`: Register a check.
 - `run_checks(context, only=)`: Run every registered check, or those whose id or category is listed in `only`.
+- `covers(told, again)`: Whether `told` already reports the fault in `again`: the same parts and holes, and no milder.
 
 ### `frccad.checks.interference`
 

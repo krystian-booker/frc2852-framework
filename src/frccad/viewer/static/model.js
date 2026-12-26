@@ -31,6 +31,15 @@ function readGlb(buffer) {
   return { json, read };
 }
 
+/** How far a joint really moves at a value: the value itself, or the point on its curve. */
+function moved(curve, value) {
+  if (!curve) return value;
+  let i = 1;
+  while (i < curve.length - 1 && curve[i][0] < value) i += 1;
+  const [[a, x], [b, y]] = [curve[i - 1], curve[i]];
+  return x + (y - x) * Math.min(Math.max((value - a) / (b - a), 0), 1);
+}
+
 export class Model {
   constructor(buffer) {
     const { json, read } = readGlb(buffer);
@@ -93,7 +102,7 @@ export class Model {
     const steps = new Map();
     for (const [path, joint] of Object.entries(this.joints)) {
       const frame = matrixOf(joint.frame);
-      const q = this.pose[path];
+      const q = moved(joint.curve, this.pose[path]);
       const motion = joint.kind === "revolute"
         ? new Matrix4().makeRotationZ((q * Math.PI) / 180)
         : new Matrix4().makeTranslation(0, 0, q);

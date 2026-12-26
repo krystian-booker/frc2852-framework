@@ -166,6 +166,7 @@ def swerve_drivetrain(
     battery: Battery | None = None,
     battery_at: tuple[float, float] = (0.0, 0.0),
     bumper_rules: BumperRules | None = None,
+    front_bolts: Sequence[float] | None = None,
     name: str = "drivetrain",
 ) -> SwerveDrivetrain:
     """A frame ``length`` (X) by ``width`` (Y) over the outside of its rails, with an MK4i in each corner.
@@ -174,6 +175,8 @@ def swerve_drivetrain(
     ``crossmembers`` are the X positions of the back and front crossmember; the default puts them as far apart
     as their gussets allow. ``battery_at`` is the middle of the battery, which stands between them.
     ``bumper_rules`` adds bumpers; get them with ``BumperRules.from_season(...)``. Without it there are none.
+    ``front_bolts`` are the Y positions of the bumper bolts in the front and back rails, for a robot that has
+    something else where they go by default, which is as far out as the modules allow.
 
     The shortest frame is 23.5 in long and 19.5 in wide. The battery lies along X from 26.6 in; in a shorter
     frame it lies across the robot.
@@ -208,7 +211,7 @@ def swerve_drivetrain(
     held = _battery(unit, pan, layout, battery or Battery(), battery_at)
     heads = 0.0
     if bumper_rules is not None:
-        _bumpers(unit, rails, layout, bumper_rules, held)
+        _bumpers(unit, rails, layout, bumper_rules, held, front_bolts)
         bolt = next(n.item for n in unit.nodes.values() if n.name.startswith("front_bumper_screw"))
         assert isinstance(bolt, Screw)
         heads = Washer(thread=BOLT).thickness + bolt.head_height
@@ -509,12 +512,18 @@ def _between_crossmembers(layout: _Layout, size: float, x: float) -> bool:
 
 
 def _bumpers(
-    unit: SwerveDrivetrain, rails: dict[str, Node], layout: _Layout, rules: BumperRules, battery: Area
-) -> None:
+    unit: SwerveDrivetrain, rails: dict[str, Node], layout: _Layout, rules: BumperRules, battery: Area,
+    front: Sequence[float] | None,
+) -> None:  # fmt: skip
     """Bolt the bumpers through the rails, clear of the motors, the crossmembers and the battery."""
     height = (layout.low + layout.top) / 2
     reach = layout.width / 2 - layout.module - BESIDE_BOLT
-    front = [-reach, reach]
+    front = [-reach, reach] if front is None else list(front)
+    if wide := [y for y in front if abs(y) > reach + 0.01]:
+        raise ValueError(
+            f"a bumper bolt at Y = {to_inch(max(wide, key=abs)):.2f} in is too close to a module; keep "
+            f"front_bolts within {to_inch(reach):.2f} in of the middle"
+        )
     side = _side_bolt(layout, battery)
     pair = bumpers(
         length=layout.length, width=layout.width, rules=rules, front_bolts=front, side_bolts=[side],

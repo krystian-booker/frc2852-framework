@@ -28,7 +28,13 @@ def arm_robot(reach: float = 415.0, brace_at: tuple[float, float] = (60.0, -90.0
     above the axis, and how far in front of it."""
     rules = BumperRules.from_season(load_season(SEASON))
     robot = swerve_drivetrain(
-        length=FRAME, width=FRAME, ratio="L2", motor="rev.neo-vortex", bumper_rules=rules, name="arm robot"
+        length=FRAME,
+        width=FRAME,
+        ratio="L2",
+        motor="rev.neo-vortex",
+        bumper_rules=rules,
+        front_bolts=(-90, 90),
+        name="arm robot",  # clear of the short tubes under the arm
     )
     apart = uprights_apart(WIDE)
     right, left = _uprights(robot, apart)

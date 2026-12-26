@@ -382,6 +382,7 @@ sim = [
 [package.dev-dependencies]
 dev = [
     { name = "lib3mf" },
+    { name = "mujoco-core" },
     { name = "pillow" },
     { name = "pyright" },
     { name = "pytest" },
@@ -412,6 +413,7 @@ provides-extras = ["sim"]
 [package.metadata.requires-dev]
 dev = [
     { name = "lib3mf", specifier = ">=2.4" },
+    { name = "mujoco-core", specifier = ">=4.2,<5" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=8.4" },

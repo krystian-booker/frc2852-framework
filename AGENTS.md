@@ -71,6 +71,8 @@ def design(length: float = inch(20)) -> Assembly:
 | Find a part, or add one | `uv run frc-cad components search <words>`, `docs/guides/catalog.md` |
 | Know what the checks cover, and what they do not | `docs/guides/validation.md`, `VALIDATION_COVERAGE.md` |
 | Use the command line | `docs/guides/command-line.md` |
+| See what a real fault looks like in a report | `designs/defects/`, `docs/guides/defective-designs.md` |
+| Simulate a mechanism with game pieces | `docs/guides/simulation.md` |
 | Get unstuck | `docs/guides/troubleshooting.md`, `KNOWN_ISSUES.md` |
 | Load a new season's rules | `docs/guides/season-updates.md` |
 | Find a class or function | `docs/api.md` |

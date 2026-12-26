@@ -330,6 +330,11 @@ def test_swerve_modules_are_reported_and_not_driven() -> None:
 # Unknown stays unknown --------------------------------------------------------------------------------------
 
 
+def test_a_four_bar_linkage_is_refused_and_not_moved_wrongly() -> None:
+    with pytest.raises(NotImplementedError, match="lift_rocker: this joint follows through a formula"):
+        mechanism(load_design("demo_linkage").assembly)
+
+
 def test_an_arm_with_unweighed_parts_will_not_swing(intake) -> None:
     scene = Scene(mechanism=mechanism(intake), volts={"deploy": 6}, speeds={"arm/roller/shaft": 0})
     with pytest.raises(MissingDataError, match="arm/roller_drive_belt"):

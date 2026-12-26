@@ -71,7 +71,7 @@ def test_geometry_follows_edits_to_a_mirrored_part_and_to_a_helper_file(tmp_path
             )
         )
         done = subprocess.run(
-            [sys.executable, "-c", script], cwd=tmp_path, capture_output=True, text=True, check=True
+            [sys.executable, "-B", "-c", script], cwd=tmp_path, capture_output=True, text=True, check=True
         )
         return done.stdout.strip()
 

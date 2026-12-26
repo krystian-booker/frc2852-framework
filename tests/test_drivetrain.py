@@ -105,6 +105,15 @@ def test_bumper_bolts_miss_both_crossmembers(rules, length, cross, battery):
             assert abs(bolt - middle) - 0.5 > 5 / 16, (bolt, middle)
 
 
+def test_a_design_can_choose_where_the_front_bumper_bolts_go(rules):
+    size = {"length": inch(27.5), "width": inch(27.5), "ratio": "L2", "motor": "rev.neo-vortex"}
+    unit = swerve_drivetrain(**size, bumper_rules=rules, front_bolts=(-90, 90))
+    ends = [at for at in unit.bumper_screws if abs(at[0]) > abs(at[1])]
+    assert sorted(round(y) for x, y, _ in ends if abs(y) < 100) == [-90, -90, 90, 90]
+    with pytest.raises(ValueError, match="too close to a module"):
+        swerve_drivetrain(**size, bumper_rules=rules, front_bolts=(-200, 200))
+
+
 def test_bumper_bolts_stay_clear_of_a_battery_beside_the_rail(rules):
     """In a 24 in square the battery lies across, 3.5 in wide in X, and here it is against the left rail."""
     asked: dict[str, Any] = {"length": inch(24), "width": inch(24), "ratio": "L2", "motor": VORTEX}

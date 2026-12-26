@@ -99,7 +99,7 @@ def scene_data(assembly: Assembly) -> dict[str, Any]:
             path: {
                 "kind": j.kind, "lower": j.lower, "upper": j.upper, "home": j.home,
                 "follows": path[: len(path) - len(j.name)] + j.follows if j.follows else None,
-                "ratio": j.ratio, "offset": j.offset, "frame": _matrix(frames[path]),
+                "ratio": j.ratio, "offset": j.offset, "curve": j.curve(), "frame": _matrix(frames[path]),
             }
             for path, j in joints.items()
         },

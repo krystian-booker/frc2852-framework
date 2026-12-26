@@ -249,6 +249,11 @@ def mechanism(
         if join.joint is not None:
             base = end_of(prefix, join.fixed)
             axes[prefix + join.joint.name] = frames[base.path] @ base.frame
+    if curved := [name for name, j in joints.items() if j.curve() is not None]:
+        raise NotImplementedError(
+            f"{', '.join(curved)}: this joint follows through a formula, as in a four-bar linkage, and the "
+            "simulation can only follow in proportion"
+        )
     trains = find_trains(ctx, axes)
 
     spins = {path: t for t in trains.turning.values() for path in t.parts}

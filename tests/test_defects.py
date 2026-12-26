@@ -54,7 +54,7 @@ FAULTS = [
           "move or trim one part", "upright_brace"),
     Fault("cnc_pocket", "manufacturing.process", "needs cnc mill, which the team cannot do",
           "redesign it for saw, drill, lathe or printer", "plate"),
-    Fault("print_too_large", "manufacturing.print-size", "315 x 140 x 12 mm, too big to print",
+    Fault("print_too_large", "manufacturing.print-size", "315 x 140 x 13 mm, too big to print",
           "split it into pieces", "tray"),
     Fault("hole_near_edge", "manufacturing.hole-edge", "0.150 in (3.81 mm) from its centre to the edge",
           "move it to at least 0.492 in", "plate"),

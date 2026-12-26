@@ -56,6 +56,14 @@ class Joint:
     def motion(self, value: float) -> Frame:
         return Frame.rotation("+Z", value) if self.kind == "revolute" else Frame.at(z=value)
 
+    def curve(self) -> list[tuple[float, float]] | None:
+        """(value, real degrees or mm) in small steps, when :meth:`motion` is not simply the value.
+
+        A joint that follows through a formula, such as the rocker of a four-bar linkage, overrides both. The
+        viewer cannot call Python, so it reads this table.
+        """
+        return None
+
 
 @dataclass(frozen=True, slots=True)
 class Ref:

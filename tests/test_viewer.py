@@ -18,6 +18,7 @@ from frccad.checks.interference import find_overlaps
 from frccad.core.assembly import Assembly, Joint
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Interface, Zone
+from frccad.design import load_design
 from frccad.export.glb import write_glb
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.viewer import headless as r
@@ -249,6 +250,18 @@ def test_moving_parts_match_the_assembly(can_render, tmp_path) -> None:
         drawn = r._shared_studio().browser.evaluate("frccad.stage.model.parts.map(p => p.matrix.elements)")
         for matrix, real in zip(drawn, a.parts(pose), strict=True):
             assert np.allclose(np.reshape(matrix, (4, 4)).T, real.frame.matrix, atol=1e-4), real.path
+
+
+@pytest.mark.browser
+def test_a_four_bar_linkage_is_drawn_where_it_really_is(can_render, tmp_path) -> None:
+    """Its bars follow through a formula that the browser cannot call, so the file carries a table."""
+    lift = load_design("demo_linkage", {}).assembly
+    top = lift.joints()["lift"].upper
+    for value in (top / 3, top):
+        r.render(lift, ["left"], tmp_path, pose={"lift": value}, size=(300, 240))
+        drawn = r._shared_studio().browser.evaluate("frccad.stage.model.parts.map(p => p.matrix.elements)")
+        for matrix, real in zip(drawn, lift.parts({"lift": value}), strict=True):
+            assert np.allclose(np.reshape(matrix, (4, 4)).T, real.frame.matrix, atol=0.05), real.path
 
 
 @pytest.mark.browser

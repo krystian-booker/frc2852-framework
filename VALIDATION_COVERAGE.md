@@ -406,6 +406,7 @@ Nothing collides while one joint moves. *Mesh.*
 - Does not see: a very shallow or brief touch between the last samples can be missed; the finding states how deep
 - Does not see: pairs whose join declares an overlap, and reference parts such as game pieces, are not followed
 - Does not see: wires, hoses and game piece paths are not followed unless they are modelled as parts
+- Does not see: a hard stop that is nearest at its own end of travel is not named, even if it is close before that
 
 ### `motion.two-joints`
 
@@ -449,6 +450,7 @@ Loaded shafts run on exactly two bearings, close to the load. *Exact.*
 - Takes for granted: the output socket of a gearbox holds a shaft as one bearing would
 - Does not see: looks only at shafts with a declared ShaftDuty
 - Does not see: does not know whether the plates that hold the bearings are stiff
+- Does not see: power.shaft-support counts bearings too, and is listed instead when both find the same fault
 - Does not see: does not check that the shaft cannot slide out endways
 
 ### `performance.tipping`
@@ -663,7 +665,8 @@ How true the shapes are. *Exact.*
 
 The robot does not tip itself over. *Calculation.*
 
-- Takes for granted: wheels grip up to 1.3 times the robot's weight (provisional, from team 971's range)
+- Takes for granted: wheels grip up to 1.3 times the robot's weight (provisional, from team 971's range), unless a Stance declares their grip
+- Takes for granted: in poses that a Stance does not list the robot stands still
 - Takes for granted: the floor is level carpet and the robot is rigid
 - Takes for granted: parts that touch z = 0 in every pose are its feet
 - Does not see: contact with other robots, ramps, bumps and moving a mechanism quickly are not included
@@ -814,6 +817,7 @@ Faces that are joined really touch. *Mesh.*
 - Takes for granted: a join with contact="touch" and no gap means that two flat surfaces meet
 - Does not see: one point of contact is enough; it does not measure how much of the faces meet
 - Does not see: joins with a gap, joins that slide, and joins marked clear are not looked at
+- Does not see: a part that only lines up with another, such as a plug with its tube end, need not touch it
 
 ### `structure.empty-holes`
 
@@ -831,8 +835,10 @@ Every shaft suits the bore it is joined to. *Exact.*
 
 - Takes for granted: more than 0.5 mm of play means the bore does not locate the shaft (estimated)
 - Takes for granted: a join marked clear is meant to be loose
+- Takes for granted: a washer or spacer may be loose, while 50% of its rim still presses when it hangs to one side (estimated)
 - Does not see: uses the sizes the parts declare, not machining tolerances
 - Does not see: does not check that a shaft is held along its length
+- Does not see: how far a screw goes into its thread is judged by fastening.engagement
 
 ### `structure.hole-alignment`
 

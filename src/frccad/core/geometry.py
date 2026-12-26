@@ -59,9 +59,10 @@ def cache_dir() -> Path:
 def _framework_fingerprint() -> str:
     root = Path(__file__).resolve().parent.parent
     digest = hashlib.sha256(version("build123d").encode() + version("nanocct").encode())
-    for folder, pattern in (("core", "*.py"), ("parts", "*.py"), ("catalog", "*.py"), ("catalog", "*.yaml")):
-        for path in sorted((root / folder).rglob(pattern)):
-            digest.update(path.read_bytes())
+    for folder in ("core", "parts", "generators", "fab", "catalog"):  # the folders that define parts
+        for path in sorted((root / folder).rglob("*.*")):
+            if path.suffix in {".py", ".yaml"}:
+                digest.update(path.read_bytes())
     return digest.hexdigest()[:16]
 
 

@@ -2,7 +2,7 @@
 
 <!-- Written by `uv run frc-cad docs`. Do not edit; change the code or the catalog. -->
 
-335 components in 35 categories, with 2173 sizes and versions. `uv run frc-cad components show <id>` prints every number of one, with its source.
+337 components in 35 categories, with 2184 sizes and versions. `uv run frc-cad components show <id>` prints every number of one, with its source.
 
 The status is that of the least certain number that the whole entry shares. *Unknown* means that the entry has no such number: its sizes are in the table of versions, each with a status. A check that needs a missing number says that it is not known.
 
@@ -11,9 +11,9 @@ The status is that of the least certain number that the whole entry shares. *Unk
 | battery | 1 | 1 | 1 |  |  |  |  |  | 0 | 0 |
 | bearing | 8 | 69 | 3 |  |  |  | 2 | 3 | 3 | 3 |
 | belt | 17 | 343 | 12 |  |  |  | 5 |  | 1 | 3 |
-| chain | 7 | 15 | 3 |  |  |  | 3 | 1 | 1 | 2 |
+| chain | 7 | 15 | 2 | 1 |  |  | 3 | 1 | 1 | 2 |
 | collar | 3 | 7 | 1 |  |  |  | 1 | 1 | 0 | 2 |
-| electrical | 36 | 55 | 18 |  | 2 | 6 | 9 | 1 | 8 | 11 |
+| electrical | 37 | 61 | 19 |  | 2 | 6 | 9 | 1 | 8 | 11 |
 | encoder | 4 | 6 | 1 | 2 | 1 |  |  |  | 3 | 3 |
 | fastener | 21 | 177 | 9 | 1 |  |  |  | 11 | 0 | 2 |
 | flywheel | 3 | 3 |  |  | 2 |  | 1 |  | 0 | 2 |
@@ -22,7 +22,7 @@ The status is that of the least certain number that the whole entry shares. *Unk
 | gearbox | 13 | 73 | 4 | 4 | 1 | 1 | 1 | 2 | 10 | 11 |
 | gusset | 15 | 128 | 7 | 3 |  |  | 2 | 3 | 2 | 8 |
 | hub | 8 | 30 | 3 | 1 |  |  |  | 4 | 2 | 6 |
-| insert | 7 | 40 | 3 |  |  |  |  | 4 | 0 | 2 |
+| insert | 8 | 45 | 3 |  |  |  | 1 | 4 | 0 | 2 |
 | linear motion | 11 | 27 | 6 | 2 |  |  | 2 | 1 | 3 | 4 |
 | material | 22 | 27 | 4 |  | 3 | 8 | 6 | 1 | 0 | 0 |
 | misc | 8 | 33 | 6 |  |  |  |  | 2 | 0 | 1 |
@@ -83,7 +83,7 @@ Numbers that a maker does not publish, or that nobody has found yet.
 - `ansi.25h-chain`: overall width over master link
 - `ansi.35-chain`: minimum wrap teeth from vendor
 - `rev.25-chain`: working load
-- `rev.25-chain-turnbuckle`: load rating, body outer size
+- `rev.25-chain-turnbuckle`: load rating
 - `rev.35-chain`: working load, price
 - `wcp.chain-links`: working load of links, price
 
@@ -98,6 +98,7 @@ Numbers that a maker does not publish, or that nobody has found yet.
 - `andymark.ampd`: dimensions, mounting pattern, mass, price, cad
 - `brainboxes.sw-005`: mounting pattern, price
 - `bussmann.cb185-120`: mass, lever swing envelope
+- `c2g.cat6-slim-patch-cable`: mass, price, length of the plug and its boot
 - `ctre.candle`: height, mounting pattern, price
 - `ctre.canivore`: public step link, price
 - `ctre.pcm`: dimensions, mounting pattern
@@ -206,6 +207,7 @@ Numbers that a maker does not publish, or that nobody has found yet.
 ### Insert
 
 - `cnc-kitchen.heat-set-insert`: 10-32 version, M8 insert diameter (the reseller table looks wrong)
+- `generic.tee-nut-1-4-20`: mass, price, strength
 - `mcmaster.rivet-nut-1-4-20`: strength, price
 - `mcmaster.rivet-nut-10-32`: pull-out and torque-out strength, price
 - `spirol.heat-set-insert-straight`: pull-out strength in FDM parts: published data is for moulded plastic
