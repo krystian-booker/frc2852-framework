@@ -474,6 +474,17 @@ def test_the_drivetrain_writes_its_own_motor_circuits(drive):
         neo.circuits()
 
 
+def test_the_drive_base_gives_its_circuits_to_the_rules():
+    """R504 and R505 look at them. A NEO's controller is not on the base, so its wiring stays unjudged."""
+    base = load_design("drive_base", {"season": "2026"})
+    assert base.circuits is not None
+    assert len(base.circuits) == 8
+    results = {r.id: r for r in base.validate(only=["rules.motors", "rules.power"]).results}
+    text = " ".join(f.message for r in results.values() for f in r.findings)
+    assert "nobody has described the wiring" not in text
+    assert load_design("drive_base", {"motor": "rev.neo-v1-1"}).circuits is None
+
+
 def test_the_2026_rules_accept_the_frame_and_the_bumpers(drive):
     """The rule evaluators measure the finished shapes and share no code with the generator."""
     verdict = judge(drive, season=2026)
