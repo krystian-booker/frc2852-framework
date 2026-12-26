@@ -138,7 +138,7 @@ def _cut(part: MadePart, guides: bool) -> list[Step]:
     if form == "sheet":
         words = f"Take {lines['Stock']}. Cut a blank {lines['Blank size']}."
         if family(part.material) == "polycarbonate":
-            words += " Leave the film on until the last step."
+            words += " Leave the film on until the part goes on the robot."
         words += " Two edges that meet must be straight and square: every hole is measured from them."
         if is_shaped(part):
             words += " Do not cut the shape yet, because the blank is easier to measure and to clamp."
