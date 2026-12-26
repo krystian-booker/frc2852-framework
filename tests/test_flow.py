@@ -313,6 +313,8 @@ def test_a_ball_that_creeps_although_the_others_were_quick_is_stuck_too() -> Non
     where[:, :, 1] = 300 * np.arange(5)
     where[:, 4, 0] = 18 * times  # mm: too fast to stand still, but it gets on by less than its own size
     left = [0.2, 0.4, 0.6, 0.8, math.nan]
+    for i, gone in enumerate(left[:4]):
+        where[times >= gone, i] = math.nan
     found = count(recorded([Piece(FUEL, (0, 300.0 * i, 0)) for i in range(5)], times, where, left, [0.0] * 5))
     assert found.jammed
     assert found.stuck[0].moved_mm == pytest.approx(18 * 5.2, abs=1)
@@ -463,7 +465,7 @@ def test_how_deep_a_ball_is_in_a_plate() -> None:
 
 
 def sinks(solids: Mapping[str, Any], push_n: float = 80.0, *, held: bool = False) -> float:
-    """How far a ball sinks into solids whose top is at z=0, with a wanted force. ``held``: at its sides too."""
+    """How far a ball sinks into solids with their top at z=0, under a wanted force. ``held``: between walls."""
     robot = Mechanism("solids", (Link(FIXED, colliders=tuple(Collider(n, s) for n, s in solids.items())),))
     sides = {f"side{i}": Box(Frame.at(x * (R + 50), y * (R + 50), 0), (100, 100, 600))
              for i, (x, y) in enumerate(((1, 0), (-1, 0), (0, 1), (0, -1))) if held}  # fmt: skip
