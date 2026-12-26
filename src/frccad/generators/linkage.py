@@ -781,7 +781,7 @@ class Linkage:
         }  # fmt: skip
         out, unknown = [], []
         for p in assembly.parts():
-            member = next((members[j] for j in reversed(p.moves_with) if j in members), None)
+            member: Which | None = next((members[j] for j in reversed(p.moves_with) if j in members), None)
             if member is None:
                 continue
             found = p.part.mass_properties()
