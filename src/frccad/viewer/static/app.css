@@ -43,6 +43,7 @@ header {
   border-bottom: 1px solid var(--line);
 }
 h1 { font-size: 15px; font-weight: 650; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[inert] :is(button, input, select, summary) { opacity: 0.45; }
 #settings { font-weight: 600; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live { color: var(--soft); font-size: 12px; margin-right: auto; font-variant-numeric: tabular-nums; }
 .live::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--soft); margin-right: 5px; }

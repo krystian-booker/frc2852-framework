@@ -604,6 +604,7 @@ async function load() {
   const settings = model.settings && Object.entries(model.settings).map(([k, v]) => `${k}=${v}`).join(", ");
   $("name").textContent = $("name").title = model.name;
   $("settings").textContent = settings || "normal values";
+  $("settings").title = `Changed with --set: ${settings || "nothing"}`;
   $("settings").hidden = settings === null;
   document.title = settings ? `${model.name}, ${settings}` : model.name;
   tree.setModel(model);
@@ -611,6 +612,7 @@ async function load() {
   showFindings();
   refresh();
   if (first) {
+    for (const e of document.querySelectorAll("[inert]")) e.inert = false; // now there is something to act on
     stage.fit(stage.everything(), INSET);
     redraw();
   }

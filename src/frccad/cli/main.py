@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -346,7 +347,7 @@ def viewer(
     check: Annotated[bool, typer.Option("--check/--no-check", help="show the findings in the model")] = True,
 ) -> None:
     """Open the design in a browser. The page follows the files: save a change and it updates."""
-    from frccad.cli.watching import watch
+    from frccad.cli.watching import described, watch
     from frccad.viewer.server import keep_open, start
 
     try:
@@ -356,8 +357,10 @@ def viewer(
             raise
     with tempfile.TemporaryDirectory(prefix="frccad-viewer-") as folder:
         server = start(Path(folder) / "model.glb", port)
+        # A program stops it with a signal of its own. It ends in the same way as with Ctrl+C.
+        signal.signal(signal.SIGTERM, lambda *_: server.stopping.set())
         building = watch(server, target, settings or (), check=check)
-        keep_open(server, target, open_browser=browser)
+        keep_open(server, described(target, settings or ()), open_browser=browser)
         building.join()
 
 

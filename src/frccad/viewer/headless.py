@@ -197,6 +197,7 @@ def _tile(view: str | View, look: Look, **more: Any) -> dict[str, Any]:
         "dark": look.get("dark", False),
         "about": look.get("about", ""),
         "focus": None,
+        "moving": None,
         "frame_poses": [],
         "title": None,
         "note": "",
@@ -247,6 +248,7 @@ def travel(
     """Write one PNG that shows a joint at evenly spaced positions, all at the same scale.
 
     Without a ``view`` it looks along the axis of a joint that turns, and from the side of one that slides.
+    What does not move fades, unless ``highlight`` says otherwise.
     """
     studio = _shared_studio()
     with studio.lock:
@@ -263,7 +265,9 @@ def travel(
         poses = [{**_free(info, base), joint: v} for v in values]
         unit = "°" if limits["kind"] == "revolute" else " mm"
         tiles = [
-            _tile(view, {**look, "pose": p}, title=f"{joint} = {v:.1f}{unit}", frame_poses=poses)
+            _tile(
+                view, {**look, "pose": p}, title=f"{joint} = {v:.1f}{unit}", frame_poses=poses, moving=joint
+            )
             for p, v in zip(poses, values, strict=True)
         ]
         size, _ = _sheet_size(look, count)

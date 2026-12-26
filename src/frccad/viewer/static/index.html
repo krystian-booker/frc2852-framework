@@ -9,9 +9,9 @@
   <script type="importmap">{"imports": {"three": "./vendor/three/three.module.js"}}</script>
 </head>
 <body>
-  <header>
+  <header inert>
     <h1 id="name">No model yet</h1>
-    <span id="settings" title="Parameters that were changed with --set" hidden></span>
+    <span id="settings" hidden></span>
     <span id="live" class="live" title="The page shows each new version by itself">Connecting</span>
     <div class="group" id="views" role="group" aria-label="Standard views"></div>
     <button id="fit" title="Fit everything, or the selection, in view (F)">Fit</button>
@@ -41,7 +41,7 @@
 
   <p id="message" role="status" hidden></p>
 
-  <aside id="parts" aria-label="Parts">
+  <aside id="parts" aria-label="Parts" inert>
     <input id="search" type="search" placeholder="Search parts, IDs and materials" aria-label="Search parts">
     <div class="actions">
       <button id="hide" title="Hide the selection (H)">Hide</button>
@@ -58,7 +58,7 @@
     <canvas id="ink"></canvas>
   </main>
 
-  <aside id="panel" aria-label="Details and controls">
+  <aside id="panel" aria-label="Details and controls" inert>
     <section id="measurement" hidden>
       <h2>Measure</h2>
       <div id="measured"></div>

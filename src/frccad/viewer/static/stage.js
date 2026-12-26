@@ -74,7 +74,7 @@ export class Stage {
     this.hidden = new Set(); // parts
     this.only = null; // when set, the only parts shown
     this.selected = new Set();
-    this.marked = new Map(); // part -> colour
+    this.marked = new Map(); // part -> colour, or null for its own
     this.ghosted = new Set(); // parts made see-through
     this.fadeOthers = false; // when parts are marked, fade the rest
     this.style = "shaded"; // shaded, xray or lines
@@ -160,7 +160,7 @@ export class Stage {
   faceTint(part) {
     const chosen = this.selected.has(part);
     const mark = this.marked.get(part);
-    const faded = this.fadeOthers && !mark && !chosen;
+    const faded = this.fadeOthers && !this.marked.has(part) && !chosen;
     let [r, g, b] = part.color;
     let opacity = part.opacity;
     if (this.style === "lines") [r, g, b] = linear(this.theme.background);

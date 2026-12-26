@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from frccad.checks.geometry import counted
 from frccad.design import project_root, source_folder
 from frccad.viewer.server import ViewerServer
 
@@ -25,6 +26,10 @@ def _stamp(folders: list[Path]) -> dict[Path, int]:
     return out
 
 
+def described(target: str, settings: Sequence[str]) -> str:
+    return f"{target} with {', '.join(settings)}" if settings else target
+
+
 def watch(server: ViewerServer, target: str, settings: Sequence[str], *, check: bool) -> threading.Thread:
     """Build ``server.model`` now, and again after each change to the design, the team files or the seasons.
 
@@ -34,7 +39,7 @@ def watch(server: ViewerServer, target: str, settings: Sequence[str], *, check: 
     """
     own, root = source_folder(target), project_root()
     folders = [f for f in {own, root / "designs", root / "team", root / "seasons"} if f and f.is_dir()]
-    what = " with ".join([target, *([", ".join(settings)] if settings else [])])
+    what = described(target, settings)
 
     def loop() -> None:
         seen: dict[Path, int] = {}
@@ -45,7 +50,7 @@ def watch(server: ViewerServer, target: str, settings: Sequence[str], *, check: 
                 if seen:
                     changed = sorted(f.name for f in now.keys() | seen.keys() if now.get(f) != seen.get(f))
                     why = f"{', '.join(changed[:3])} changed. "
-                    print(f"\n{why}", flush=True)
+                    print(f"\n{why.strip()}", flush=True)
                 seen = now
                 server.status = "building", f"{why}Building {what}."
                 try:
@@ -93,8 +98,9 @@ def _build(server: ViewerServer, target: str, settings: Sequence[str], check: bo
     Path(next(f for f in answer["files"] if f.endswith(".glb"))).replace(server.model)
     if not check:
         return f"{answer['design']}: {answer['parts']} parts. No checks were run"
-    counts = ", ".join(f"{answer['counts'][s]} {s}" for s in ("error", "unresolved", "warning"))
-    return f"{answer['subject']}: {counts}"
+    n = answer["counts"]
+    errors, warnings = counted(n["error"], "error"), counted(n["warning"], "warning")
+    return f"{answer['subject']}: {errors}, {counted(n['unresolved'], 'thing')} not checked, {warnings}"
 
 
-__all__ = ["watch"]
+__all__ = ["described", "watch"]

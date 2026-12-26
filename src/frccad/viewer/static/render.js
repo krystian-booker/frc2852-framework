@@ -31,7 +31,8 @@ function apply(tile) {
   if (!stage.visibleParts().length) throw new Error("nothing is left to draw after isolate and hide");
   stage.spread(stage.visibleParts());
   tile.highlight.forEach((pattern, i) => model.find(pattern).forEach((p) => stage.marked.set(p, markColor(i))));
-  stage.fadeOthers = tile.highlight.length > 0 && tile.style === "shaded";
+  if (tile.moving && !tile.highlight.length) model.movedBy(tile.moving).forEach((p) => stage.marked.set(p, null));
+  stage.fadeOthers = stage.marked.size > 0 && tile.style === "shaded";
 }
 
 const focusParts = (tile) => (stage.marked.size ? [...stage.marked.keys()] : model.findAll(tile.focus.parts));

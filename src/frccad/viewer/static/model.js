@@ -99,6 +99,12 @@ export class Model {
     return Object.fromEntries(Object.entries(values).filter(([path]) => this.joints[path] && !this.joints[path].follows));
   }
 
+  /** The parts that move when this joint does, also through a joint that follows it. */
+  movedBy(joint) {
+    const leader = (path) => (this.joints[path].follows ? leader(this.joints[path].follows) : path);
+    return this.parts.filter((p) => p.data.moves_with.some((path) => path === joint || leader(path) === joint));
+  }
+
   /** Move every part. Each joint contributes J M(q) J^-1, as described in `frccad.export.glb`. */
   setPose(values) {
     this.pose = this.resolvePose(values);
