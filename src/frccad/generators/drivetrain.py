@@ -466,7 +466,7 @@ def _beside(place: float, taken: Sequence[float], apart: float) -> float:
 
 def _battery(unit: Assembly, pan: Node, layout: _Layout, battery: Battery, at: tuple[float, float]) -> Area:
     """Adds the tray, battery and strap. Returns the place they take up."""
-    box = BatteryBox(battery=battery)
+    box = BatteryBox(battery=battery, name="battery tray")
     side = (box.outside[1] - battery.size()[1]) / 2
     strap = BatteryStrap(battery=battery, below=box.floor - 0.5, side=side, width=box.strap_width)
     long, wide = box.outside[0], box.outside[1] + 2 * strap.thickness
@@ -551,8 +551,10 @@ def _bumper_screw(unit: Assembly, rails: dict[str, Node], bumper: Node, name: st
     middle = unit.locate(rail).point((x, 0, 0))
     why = "bumper bolt"
     tube.drill("right", x, y, Hole(sleeve.outside_diameter), through="wall", reason=f"sleeve for a {why}")
-    outside = (*(mouth.origin[i] if abs(ways[side][i]) < 0.5 else middle[i] - ways[side][i] * tube.width / 2
-                 for i in (0, 1)), mouth.origin[2])  # fmt: skip
+    # On the rail's outer face: the bolt's place along the rail, and the middle of the rail plus half its width.
+    out = [m if abs(w) < 0.5 else c - w * tube.width / 2
+           for m, c, w in zip(mouth.origin, middle, ways[side], strict=True)]  # fmt: skip
+    outside = (out[0], out[1], mouth.origin[2])
     drill_at(unit, rail, "left", outside, thread(BOLT).hole("free"), why, "wall")
 
     label = f"{name.partition('_')[0]}_bumper_screw_{side}_{name.rpartition('_')[2]}"

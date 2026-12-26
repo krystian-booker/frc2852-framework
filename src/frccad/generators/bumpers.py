@@ -374,7 +374,8 @@ def _half(
         "left": (deep, Frame.looking((centre, wall_y, p.z), "+Y", "-X"), deep + p.board, -p.board / 2),
         "right": (deep, Frame.looking((centre, -wall_y, p.z), "-Y", "+X"), deep + p.board, p.board / 2),
     }
-    pad = GapPad(thickness=p.gap, hole=thread("1/4-20").hole("free").diameter + printed_slip())
+    hole = thread("1/4-20").hole("free").diameter + printed_slip()
+    pad = GapPad(thickness=p.gap, hole=hole, name="bumper gap pad")
     for name, (run, seat, soft, shift) in seats.items():
         board = Plate(thickness=p.board, size=(run, p.height), material=material, color="#c49a6c")
         # Left and right have their holes at opposite ends, so they need names that tell them apart.

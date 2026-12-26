@@ -528,7 +528,10 @@ def radio_mast(
     box = assembly.add(radio, f"{name}_radio")
     spot = mast[face].shifted(x=radio_from + size[0] / 2)
     assembly.mount(box["mount"], spot, turn=0 if _points_down(assembly, spot) else 180)
-    bracket = assembly.add(LightBracket(light=light, drop=down, material="PETG"), f"{name}_light_bracket")
+    bracket = assembly.add(
+        LightBracket(light=light, drop=down, material="PETG", name="signal light bracket"),
+        f"{name}_light_bracket",
+    )
     high = mast[back].shifted(x=tube.length - down)
     assembly.mount(bracket["mount"], high, turn=_upright(assembly, bracket, high))
     rivet(assembly, bracket["mount"], [mast], head_on=bracket)

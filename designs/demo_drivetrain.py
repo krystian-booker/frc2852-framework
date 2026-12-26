@@ -20,6 +20,7 @@ from typing import Literal
 
 from frccad.catalog.registry import component
 from frccad.core.assembly import Node, Ref
+from frccad.core.features import MadePart
 from frccad.core.frames import Frame, Vec3
 from frccad.design import Design
 from frccad.generators.bumpers import BumperRules
@@ -78,6 +79,11 @@ def design(
     _battery_cables(base, panel, back)
     _motor_leads(base, panel, front, back)
     _small_wires(base, panel, brain, front)
+    base.notes.append(
+        "Not drawn: the CAN wires, the wires of the CANcoders, and the fuses. Leave room for them. Tie every "
+        "wire down so that it cannot reach a wheel, a sharp edge or the way the battery comes out."
+    )
+    _number(base)
     circuits = [
         *base.circuits(),
         Circuit(feeds={"systemcore": []}, breaker_a=10, wire_awg=18),
@@ -85,6 +91,15 @@ def design(
         Circuit(feeds={f"{c}/encoder": [] for c in ("fl", "fr", "bl", "br")}, breaker_a=10, wire_awg=18),
     ]
     return Design(base, season=season, circuits=circuits)
+
+
+def _number(base: SwerveDrivetrain) -> None:
+    """Shop numbers for the parts to cut, in the order of assembly. Equal parts share one."""
+    numbers: dict[str, str] = {}
+    for placed in base.parts():
+        part = placed.part
+        if isinstance(part, MadePart):
+            part.part_id = numbers.setdefault(part.key, f"DMD-{len(numbers) + 1:03}")
 
 
 def _at(x: float, y: float, z: float) -> Vec3:
@@ -123,6 +138,7 @@ def _power_panel(base: SwerveDrivetrain, front: float, back: float) -> Node:
         name="power panel",
     )
     fasten_devices(plate)
+    base.notes += plate.notes
     node = base.add(plate, "power", at=Frame.at(z=base.interface("front_top").frame.origin[2]))
     rivets = {
         "back_rail": [(rail + 0.62, y) for y in (-3.9, -0.1, 3.6)],
