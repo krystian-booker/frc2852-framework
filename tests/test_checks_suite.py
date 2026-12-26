@@ -7,14 +7,15 @@ from dataclasses import replace
 
 import pytest
 from test_contracts import SMALL, base, lifter
-from test_planted_faults import arm_rig, bolted_plate, lift, robot
+from test_planted_faults import Block, arm_rig, bolted_plate, lift, robot
 
 from frccad.checks import suite
-from frccad.checks.findings import REGISTRY, Finding, Severity
+from frccad.checks.findings import REGISTRY, Finding, Report, Severity
 from frccad.checks.suite import BadRequestError, exit_code, not_covered, ranked, summary, to_json, validate
 from frccad.core.assembly import Assembly
 from frccad.core.contracts import parse_contract
 from frccad.core.frames import Frame
+from frccad.design import load_design
 
 OURS = ["geometry", "structure", "motion", "robot"]
 
@@ -115,6 +116,78 @@ def test_the_same_words_twice_are_counted_not_hidden() -> None:
     report = replace(validate(robot(), only=["robot.mass"]))
     report = replace(report, results=(replace(report.results[0], findings=(twice, twice, twice)),))
     assert "too close to the edge. Reported 3 times in all." in summary(report)
+
+
+def with_findings(*found: Finding) -> Report:
+    """A report that holds these findings and nothing else."""
+    report = validate(robot(), only=["robot.mass"])
+    return replace(report, results=(replace(report.results[0], findings=found),))
+
+
+def edge(n: int, severity: Severity = Severity.WARNING, fix: str = "move the hole") -> Finding:
+    words = f"plate{n}: a hole is only {n}.5 mm from the edge"
+    return Finding(severity, words, (f"plate{n}",), fix, check="robot.mass")
+
+
+def test_findings_with_one_fix_are_one_entry_that_names_every_part() -> None:
+    report = with_findings(*(edge(n) for n in range(3)), edge(7, fix="use a wider plate"))
+    text = summary(report)
+    assert "0 errors, 0 things not checked, 2 warnings" in text
+    assert "4 findings in all" in text
+    first = "1. WARNING [robot.mass] plate0: a hole is only 0.5 mm from the edge.\n"
+    assert first + "   Also: plate1: ... 1.5 mm; plate2: ... 2.5 mm.\n   Fix: move the hole." in text
+    assert "2. WARNING [robot.mass] plate7: a hole is only 7.5 mm from the edge.\n   Fix: use a wider" in text
+    assert len(json.loads(to_json(report))["findings"]) == 4
+
+
+def test_a_name_and_the_unit_of_a_number_stay_whole() -> None:
+    def thin(name: str, mm: float) -> Finding:
+        words = f"{name}: the wall beside the bearing is {mm} mm thick"
+        return Finding(Severity.WARNING, words, (name,), "make it wider", check="robot.mass")
+
+    text = summary(with_findings(thin("Arm plate right", 4.5), thin("Arm plate left", 5.5)))
+    assert "\n   Also: Arm plate left: ... 5.5 mm.\n" in text
+
+
+def test_a_long_entry_is_cut_with_a_count_unless_it_holds_errors() -> None:
+    many = suite.MOST_ALSO + 5
+    assert "; and 4 more." in summary(with_findings(*(edge(n) for n in range(many))))
+    text = summary(with_findings(*(edge(n, Severity.ERROR) for n in range(many))))
+    assert all(f"plate{n}: " in text for n in range(many))
+
+
+def test_severities_are_never_put_together() -> None:
+    text = summary(with_findings(edge(1), edge(2, Severity.ERROR), edge(3, Severity.UNRESOLVED)))
+    assert "1 error, 1 thing not checked, 1 warning" in text
+
+
+def test_findings_without_a_fix_are_put_together_only_when_they_say_the_same() -> None:
+    other = Finding(Severity.WARNING, "the battery is loose", check="robot.mass")
+    assert len(suite.entries([edge(1, fix=""), edge(2, fix=""), other])) == 2
+
+
+def test_a_check_that_repeats_another_is_named_beside_it() -> None:
+    design = robot()
+    design.add(Block(kg=None), "box", at=Frame.at(100, 0, 60))
+    report = validate(design, only=["robot"])
+    text = summary(report)
+    assert "NOT CHECKED [robot.mass]" in text
+    assert "NOT CHECKED [robot.centre-of-gravity]" not in text
+    assert "   Also reported by: robot.centre-of-gravity.\n" in text
+    row = next(r for r in json.loads(to_json(report))["checks"] if r["id"] == "robot.centre-of-gravity")
+    assert (row["outcome"], row["repeats"]) == ("unresolved", ["robot.mass"])
+    alone = summary(validate(design, only=["robot.centre-of-gravity"]))
+    assert "NOT CHECKED [robot.centre-of-gravity]" in alone
+
+
+def test_the_structure_and_motion_of_the_intake_need_no_excuses() -> None:
+    """Its washers, spacers, inserts, tube plugs and hard stops used to give 18 false warnings."""
+    report = load_design("demo_intake").validate(only=["structure", "motion"])
+    assert not report.findings(Severity.ERROR, Severity.UNRESOLVED, Severity.WARNING)
+    looked = {r.id: r.examined for r in report.results}
+    assert looked["structure.fits"] > 15
+    assert looked["structure.contact"] > 15
+    assert looked["motion.travel"] == looked["motion.hard-stops"] == 1
 
 
 def test_every_category_has_a_place_in_the_order() -> None:

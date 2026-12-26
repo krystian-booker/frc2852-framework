@@ -20,6 +20,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from frccad.calc.shafts import declared
+from frccad.calc.stability import Stance as DeclaredStance
 from frccad.catalog.registry import catalog
 from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
@@ -247,6 +249,7 @@ def centre_of_gravity(ctx: Context) -> Iterator[Finding]:
             "it is not reliable",
             *(p.path for p, _ in masses.unknown),
             fix="supply the masses listed by robot.mass",
+            repeats=("robot.mass", *(p.path for p, _ in masses.unknown)),
         )
     named = [
         f"{name} ({x:.0f}, {y:.0f}, {z:.0f})" for name, (x, y, z) in centres.items() if name in ctx.poses
@@ -278,7 +281,9 @@ def _centres(ctx: Context, masses: Masses) -> dict[str, Vec3]:
     "The robot does not tip itself over",
     Method.CALCULATION,
     assumes=[
-        f"wheels grip up to {GRIP:g} times the robot's weight (provisional, from team 971's range)",
+        f"wheels grip up to {GRIP:g} times the robot's weight (provisional, from team 971's range), unless a "
+        "Stance declares their grip",
+        "in poses that a Stance does not list the robot stands still",
         "the floor is level carpet and the robot is rigid",
         "parts that touch z = 0 in every pose are its feet",
     ],
@@ -309,30 +314,42 @@ def tipping(ctx: Context) -> Iterator[Finding]:
             pass
         edge, side = stance.edge(x, y)
         rows.append((edge / z if z > 0 else math.inf, edge, side, name, (x, y, z)))
-    limit, edge, side, name, centre = min(rows)
-    data = {"tips_at_g": {row[3]: round(row[0], 3) for row in rows}}
+    stances = [s for _, _, s in declared(ctx.assembly, DeclaredStance)]
+    grip = max((s.grip for s in stances), default=GRIP)
+    drives_in = None  # any pose
+    if stances and all(s.poses for s in stances):
+        drives_in = {p for s in stances for p in s.poses} & {*ctx.poses} or None
+    moving = [r for r in rows if r[1] <= 0 or drives_in is None or r[3] in drives_in]
+    limit, edge, side, name, centre = min(moving or rows)
+    data: dict[str, Any] = {"tips_at_g": {row[3]: round(row[0], 3) for row in rows}}
     pose = _poses_to_try(ctx)[name]
+    # With every mass known, performance.tipping judges the poses the robot drives in by the declared Stance.
+    judged = stances and not masses.unknown and (drives_in is None or name in drives_in)
+    again = ("performance.tipping",) if judged else ()
     if edge <= 0:
         yield error(
             f"the robot falls over at {name}: its centre of gravity is {-edge:.0f} mm outside its wheels, "
             f"towards the {side}",
             fix="move weight inward, reduce how far the mechanism reaches, or widen the wheelbase",
-            measured=edge, limit=0.0, unit="mm", at=centre, pose=dict(pose), data=data,
+            measured=edge, limit=0.0, unit="mm", at=centre, pose=dict(pose), data=data, repeats=again,
         )  # fmt: skip
-    elif limit < GRIP:
-        others = sum(r[0] < GRIP for r in rows) - 1
+    elif limit < grip and moving:
+        others = sum(r[0] < grip for r in moving) - 1
         tilt = math.degrees(math.atan(limit))
         yield warning(
             f"at {name} the robot tips towards the {side} at {limit:.2f} g ({tilt:.0f} degrees of tilt), but "
-            f"its wheels can brake at up to {GRIP:g} g. The centre of gravity is {centre[2]:.0f} mm high and "
+            f"its wheels can brake at up to {grip:g} g. The centre of gravity is {centre[2]:.0f} mm high and "
             f"{edge:.0f} mm from the wheel line" + (f". {others} more poses also tip" if others else ""),
-            fix=f"lower the centre of gravity below {edge / GRIP:.0f} mm, widen the wheelbase, or limit "
+            fix=f"lower the centre of gravity below {edge / grip:.0f} mm, widen the wheelbase, or limit "
             "acceleration in this pose",
-            measured=limit, limit=GRIP, unit="g", at=centre, pose=dict(pose), data=data,
+            measured=limit, limit=grip, unit="g", at=centre, pose=dict(pose), data=data, repeats=again,
         )  # fmt: skip
     else:
         yield info(
-            f"the robot tips at {limit:.2f} g in its worst pose, {name}, towards the {side}", data=data
+            f"the robot tips at {limit:.2f} g in {'its' if drives_in is None else 'the'} worst pose"
+            f"{'' if drives_in is None else ' it drives in'}, {name}, towards the {side}",
+            data=data,
+            repeats=again,
         )
 
 
@@ -369,25 +386,33 @@ def ground_clearance(ctx: Context) -> Iterator[Finding]:
                 lowest[p.path] = (z, pose, p)
     for _ in ctx.examine(lowest):
         pass
-    for path, (z, pose, p) in sorted(lowest.items(), key=lambda r: r[1][0]):
+    through: dict[tuple[str, ...], list[str]] = defaultdict(list)  # what moves as one body, lowest first
+    for path, (z, _, p) in sorted(lowest.items(), key=lambda r: r[1][0]):
         if z < -0.5:
-            yield error(
-                f"{path} goes {-z:.1f} mm through the floor at pose {pose}",
-                path,
-                fix="raise it, or stop the joint earlier",
-                measured=z, limit=0.0, unit="mm", at=p.frame.origin, pose=model.poses[pose],
-            )  # fmt: skip
+            through[p.moves_with].append(path)
+    for paths in through.values():
+        z, pose, p = lowest[paths[0]]
+        more = f". {_rest([(q, -lowest[q][0]) for q in paths[1:]], 'deep')}" if len(paths) > 1 else ""
+        yield error(
+            f"{paths[0]} goes {-z:.1f} mm through the floor at pose {pose}{more}",
+            *paths,
+            fix="raise it, or stop the joint earlier",
+            measured=z, limit=0.0, unit="mm", at=p.frame.origin, pose=model.poses[pose],
+            data={"lowest_mm": {q: round(lowest[q][0], 2) for q in paths}},
+        )  # fmt: skip
     fixed = sorted((z, path) for path, (z, _, p) in lowest.items() if not p.moves_with and z >= -0.5)
     if fixed:
         z, path = fixed[0]
         normal = catalog()["sds.chassis-lowering-kit"].value("ground_clearance")
         if normal.value is not None and z < normal.value:
+            low = [(q, h) for h, q in fixed if h < normal.value]
+            more = f". {_rest(low[1:], 'up')}" if len(low) > 1 else ""
             yield warning(
                 f"{path} is only {z:.1f} mm above the floor, lower than the {normal.value:.1f} mm that SDS's "
-                "chassis lowering kit leaves",
-                path,
+                f"chassis lowering kit leaves{more}",
+                *(q for q, _ in low),
                 fix="raise the frame or the part",
-                measured=z, limit=normal.value, unit="mm",
+                measured=z, limit=normal.value, unit="mm", data={"lowest_mm": dict(low)},
             )  # fmt: skip
         yield info(
             f"the lowest fixed part above the floor is {path}, {z:.1f} mm ({to_inch(z):.2f} in) up",
@@ -395,6 +420,12 @@ def ground_clearance(ctx: Context) -> Iterator[Finding]:
             measured=z,
             unit="mm",
         )
+
+
+def _rest(parts: list[tuple[str, float]], where: str) -> str:
+    """The parts after the worst one, each with its height or depth in mm."""
+    names = listed([f"{path} ({mm:.1f} mm {where})" for path, mm in parts], 6)
+    return f"The same goes for {counted(len(parts), 'more part')}: {names}"
 
 
 # Representation ---------------------------------------------------------------------------------------------
@@ -417,7 +448,8 @@ def representation(ctx: Context) -> Iterator[Finding]:
             for name, same in unsure.items()
         ]
         yield unresolved(
-            f"{counted(len(unsure), 'kind')} of part have shapes that rely on dimensions nobody publishes: "
+            f"{counted(len(unsure), 'kind')} of part {'has a shape' if len(unsure) == 1 else 'have shapes'} "
+            f"that rel{'ies' if len(unsure) == 1 else 'y'} on dimensions nobody publishes: "
             f"{'; '.join(rows)}",
             *(p.path for same in unsure.values() for p in same),
             fix="measure the real parts and add the dimensions to the catalog. The finding's data lists each "

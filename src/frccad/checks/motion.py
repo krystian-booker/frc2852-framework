@@ -26,7 +26,17 @@ from numpy.typing import NDArray
 
 from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
-from frccad.checks.geometry import SAME_AXIS, Model, counted, end_of, listed, mesh_tree, model_of, parts_at
+from frccad.checks.geometry import (
+    SAME_AXIS,
+    Model,
+    category_of,
+    counted,
+    end_of,
+    listed,
+    mesh_tree,
+    model_of,
+    parts_at,
+)
 from frccad.checks.interference import UncheckedPairError, intended_contacts, near_pairs
 from frccad.core.assembly import Assembly, Joint, Placed
 from frccad.core.frames import Frame
@@ -49,6 +59,13 @@ ROUND = (
 SWEPT_STEPS = 8  # positions of each joint used to bound the space that a part sweeps
 STOP_GAP = 0.5  # mm: a stop this close at the end of travel counts as touching
 OVERTRAVEL = {"revolute": 10.0, "prismatic": 25.0}  # how far past its limit a stop is looked for. Estimated.
+# Catalog categories of things that break, or jam, when an arm lands on them. They are never the hard stop.
+NO_STOP = frozenset(
+    {
+        "motor", "motor_controller", "gearbox", "gear_stage", "swerve_module", "electrical", "sensor",
+        "encoder", "battery", "belt", "chain",
+    }
+)  # fmt: skip
 
 
 # Where parts are at any joint value -------------------------------------------------------------------------
@@ -169,6 +186,14 @@ class Search:
 
 
 @dataclass(frozen=True, slots=True)
+class Stop:
+    """What a joint runs into at one end of its travel, or just past it."""
+
+    value: float  # of the joint
+    pairs: tuple[tuple[str, str], ...]  # (moving part, other part), all that meet at that value
+
+
+@dataclass(frozen=True, slots=True)
 class Group:
     """Pairs of parts separated by the same joints: those that move only the first, and only the second."""
 
@@ -189,6 +214,7 @@ class Searcher:
         self._light: dict[str, Any] = {}
         self._reaches: dict[str, NDArray[np.float64]] = {}
         self._singles: dict[str, Search] = {}
+        self._stops: dict[str, dict[str, Stop | None]] = {}
         self._home_clashes: set[tuple[str, str]] | None = None
         self._index = {p.path: i for i, p in enumerate(self.parts)}
         self._home_gap: dict[tuple[int, int], float] = {}
@@ -585,26 +611,51 @@ class Searcher:
                         self._home_clashes |= {(a.path, b.path), (b.path, a.path)}
         return self._home_clashes
 
+    def stops(self, name: str) -> dict[str, Stop | None]:
+        """What stops a joint at its "lower" and "upper" end. Worked out once."""
+        if name not in self._stops:
+            j = self.moves.joints[name]
+            self._stops[name] = {
+                "lower": _first_contact(self, name, j.lower, -1.0),
+                "upper": _first_contact(self, name, j.upper, 1.0),
+            }
+        return self._stops[name]
+
+    def can_stop(self, pair: tuple[str, str]) -> bool:
+        """Whether these two parts may meet at the end of travel, or one of them would break."""
+        return not NO_STOP & {category_of(self.parts[self._index[path]].part) for path in pair}
+
+    def _hard_stops(self, name: str) -> dict[float, set[tuple[str, str]]]:
+        """By joint limit, the pairs that are its hard stop there, each both ways round."""
+        j = self.moves.joints[name]
+        if is_continuous(j):
+            return {}
+        out = {}
+        for which, stop in self.stops(name).items():
+            good = [pair for pair in stop.pairs if self.can_stop(pair)] if stop else []
+            out[j.lower if which == "lower" else j.upper] = {p for a, b in good for p in ((a, b), (b, a))}
+        return out
+
     def near_misses(self, result: Search) -> list[tuple[float, str, str, float]]:
-        """The nearest approaches: (gap, part, part, joint value), measured on the full meshes.
+        """Every approach closer than the clearance: (gap, part, part, joint value), on the full meshes.
 
         Pairs that stay close through the whole travel, such as an arm beside its spacer, are left out.
-        Their gap is set by the parts between them, not by where the arm is.
+        Their gap is set by the parts between them, not by where the arm is. So is a hard stop that comes
+        close only at the end of travel, because it is there to be met.
         """
-        found = []
-        ends = _travel(self.moves.joints[result.joints[0]])
+        [name] = result.joints
+        stops, out = self._hard_stops(name), []
         for (a, b), (gap, at) in result.nearest.items():
             i, j = self._index[a], self._index[b]
-            if gap <= STOP_GAP and at[0] in ends:
-                continue  # this is how a hard stop looks
+            if (a, b) in result.clashes or (a, b) in stops.get(at[0], ()):
+                continue
             farthest = max(result.farthest[a, b], self._gap_at_home(i, j))
-            if (a, b) not in result.clashes and farthest - gap > self.clearance:
-                found.append((gap, i, j, at[0]))
-        out = []
-        for _, i, j, value in sorted(found)[:6]:
-            pose = self.moves.values({result.joints[0]: value})
-            a, b = self.moves.place(self.parts[i], pose), self.moves.place(self.parts[j], pose)
-            out.append((self.model.distance(a, b), a.path, b.path, value))
+            if gap >= self.clearance + 2 * SIMPLIFY or farthest - gap <= self.clearance:
+                continue
+            pose = self.moves.values({name: at[0]})
+            one, two = self.moves.place(self.parts[i], pose), self.moves.place(self.parts[j], pose)
+            if (real := self.model.distance(one, two)) < self.clearance:
+                out.append((real, a, b, at[0]))
         return sorted(out)
 
     def closest(self, result: Search) -> tuple[float, str, str, float] | None:
@@ -615,7 +666,7 @@ class Searcher:
         """
         [joint] = result.joints
         low, high = _travel(self.moves.joints[joint])
-        out = {*result.clashes, *self.home_clashes()}
+        out = {*result.clashes, *self.home_clashes()}.union(*self._hard_stops(joint).values())
         pairs = self.moving_pairs(self.driven(joint))
         pairs = pairs[
             [(self.parts[i].path, self.parts[j].path) not in out for i, j in pairs]
@@ -845,6 +896,7 @@ def _doubt_findings(searcher: Searcher, result: Search) -> Iterator[Finding]:
         "a very shallow or brief touch between the last samples can be missed; the finding states how deep",
         "pairs whose join declares an overlap, and reference parts such as game pieces, are not followed",
         "wires, hoses and game piece paths are not followed unless they are modelled as parts",
+        "a hard stop that is nearest at its own end of travel is not named, even if it is close before that",
     ],
 )
 def travel(ctx: Context) -> Iterator[Finding]:
@@ -870,18 +922,20 @@ def travel(ctx: Context) -> Iterator[Finding]:
         hidden, sliding = max(hidden, result.blind), max(sliding, result.blind_sliding)
         if closest := searcher.closest(result):
             nearest.append((*closest[:3], f"{name}={closest[3]:.1f}"))
-        tight = [c for c in searcher.near_misses(result) if needed is not None and c[0] < needed]
-        for gap, a, b, value in tight[:3]:
+        if needed is not None and (tight := searcher.near_misses(result)):
+            gap, a, b, value = tight[0]
+            rest = [f"{one} from {two} ({d:.1f} mm at {v:.1f})" for d, one, two, v in tight[1:]]
             yield warning(
                 f"{a} passes {gap:.1f} mm from {b} when {name} is at {value:.1f}, closer than the "
-                f"{needed:.1f} mm that hand-made parts can be out of place (team profile)",
-                a,
-                b,
+                f"{needed:.1f} mm that hand-made parts can be out of place (team profile)"
+                + (f". So does {listed(rest, 6)}" if rest else ""),
+                *dict.fromkeys(path for _, one, two, _ in tight for path in (one, two)),
                 fix="leave more room, or make both parts with a drill guide and measure the gap",
                 measured=gap,
                 limit=needed,
                 unit="mm",
                 pose=searcher.moves.values({name: value}),
+                data={"near_misses": [[one, two, round(d, 2), v] for d, one, two, v in tight]},
             )
     text = f"searched {listed(ranges, 12)}. An overlap up to {hidden:.2f} mm deep could hide between samples"
     if sliding > hidden:
@@ -970,9 +1024,9 @@ def hard_stops(ctx: Context) -> Iterator[Finding]:
     turning = [n for n in movable if is_continuous(joints[n])]
     yield from _endless(searcher, [n for n in turning if not searcher.is_round(n)])
     for name in ctx.examine(n for n in movable if n not in turning):
-        j, found = joints[name], {}
-        for which, limit, way in (("lower", j.lower, -1.0), ("upper", j.upper, 1.0)):
-            stop = _first_contact(searcher, name, limit, way)
+        j, good = joints[name], {}
+        for which, stop in searcher.stops(name).items():
+            limit = j.lower if which == "lower" else j.upper
             if stop is None:
                 yield error(
                     f"nothing stops {name} at its {which} limit of {limit:g} {_unit(j)}, or in the next "
@@ -982,13 +1036,29 @@ def hard_stops(ctx: Context) -> Iterator[Finding]:
                     unit=_unit(j),
                     pose=searcher.moves.values({name: limit}),
                 )
+            elif any(searcher.can_stop(pair) for pair in stop.pairs):
+                good[which] = stop
             else:
-                found[which] = stop
-        if found:
-            words = [f"{a} meets {b} at {v:g} ({w} end)" for w, (v, a, b) in found.items()]
+                a, b = stop.pairs[0]
+                yield warning(
+                    f"the first thing that stops {name} at its {which} end is {a} against {b}, at "
+                    f"{stop.value:g} {_unit(j)}. That is no hard stop, and one of them will break",
+                    *stop.pairs[0],
+                    fix="move it out of the way, or add a hard stop that the moving part meets first",
+                    measured=stop.value,
+                    limit=limit,
+                    unit=_unit(j),
+                    pose=searcher.moves.values({name: stop.value}),
+                )
+        if good:
+            words = [
+                f"{listed([f'{a} meets {b}' for a, b in stop.pairs])} at {stop.value:g} ({which} end)"
+                for which, stop in good.items()
+            ]
             yield info(
-                f"{name} is stopped by contact: {'; '.join(words)}. Check that these are meant to do it",
-                *(p for _, a, b in found.values() for p in (a, b)),
+                f"{name} is stopped by contact: {'; '.join(words)}. Check that these are meant to do it, and "
+                "set the software's limits from where the real stops turn out to be",
+                *dict.fromkeys(path for stop in good.values() for pair in stop.pairs for path in pair),
             )
 
 
@@ -1017,8 +1087,8 @@ def _endless(searcher: Searcher, names: list[str]) -> Iterator[Finding]:
         )
 
 
-def _first_contact(searcher: Searcher, name: str, limit: float, way: float) -> tuple[float, str, str] | None:
-    """The first new contact at a limit or past it: (joint value, moving part, other part)."""
+def _first_contact(searcher: Searcher, name: str, limit: float, way: float) -> Stop | None:
+    """The first new contact at a limit or past it."""
     moves, model = searcher.moves, searcher.model
     j = moves.joints[name]
     driven = {k for k, s in moves.slopes[name].items() if s}
@@ -1048,8 +1118,6 @@ def _first_contact(searcher: Searcher, name: str, limit: float, way: float) -> t
         # A stop is a new contact, or two parts that always touch (at the pivot) running into each other.
         new = (now - always) or {pair for pair in now & clear if collides(parts, pair)}
         if new:
-            i, k = min(new)
-            if not driven & {*searcher.parts[i].moves_with}:
-                i, k = k, i
-            return value, searcher.parts[i].path, searcher.parts[k].path
+            ordered = [(i, k) if driven & {*searcher.parts[i].moves_with} else (k, i) for i, k in sorted(new)]
+            return Stop(value, tuple((searcher.parts[i].path, searcher.parts[k].path) for i, k in ordered))
     return None

@@ -5,6 +5,9 @@ from __future__ import annotations
 import pytest
 
 from frccad.catalog.registry import catalog
+from frccad.checks import structure  # noqa: F401 - registers the checks
+from frccad.checks.context import Context
+from frccad.checks.findings import run_checks
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.parts.gussets import Gusset, TubePlug
@@ -86,6 +89,14 @@ def test_plug_fits_its_tube_and_its_holes_face_out() -> None:
     assert abs(left.z_axis[1]) == pytest.approx(1)
     assert len(plug.interface("left").spec.points) == 3
     assert len(plug.interface("top").spec.points) == 1
+
+
+def test_the_contact_check_accepts_a_plug_level_with_its_tube() -> None:
+    a = Assembly("t")
+    rail = a.add(RectTube(length=100), "rail", at=Frame.identity())
+    a.mount(a.add(TubePlug.for_tube(RectTube(length=100)), "plug")["flush"], rail["end"])
+    [result] = run_checks(Context(a), ["structure.contact"]).results
+    assert (result.outcome, result.examined) == ("pass", 1)
 
 
 def test_no_plug_for_an_odd_wall() -> None:

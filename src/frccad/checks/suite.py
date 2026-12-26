@@ -19,7 +19,8 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from frccad.checks.findings import (
     Report,
     Severity,
     check,
+    covers,
     error,
     run_checks,
     unresolved,
@@ -204,6 +206,80 @@ def _by_category(ids: Iterable[str]) -> str:
     )
 
 
+@dataclass(slots=True)
+class Entry:
+    """One numbered line of the printed report: findings that one change to the design puts right."""
+
+    findings: list[Finding]
+    more: list[str]  # what to add to the message of each
+
+    @property
+    def first(self) -> Finding:
+        return self.findings[0]
+
+    def text(self) -> str:
+        """The first finding in full, then the words in which each of the others differs from it."""
+        said = [f.message.split(" ") for f in self.findings]
+        start, end = _shared(said), _shared([words[::-1] for words in said])
+        if any(word.endswith(":") for word in said[0][start:]):
+            start = 0  # "Arm plate left:" is a name, and "left:" is not
+        rest = []
+        for words, more in zip(said[1:], self.more[1:], strict=True):
+            stop = max(len(words) - end, start + 1)
+            while stop < len(words) and re.fullmatch(r"\(?-?[\d.]+", words[stop - 1]):
+                stop += 1  # a number keeps its unit
+            rest.append(_differs(said[0], words[start:stop]) + more.rstrip("."))
+        shown = rest if self.first.severity is Severity.ERROR or len(rest) <= MOST_ALSO else rest[:MOST_ALSO]
+        text = f"{self.first.message}.{self.more[0]}"
+        if shown:
+            text += f"\n   Also: {'; '.join(shown)}"
+            text += f"; and {len(rest) - len(shown)} more." if len(rest) > len(shown) else "."
+        return text
+
+
+MOST_ALSO = 12  # written out in one entry, unless they are errors. The rest are counted.
+
+
+def _differs(first: list[str], words: list[str]) -> str:
+    """The words, with dots for each stretch of four or more that the first message has too."""
+    out, done = [], 0
+    for _, start, size in SequenceMatcher(None, first, words, autojunk=False).get_matching_blocks():
+        if size >= 4 or not size:  # the last block is empty, and marks the end
+            out += [*words[done:start], *(["..."] if size else [])]
+            done = start + size
+    return " ".join(out).rstrip(" ,;:.")
+
+
+def _shared(rows: list[list[str]]) -> int:
+    """How many words every row begins with."""
+    return next((n for n, words in enumerate(zip(*rows, strict=False)) if len({*words}) > 1), 0)
+
+
+def entries(findings: Iterable[Finding]) -> list[Entry]:
+    """Findings of one check that have the same fix, together. The order of the first ones is kept.
+
+    Findings that name no fix are only put together when they say nearly the same.
+    """
+    out: list[Entry] = []
+    for f, more in _alike(list(findings)):
+        for entry in out:
+            first = entry.first
+            if (f.severity, f.check, f.fix) == (first.severity, first.check, first.fix) and (
+                f.fix or _nearly(first.message, f.message)
+            ):
+                entry.findings.append(f)
+                entry.more.append(more)
+                break
+        else:
+            out.append(Entry([f], [more]))
+    return out
+
+
+def _nearly(one: str, two: str) -> bool:
+    """Whether at least half of the words of two messages are the same, in the same order."""
+    return SequenceMatcher(None, one.split(" "), two.split(" "), autojunk=False).ratio() >= 0.5
+
+
 def _alike(findings: list[Finding]) -> list[tuple[Finding, str]]:
     """Findings that differ only in which subassembly they are about, such as four swerve modules, as one."""
     subassembly = re.compile(r"[\w.-]+(?=/)")
@@ -224,12 +300,12 @@ def _alike(findings: list[Finding]) -> list[tuple[Finding, str]]:
 def summary(report: Report, *, most: int = 25) -> str:
     """The report as plain text, worst first. ``most`` caps the list; the rest are counted, not hidden.
 
-    Findings that repeat in several subassemblies are written once. :func:`to_dict` lists every one.
+    Findings of one check with the same fix are written, and counted, as one. :func:`to_dict` lists each.
     """
-    found = ranked(report)
-    notes = [f for f in found if f.severity is Severity.INFO]
-    found = [f for f in found if f.severity is not Severity.INFO]
-    counts = {s: sum(f.severity is s for f in found) for s in _ORDER}
+    everything = ranked(report)
+    found = [f for f in everything if f.severity is not Severity.INFO]
+    listed = entries(found)
+    counts = Counter(e.first.severity for e in listed)
     looked = [r for r in report.results if r.examined]
     lines = [
         f"{report.subject}: {counted(counts[Severity.ERROR], 'error')}, "
@@ -238,31 +314,32 @@ def summary(report: Report, *, most: int = 25) -> str:
         f"{counted(len(looked), 'check')} looked at {counted(sum(r.examined for r in looked), 'item')} "
         f"in {sum(r.seconds for r in report.results):.1f} s",
     ]
+    if len(listed) < len(found):
+        lines.append(f"What one change puts right is listed as one: {len(found)} findings in all")
     words = {
         Severity.ERROR: "ERROR",
         Severity.UNRESOLVED: "NOT CHECKED",
         Severity.WARNING: "WARNING",
     }
-    alike = _alike(found)
-    for n, (f, more) in enumerate(alike[:most], 1):
-        lines += ["", f"{n}. {words[f.severity]} [{f.check}] {f.message}.{more}"]
-        if f.fix:
-            lines.append(f"   Fix: {f.fix}.")
-    if len(alike) > most:
-        rest = defaultdict(int)
-        for f, _ in alike[most:]:
-            rest[f.severity.value, f.check] += 1
+    for n, e in enumerate(listed[:most], 1):
+        lines += ["", f"{n}. {words[e.first.severity]} [{e.first.check}] {e.text()}"]
+        if again := {f.check for f in report.repeats() if any(covers(g, f) for g in e.findings)}:
+            lines.append(f"   Also reported by: {', '.join(sorted(again))}.")
+        if e.first.fix:
+            lines.append(f"   Fix: {e.first.fix}.")
+    if len(listed) > most:
+        rest = Counter((e.first.severity.value, e.first.check) for e in listed[most:])
         kinds = ", ".join(f"{n} {severity} from {name}" for (severity, name), n in rest.items())
-        lines += ["", f"{len(alike) - most} more kinds are not shown: {kinds}."]
+        lines += ["", f"{len(listed) - most} more kinds are not shown: {kinds}."]
     if not found:
         lines += ["", "No problem was found by the checks below. That does not show that the design works."]
-    if notes:
-        lines += ["", "Notes", *(f"- [{f.check}] {f.message}.{more}" for f, more in _alike(notes))]
+    if notes := entries(f for f in everything if f.severity is Severity.INFO):
+        lines += ["", "Notes", *(f"- [{e.first.check}] {e.text()}" for e in notes)]
     lines += ["", "What was looked at", *(f"- {r.title}: {r.examined}" for r in looked)]
     gaps = not_covered(report)
     lines += ["", "What this report does not cover"]
-    if gaps["unresolved"]:
-        lines.append(f"- {counted(len(gaps['unresolved']), 'item')} marked NOT CHECKED above")
+    if counts[Severity.UNRESOLVED]:
+        lines.append(f"- {counted(counts[Severity.UNRESOLVED], 'item')} marked NOT CHECKED above")
     if gaps["nothing_to_look_at"]:
         names = _by_category([row.partition(":")[0] for row in gaps["nothing_to_look_at"]])
         lines.append(f"- Nothing in this design for: {names}")
@@ -280,6 +357,7 @@ def to_dict(report: Report) -> dict[str, Any]:
         return {
             "id": r.id, "title": r.title, "method": r.method.value, "outcome": r.outcome,
             "examined": r.examined, "seconds": round(r.seconds, 3),
+            "repeats": sorted({f.repeats[0] for f in r.findings if f.repeats}),
             "assumptions": list(c.assumptions) if c else [], "limitations": list(c.limitations) if c else [],
         }  # fmt: skip
 

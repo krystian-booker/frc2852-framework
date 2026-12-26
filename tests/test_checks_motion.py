@@ -13,7 +13,7 @@ from test_planted_faults import Arm, Block, Rod, lift
 
 from frccad.checks import motion  # noqa: F401 - registers the checks
 from frccad.checks.context import Context
-from frccad.checks.findings import CheckResult, Severity, run_checks
+from frccad.checks.findings import CheckResult, Finding, Severity, run_checks
 from frccad.checks.geometry import Model, parts_at
 from frccad.checks.interference import find_overlaps
 from frccad.checks.motion import Kinematics, Searcher
@@ -74,6 +74,84 @@ def test_near_miss_beside_the_path(gap: float, warns: bool) -> None:
         assert close[0].measured == pytest.approx(gap, abs=0.02)
         assert set(close[0].parts) == {"cube", "wall"}
     assert not [f for f in result.findings if f.severity is ERROR]
+
+
+# Near misses and hard stops ---------------------------------------------------------------------------------
+
+
+@dataclass(eq=False, kw_only=True)
+class MotorBlock(Block):
+    """A block that the catalog knows as a motor."""
+
+    component_id: str = "rev.neo-v1-1"
+
+    @property
+    def catalog_id(self) -> str:
+        return self.component_id
+
+
+def capped(*, cap: Block | None = None, past: float = 1.0) -> Assembly:
+    """The cube of ``slider`` rises 100 mm, to z = 120. Its stop is ``past`` mm further up."""
+    return slider(cap or Block(size=(20, 20, 20)), Frame.at(z=120 + past), upper=100)
+
+
+def tight(assembly: Assembly) -> list[Finding]:
+    return [f for f in run(assembly).findings if f.severity is WARNING]
+
+
+@pytest.mark.parametrize("past", [0.0, 1.0])
+def test_a_hard_stop_is_no_near_miss(past: float) -> None:
+    design = capped(past=past)
+    assert not tight(design)
+    [said] = [f for f in run(design, "motion.hard-stops").findings if f.severity is INFO]
+    assert "cube meets wall" in said.message
+    assert "wall" in said.parts
+
+
+def test_what_is_beside_the_stop_is_still_a_near_miss() -> None:
+    """Both blocks are over the cube. The cube meets the wall first, so the sensor is not the stop."""
+    design = capped(past=0.0)
+    design.add(Block(size=(10, 10, 5)), "sensor", at=Frame.at(14.5, 0, 121))
+    [found] = tight(design)
+    assert {"cube", "sensor"} == {*found.parts}
+    assert found.measured == pytest.approx(1.0, abs=0.02)
+
+
+def test_a_near_miss_on_the_way_to_the_stop_is_still_reported() -> None:
+    design = capped()
+    design.add(Block(size=(20, 20, 20)), "post", at=Frame.at(20.8, 0, 50))
+    [found] = tight(design)
+    assert {"cube", "post"} == {*found.parts}
+    assert found.measured == pytest.approx(0.8, abs=0.02)
+
+
+def test_a_motor_is_not_a_hard_stop() -> None:
+    design = capped(cap=MotorBlock(size=(20, 20, 20)))
+    [near] = tight(design)
+    assert {"cube", "wall"} == {*near.parts}
+    [found] = [f for f in run(design, "motion.hard-stops").findings if f.severity is WARNING]
+    assert {"cube", "wall"} == {*found.parts}
+    assert "That is no hard stop" in found.message
+
+
+def test_every_near_miss_is_named_in_one_finding() -> None:
+    """Six posts beside the path. The report used to name three and say nothing of the rest."""
+    design = capped()
+    for n in range(6):
+        design.add(Block(size=(5, 5, 5)), f"post{n}", at=Frame.at(13.3 + 0.1 * n, 0, 30 + 10 * n))
+    [found] = tight(design)
+    assert {*found.parts} == {"cube", *(f"post{n}" for n in range(6))}
+    assert found.measured == pytest.approx(0.8, abs=0.02)
+    assert [row[1] if row[0] == "cube" else row[0] for row in found.data["near_misses"]] == [
+        f"post{n}" for n in range(6)
+    ]
+
+
+def test_all_the_parts_that_meet_at_the_end_are_named() -> None:
+    design = capped()
+    design.add(Block(size=(5, 5, 5)), "bumper", at=Frame.at(11, 0, 121))
+    [said] = [f for f in run(design, "motion.hard-stops").findings if f.severity is INFO]
+    assert {"cube", "wall", "bumper"} <= {*said.parts}
 
 
 def test_a_roller_needs_no_hard_stop_but_a_slide_does() -> None:

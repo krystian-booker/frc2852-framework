@@ -530,7 +530,7 @@ def _no_route(run: LoopRun) -> Finding:
     """For checks that need the belt's path. ``power.belt-path`` reports what is wrong with it."""
     return unresolved(
         f"{run.path} cannot be judged, because it cannot run round its wheels", run.path,
-        fix="correct what power.belt-path reports first",
+        fix="correct what power.belt-path reports first", repeats=("power.belt-path", run.path),
     )  # fmt: skip
 
 

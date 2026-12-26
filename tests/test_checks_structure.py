@@ -8,18 +8,24 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from test_planted_faults import CLEAR, Block, Rod, bolted_plate, check, robot
+from test_planted_faults import CLEAR, Bearing, Block, Rod, bolted_plate, check, robot
 
+from frccad.calc.shafts import declare
+from frccad.calc.stability import Stance
+from frccad.checks import fastening, performance  # noqa: F401 - registers the checks
 from frccad.checks.context import Context
-from frccad.checks.findings import Severity
+from frccad.checks.findings import Finding, Severity
 from frccad.checks.geometry import model_of
 from frccad.checks.structure import _all_holes, clusters
 from frccad.checks.whole_robot import masses_of, stance_of
 from frccad.core.assembly import Assembly, Contact, Joint
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Bore, Hole, HolePattern, Interface, Profile
-from frccad.core.part import LOD, Mirrored
+from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Interface, Profile
+from frccad.core.part import LOD, Mirrored, Part
 from frccad.parts.bearings import half_hex_bearing
+from frccad.parts.fasteners import HeatSetInsert, Screw, Washer
+from frccad.parts.rollers import TubeSpacer
+from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.units import inch
 
@@ -303,6 +309,88 @@ def test_a_mirrored_part_whose_holes_cannot_be_told_is_not_passed_over() -> None
         assert "plate" in found[0].parts
 
 
+# Loose rings, and faces that only line up -------------------------------------------------------------------
+
+
+def ringed(shaft: Part, ring: Part, contact: Contact = "touch") -> list[Finding]:
+    """A ring on a shaft."""
+    a = Assembly("ring")
+    a.on_shaft(a.add(ring, "ring")["bore"], a.add(shaft, "shaft", at=Frame.identity())["axis"], at=2)
+    return check(a, "structure.fits").findings(ERROR, WARNING)
+
+
+TEN = Screw(thread="10-32", length=inch(0.75))
+
+
+@pytest.mark.parametrize(
+    ("shaft", "ring"),
+    [
+        (TEN, Washer(thread="10-32")),  # 0.74 mm of play, as in every bolted joint
+        (TEN, Washer(thread="10-32", style="large")),
+        (TEN, TurnedSpacer(length=10, bore=5.4)),
+        (HexShaft(length=60), TubeSpacer(length=20)),  # 1.2 mm of play over the corners of the hex
+    ],
+)
+def test_washers_and_spacers_need_no_snug_bore(shaft: Part, ring: Part) -> None:
+    assert not ringed(shaft, ring)
+
+
+@pytest.mark.parametrize(
+    ("shaft", "ring"),
+    [
+        (TEN, Washer(thread="1/4-20")),  # the head of the screw nearly goes through it
+        (TEN, TurnedSpacer(length=10, bore=8)),
+        (HexShaft(length=60), TurnedSpacer(length=20, bore=17.5, outside_diameter=19.05)),
+        (Rod(length=60), Bearing(bore=14)),  # not a ring: it has to hold the shaft in place
+    ],
+)
+def test_a_ring_that_can_slip_off_its_seat_is_reported(shaft: Part, ring: Part) -> None:
+    [found] = ringed(shaft, ring)
+    assert found.severity is WARNING
+    assert set(found.parts) == {"ring", "shaft"}
+
+
+def test_a_ring_too_small_for_its_shaft_is_an_error() -> None:
+    assert [f.severity for f in ringed(HexShaft(length=60), TurnedSpacer(length=10, bore=9))] == [ERROR]
+
+
+@pytest.mark.parametrize(("reach", "short"), [(8.0, False), (2.0, True), (-1.0, True)])
+def test_a_screw_need_not_fill_an_insert_but_too_few_threads_are_reported(reach: float, short: bool) -> None:
+    a = Assembly("insert")
+    screw = a.add(TEN, "screw", at=Frame.looking((0, 0, 100), "-Z"))
+    insert = a.add(HeatSetInsert(thread="10-32", length=inch(0.375)), "insert")
+    a.on_shaft(insert["bore"], screw["axis"], at=TEN.length - reach, contact="thread")
+    report = check(a, "structure.fits", "fastening.engagement")
+    found = [f for f in report.findings(ERROR, WARNING) if {"screw", "insert"} <= {*f.parts}]
+    assert bool(found) is short
+
+
+@dataclass(eq=False, kw_only=True)
+class Tab(Block):
+    """A block with a frame on its top that looks into it, to line the top up with something."""
+
+    lines_up = frozenset({"level"})
+    off: float = 0.0
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        level = Frame.looking((0, 0, self.size[2] + self.off), "-Z")
+        return {**super().interfaces(), "level": Interface("level", level, Face(20, 20))}
+
+
+class Inward(Tab):
+    """The same frame with nothing to say that it is meant to look in."""
+
+    lines_up = frozenset()
+
+
+@pytest.mark.parametrize(("part", "bad"), [(Tab(), False), (Tab(off=0.6), True), (Inward(), True)])
+def test_only_a_face_meant_to_line_up_may_look_into_its_part(part: Part, bad: bool) -> None:
+    a = Assembly("level")
+    a.mount(a.add(part, "tab")["level"], a.add(Block(), "block", at=Frame.at(z=100))["top"])
+    found = check(a, "structure.contact").findings(WARNING)
+    assert ["tab" in f.parts for f in found] == [True] * bad
+
+
 # Bearings in their holes ------------------------------------------------------------------------------------
 
 
@@ -371,6 +459,117 @@ def test_a_bearing_that_runs_free_on_a_shaft_is_named() -> None:
     [found] = check(a, "structure.bearing-holes").findings()
     assert found.severity is INFO
     assert "idler" in found.message
+
+
+# The floor --------------------------------------------------------------------------------------------------
+
+
+def low_robot(**heights: float) -> Assembly:
+    """The robot with one small block at each of these heights."""
+    a = robot()
+    for n, (name, z) in enumerate(heights.items()):
+        a.add(Block(size=(10, 10, 20), kg=0), name, at=Frame.at(30 * n, 0, z))
+    return a
+
+
+def test_parts_through_the_floor_are_one_finding_that_gives_every_depth() -> None:
+    """A plate and its screws are one fault: raising the plate puts them all right."""
+    [found] = check(low_robot(plate=-2, screw1=-6, screw2=-7), "robot.ground-clearance").findings(ERROR)
+    assert found.parts == ("screw2", "screw1", "plate")  # the lowest first
+    assert found.measured == pytest.approx(-7)
+    assert found.data["lowest_mm"] == {"screw2": -7, "screw1": -6, "plate": -2}
+    assert "screw1 (6.0 mm deep), plate (2.0 mm deep)" in found.message
+
+
+def test_what_moves_apart_is_reported_apart() -> None:
+    a = low_robot(plate=-2)
+    down = Joint("down", "prismatic", 0, 60)
+    a.mount(a.add(Block(kg=0), "foot")["top"], a.nodes["frame"]["bottom"], joint=down)
+    a.configure("lowered", down=60)
+    found = check(a, "robot.ground-clearance").findings(ERROR)
+    assert [f.parts for f in found] == [("foot",), ("plate",)]
+    assert found[0].measured == pytest.approx(40 - 20 - 60)
+    assert "pose lowered" in found[0].message
+
+
+def test_every_part_that_is_too_low_is_named() -> None:
+    [found] = check(low_robot(plate=9, screw=5, bracket=39), "robot.ground-clearance").findings(WARNING)
+    assert found.parts == ("screw", "plate")
+    assert found.measured == pytest.approx(5)
+
+
+# Tipping, which two checks can judge ------------------------------------------------------------------------
+
+
+def tipping(a: Assembly) -> tuple[list[Finding], list[Finding]]:
+    report = check(a, "robot.tipping", "performance.tipping")
+    return report.findings(ERROR, WARNING), report.repeats()
+
+
+def stance(grip: float = 1.3, **more: Any) -> Stance:
+    return Stance.rectangle(length=600, width=830, grip=grip, **more)
+
+
+def test_a_robot_that_tips_is_reported_once() -> None:
+    """300 mm from its middle to its wheels and 350 mm high: 0.86 g."""
+    a = robot(height=350)
+    [alone], again = tipping(a)
+    assert (alone.check, again) == ("robot.tipping", [])  # nobody declared a Stance
+    declare(a, stance())
+    [found], again = tipping(a)
+    assert found.check == "performance.tipping"
+    assert [f.check for f in again] == ["robot.tipping"]
+    assert found.measured == again[0].measured == pytest.approx(300 / 350, abs=0.001)
+
+
+def test_a_stance_with_a_mistake_in_it_hides_nothing() -> None:
+    """The Stance has wheels 2 m apart and a pose that does not exist. Its own check says so and passes."""
+    a = robot(height=350)
+    declare(a, Stance.rectangle(length=2000, width=2000, grip=1.3, poses=("home", "hoem")))
+    found, again = tipping(a)
+    assert [(f.check, f.severity) for f in found] == [
+        ("performance.tipping", ERROR),
+        ("robot.tipping", WARNING),
+    ]
+    assert not again
+
+
+def test_a_robot_that_falls_over_is_reported_once() -> None:
+    a = robot(ballast_x=320)
+    declare(a, stance())
+    [found], again = tipping(a)
+    assert (found.check, found.severity) == ("performance.tipping", ERROR)
+    assert [f.severity for f in again] == [ERROR]
+
+
+def test_tipping_is_still_reported_when_the_other_check_cannot_judge_it() -> None:
+    """With a mass missing, performance.tipping stops. What is known already tips."""
+    a = robot(height=350)
+    a.add(Block(kg=None), "box", at=Frame.at(100, 0, 60))
+    declare(a, stance())
+    [found], again = tipping(a)
+    assert found.check == "robot.tipping"
+    assert not again
+
+
+@pytest.mark.parametrize(("grip", "warns"), [(1.3, True), (0.8, False)])
+def test_the_grip_that_a_stance_declares_is_used(grip: float, warns: bool) -> None:
+    a = robot(height=350)
+    a.add(Block(kg=None), "box", at=Frame.at(100, 0, 60))  # so that robot.tipping speaks for itself
+    declare(a, stance(grip=grip))
+    assert bool(tipping(a)[0]) is warns
+
+
+@pytest.mark.parametrize("reach", [500.0, 4000.0])
+def test_a_pose_the_robot_never_drives_in_is_judged_standing_still(reach: float) -> None:
+    """10 of 60 kg slides forward. At 4 m the balance is 667 mm forward, 367 past the wheels."""
+    a = robot()
+    hub = a.add(Block(kg=0), "hub", at=Frame.looking((0, 0, 80), "+X", "+Z"))
+    a.mount(a.add(Block(kg=10), "arm")["bottom"], hub["top"], joint=Joint("out", "prismatic", 0, reach))
+    a.configure("driving", out=0)
+    declare(a, stance(poses=("driving",)))
+    found, _ = tipping(a)
+    assert [f.severity for f in found] == ([] if reach == 500 else [ERROR])
 
 
 # Balance between the ends of travel -------------------------------------------------------------------------

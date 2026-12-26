@@ -11,7 +11,9 @@ from dataclasses import replace
 
 import pytest
 
+import frccad.checks.performance
 import frccad.checks.power  # noqa: F401 - registers the checks
+from frccad.calc.shafts import PartLoad, ShaftDuty, declare
 from frccad.calc.transmission import (
     Wheel,
     belt_center_distance,
@@ -21,7 +23,7 @@ from frccad.calc.transmission import (
 )
 from frccad.catalog.registry import catalog
 from frccad.checks.context import Context
-from frccad.checks.findings import CheckResult, Severity, run_checks
+from frccad.checks.findings import CheckResult, Report, Severity, run_checks
 from frccad.checks.interference import find_overlaps, intended_contacts
 from frccad.core.assembly import Assembly, Node
 from frccad.core.frames import Frame
@@ -266,6 +268,37 @@ def test_small_errors_that_a_real_drive_has_are_allowed():
     assert severe(run(drive(belt_off=-0.3, chain_off=0.3, gear_off=0.05, slide=0.4))) == set()
 
 
+def bearings_of(a: Assembly) -> Report:
+    """What both bearing checks and the strength check say once somebody gives the loads on shaft s1."""
+    pull = PartLoad("p2", force=(40, 0, 0))
+    declare(a, ShaftDuty(shaft="s1", speed_rpm=1000, loads=(pull,), max_deflection_mm=1.0))
+    names = ["power.shaft-support", "performance.shaft-support", "performance.shaft-strength"]
+    return run_checks(Context(a), only=names)
+
+
+@pytest.mark.parametrize(
+    ("fault", "severity", "again"),
+    [
+        ({"s1": {"ends": "a"}}, Severity.ERROR, ["performance.shaft-strength", "performance.shaft-support"]),
+        ({"third_bearing": True}, Severity.WARNING, ["performance.shaft-support"]),
+    ],
+)
+def test_the_wrong_number_of_bearings_is_reported_once(fault, severity, again):
+    report = bearings_of(drive(**fault))
+    [found] = [f for f in report.findings() if f.severity is not Severity.INFO]
+    assert (found.check, found.severity, found.parts[0]) == ("power.shaft-support", severity, "s1")
+    assert [f.check for f in report.repeats()] == again
+
+
+def test_a_bearing_that_only_one_check_counts_is_still_reported():
+    """The third bearing is on the shaft but in no plate, so power.shaft-support does not count it."""
+    a = drive()
+    a.on_shaft(a.add(half_hex_bearing(), "extra")["bore"], a.nodes["s1"]["axis"], at=BELOW + 80)
+    [found] = [f for f in bearings_of(a).findings() if f.severity is not Severity.INFO]
+    assert found.check == "performance.shaft-support"
+    assert "extra" in found.parts
+
+
 def test_a_belt_length_that_is_not_sold():
     a = drive()
     belt = a.nodes["belt"].item
@@ -330,6 +363,12 @@ def test_a_belt_through_a_pulley_is_found_in_a_design_that_has_one():
     assert "2 is wheel1" in found.message
     for check in ("power.coplanar", "power.belt-length", "power.wrap"):
         assert results[check].outcome == "unresolved"
+
+    # They wait for the route, so a list of what to do has the belt in it once.
+    report = run_checks(Context(a), only=list(CHECKS))
+    assert [f.check for f in report.findings() if "belt" in "".join(f.parts)] == ["power.belt-path"]
+    alone = run_checks(Context(a), only=["power.belt-length"]).findings()
+    assert [f.severity for f in alone] == [Severity.UNRESOLVED]
 
 
 @pytest.mark.parametrize(("gap", "outcome"), [(4.0, "pass"), (2.6, "pass"), (2.2, "fail")])

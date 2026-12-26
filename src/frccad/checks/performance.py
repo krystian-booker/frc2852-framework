@@ -52,11 +52,12 @@ from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Bore, Shaft
 from frccad.core.part import Mirrored, Part
 from frccad.parts.bearings import Bearing
-from frccad.parts.rollers import RollerTube
+from frccad.parts.rollers import RollerTube, TubeSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.parts.wheels import Wheel
 from frccad.values import MissingDataError, Sourced
 
+SECOND_BEARING = "a second bearing"
 THRUST = 1.0  # N along the shaft before the report mentions it
 HOLDS_SHAFTS = {"bearing", "gearbox", "motor"}  # a gearbox socket holds a shaft as a bearing does
 STOPS_TURNING = {
@@ -230,7 +231,7 @@ def _solve(shaft: Mounted, duty: ShaftDuty) -> Solved:
     """Raises ``SetupError`` for a wrong declaration and ``MissingDataError`` for an unknown number."""
     supports = shaft.supports(duty)
     if len(supports) < 2:
-        raise MissingDataError("a second bearing", shaft.path)
+        raise MissingDataError(SECOND_BEARING, shaft.path)
     pairs = [shaft.load(p) for p in duty.loads]
     loads = [p for p, _ in pairs]
     shaft.on_it(supports, loads)
@@ -287,7 +288,14 @@ def shaft_strength(ctx: Context) -> Iterator[Finding]:
             yield error(str(wrong), prefix + duty.shaft, fix="correct the ShaftDuty or the assembly")
             continue
         except MissingDataError as gap:
-            yield unresolved(f"the strength of {prefix}{duty.shaft} is unknown: {gap}", prefix + duty.shaft)
+            path = prefix + duty.shaft
+            # A shaft in one bearing is not solved, and it is power.shaft-support that reports the bearing.
+            alone = gap.what == SECOND_BEARING
+            yield unresolved(
+                f"the strength of {path} is unknown: {gap}",
+                path,
+                repeats=("power.shaft-support", path) if alone else (),
+            )
             continue
         if _loaded(duty):
             yield from _judge(shaft, duty, solved)
@@ -308,7 +316,8 @@ def shaft_strength(ctx: Context) -> Iterator[Finding]:
 
 
 def _is_shaft(part: Part) -> bool:
-    return isinstance(part.base if isinstance(part, Mirrored) else part, (HexShaft, RollerTube))
+    part = part.base if isinstance(part, Mirrored) else part
+    return isinstance(part, (HexShaft, RollerTube)) and not isinstance(part, TubeSpacer)
 
 
 def _judge(shaft: Mounted, duty: ShaftDuty, solved: Solved) -> Iterator[Finding]:
@@ -412,6 +421,7 @@ def _judge_bend(shaft: Mounted, duty: ShaftDuty, r: ShaftResult, data: dict[str,
     limits=[
         "looks only at shafts with a declared ShaftDuty",
         "does not know whether the plates that hold the bearings are stiff",
+        "power.shaft-support counts bearings too, and is listed instead when both find the same fault",
         "does not check that the shaft cannot slide out endways",
     ],
 )
@@ -432,6 +442,7 @@ def shaft_support(ctx: Context) -> Iterator[Finding]:
                 fix="join a second bearing to it with on_shaft, or name what holds it in supports=",
                 measured=float(len(seats)),
                 limit=2.0,
+                repeats=("power.shaft-support", shaft.path),
             )
             continue
         if len(seats) > 2:
@@ -443,6 +454,7 @@ def shaft_support(ctx: Context) -> Iterator[Finding]:
                 fix="keep the two bearings nearest the loads, or split the shaft with a coupling",
                 measured=float(len(seats)),
                 limit=2.0,
+                repeats=("power.shaft-support", shaft.path, *paths),
             )
         first, last = seats[0].at, seats[-1].at
         sideways = [p.at for p in loads if math.hypot(p.fx, p.fy) > 0]
@@ -667,13 +679,13 @@ def robot_tipping(ctx: Context) -> Iterator[Finding]:
                 f"{listed(list(whole.missing))}",
                 *whole.missing,
                 fix="weigh them, or find their mass, and add it to the catalog",
+                repeats=("robot.mass", *whole.missing),
             )
             continue
         balance = Balance(ctx, stance, _owner(ctx, prefix).inverse())
-        for name in names:
-            yield from _judge_stance(balance, name, ctx.poses[name])
-        if not stance.poses:
-            yield from _judge_travel(ctx, balance)
+        said, worst = ([], []) if stance.poses else _worst_travel(ctx, balance)
+        yield from said
+        yield from _judge_stance(balance, [*((name, ctx.poses[name]) for name in names), *worst])
 
 
 class Balance:
@@ -727,55 +739,77 @@ def _travel(joint: Joint) -> list[float]:
     return [float(v) for v in np.linspace(lower, upper, steps + 1)]
 
 
-def _judge_travel(ctx: Context, balance: Balance) -> Iterator[Finding]:
-    """The worst place that the joints can reach, when it is worse than every named pose."""
+Place = tuple[str, Mapping[str, float]]  # a pose, and what to call it
+
+
+def _worst_travel(ctx: Context, balance: Balance) -> tuple[list[Finding], list[Place]]:
+    """The worst place that the joints can reach, when it is worse than every named pose, and what to say."""
+    said: list[Finding] = []
     joints = {name: j for name, j in ctx.assembly.joints().items() if j.follows is None}
     endless = [name for name, j in joints.items() if not _travel(j)]
     if endless:
-        yield unresolved(
-            f"tipping with these joints fully out is unknown, as their travel has no end: {listed(endless)}",
-            fix="give the Joint its real lower and upper limits",
+        said.append(
+            unresolved(
+                "tipping with these joints fully out is unknown, as their travel has no end: "
+                f"{listed(endless)}",
+                fix="give the Joint its real lower and upper limits",
+            )
         )
     pose = balance.worst(joints)
     if pose in ctx.poses.values():
         if joints and not endless:
-            yield info("no other position of its joints makes the robot tip more easily")
-        return
+            said.append(info("no other position of its joints makes the robot tip more easily"))
+        return said, []
     home = ctx.poses["home"]
-    name = ", ".join(f"{k}={pose[k]:g}" for k in joints if abs(pose[k] - home[k]) > 1e-6)
-    yield from _judge_stance(balance, name, pose)
+    return said, [(", ".join(f"{k}={pose[k]:g}" for k in joints if abs(pose[k] - home[k]) > 1e-6), pose)]
 
 
-def _judge_stance(balance: Balance, name: str, values: Mapping[str, float]) -> Iterator[Finding]:
-    stance, middle = balance.stance, balance.centre(values)
-    named = values in balance.ctx.poses.values()
-    choose = "" if named else ". Or list the poses it drives in, with Stance(poses=...)"
-    centre = balance.floor.point(middle)
-    if centre[2] <= 0:
-        yield error(
-            f"the centre of mass is {centre[2]:.0f} mm above the floor plane z = 0",
-            fix="place the robot so that its wheels touch z = 0 and everything else is above",
-            at=middle,
-        )
-        return
-    r = tipping(centre, contacts=stance.contacts)
-    facts: dict[str, Any] = {"measured": r.limit_g, "at": middle, "pose": dict(values), "unit": "g"}
-    place = f"centre of mass {centre[2]:.0f} mm up and {r.margin:.0f} mm inside the wheels"
-    if r.limit_g <= 0:
-        yield error(
-            f"the robot falls over at {name}: its centre of mass is {-r.margin:.0f} mm outside its wheels",
-            fix=f"move weight inward, reach less far, or widen the wheel base{choose}",
-            limit=0.0,
-            **facts,
-        )
-    elif r.limit_g < stance.grip:
-        yield warning(
-            f"at {name} the robot tips at {r.limit_g:.2f} g, before its wheels slip at {stance.grip:g} g; "
-            f"{place}",
-            fix=f"bring the centre of mass below {r.margin / stance.grip:.0f} mm, widen the wheel base, or "
-            f"limit acceleration in this pose{choose}",
-            limit=stance.grip,
-            **facts,
-        )
-    else:
-        yield info(f"at {name} the wheels slip before the robot tips at {r.limit_g:.2f} g; {place}")
+def _judge_stance(balance: Balance, places: list[Place]) -> Iterator[Finding]:
+    """One finding each for where it falls over, where it tips too easily and where it is steady."""
+    stance = balance.stance
+    falls, tips, steady = [], [], []
+    for name, values in places:
+        centre = balance.floor.point(balance.centre(values))
+        if centre[2] <= 0:
+            yield error(
+                f"the centre of mass is {centre[2]:.0f} mm above the floor plane z = 0",
+                fix="place the robot so that its wheels touch z = 0 and everything else is above",
+                at=balance.centre(values),
+            )
+            return
+        r = tipping(centre, contacts=stance.contacts)
+        group = falls if r.limit_g <= 0 else tips if r.limit_g < stance.grip else steady
+        group.append((r.limit_g, name, values, centre[2], r.margin))
+    for group in (falls, tips, steady):
+        if not group:
+            continue
+        limit_g, name, values, height, margin = min(group, key=lambda g: g[0])
+        rest = [f"{other} ({g:.2f} g)" for g, other, *_ in sorted(group, key=lambda g: g[0]) if other != name]
+        more = f". The same goes for {listed(rest, 8)}" if rest else ""
+        place = f"centre of mass {height:.0f} mm up and {margin:.0f} mm inside the wheels{more}"
+        if group is steady:
+            yield info(f"at {name} the wheels slip before the robot tips at {limit_g:.2f} g; {place}")
+            continue
+        choose = ". Or list the poses it drives in, with Stance(poses=...)"
+        choose = "" if values in balance.ctx.poses.values() else choose
+        facts: dict[str, Any] = {
+            "measured": limit_g, "at": balance.centre(values), "pose": dict(values), "unit": "g",
+            "data": {"tips_at_g": {other: round(g, 3) for g, other, *_ in group}},
+        }  # fmt: skip
+        if group is falls:
+            yield error(
+                f"the robot falls over at {name}: its centre of mass is {-margin:.0f} mm outside its wheels"
+                f"{more}",
+                fix=f"move weight inward, reach less far, or widen the wheel base{choose}",
+                limit=0.0,
+                **facts,
+            )
+        else:
+            yield warning(
+                f"at {name} the robot tips at {limit_g:.2f} g, before its wheels slip at {stance.grip:g} g; "
+                f"{place}",
+                fix=f"bring the centre of mass below {margin / stance.grip:.0f} mm, widen the wheel base, or "
+                f"limit acceleration in this pose{choose}",
+                limit=stance.grip,
+                **facts,
+            )
