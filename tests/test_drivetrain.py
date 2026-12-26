@@ -5,6 +5,7 @@ Hand numbers for a 27.5 in square frame: each steering axis is 2.625 in inside t
 """
 
 import math
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -12,11 +13,14 @@ import pytest
 from frccad.checks.findings import Severity
 from frccad.checks.interference import find_overlaps, intended_contacts
 from frccad.checks.suite import validate
+from frccad.core.assembly import Assembly
+from frccad.core.frames import Frame
 from frccad.core.part import Mirrored
-from frccad.generators.bumpers import BumperRules, bumpers
+from frccad.generators.bumpers import BumperRules, TeeNut, bumpers
 from frccad.generators.drivetrain import SwerveDrivetrain, swerve_drivetrain
 from frccad.generators.fastening import rivet
 from frccad.parts.fasteners import BlindRivet, Screw
+from frccad.parts.spacers import Spacer
 from frccad.parts.stock import Plate, RectTube
 from frccad.rules import judge, load_season
 from frccad.rules.engine import Outcome
@@ -310,6 +314,85 @@ def test_bumpers_that_break_a_limit_are_refused(rules):
     asked["side_bolts"] = [-inch(6)]
     with pytest.raises(ValueError, match="between the split and the front"):
         bumpers(**asked)
+
+
+def _slid(design, half: str, way: int, distance: float, *, with_screws: bool = False) -> list:
+    """The robot with one bumper half moved straight away from it, after its screws came out."""
+    out = []
+    for p in design.parts():
+        if p.path.startswith(f"bumpers/{half}/"):
+            out.append(replace(p, frame=Frame.at(way * distance) @ p.frame))
+        elif with_screws or not p.path.startswith(f"{half}_bumper_screw"):
+            out.append(p)
+    return find_overlaps(out, intended=intended_contacts(design))
+
+
+@pytest.mark.parametrize(("half", "way"), [("front", 1), ("back", -1)])
+def test_a_bumper_half_slides_off_when_its_screws_are_out(drive, half, way):
+    """What the bumpers have to do between matches. With the screws in, the side boards must not let go."""
+    for distance in (3, 10, 30, 100, 300):
+        assert [o for o in _slid(drive, half, way, distance) if not o.intended] == [], distance
+    held = [o for o in _slid(drive, half, way, 10, with_screws=True) if not o.intended]
+    assert any("bumper_screw" in o.a + o.b for o in held)
+
+
+def test_bumper_screws_come_from_inside_and_reach_their_tee_nuts(drive):
+    """By hand: a 1 in rail, a 1/4 in gap and a 3/4 in board are 2 in, so a 2 in screw stays in the wood."""
+    screws = [p for p in drive.parts() if isinstance(p.part, Screw) and "bumper" in p.path]
+    assert len(screws) == len(drive.bumper_screws) == 8
+    for p in screws:
+        assert isinstance(p.part, Screw)
+        x, y, z = p.frame.origin
+        assert max(abs(x), abs(y)) < SIDE / 2 - inch(1)  # the head is inside the frame
+        assert to_inch(p.part.length) == 2
+        assert to_inch(z) == pytest.approx(2.75)
+    report = validate(drive, only=["fastening.engagement", "fastening.crush", "fastening.holes"])
+    assert [f.message for r in report.results for f in r.findings if f.severity is not Severity.INFO] == []
+
+
+def test_a_bumper_board_without_its_tee_nut_is_reported(rules):
+    d = swerve_drivetrain(length=SIDE, width=SIDE, ratio="L2", motor=VORTEX, bumper_rules=rules)
+    half = d.nodes["bumpers"].item.nodes["front"].item  # type: ignore[union-attr]
+    assert isinstance(half, Assembly)
+    del half.nodes["front_tee_nut_1"]
+    half.joins = [j for j in half.joins if "front_tee_nut_1" not in (j.moving.node.name, j.fixed.node.name)]
+    d.joins = [j for j in d.joins if "front_front_bolt_1" not in (j.moving.name, j.fixed.name)]
+    del half.exposed["front_bolt_1"]
+    report = validate(d, only=["fastening.engagement"])
+    assert any("nothing holds front_bumper_screw_front_1" in f.message
+               for r in report.results for f in r.findings)  # fmt: skip
+
+
+def test_a_tee_nut_fits_its_board():
+    """The distributor's table: barrels of 5/16 to 9/16 in. A 3/4 in board takes the longest."""
+    assert to_inch(TeeNut.for_board(inch(0.75)).barrel) == pytest.approx(9 / 16)
+    assert to_inch(TeeNut.for_board(inch(0.5)).barrel) == pytest.approx(3 / 8)
+    with pytest.raises(ValueError, match="no listed tee nut is short enough"):
+        TeeNut.for_board(inch(0.25))
+
+
+def test_module_screws_do_not_crush_the_rails_and_pan_rivets_keep_from_the_edge(drive):
+    """A 2 x 1 x 1/8 in tube is 1.75 in high inside. A 3/16 in rivet hole wants 2.5 x 0.196 = 0.49 in."""
+    sleeves = [p.part for p in drive.parts() if "_sleeve_x" in p.path or "_sleeve_y" in p.path]
+    assert len(sleeves) == 24
+    assert {round(to_inch(s.length), 3) for s in sleeves} == {1.75}
+    assert all(isinstance(s, Spacer) for s in sleeves)  # one that is for sale, not one to make
+    pan = drive.nodes["pan"].item
+    for h in pan.holes:
+        if "rivet" in h.reason:
+            x, y = abs(h.x), abs(h.y)
+            assert min(SIDE / 2 - 1.5 - max(x, y), SIDE) >= 2.5 * h.hole.diameter
+
+
+def test_the_drivetrain_writes_its_own_motor_circuits(drive):
+    made = drive.circuits("robot/drive")
+    assert len(made) == 8
+    assert made[0].feeds == {"robot/drive/fl/drive/controller": ["robot/drive/fl/drive/motor"]}
+    paths = {f"robot/drive/{p.path}" for p in drive.parts()}
+    assert all({k, *v[0:]} <= paths for c in made for k, v in c.feeds.items())
+    neo = swerve_drivetrain(length=SIDE, width=SIDE, ratio="L2", motor="rev.neo-v1-1")
+    with pytest.raises(ValueError, match="Place a SPARK MAX for each"):
+        neo.circuits()
 
 
 def test_the_2026_rules_accept_the_frame_and_the_bumpers(drive):
