@@ -32,6 +32,7 @@ from frccad.select.gearbox import (
     SHAFT_SAFETY_FACTOR,
     STAGE_EFFICIENCY,
     assumed,
+    jam_torque_nm,
     shaft_limit,
     train_efficiency,
 )
@@ -128,7 +129,7 @@ def torque(ctx: Context) -> Iterator[Finding]:
                     limit=load.limit_nm,
                     unit="N-m",
                 )
-        yield from _shafts(ctx, path, box, push * spec.ratio)
+        yield from _shafts(ctx, path, box, jam_torque_nm(spec, spec.current_limit_a))
         yield from _moves_load(ctx, name, box, push)
 
 

@@ -30,7 +30,7 @@ from typing import Any
 from frccad.core.features import DrilledHole, made
 from frccad.core.frames import Frame
 from frccad.core.part import LOD, Part
-from frccad.export.step import Exported, ExportError, clean_body, product_name, shape_notes
+from frccad.export.step import Exported, ExportError, clean_body, product_name, shape_notes, write_whole
 from frccad.parts.curved_sheet import FlatSheet
 from frccad.parts.stock import Plate
 from frccad.units import format_length
@@ -364,10 +364,7 @@ def _fixed_dates() -> Iterator[None]:
 def _save(document: Any, path: Path) -> None:
     text = io.StringIO()
     document.write(text)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text.getvalue(), encoding="utf-8", newline="")
-    temporary.replace(path)
+    write_whole(path, text.getvalue().encode("utf-8"))
 
 
 def _compare(path: Path, part: Part, profile: Profile) -> None:

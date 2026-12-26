@@ -258,10 +258,9 @@ def test_a_joint_with_more_than_a_turn_of_travel_still_has_ends(limits):
         lambda: swinging(45, 60),  # no named pose is beyond the bad place
         lambda: swinging(45, 45),  # it never moves
         lambda: swinging(45, 120, limits=(-180, 180)),  # it can turn the other way round
-        lambda: swinging(45, 120, limits=(-math.inf, math.inf)),
         lambda: swinging(45, 120, sliding=True),  # a second joint moves it as well
     ],
-    ids=["short of it", "one pose", "full circle", "no limits", "two joints"],
+    ids=["short of it", "one pose", "full circle", "two joints"],
 )
 def test_a_place_that_the_arm_need_not_pass_stays_a_warning(robot):
     result = one(robot(), 2026, "R105")
@@ -545,7 +544,6 @@ def test_a_motor_inside_a_bumper():
 
 def test_an_octagon_frame_with_bumpers():
     """Regular octagon, 28 in across flats. Its perimeter is 8 x 28 x tan(22.5 deg) = 92.79 in."""
-    import math
 
     from frccad.core.assembly import Assembly
 

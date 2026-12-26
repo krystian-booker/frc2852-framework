@@ -218,13 +218,14 @@ def test_live_roller_goes_together_without_overlap():
     assert not find_overlaps(a.parts())
     flange = next(p for p in a.parts() if p.path == "start").frame
     assert flange.origin[2] < 0  # the flange stays outside the tube
-    assert hub.guesses()
-    assert not RollerHub(flange_thickness=2.0).guesses()
+    assert -flange.origin[2] == pytest.approx(inch(0.708 - 0.625))  # both are on the maker's drawing
+    assert "13/64" in hub.held_by
+    assert "mark them from the hub" in hub.fitting
 
 
 def test_hub_mass_is_what_that_much_aluminium_can_weigh():
     """The drawing's 0.25 lb is over three times as heavy as a solid slug of this size, so it is not used."""
-    hub = RollerHub(flange_thickness=2.0)
+    hub = RollerHub()
     slug = math.pi / 4 * inch(1.25) ** 2 * hub.length * 2.7e-6  # kg
     assert 0.3 * slug < hub.mass().require("mass") < slug < hub.component.get("mass") / 2
     assert hub.mass().status is Status.ESTIMATED

@@ -905,6 +905,23 @@ def test_the_middle_of_a_round_bar_is_drilled_on_the_lathe(tmp_path: Path) -> No
     assert not any("No drill guide" in n for n in package.notes)
 
 
+def test_the_shop_folder_says_how_long_to_cut_chain_and_rope(tmp_path: Path) -> None:
+    """Chain and rope are bought, so they have no job card. The notes of the design say how long they are."""
+    bench = Assembly("bench")
+    bench.add(StopPuck(part_id="P-9"), "puck", at=Frame.identity())
+    bench.notes += [
+        "cut the drive chain to 225 links (56.25 in, 1429 mm)",
+        *[f"note {n} " * 30 for n in range(40)],
+    ]
+    part_packages(bench, tmp_path, pictures=False)
+    text = words(tmp_path / "READ-FIRST.pdf")
+    assert "cut the drive chain to 225 links (56.25 in, 1429 mm)" in text
+    assert "note 39" in text
+    bench.notes.clear()
+    part_packages(bench, tmp_path, pictures=False)
+    assert not (tmp_path / "READ-FIRST.pdf").exists()
+
+
 def test_holes_beside_the_middle_of_a_round_bar_get_a_template(tmp_path: Path) -> None:
     """Its face has no straight edge, so the paper is cut out along the circle."""
     flange = StopPuck(part_id="P-2", diameter=inch(3))

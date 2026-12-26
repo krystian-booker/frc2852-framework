@@ -27,7 +27,8 @@ Assemblies: parts joined by their interfaces.
   - `.configure(name, **joints)`: Name a pose, such as `configure("deployed", pivot=95)`.
   - `.interface(name)`: An exposed interface, in this assembly's coordinates with all joints at home.
   - `.joints(prefix=)`: Every joint in the tree by path, such as `"intake/pivot"`.
-  - `.pose(values=)`: The value of every joint for a named configuration, or for a partial set of values.
+  - `.pose(values=)`: The value of every joint for `"home"`, a named configuration, or a partial set of values.
+  - `.beyond_limits(values=)`: What to say about each joint that this pose puts outside its limits.
   - `.locate(node, pose=, prefix=)`: Where a direct child sits in this assembly's coordinates.
   - `.parts(pose=, at=)`: Every part instance in world coordinates.
   - `.find(path)`: The node at a path such as `"intake/roller/shaft"`.
@@ -111,7 +112,8 @@ Parts the team makes, described by the operations that make them.
 A design file: one Python function that returns an assembly, and what the checks need to know about it.
 
 - `DesignError`: The design file, its function or a parameter is wrong.
-- `Design(assembly, season=, circuits=, contract=, subsystem=, confirmed=, motor_limit=, poses=)`: An assembly with the facts that a solid model cannot show.
+- `Design(assembly, season=, circuits=, contract=, subsystem=, confirmed=, motor_limit=, poses=, settings=)`: An assembly with the facts that a solid model cannot show.
+  - `.changed`: The settings in words: `length=12in, wheels=6`.
   - `.validate(*, only=, season=, team=)`: Run the checks with everything this design declares.
 - `load_design(target, settings=)`: Import the target, call its function with `settings`, and return the design.
 - `available(root=)`: Every design in the `designs` folder, by the short name the commands accept.
@@ -180,6 +182,17 @@ Rollers in a row that move game pieces along a wall, linked so that one motor tu
 - `walk(assembly, row, piece, path, *, across)`: Carry a piece along a path and note what it touches.
 - `trouble(steps)`: Where nothing drives the piece, and where something stops it.
 
+### `frccad.generators.drive_wiring`
+
+Power, breaker, hub and controller on the standard swerve drivetrain, with the main wires between them.
+
+- `crossmembers(base)`: X of the middle of the front and of the back crossmember, in inches.
+- `power_panel(base)`: One plate on top of the frame that carries the plug, the breaker and the hub.
+- `systemcore_on_pan(base)`: Flat on the belly pan, with its sockets up and its nuts under the robot.
+- `battery_cables(base, panel)`: 6 AWG from the battery to its plug, through the breaker, and to the hub.
+- `hub_channel(base, panel, side, y)`: A place on the `"left"` or `"right"` side of the hub, at this Y on the robot, for one channel.
+- `motor_leads(base, panel)`: A red and black pair of 12 AWG from every SPARK Flex to its own channel of the hub.
+
 ### `frccad.generators.drives`
 
 A gearbox bolted to a plate, with a pulley or sprocket on its shaft and a bearing beyond it.
@@ -190,8 +203,14 @@ A gearbox bolted to a plate, with a pulley or sprocket on its shaft and a bearin
 - `along_shaft(part)`: How much shaft a part takes up.
 - `hex_spacer(length, material=)`: A loose spacer for 1/2 in hex.
 - `flange_thickness()`: Of the usual 1/2 in hex bearing: how far it stands out of its plate.
-- `peak_torque_nm(option)`: At the gearbox's output, with the motor stalled at its current limit.
+- `efficiency(option)`: The share of the motor's torque that is left at the output when the gearbox moves a load.
+- `peak_torque_nm(option)`: What a jam puts on the gearbox's output: see :func:`~frccad.select.gearbox.jam_torque_nm`.
+- `pick_together(links, what, **job)`: Choose a gearbox, and the belt or chain after it, that suit each other.
+- `easier(attempt, seconds, current_limit_a, load=)`: The smallest changes that make an impossible move possible.
+- `works(attempt, *settings)`: Whether a plan can be made.
+- `advised(problem, ways)`: The same error, with the changes that were tried and work.
 - `pick_link(choice, wanted, what)`: The first of `wanted` that has no problem, or a LookupError that says what to change.
+- `no_link(choice, wanted, what)`: Why none of `wanted` will do.
 - `GearedDrive(gearbox, link, motor_at, peak_torque_nm)`: A gearbox and a belt or chain that fit together.
   - `.driven_rpm(torque_nm)`: Speed of the driven shaft under a steady torque on it, at the current limit or below.
   - `.bolt_on(assembly, line, plate, *, middle, turn, name, far_plate=)`: Bolt the gearbox to `plate`, with its shaft through it, and return the driver on that shaft.
@@ -210,6 +229,7 @@ A swerve drivetrain from its outside size: frame, belly pan, four modules, batte
   - `.wheel_contacts`: Where the wheels touch the floor, for `calc.stability`.
   - `.lowest`: The lowest part that is not a wheel, screws included, and its height above the floor on new tread.
   - `.ground_clearance`: Free height above the floor under everything but the wheels.
+- `perimeter_margin(team=)`: How much longer than drawn the string round a finished frame may be, in mm, in the worst case.
 - `swerve_drivetrain(*, length, width, ratio, motor, steer_motor=, wheel=, current_limit_a=, steer_current_limit_a=, wall=, rail_start=, crossmembers=, pan_thickness=, pan_material=, battery=, battery_at=, bumper_rules=, front_bolts=, name=)`: A frame `length` (X) by `width` (Y) over the outside of its rails, with an MK4i in each corner.
 - `drill_at(unit, node, face, point, hole, why, through)`: Drill a made part where a point of the assembly lies on one of its faces.
 
@@ -221,12 +241,20 @@ Trays, plates and cradles for the control system, and the cables between the dev
 - `Seat(name, x, y, turn, size, holes=, hole=, fastener=, nut=, ties=, height=, screw=)`: The place a tray gives one device.
   - `.post`: Post diameter: the wall round the hole, or round the nut's corners where there is one.
   - `.corners(margin=)`: The footprint on the tray.
+  - `.distance(x, y, lip=)`: From a point to the nearest edge of the footprint, made wider by a `lip` on each long side.
+  - `.tie_holes()`: Where a plate is drilled for the cable ties: beside the device, close enough to pull it down.
 - `seat_for(name, spot, height=)`: Work out posts, nuts or cable ties from the device's `mount` interface.
 - `ElectronicsTray(size, seats, screws, screw=, thickness=, lift=)`: A flat printed plate with a seat for each device.
 - `electronics_tray(devices, *, size, screws=, screw=, thickness=, lift=, material=, name=)`: A printed tray carrying `devices`, centred on its own origin with its underside at z=0.
 - `fasten_devices(unit)`: Add the screws and nuts that hold the devices of a tray, plate or bracket, and return their names.
 - `electronics_plate(devices, *, size=, outline=, thickness=, material=, name=)`: A flat plate, cut by hand, that carries `devices` on its top face.
 - `cable(assembly, start, end, *, gauge_awg=, ready_made=, via=, conductors=, straight=, name, tags=)`: A cable between two connectors, through the points `via` in the assembly's coordinates.
+- `point_in(x, y, z)`: A point given in inches, for `via`.
+- `where_in(assembly, ref)`: Where a port or a face is in the assembly, in inches.
+- `WireRun(path, wire, ends=)`: A wire that is drawn, and what each of its ends was put on: a part's path, and its interface there.
+- `wire_runs(assembly)`: Every wire in the tree.
+- `hub_wires(assembly)`: The wires that leave the power hub, by the path of the part that each one goes to.
+- `main_wires(assembly)`: The wires that carry the current of the whole robot: battery, plug, main breaker and hub.
 - `LightBracket(light, drop=, wall=, apart=)`: A printed shelf that holds a robot signal light beside a post, with room for its terminals under it.
   - `.reach`: From the post to the middle of the light, which leaves room for a rivet tool.
 - `radio_mast(assembly, rail, *, at, radio_from, front, radio=, light=, name=)`: A 2 x 1 tube standing on `rail`, with the radio on its front and the signal light behind its top.
@@ -246,7 +274,7 @@ An elevator of nested 1x2 tube stages on REV bearing blocks, lifted by chain fro
 - `slide(assembly, moving, landing, *, joint, gap=)`: Let a stage slide straight up from `landing`, the top of a cross tube it comes to rest on.
 - `rear_bar(frame, name, at)`: A cross tube behind the uprights, between two side plates, so that everything can pass in front.
 - `idler(frame, tube, face, y, *, out, name, tags)`: A sprocket on a short hex shaft that runs in two bearings, one in each wall of a cross tube.
-- `chain_loop(frame, links, on, name)`: A chain round two sprockets, with an interface for each straight run.
+- `chain_loop(frame, links, on, name, pieces=)`: A chain round two sprockets, with an interface for each straight run.
 - `chain_tab(frame, tube, face, y, *, out, beside, name, turnbuckle=, pitches=)`: A plate that takes both ends of a chain, held off a cross tube by a printed block.
 - `ride(assembly, stage_node, riders, strand)`: Claim that a tab and all that goes with it lies on a strand, at every height.
 - `Lift(fixed, stages, joint, travel, drive, model, strands, notes=)`: What :func:`elevator` built.
@@ -259,6 +287,7 @@ An elevator of nested 1x2 tube stages on REV bearing blocks, lifted by chain fro
 Bolting and riveting parts together: holes, screws, nuts and washers from one hole pattern.
 
 - `FastenError`: The parts cannot be fastened as asked.
+- `SlotPattern(travel=)`: Slots along the face's X, given by their middles.
 - `Layer(part, start, thickness)`: One wall that the fastener passes through.
 - `Gap(start, length, inside, filled=)`: Air between two layers.
 - `HoleStack(index, at, layers, gaps, grip, engagement, into)`: What one fastener holds together.
@@ -273,6 +302,7 @@ Bolting and riveting parts together: holes, screws, nuts and washers from one ho
 - `ear(seat, point, direction)`: The material a screw goes through in a boxed device, along a line in the device's coordinates.
 - `declared_hole(leaf, axis, *, within=, wall=)`: The hole that a part says it has on a line: (hole, where it starts, which way it opens).
 - `nearest_hole(leaf, axis, wall)`: How far beside a line the nearest hole is that runs along it through this wall, and that hole.
+- `washer_reach(screw_thread)`: How far from its hole's middle a screw on a printed part needs a flat face, in mm.
 - `fasten(assembly, pattern, through, *, points=, only=, thread=, head=, into=, head_on=, near_wall=, fit=, washers=, nut=, crush=, length=, threadlocker=, only_here=, reason=, name=)`: Screw parts together through a hole pattern.
 - `rivet(assembly, pattern, through, *, points=, only=, diameter=, body=, head_on=, only_here=, name=)`: Rivet parts together through a hole pattern, one wall of each part.
 - `mount_and_fasten(assembly, moving, onto, *, also_through=, gap=, turn=, **options)`: `assembly.mount(moving, onto)`, then `fasten` the two together.
@@ -318,8 +348,8 @@ An arm that swings on a fixed axle, turned by a chain and a sprocket bolted to t
 - `uprights_apart(width)`: The least room between the uprights for an arm `width` mm wide over its two plates.
 - `PivotDrive()`: A gearbox, a chain and a plate sprocket for a pivot.
   - `.install(assembly, turning, plate, *, turn=, name=)`: Bolt the sprocket to the arm, and the gearbox to the end upright.
-- `plan_pivot_drive(*, mass_kg, reach, travel_deg, seconds, motor_at, ratio=, inertia_kg_m2=, hold_unpowered=, motors=, current_limit_a=, availability=)`: Choose a MAXPlanetary, a #25 chain and a sprocket that swing an arm in a given time.
-- `stop_block(assembly, turning, *, angle, edge, facing, size=, material=, name=)`: A printed block, screwed to the start upright, that the arm's plate lands on at `angle`.
+- `plan_pivot_drive(*, mass_kg, reach, travel_deg, seconds, motor_at, ratio=, inertia_kg_m2=, motors=, current_limit_a=, availability=)`: Choose a MAXPlanetary, a #25 chain and a sprocket, together, that swing an arm in a given time.
+- `stop_block(assembly, turning, *, angle, edge, facing, size=, material=, name=)`: A printed block, screwed to the start upright, that the arm's plate or tube lands on at `angle`.
 
 ### `frccad.generators.rollers`
 
@@ -396,22 +426,26 @@ Joints between tubes, and tubes between plates, made with commercial gussets and
 
 A winch: rope on a drum between two plates, turned by a MAXPlanetary.
 
-- `WoundRope(component_id=, part_number=, drum, turns, to, wound=, color=)`: Rope on a drum, and the run from there to the load.
+- `WoundRope(component_id=, part_number=, drum, turns, to, wound=, beyond=, color=)`: Rope on a drum, and the run from there to the load.
+  - `.nominal_length`: All of the rope in mm, on the drum and off it, with nothing added for the knots.
   - `.layer`: The layer that the rope leaves from.
   - `.leaves`: Where the rope leaves the drum: the point in x and y, and the place along the drum.
   - `.run`: From the drum to the load, in x and y.
-- `DrumFlange(bore=, printed=, material=, rope_hole=, rope_at=)`: A printed disc on 1/2 in hex shaft that keeps the rope on the drum.
+- `DrumFlange(bore=, printed=, material=, rope=)`: A printed disc that keeps the rope on the drum, with a collar over the end of the drum's tube.
+- `DrumHub()`: The hub in the end of a winch's drum.
+  - `.longest_screw`: Under the head, for a screw through the drum's tube that must not reach the shaft.
 - `WinchPlan(rope, rope_id, drum, gearbox, mass_kg, travel, layers, spare_turns, safety_factor)`: A winch that does a job.
   - `.load_n`: The weight on the rope, standing still.
   - `.pull_at_limit_n`: The hardest that the winch pulls: the motor stalled at its current limit, on the first layer.
-  - `.breaks_at_n`: Where the rope breaks with a knot in it, on this drum.
+  - `.breaks_at_n`: Where the rope breaks with a good knot in it, on this drum.
+  - `.knots`: Which knots to tie, and what the wrong one does.
   - `.wrap_deg`: How far round the drum the rope still goes with all of `travel` let out.
   - `.on_drum`: Rope on the drum with the load all the way up.
   - `.turns_at(drawn_in)`: Turns on the drum with this much of the travel wound in, when each lies close to the last.
   - `.crush_mpa`: Squeeze in the tube's wall at that hardest pull, if the hubs and the core did not help.
   - `.problems`: What a person should change or accept.
   - `.gap`: The least distance between the inside faces of the two plates.
-  - `.install(assembly, *, near, far, to, wound=, drawn_in=, turn=, name=)`: Build it between two plates that are already placed, and return the rope.
+  - `.install(assembly, *, near, far, to, beyond=, wound=, drawn_in=, turn=, name=)`: Build it between two plates that are already placed, and return the rope.
 - `plan_winch(*, mass_kg, travel, seconds, rope=, layers=, spare_turns=, safety_factor=, hold_unpowered=, motors=, current_limit_a=)`: Choose a gearbox and size the drum for a load that hangs on one run of rope.
 
 ## Choosing parts
@@ -442,15 +476,19 @@ Choosing a MAXPlanetary gearbox and motor for a job, with the reasons.
 - `GearboxOption(gearbox, margin, torque_margin, speed_margin, move_seconds, running_current_a, holding_current_a, weakest_part, strength_used, length, mass, reasons, warnings)`: One gearbox that does the job.
   - `.current_limit_a`: What to set in the motor controller.
 - `Rejected(gearbox, why, detail, margin=)`: One gearbox that does not do the job.
+  - `.closeness`: To sort by.
 - `GearboxChoice(options, rejected, assumptions)`: Ranked options, best first, and everything that was turned down.
+  - `.nearest`: The gearbox that came closest to the job, out of those that were turned down for a number.
   - `.why_not(*, stages, motor=)`: Why a particular stack was turned down, for each motor and brake position tried.
   - `.report(top=)`: The best options, the reasons, what was rejected, and what was assumed, as plain text.
 - `gear_sets(gearbox)`: How many gear meshes in a row lose power.
+- `team_stage_efficiency()`: The share of torque that a gear set passes on: the team's own number, or our estimate.
 - `train_efficiency(gearbox, stage_efficiency)`: Efficiency of the whole gearbox from an assumed efficiency for each gear set.
 - `shaft_limit(material=)`: Torque at which a 1/2 in rounded hex output shaft, tapped 10-32 at its end, twists for good.
-- `safe_motor_torque(gearbox, *, safety_factor, shaft_material=)`: The most motor torque the gears and the output shaft can take, and which part sets it.
+- `jam_torque_nm(gearbox, current_limit_a)`: Torque at the output when something jams and the motor pushes at its current limit.
+- `safe_motor_torque(gearbox, *, safety_factor, shaft_material=, max_output_nm=)`: The most motor torque that the gears, the shaft and what follows them can take, and which sets it.
 - `candidates(motors, *, brakes=, use=)`: Every stack of one to three cartridges on each motor, in REV's order.
-- `select_gearbox(*, torque_nm=, speed_rpm=, move=, use=, motors=, current_limit_a=, hold_torque_nm=, hold_unpowered=, max_length=, max_mass_kg=, same_direction=, voltage=, stage_efficiency=, safety_factor=, shaft_material=, constants=)`: Find motor and gearbox combinations for a job, best first.
+- `select_gearbox(*, torque_nm=, speed_rpm=, move=, use=, motors=, current_limit_a=, hold_torque_nm=, hold_unpowered=, max_output_nm=, max_length=, max_mass_kg=, same_direction=, voltage=, stage_efficiency=, safety_factor=, shaft_material=, constants=)`: Find motor and gearbox combinations for a job, best first.
 - `assumed(name, fallback, *, given=, team=)`: A value passed in, else the team's own `limits` entry in `team/profile.yaml`, else the fallback.
 
 ### `frccad.select.transmission`
@@ -460,7 +498,7 @@ Choosing a belt, chain or gear pair between two shafts, from parts that are real
 - `Item(component_id, part_number, what, provisional=, quantity=)`: One thing to order.
 - `WheelChoice(component_id, part_number, teeth, bore, pitch_diameter, status, build=, spacing_teeth=, adapter=, old_stock=)`: One pulley, sprocket or gear, and what it needs to fit the shaft.
   - `.part()`: The real part, to put in an assembly.
-- `DriveOption(kind, driver, driven, ratio, center_distance, shift, new_driven, loop, loop_teeth, wraps, teeth_meshed, reverses, pull, utilisation, rating, overloaded, adjust_closer, adjust_further, diameters, width, guide=, extras=, availability=, ranks=, problems=, notes=, same_geometry=)`: One way to connect the two shafts.
+- `DriveOption(kind, driver, driven, ratio, center_distance, shift, new_driven, loop, loop_teeth, wraps, teeth_meshed, reverses, pull, utilisation, rating, overloaded, adjust_closer, adjust_further, diameters, width, guide=, most_torque_nm=, extras=, availability=, ranks=, problems=, notes=, same_geometry=)`: One way to connect the two shafts.
   - `.shopping`: Everything to order.
   - `.connect(assembly, driver, driven, name=)`: Run the belt or chain round the two wheels, or mesh the gears.
   - `.provisional`: True when any part of this comes from a source that nobody has confirmed.
@@ -714,7 +752,9 @@ Parts of an elevator: bearing blocks between its stages, and what joins a chain 
   - `.reach`: How far the block stands out from the tube's 1 in face.
   - `.half_length`: From its middle to either end, along the tube.
 - `StopPuck(length=, diameter=, material=)`: A slice of 1 in aluminum bar for a hard stop.
-- `LiftChain()`: A chain whose straight runs are places for a tab.
+- `LiftChain(pieces=)`: A chain whose straight runs are places for a tab.
+  - `.cut_to`: Every piece, in links and from the middle of its first hole to the middle of its last.
+  - `.length()`: How much chain it takes, all pieces together.
 - `ChainTab(thickness=, pitches=, material=)`: A 1/8 in plate that both ends of a chain are pinned to, `pitches` apart along its Y axis.
   - `.span`: From pin to pin.
   - `.edge`: From a pin to the plate's edge: all the room there is before the next link of the chain.
@@ -886,7 +926,9 @@ Roller tube, hubs for its ends, and silicone sleeve for grip.
   - `.mass_properties()`: From the supplier's weight for a full length when there is one, otherwise from density.
   - `.inertia()`: About the axis, in kg-m^2.
 - `TubeSpacer(stock_id=, outside_diameter=, inside_diameter=)`: A spacer for 1/2 in hex shaft, sawn from 3/4 in roller tube.
-- `RollerHub(component_id=, flange_thickness=)`: Thrifty Bot's live-axle hub: plugs into 1-1/8 in ID tube and is driven by 1/2 in hex.
+- `RollerHub(component_id=)`: Thrifty Bot's live-axle hub: plugs into 1-1/8 in ID tube and is driven by 1/2 in hex.
+  - `.held_by`: What holds it in the tube, for the tag that says so.
+  - `.fitting`: How the student puts it in the tube.
   - `.length`: How much shaft it takes up.
   - `.mass()`: Estimated from the shape and the density of 6061.
   - `.inertia()`: About the axis, in kg-m^2, with the mass spread evenly from bore to plug.
@@ -1377,6 +1419,7 @@ What the rules need to know about a robot, read from its assembly.
   - `.frame_of(path, pose)`: Where one part sits, without placing the whole robot.
   - `.reaches`: How far each moving body can get.
   - `.sides_over(xy)`: The sides some points are beyond, ignoring minor protrusions.
+- `turns_for_ever(joint)`: Whether a joint has no ends: no limits, or a full circle and no more.
 - `hull_points(xyz)`: Only the points on the convex hull.
 - `points(placed)`: World positions of the outermost points of a part.
 - `in_zone(placed, bottom, top)`: (x, y) of the part's surface between two heights: enough points to give its true outline there.
@@ -1436,6 +1479,7 @@ Subsystem contracts: what each part of the robot is promised, so several people 
   - `.shared_with(other)`: The size of the space two boxes share, or None.
   - `.outside(points)`: How far each point is outside the box, in mm.
 - `Space`: Where a subsystem may be.
+  - `.always`: Whether it says where the subsystem may be on its way between two poses.
 - `KeepOut`: Space that must stay empty, except for the subsystems in `allow`.
 - `Holes`: A hole pattern in the plane of the mount.
 - `Axial`: A shaft or a bore.
@@ -1578,8 +1622,8 @@ Full-size DXF drawings of flat plates, for paper templates or for a shop that cu
 
 The assembly as one GLB file, for the viewer, headless rendering and AdvantageScope-style tools.
 
-- `scene_data(assembly)`: Everything about the assembly except its triangles.
-- `write_glb(assembly, path, *, lod=, tolerance=, extras=)`: Write the assembly at its home pose.
+- `scene_data(assembly, lod=)`: Everything about the assembly except its triangles.
+- `write_glb(assembly, path, *, pose=, lod=, tolerance=, extras=)`: Write the assembly at one pose.
 - `vertex_normals(m)`: Smooth within a CAD face and sharp between faces, because the kernel meshes each face separately.
 
 ### `frccad.export.meshes`
@@ -1615,6 +1659,8 @@ STEP files for Onshape, Inventor and SolidWorks, written once per part and read 
 - `product_name(part)`: Shop number or order number, then the description: `"INT-003 left support"`.
 - `shape_notes(parts, lod)`: Which shapes are not the real thing, so that nobody measures a simplified part and trusts it.
 - `clean_body(part, lod=)`: The part's geometry with nothing left over from this session.
+- `private_name(path)`: A name beside `path` that no other program or thread writes to.
+- `write_whole(path, data)`: Write a file so that nobody ever reads half of it, also when two programs write it at once.
 - `part_color(part)`: Red, green, blue and opacity from 0 to 1, the same as in the viewer.
 - `read_step(path)`: Every part instance in a STEP file, with its full path of instance names.
 
@@ -1654,7 +1700,7 @@ Printed shop tools other than drill guides: each one says in `why` what it is wo
 Printed drill guides made from a part's own holes.
 
 - `Station(wall, x, y, finished, bushing, use=, both=)`: One bushing.
-- `Setup(face, end=, shift=, locate=, chain=, from_line=, tags=)`: One place where the guide is used.
+- `Setup(face, end=, shift=, locate=, chain=, tags=)`: One place where the guide is used.
 - `DrillGuide(made_for, part_id, stations, setups, chip_gap, roof, press, slip)`: What every guide shares: bushings, setups, and the key of the part it belongs to.
   - `.revision`: The part version engraved on the guide.
   - `.wall_frame(wall)`: The work's surface under one wall: X along the work, Z out of it.
@@ -1685,6 +1731,7 @@ Everything needed to make one part, in one folder.
 - `PackagesError`: Some parts have no package.
 - `part_package(part, folder, *, name=, quantity=, team=, style=, base_url=, pictures=, force=)`: Write the package of one part into `folder/<part id>`, or keep it when nothing has changed.
 - `part_packages(assembly, folder, *, team=, **options)`: A package for every different made part in an assembly, each with the number to make.
+- `read_first(assembly, folder)`: The notes of the design on paper, with a box to tick for each.
 - `next_letter(letter)`: A, B, ...
 - `on_short_stock(part, tool, setup=, room=)`: A guide on the part for a picture, with a long part cut short so that the guide is easy to see.
 
@@ -1700,11 +1747,14 @@ Working out which guides a part needs: which faces, how many pieces, and which b
 - `not_drilled(part, done)`: The holes that are left, as (label, face).
 - `work_depth(part, hole, *, both)`: How far the drill goes below the surface: the hole's depth, one wall, or right through.
 - `drill_needed(guide, station, depth)`: How much drill must stick out of the chuck: guide, metal, the drill's point and 2 mm more.
+- `error_stack(guide, setup, team)`: What adds to the error of a hole's distance from the start end, in mm, worst case.
+- `place_error(guide, setup, team)`: How far a hole may be from its place, measured from the end or edges that the guide is pushed against.
+- `far_wall_error(guide, station, depth)`: How far a drill can lean by the far wall: clearance x (1/2 + distance / bushing length).
 - `Point(wall, x, y, hole, tag, pin=)`: A hole on a wall of the guide.
 - `choose_bushings(points, press)`: A bushing for each point, small enough to leave plastic between neighbours.
 - `Window(end, locate, shots, pins=)`: A stretch of the part drilled in one setup.
-- `split(items, length, room)`: Cover every shot with stretches no longer than `room` from stop to last bushing.
-- `Drilled(bore, chain, from_line)`: What is known about a hole once a guide has made it: the next guide may be pinned there.
+- `split(items, length, room, moves)`: Stretches no longer than `room` from stop to last bushing, for as many of the shots as they reach.
+- `Drilled(bore, chain)`: What is known about a hole once a guide has made it: the next guide may be pinned there.
 - `tube_variation(size)`: How far the outside of extruded tube may be from its nominal size, away from the corners.
 
 ### `frccad.fab.printed`
@@ -1748,7 +1798,7 @@ How a part is measured and named in the shop: datum edges, hole labels and drill
 
 - `FabError`: A guide, template or sheet cannot be made for this part.
 - `HoleWithoutBushingError`: One hole cannot have a bushing.
-- `HolesTooCloseError`: Two holes leave no room for two bushings.
+- `HolesTooCloseError`: Two holes, `first` and `tag`, leave no room for two bushings.
 - `refuse_to_make(assembly)`: Stop when a design says that nobody may build it, in a note that starts with `DO NOT MAKE`.
 - `stamp(part)`: The six characters that tie a printed guide or a sheet to one exact version of a part.
 - `tag_list(tags)`: Hole labels for a sentence, with three or more in a row in short: `A1, A2, B1 to B14, C3`.
@@ -1801,5 +1851,3 @@ Checking a guide against the part it is for.
 - `Hollow(axis, diameter, low, high)`: A cylindrical hole found on a solid: a point on its axis, its direction and its diameter.
 - `hollows(part)`: Every inside cylinder of a part's solid, in the part's coordinates.
 - `check_seating(ctx)`: Joins compare the named faces.
-- `error_stack(guide, setup, team)`: What adds to the error of a hole's distance from the start end, in mm, worst case.
-- `far_wall_error(guide, station, depth)`: How far a drill can lean by the far wall: clearance x (1/2 + distance / bushing length).

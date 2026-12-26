@@ -537,9 +537,11 @@ def test_the_2026_rules_accept_the_frame_and_the_bumpers(drive):
     """The rule evaluators measure the finished shapes and share no code with the generator."""
     verdict = judge(drive, season=2026)
     assert verdict.with_outcome(Outcome.FAIL) == []
-    # Perimeter 110 in, coverage, depth, hard parts and height of the bumpers.
-    for rule in ("R104", "R401", "R403", "R404", "R405"):
+    # Coverage, depth, hard parts and height of the bumpers.
+    for rule in ("R401", "R403", "R404", "R405"):
         assert verdict.outcome(rule) is Outcome.PASS, rule
+    # The perimeter is 110 in, which is allowed, but saw cuts alone can make it longer.
+    assert verdict.outcome("R104") is Outcome.WARN
     assert verdict.outcome("R402") is Outcome.PARTLY  # the cloth needs a person
 
 

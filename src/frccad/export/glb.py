@@ -15,9 +15,7 @@ where ``J`` is a joint's frame with every joint at zero and ``M`` turns or slide
 from __future__ import annotations
 
 import json
-import os
 import struct
-import threading
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -29,7 +27,7 @@ from frccad.core import geometry
 from frccad.core.assembly import Assembly, Placed
 from frccad.core.frames import Frame
 from frccad.core.part import LOD, Mirrored, Origin, Part
-from frccad.export.step import shop_number
+from frccad.export.step import shop_number, write_whole
 
 # mm with Z up, to metres with Y up.
 _TO_GLTF = np.array([[1e-3, 0, 0, 0], [0, 0, 1e-3, 0], [0, -1e-3, 0, 0], [0, 0, 0, 1]])
@@ -223,18 +221,6 @@ def write_glb(
         "buffers": [{"byteLength": len(buffer.data)}],
     }  # fmt: skip
     return write_whole(path, _pack(document, bytes(buffer.data)))
-
-
-def write_whole(path: Path, data: bytes) -> Path:
-    """Write a file so that nobody ever reads half of it, also when two programs write it at once."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}-{threading.get_ident()}")
-    try:
-        temporary.write_bytes(data)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return path
 
 
 def vertex_normals(m: geometry.Mesh) -> NDArray[np.float64]:

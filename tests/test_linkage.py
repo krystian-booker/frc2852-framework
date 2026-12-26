@@ -352,6 +352,13 @@ def test_stop_blocks_catch_bars_of_plate_and_of_tube(stock: str) -> None:
     assert block.height == pytest.approx(10 + (THICK if stock == "plate" else inch(1)))  # type: ignore[union-attr]
 
 
+@pytest.mark.parametrize("stock", ["plate", "1x2"])
+def test_bars_outside_the_frame_need_stops_too(stock: str) -> None:
+    """Their axles turn in the frame's bearings, 0.5 mm from a spacer. That is no hard stop."""
+    robot, _ = built(stock, outside=True)
+    assert len(errors(robot, "motion.hard-stops")) == 2
+
+
 def test_a_stop_block_says_what_it_can_catch() -> None:
     robot, made = built()
     axle = replace(made.crank, arm_start=made.crank.axle["axis"])

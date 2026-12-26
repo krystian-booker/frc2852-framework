@@ -10,6 +10,7 @@ import numpy as np
 
 from frccad.checks.findings import Finding, Method, Severity, error, info, unresolved, warning
 from frccad.core.assembly import Placed
+from frccad.generators.drivetrain import perimeter_margin
 from frccad.rules.limits import Limit, at_most
 from frccad.rules.registry import evaluator
 from frccad.rules.robot import Reach, RobotView, hull_points, is_fastener, mass_of, points, turns_for_ever
@@ -104,7 +105,7 @@ def overhang(robot: RobotView, *, protrusion: Limit) -> Iterator[Finding]:
 @evaluator(
     "perimeter",
     Method.MESH,
-    limits=["The model has no building errors. Leave some margin for a frame that comes out slightly large."],
+    limits=["The margin for building errors is for a swerve frame of four rails, from the team profile."],
 )
 def perimeter(robot: RobotView, *, limit: Limit) -> Iterator[Finding]:
     """The length of the robot perimeter."""
@@ -116,6 +117,14 @@ def perimeter(robot: RobotView, *, limit: Limit) -> Iterator[Finding]:
         *outline.defined_by,
         fix="shorten the frame's length or width",
     )
+    margin = perimeter_margin()
+    if not (limit.none or limit.unknown) and 0 <= (left := limit.value - outline.length) < margin:
+        yield warning(
+            f"saw cuts and drill guides may add {limit.show(margin)} to the string round a frame, and only "
+            f"{limit.show(left)} is left",
+            *outline.defined_by,
+            fix=f"make the frame {limit.show((margin - left) / 2)} shorter or narrower",
+        )
 
 
 @evaluator(

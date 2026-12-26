@@ -18,6 +18,9 @@ The folder ``out/parts/INT-003`` then holds::
     INT-003.png             the finished part, and one picture per guide position
     package.json            versions, revision history, and what was not checked
 
+``part_packages`` also writes ``READ-FIRST.pdf`` beside those folders: what the design says to whoever builds
+it, such as how long to cut each chain and rope, which are bought and so have no package.
+
 A package is written again only when the part, the team profile, the catalog or this code has changed. A
 changed part gets the next revision letter, and files of the old revision are removed.
 
@@ -72,6 +75,7 @@ from frccad.team.profile import TeamProfile, load_profile
 from frccad.values import MissingDataError
 
 MANIFEST = "package.json"
+READ_FIRST = "READ-FIRST.pdf"
 Tool = DrillGuide | MiterGuide
 
 
@@ -156,6 +160,7 @@ def part_packages(
     a note that starts with ``DO NOT MAKE`` gets none at all.
     """
     refuse_to_make(assembly)
+    read_first(assembly, folder)
     failed: dict[str, str] = {}
     counts: dict[tuple[str, str], list[Any]] = {}
     for p in assembly.parts():
@@ -180,6 +185,26 @@ def part_packages(
     if failed:
         raise PackagesError(out, failed)
     return out
+
+
+def read_first(assembly: Assembly, folder: Path) -> Path | None:
+    """The notes of the design on paper, with a box to tick for each. None when it has no notes."""
+    path, notes = folder / READ_FIRST, assembly.all_notes()
+    if not notes:
+        path.unlink(missing_ok=True)
+        return None
+    s = Sheet(path, f"{assembly.name}: read this first")
+    s.text(MARGIN, s.top - 10, "Read this first", size=22, bold=True)
+    words = f"What the design of {assembly.name} says to whoever builds it. Tick what is done or clear."
+    y = s.paragraph(MARGIN, s.top - 19, words, s.right - MARGIN, size=10) - 3
+    for note in map(str, notes):
+        if y - line_step(10) * len(wrap(note, s.right - MARGIN - 7, 10)) < MARGIN + 3:
+            s.next_page()
+            y = s.top - 14
+        s.box(MARGIN, y - 0.5, 3, 3)
+        y = s.paragraph(MARGIN + 7, y, note, s.right - MARGIN - 7, size=10) - 2
+    s.save()
+    return path
 
 
 def _shop_part(part: Part) -> MadePart:
@@ -714,4 +739,12 @@ def _sketch(s: Sheet, part: MadePart, at: tuple[float, float], room: tuple[float
     s.draw(view, (x, y), scale, hidden=False, width=0.3)
 
 
-__all__ = ["PackagesError", "PartPackage", "next_letter", "on_short_stock", "part_package", "part_packages"]
+__all__ = [
+    "PackagesError",
+    "PartPackage",
+    "next_letter",
+    "on_short_stock",
+    "part_package",
+    "part_packages",
+    "read_first",
+]

@@ -153,7 +153,7 @@ def _mast(base: SwerveDrivetrain) -> None:
     screws = [(z - MAST_FOOT + up, across) for up in (-10, 10) for across in (-15, 15)]
     fasten(base, mast["left"], [rail], points=screws, into="rivet_nut", crush="sleeve", reason="mast")
 
-    box = base.add(radio, "mast_radio")
+    box = base.add(radio, "mast_radio", tags={"retained: two cable ties round the mast"})
     base.mount(box["mount"], mast["right"].shifted(x=RADIO_Z + size[0] / 2 - MAST_FOOT), turn=180)
     bracket = base.add(
         LightBracket(light=light, drop=drop, material="PETG", name="signal light bracket"),

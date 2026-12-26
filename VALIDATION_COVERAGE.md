@@ -26,7 +26,7 @@ Each subsystem keeps its contract. *Mesh.*
 - Takes for granted: current is the sum of motor current limits
 - Takes for granted: a hub may sit anywhere along an agreed shaft, as long as all of it is on the shaft
 - Does not see: runs only when a contract is given
-- Does not see: space is checked at home and the named poses, not between them
+- Does not see: between two poses, space is checked in steps of 3 degrees or 15 mm, with all joints moving together. Joints that move one after another go another way
 - Does not see: CAN devices other than motor controllers are not counted
 - Does not see: does not check that a design reads the shared numbers
 
@@ -98,9 +98,10 @@ Each swerve module is a build that SDS documents. *Exact.*
 
 ### `electrical.wire-sizes`
 
-A season says how thick each wire must be. *Exact.*
+The wires that are drawn are as thick as their circuits and the season say. *Exact.*
 
-- Does not see: only looks whether there is a table of wire sizes to judge by; rules.power does the judging
+- Does not see: rules.power judges the wire of each circuit by its breaker; this only looks whether it can
+- Does not see: wires that are not drawn between battery, breaker and hub are not judged at all
 
 ## fastening
 
@@ -111,7 +112,7 @@ Screws go in, and a tool reaches them. *Mesh.*
 - Takes for granted: a straight driver needs 100 mm above the head; a hex key needs 60 degrees of swing
 - Does not see: looks at the finished assembly in its home pose
 - Does not see: treats the head as a plain cylinder
-- Does not see: a covered screw is only a note when the design comes apart in straight lines, which shows an order in which it can be built, not that the order is easy
+- Does not see: a screw that is covered, or that no tool reaches, is only a note when the design comes apart in straight lines. That shows an order in which it can be built, not that the order is easy
 - Does not see: does not model hands
 
 ### `fastening.crush`
@@ -146,8 +147,8 @@ Every part is held by something other than contact. *Mesh.*
 
 - Takes for granted: a screw, rivet, thread, press fit, bearing in its hole, or hub on a shaft holds what it joins
 - Takes for granted: the screws of its own kit hold a gearbox, a Vortex or a swerve module together. They are not drawn
-- Takes for granted: what a tag such as 'retained: two cable ties' says is true. The report lists them
-- Does not see: one screw is enough here: it does not judge whether the part can turn on it, or how strong it is
+- Takes for granted: what a tag such as 'retained: two cable ties' says is true, of that part and what it was put on. The report lists them
+- Does not see: one screw is enough, except for a motor or gearbox: it does not judge whether any other part can turn on it, or how strong it is
 - Does not see: sliding along a shaft is judged by power.retention, and a screw without a thread by fastening.engagement
 - Does not see: does not look at wires, screws, nuts and washers
 - Does not see: misses a gearbox without screws when its output is fixed to something that is held
@@ -423,7 +424,7 @@ Nothing collides while one joint moves. *Mesh.*
 
 - Takes for granted: the other joints stay at home
 - Takes for granted: parts are rigid; belts, wires and soft parts do not move out of the way
-- Takes for granted: a joint that turns 360 degrees or more is searched for one turn
+- Takes for granted: a joint that turns 360 degrees or more is searched for one turn, unless another joint follows it
 - Does not see: a very shallow or brief touch between the last samples can be missed; the finding states how deep
 - Does not see: pairs whose join declares an overlap, and reference parts such as game pieces, are not followed
 - Does not see: wires, hoses and game piece paths are not followed unless they are modelled as parts
@@ -609,7 +610,7 @@ Shafts, bearings and wheels cannot slide along the shaft. *Exact.*
 - Takes for granted: a collar, a snap ring in its groove, a press fit or a thread holds in both directions
 - Takes for granted: a face joined with mount() stops its part from moving through that face, and nothing else
 - Takes for granted: parts next to each other on a shaft stop each other
-- Takes for granted: a hub joined to a tube is fastened to it
+- Takes for granted: a hub joined to a tube is fastened to it; power.torque-path says where nothing shows that
 - Does not see: does not check whether a collar or screw is strong enough
 - Does not see: stops that are not joined or not on the shaft are not seen; tag the part 'retained' for those
 
@@ -628,6 +629,7 @@ Every motor turns a load, and every load is turned by a motor. *Exact.*
 - Takes for granted: wheels, rollers and flywheels are loads, and so is anything tagged 'load'; tag idlers 'idle'
 - Takes for granted: hex, spline, keyed and pressed bores carry torque; plain round bores and bearings do not
 - Takes for granted: a part bolted to a driven hub turns with it
+- Takes for granted: a roller tube turns with a round hub in it when a screw goes through both, or when a tag on the tube says what holds it, such as 'retained: two 10-32 screws in each hub'
 - Takes for granted: a part joined to a strand of a chain is pulled along when a joint moves it past the wheels
 - Does not see: does not check direction, ratio or strength
 - Does not see: does not know that a key or a coupling is missing from its slot

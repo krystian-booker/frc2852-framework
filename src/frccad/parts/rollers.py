@@ -213,24 +213,32 @@ class RollerHub(BoughtPart):
     """Thrifty Bot's live-axle hub: plugs into 1-1/8 in ID tube and is driven by 1/2 in hex.
 
     ``bore`` starts at the outer face of the flange. ``plug`` starts behind the flange and runs into the tube.
-    The flange's thickness is not published; measure it and pass ``flange_thickness``. Radial 10-32 screws
-    through the tube wall hold it. Their position is not published either, so they are not modelled.
+    The two radial screws that hold it in the tube are not modelled, because the maker does not say how far
+    they are from the flange. ``fitting`` tells the student how to mark the holes from the hub itself.
     """
 
     component_id: str = "ttb.roller-kit-live"
-    flange_thickness: float | None = None
 
     def __post_init__(self) -> None:
         self.color = self.color or COLORS["aluminium"]
 
     @property
     def _flange(self) -> float:
-        return inch(1 / 16) if self.flange_thickness is None else self.flange_thickness
+        return self.dim("flange_thickness")
 
-    def guesses(self) -> list[str]:
-        if self.flange_thickness is not None:
-            return []
-        return ["flange thickness: drawn 1/16 in thick; measure it and pass flange_thickness"]
+    @property
+    def held_by(self) -> str:
+        """What holds it in the tube, for the tag that says so."""
+        return f"{self.component.text('tube_screws')}, in each hub"
+
+    @property
+    def fitting(self) -> str:
+        """How the student puts it in the tube."""
+        marking, screws = (self.component.text(k) for k in ("tube_hole_marking", "tube_screws"))
+        return (
+            f"{marking}. Hold each hub with {screws}. The maker does not say how far the holes are from the "
+            "flange, so mark them from the hub"
+        )
 
     @property
     def length(self) -> float:

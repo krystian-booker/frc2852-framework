@@ -70,7 +70,7 @@ def test_every_command_in_the_documents_exists():
         text = page.read_text("utf-8")
         lines = re.findall(r"frc-cad ([^`\n#|]+)", text)
         if page.name == "command-line.md":
-            lines += re.findall(r"^\| `([a-z]+(?: [^`]+)?)` \|", text, re.M)
+            lines += re.findall(r"^\| `([a-z]+(?: [^`]+)?)` \|", text.partition("## For programs")[0], re.M)
         for line in lines:
             command, words = top, [w for w in line.replace("<", "").replace(">", "").split() if w]
             while words and hasattr(command, "commands"):

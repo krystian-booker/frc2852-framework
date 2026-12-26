@@ -70,6 +70,8 @@ the motion checks look between them. Three names have a meaning to the season ru
 power, `dead-axle` is a shaft that does not turn, `removable` is something people take out in the pit, such as the
 battery, and `retained` is held in a way that the checks cannot see. Say what holds it after a colon:
 `tags={"retained: two cable ties"}`. The report repeats it, so that somebody looks at it on the robot.
+The tag ties that one part to the thing it was put on, and nothing else. On an assembly it speaks only for the part by
+which the assembly is mounted.
 
 A hole whose reason starts with "open" is empty on purpose: `plate.drill("top", 0, 0, 5, reason="open: zip tie")`.
 

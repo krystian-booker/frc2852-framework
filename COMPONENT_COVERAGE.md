@@ -30,7 +30,7 @@ The status is that of the least certain number that the whole entry shares. *Unk
 | motor controller | 5 | 5 | 5 |  |  |  |  |  | 3 | 5 |
 | nut | 5 | 30 |  |  |  |  |  | 5 | 0 | 0 |
 | pulley | 8 | 77 | 4 | 1 |  |  | 3 |  | 0 | 2 |
-| roller | 14 | 73 | 11 |  |  |  |  | 3 | 0 | 2 |
+| roller | 14 | 73 | 10 |  | 1 |  |  | 3 | 0 | 2 |
 | rope | 3 | 4 | 1 |  |  |  | 1 | 1 | 0 | 2 |
 | sensor | 17 | 17 | 13 | 2 |  |  | 1 | 1 | 10 | 5 |
 | shaft | 10 | 35 | 8 | 1 |  |  | 1 |  | 4 | 5 |
@@ -291,7 +291,7 @@ Numbers that a maker does not publish, or that nobody has found yet.
 
 - `ttb.polycarbonate-tube`: price
 - `ttb.roller-kit-dead`: price, pulley tooth count from the drawing
-- `ttb.roller-kit-live`: price
+- `ttb.roller-kit-live`: price, distance of the screw holes from the flange: the drawing shows them without a dimension
 - `wcp.aluminium-roller-tube`: part numbers and prices (the shop pages refused automated access), mass
 - `wcp.carbon-fibre-tube`: part numbers and prices (the shop pages refused automated access), mass, length
 - `wcp.grip-tape`: part numbers and prices (the shop pages refused automated access), mass, thickness, coefficient of friction

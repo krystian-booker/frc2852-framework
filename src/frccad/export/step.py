@@ -16,7 +16,9 @@ The same assembly always gives the same file, byte for byte, so files can be com
 from __future__ import annotations
 
 import io
+import os
 import re
+import threading
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -263,12 +265,29 @@ class _Document:
         Interface_Static.SetIVal_s("write.precision.mode", 0)
         writer.Transfer(self.document, STEPControl_StepModelType.STEPControl_AsIs)
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + ".tmp")
+        temporary = private_name(path)
         if writer.Write(str(temporary)) != IFSelect_ReturnStatus.IFSelect_RetDone:
             temporary.unlink(missing_ok=True)
             raise ExportError(f"the CAD kernel could not write {path}")
         temporary.write_bytes(_sorted_styles(_renumbered(_plain_zeros(temporary.read_bytes()))))
         temporary.replace(path)
+
+
+def private_name(path: Path) -> Path:
+    """A name beside ``path`` that no other program or thread writes to."""
+    return path.with_name(f".{path.name}.{os.getpid()}-{threading.get_ident()}")
+
+
+def write_whole(path: Path, data: bytes) -> Path:
+    """Write a file so that nobody ever reads half of it, also when two programs write it at once."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = private_name(path)
+    try:
+        temporary.write_bytes(data)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return path
 
 
 _TRIPLE = re.compile(rb"(?:DIRECTION|CARTESIAN_POINT)\('',\([^()']*\)\)")

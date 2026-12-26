@@ -43,15 +43,14 @@ from frccad.generators.drives import (
     height_above,
     hex_spacer,
     peak_torque_nm,
-    pick_link,
+    pick_together,
 )
 from frccad.parts.bearings import half_hex_bearing
 from frccad.parts.collars import HALF_HEX, Collar, read_bore
 from frccad.parts.rollers import RollerHub, RollerTube, SiliconeSleeve
 from frccad.parts.stock import HexShaft
 from frccad.parts.wheels import Wheel, WheelHub
-from frccad.select.gearbox import select_gearbox
-from frccad.select.transmission import Availability, Kind, select_drive
+from frccad.select.transmission import Availability, DriveChoice, DriveOption, Kind, select_drive
 from frccad.units import inch
 from frccad.values import Sourced
 
@@ -244,11 +243,14 @@ def _carry(unit: Roller, put: Callable[..., Node], item: Wheel | Drum, i: int, z
     if isinstance(item, Drum):
         tube, hub, sleeve = item.build()
         near = put(hub, f"drum{i}_hub1", z)
-        body = unit.add(tube, f"drum{i}_tube", tags={"load"})
+        known = isinstance(hub, RollerHub)
+        held = {f"retained: {hub.held_by}"} if known else set()
+        body = unit.add(tube, f"drum{i}_tube", tags={"load", *held})
         unit.on_shaft(body["bore"], near["plug"])
         far = put(item.hub(), f"drum{i}_hub2", z + item.length, flip=True)
         unit.on_shaft(far["plug"], body["bore"], at=tube.length, flip=True)
-        unit.notes.append(f"drum{i}: hold each hub in the tube with radial screws; they are not modelled")
+        fitting = hub.fitting if known else "nothing says how its hubs are held in the tube: decide that"
+        unit.notes.append(f"drum{i}: {fitting}")
         if sleeve is None:
             return tube.outside_diameter
         cover = unit.add(sleeve, f"drum{i}_sleeve")
@@ -363,21 +365,22 @@ def plan_drive(
     should go, measured from the roller's axis; the result gives the exact place, a few millimetres away,
     where a belt that is on sale runs tight. ``ratio`` is gearbox turns for each turn of the roller.
 
-    The belt is sized for the motor stalled at its current limit, because a jammed game piece does that.
+    The belt is sized for the motor stalled at its current limit, because a jammed game piece does that. The
+    limit is cut to what the strongest belt or chain survives, so read it from the result.
     """
-    boxes = select_gearbox(
-        torque_nm=torque_nm / ratio, speed_rpm=speed_rpm * ratio, use=use, motors=motors,
-        current_limit_a=current_limit_a,
+
+    def links(torque: float) -> tuple[DriveChoice, list[DriveOption]]:
+        found = select_drive(
+            motor_at, (0.0, 0.0), ratio=ratio, torque_nm=torque, speed_rpm=speed_rpm * ratio, kinds=kinds,
+            driver_bore=HALF_HEX, driven_bore=HALF_HEX, availability=availability, limit=2000,
+        )  # fmt: skip
+        # A wheel that needs an adapter hub is left out: one that fits the shaft has fewer parts to go wrong.
+        return found, [o for o in found.options if o.driver.adapter is None and o.driven.adapter is None]
+
+    best, link = pick_together(
+        links, f"{' or '.join(kinds)} on 1/2 in hex shaft", torque_nm=torque_nm / ratio,
+        speed_rpm=speed_rpm * ratio, use=use, motors=motors, current_limit_a=current_limit_a,
     )  # fmt: skip
-    best = boxes.best
-    peak = peak_torque_nm(best)
-    links = select_drive(
-        motor_at, (0.0, 0.0), ratio=ratio, torque_nm=peak, speed_rpm=speed_rpm * ratio, kinds=kinds,
-        driver_bore=HALF_HEX, driven_bore=HALF_HEX, availability=availability, limit=200,
-    )  # fmt: skip
-    # A wheel that needs an adapter hub is left out: one that fits the shaft has fewer parts to go wrong.
-    direct = [o for o in links.options if o.driver.adapter is None and o.driven.adapter is None]
-    link = pick_link(links, direct, f"{' or '.join(kinds)} on 1/2 in hex shaft")
     dx, dy = link.new_driven  # the selector moves the driven shaft; here the roller stays and the motor moves
     exact = (motor_at[0] - dx, motor_at[1] - dy)
-    return RollerDrive(gearbox=best, link=link, motor_at=exact, peak_torque_nm=peak)
+    return RollerDrive(gearbox=best, link=link, motor_at=exact, peak_torque_nm=peak_torque_nm(best))

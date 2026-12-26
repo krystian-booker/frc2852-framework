@@ -25,7 +25,15 @@ from numpy.typing import NDArray
 
 from frccad.core.geometry import Mesh
 from frccad.core.part import LOD, Mirrored, Part
-from frccad.export.step import Exported, ExportError, clean_body, product_name, shape_notes, shop_number
+from frccad.export.step import (
+    Exported,
+    ExportError,
+    clean_body,
+    product_name,
+    shape_notes,
+    shop_number,
+    write_whole,
+)
 
 TOLERANCE = 0.01  # mm: a 5 mm hole then prints within 0.02 mm of round
 WELD = 1e-4  # mm: corners closer than this are one corner
@@ -164,7 +172,4 @@ def _escaped(text: str) -> str:
 
 
 def _write(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_bytes(data)
-    temporary.replace(path)
+    write_whole(path, data)

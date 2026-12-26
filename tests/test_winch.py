@@ -45,9 +45,9 @@ def test_the_forces_are_what_a_sum_by_hand_gives(climb: WinchPlan) -> None:
     assert climb.load_n == pytest.approx(55 * 9.80665)
     box = climb.gearbox.gearbox
     assert (box.motor, box.stages, climb.gearbox.current_limit_a) == ("rev.neo-v1-1", (4, 4), 40)
-    # REV: 2.6 N-m at 105 A and 1.8 A with no load. 90 % is left after each set of gears and after the brake.
+    # REV: 2.6 N-m at 105 A and 1.8 A with no load. In a jam, friction in the gearbox takes none of it.
     motor = 2.6 * (40 - 1.8) / (105 - 1.8)
-    pull = motor * 16 * 0.9**3 / ((31.75 + 3) / 2000)
+    pull = motor * 16 / ((31.75 + 3) / 2000)
     assert climb.pull_at_limit_n == pytest.approx(pull, rel=0.01)
     # Each 3 mm of tube, 1.5875 mm thick, holds the pull of one turn on either side of the drum.
     assert climb.crush_mpa == pytest.approx(pull / (3 * 1.5875), rel=0.01)
@@ -173,7 +173,7 @@ def test_no_screw_of_a_hub_can_be_under_the_rope(climb: WinchPlan, job) -> None:
     assert rope[1] < far[0]
     assert far[0] - near[1] > plan.drum.width  # also where the rope could wander to
     # The tube covers both plugs, all but their flanges, and the collars cover the tube.
-    assert (tube[0] - near[0], far[1] - tube[1]) == pytest.approx((25.4 / 16, 25.4 / 16), abs=0.01)
+    assert (tube[0] - near[0], far[1] - tube[1]) == pytest.approx((0.083 * 25.4, 0.083 * 25.4), abs=0.01)
     assert along(robot, "winch_near_flange")[0] == pytest.approx(tube[0], abs=0.01)
     assert along(robot, "winch_far_flange")[1] == pytest.approx(tube[1], abs=0.01)
 
@@ -181,14 +181,14 @@ def test_no_screw_of_a_hub_can_be_under_the_rope(climb: WinchPlan, job) -> None:
 def test_the_screws_of_the_hubs_are_asked_for_and_not_called_checked(climb: WinchPlan) -> None:
     robot, *_ = between_plates(climb)
     notes = " ".join(robot.notes)
-    assert "measure how far the threaded holes of both hubs are from the hub's flange" in notes
+    assert "does not say how far the holes are from the flange, so mark them from the hub" in notes
     # 1/16 in of tube, and 0.27 in from the 1.123 in plug to the corners of a 0.504 in hex: 0.333 in.
     assert "no longer than 5/16 in" in notes
     found = validate(robot, only=["robot.representation", "fastening.held"]).findings()
     unknown = " ".join(f.message for f in found if f.severity.value == "unresolved")
-    assert "threaded holes: not drawn; measure where they are" in unknown
+    assert "threaded holes: not drawn; mark them from the hub itself" in unknown
     held = " ".join(f.message for f in found if f.check == "fastening.held")
-    assert "winch_drum, winch_near_flange, winch_far_flange (the screws" in held
+    assert "winch_drum, winch_near_flange, winch_far_flange (two 10-32 x 3/8 in button head screws" in held
 
 
 def test_the_rope_starts_through_the_near_flange_and_its_knot_has_a_place(climb: WinchPlan) -> None:
@@ -303,14 +303,13 @@ def test_a_load_too_heavy_for_the_rope_is_refused() -> None:
         plan_winch(mass_kg=100, travel=500, seconds=5)
 
 
-def test_a_motor_that_could_break_the_rope_is_refused(monkeypatch) -> None:
+def test_a_motor_that_could_break_the_rope_gets_a_lower_limit(monkeypatch) -> None:
     thin = Rope("thin cord", 3.0, Sourced(2000.0, Status.ESTIMATED))  # 800 N with a knot in it
     monkeypatch.setattr(Rope, "of", lambda *_: thin)
     job = {"mass_kg": 45, "travel": 500, "seconds": 5, "motors": ["rev.neo-v1-1"], "safety_factor": 1.5}
-    with pytest.raises(ValueError, match=r"break the rope at 800 N: give current_limit_a=\d+") as caught:
-        plan_winch(**job)
-    limit = int(str(caught.value).split("current_limit_a=")[1].split()[0])
-    assert plan_winch(**job, current_limit_a=limit).pull_at_limit_n < 800
+    plan = plan_winch(**job)
+    assert 441 < plan.pull_at_limit_n <= 800  # N: more than the load, and no more than the rope takes
+    assert plan.gearbox.current_limit_a < 40
 
 
 def test_rope_with_unknown_strength_is_not_trusted() -> None:
@@ -338,7 +337,7 @@ def test_a_drum_that_the_rope_would_crush_is_named(climb: WinchPlan) -> None:
 
 
 def test_plates_too_close_together_are_refused(climb: WinchPlan) -> None:
-    with pytest.raises(ValueError, match=r"are 98\.5 mm apart inside, and this winch needs 103\.5 mm"):
+    with pytest.raises(ValueError, match=r"are 99\.6 mm apart inside, and this winch needs 104\.6 mm"):
         between_plates(climb, spare=-5)
 
 

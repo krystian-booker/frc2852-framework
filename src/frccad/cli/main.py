@@ -495,6 +495,7 @@ def package(
     def work() -> Answer:
         from frccad.core.part import Origin
         from frccad.fab import PackagesError, part_packages
+        from frccad.fab.packages import READ_FIRST
 
         d = _design(target, settings)
         folder = _folder(out, target) / "shop"
@@ -509,6 +510,8 @@ def package(
              "files": p.files, "notes": p.notes} for p in made
         ]  # fmt: skip
         lines = [f"{d.name}: {len(made)} made parts, {sum(p.rebuilt for p in made)} packages written now"]
+        if (folder / READ_FIRST).exists():
+            lines.append(f"  {folder / READ_FIRST}  what the design says to whoever builds it")
         for p in made:
             lines.append(
                 f"  {p.index}  revision {p.revision}" + (f"  ({len(p.notes)} notes)" if p.notes else "")

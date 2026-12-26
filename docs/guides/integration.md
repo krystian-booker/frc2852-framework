@@ -122,6 +122,8 @@ for pose, joints in intake.item.configurations.items():
 The limits of the rules count at every moment, and not only in the named poses. The widest reach of an arm can be
 half-way. `tests/test_demo_robot.py` steps through the swing for that reason.
 
+The contract is checked on the way between poses too. A box with `poses: [moving]` is the space for the way.
+
 ## What came out
 
 With `season=2026`:

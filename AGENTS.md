@@ -24,7 +24,7 @@ uv run frc-cad designs       # the designs in designs/, with their parameters
 5. **Prove that it does its job.** Write a test that moves the mechanism and puts the game piece in it.
 6. **Deliver**: `uv run frc-cad bom <name>`, `uv run frc-cad package <name>`, `uv run frc-cad export <name>`.
 
-Files go to `out/<name>/`, which Git ignores. Add `--json` to any command for data. Exit codes: 0 clear,
+Files go to `out/<name>/`, which Git ignores. Add `--json` to any command except `viewer` for data. Exit codes: 0 clear,
 1 problems found, 2 the request was wrong, 3 nothing wrong was found but something could not be checked.
 
 ## Rules that do not bend

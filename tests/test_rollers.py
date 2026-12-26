@@ -166,9 +166,14 @@ def test_a_powered_roller_has_no_errors(motor_at, ratio, kind) -> None:
     assert math.dist(motor_at, drive.motor_at) <= 6 + 1e-6
 
 
-def test_a_belt_that_a_jam_would_overload_is_not_chosen() -> None:
-    with pytest.raises(LookupError, match=r"1\.9 times .*lower the current limit"):
-        plan_drive(speed_rpm=1000, torque_nm=1.2, motor_at=(90, 0), ratio=1.5, kinds=["belt"])
+def test_the_current_limit_is_cut_to_what_the_belt_survives_in_a_jam() -> None:
+    job = {"speed_rpm": 1000, "torque_nm": 1.2, "motor_at": (90, 0), "ratio": 1.5, "kinds": ["belt"]}
+    drive = plan_drive(**job, motors=["rev.neo-vortex"])
+    assert drive.link.utilisation is not None
+    assert drive.link.utilisation <= 1
+    assert drive.gearbox.current_limit_a < 80
+    with pytest.raises(LookupError, match=r"no gearbox and belt .* do this together\. The nearest is"):
+        plan_drive(**{**job, "torque_nm": 12})
 
 
 def test_without_the_outer_plate_the_gearbox_shaft_is_reported() -> None:

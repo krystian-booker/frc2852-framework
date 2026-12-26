@@ -1306,13 +1306,13 @@ def _first_contact(searcher: Searcher, name: str, limit: float, way: float) -> S
     driven = {k for k, s in moves.slopes[name].items() if s}
     relative = {(int(i), int(k)) for i, k in searcher.moving_pairs(driven)}
 
-    def contacts(value: float) -> tuple[list[Placed], set[tuple[int, int]]]:
+    def contacts(value: float, gap: float = STOP_GAP) -> tuple[list[Placed], set[tuple[int, int]]]:
         pose = moves.values({name: value})
         parts = [moves.place(p, pose) for p in searcher.parts]
         out = set()
-        for i, k in near_pairs(model.boxes(parts), margin=STOP_GAP):
+        for i, k in near_pairs(model.boxes(parts), margin=gap):
             pair = (i, k) if (i, k) in relative else (k, i)
-            if pair in relative and model.touching(parts[i], parts[k], STOP_GAP):
+            if pair in relative and model.touching(parts[i], parts[k], gap):
                 out.add(pair)
         return parts, out
 
@@ -1322,7 +1322,10 @@ def _first_contact(searcher: Searcher, name: str, limit: float, way: float) -> S
         except UncheckedPairError:
             return False
 
-    before, always = contacts(limit - way * min((j.upper - j.lower) * 0.1, OVERTRAVEL[j.kind]))
+    # A little wider, or two parts that always run just STOP_GAP apart would count as new by a rounding error.
+    before, always = contacts(
+        limit - way * min((j.upper - j.lower) * 0.1, OVERTRAVEL[j.kind]), STOP_GAP + 0.1
+    )
     clear = {pair for pair in always if not collides(before, pair)}
     for step in np.linspace(0, OVERTRAVEL[j.kind], 21):
         value = float(limit + way * step)

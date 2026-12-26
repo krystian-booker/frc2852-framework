@@ -221,7 +221,7 @@ class DrumHub(RollerHub):
     """The hub in the end of a winch's drum. Nobody can drill the drum before its threaded holes are found."""
 
     def guesses(self) -> list[str]:
-        return ["threaded holes: not drawn; measure where they are before you drill", *super().guesses()]
+        return ["threaded holes: not drawn; mark them from the hub itself before you drill"]
 
     @property
     def longest_screw(self) -> float:
@@ -453,10 +453,9 @@ class WinchPlan:
             )
         yield f"at both ends of the rope, {self.knots}"
         yield (
-            "measure how far the threaded holes of both hubs are from the hub's flange. The maker does not "
-            "publish it. Drill the drum's tube there. Drill the collar of the printed flange there too, so "
-            "wide that the head of a screw goes through and sits on the tube. No screw may be between the "
-            "flanges, because the rope lies there"
+            f"{DrumHub().fitting}. Drill the collar of the printed flange at the same places, so wide that "
+            "the head of a screw goes through and sits on the tube. No screw may be between the flanges, "
+            "because the rope lies there"
         )
         yield f"use 10-32 screws no longer than {Fraction(most, 16)} in for the hubs, or they reach the shaft"
         yield (
@@ -476,7 +475,7 @@ class WinchPlan:
         ).build()
         body.name = f"{title} drum"
         near = put(hub, "near_hub", first)
-        held = "retained: the screws into both hubs, which are not drawn"
+        held = f"retained: {near.item.held_by}"
         tube = assembly.add(body, f"{name}_drum", tags={"load", held})
         assembly.on_shaft(tube["bore"], near["plug"])
         far = put(DrumHub(), "far_hub", first + self._over_hubs, flip=True)
@@ -542,7 +541,8 @@ def plan_winch(
     ``travel`` is how much rope the winch draws in, in ``seconds``. ``rope`` is a catalog id and part number.
     ``layers`` is how many layers of rope the drum may hold; one keeps the pull and the position exact.
     ``safety_factor`` is the least breaking load over the weight, after the loss in a knot. ``hold_unpowered``
-    puts in a brake. ``current_limit_a`` lowers the hardest pull.
+    puts in a brake. ``current_limit_a`` lowers the hardest pull. It is cut further when a jammed winch would
+    break the rope, so read it from the result.
     """
     if min(mass_kg, travel, seconds) <= 0 or layers < 1:
         raise ValueError("mass_kg, travel and seconds must be above zero, and layers at least 1")
@@ -559,25 +559,19 @@ def plan_winch(
             f"the load is {load:.0f} N: use thicker rope, two winches, or a pulley that doubles the rope"
         )
     move = Move.lift(mass_kg=mass_kg, drum_diameter=drum.diameter_at(layers), travel=travel, seconds=seconds)
+    breaks = cord.working_load_n(end="knot", bend_diameter=drum.barrel, safety_factor=1)
     best = select_gearbox(
         move=move,
         use="climber",
         motors=motors,
         current_limit_a=current_limit_a,
         hold_unpowered=hold_unpowered,
+        max_output_nm=breaks.require("breaking load", rope[0]) * drum.diameter_at(1) / 2000,
     ).best
-    plan = WinchPlan(
+    return WinchPlan(
         rope=cord, rope_id=rope, drum=drum, gearbox=best, mass_kg=mass_kg, travel=travel, layers=layers,
         spare_turns=spare_turns, safety_factor=safety_factor,
     )  # fmt: skip
-    breaks = plan.breaks_at_n.require("breaking load", rope[0])
-    if plan.pull_at_limit_n > breaks:
-        limit = best.current_limit_a * breaks / plan.pull_at_limit_n
-        raise ValueError(
-            f"a jammed winch would pull {plan.pull_at_limit_n:.0f} N and break the rope at {breaks:.0f} N: "
-            f"give current_limit_a={math.floor(limit)} or less, or use thicker rope"
-        )
-    return plan
 
 
 def _size_drum(rope: float, travel: float, layers: int, spare_turns: float) -> Drum:

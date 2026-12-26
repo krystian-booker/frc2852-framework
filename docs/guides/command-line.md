@@ -71,6 +71,7 @@ because another folder may hold a design with the same name.
 
 | Path | What |
 |---|---|
+| `shop/READ-FIRST.pdf` | What the design says to whoever builds it, such as how long to cut each chain and rope |
 | `shop/<part>/<part>.pdf` | The job card. Start here to make a part |
 | `shop/<part>/*.stl` | Drill guides to print |
 | `lists/` | Parts, cut, print, hardware and buying lists |

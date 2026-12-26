@@ -30,7 +30,7 @@ from frccad.core.frames import Frame, Vec3
 from frccad.parts.collars import ToothedWheel
 from frccad.parts.fasteners import HARDWARE
 from frccad.parts.planetary import PlanetaryGearbox
-from frccad.select.gearbox import STAGE_EFFICIENCY, train_efficiency
+from frccad.select.gearbox import team_stage_efficiency, train_efficiency
 from frccad.values import MissingDataError
 
 
@@ -174,7 +174,7 @@ class _Finder:
         """(motor turns for each output turn, efficiency), negative when the output turns the other way."""
         for path, box in self.boxes.items():
             if motor.startswith(f"{path}/"):
-                stage = STAGE_EFFICIENCY.require("stage efficiency")
+                stage = team_stage_efficiency().require("stage efficiency")
                 same = box.spec.turns_same_way
                 return box.spec.ratio * (1 if same else -1), train_efficiency(box.spec, stage)
         geared = [p for p in self.units[motor] if self.model.categories[p] in ("gearbox", "gear_stage")]
