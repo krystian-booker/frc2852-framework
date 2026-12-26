@@ -223,6 +223,8 @@ year's numbers cannot pass as this year's.
    | R601, R609, R610, R621, R622 | battery, breakers and wire sizes | the wiring |
    | R701, R702, R709 | Systemcore, radio and signal light | the electronics plate |
 
+   When the largest perimeter is not the 110 in of 2026, `docs/guides/integration.md` has a table of the frame to build.
+
    `git show main:seasons/2027/rules.yaml` shows what FIRST announced before Kickoff, such as 18 motors, no relays, and
    Systemcore in place of the roboRIO. Find each of those in the manual.
 

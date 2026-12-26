@@ -569,7 +569,7 @@ def _moved(design, group: str, by, *, without=()) -> list:
     return [o for o in find_overlaps(out, intended=intended_contacts(design)) if not o.intended]
 
 
-@pytest.mark.parametrize("settings", [{}, {"length": "27in", "width": "28in"}])
+@pytest.mark.parametrize("settings", [{}, {"length": "27in", "width": "28in"}, {"length": "26.6in"}])
 def test_the_complete_drivetrain_has_no_errors(settings):
     report = load_design("demo_drivetrain", settings).validate()
     errors = [f"{f.check}: {f.message}" for f in report.findings() if f.severity is Severity.ERROR]
@@ -699,6 +699,11 @@ def test_the_network_cable_goes_from_the_rio_socket_to_systemcore(demo):
     assert any("Network cable" in n and "Measure" in n for n in demo.notes)
 
 
+def test_a_note_says_that_the_terminals_of_the_real_battery_are_elsewhere(demo):
+    """EnerSys shows one at each end of a long side. The leads of the drawing would then be cut too short."""
+    assert any("one at each end of a long side" in n and "real battery" in n for n in demo.notes)
+
+
 def test_the_notes_say_which_motor_leads_are_too_short(demo):
     [note] = [n for n in demo.notes if "SPARK Flex comes with" in n]
     assert all(f"{name} (" in note for name in ("fl_drive", "fl_steer", "fr_drive", "fr_steer"))
@@ -720,9 +725,10 @@ def test_something_over_the_breaker_or_the_battery_is_reported():
 
 
 def test_a_frame_too_small_for_the_layout_is_refused():
-    with pytest.raises(ValueError, match="at least 27 in long and wide"):
+    says = r"at least 26\.6 in long and 27\.5 in wide, not {} in\. .* fit from 26\.6 x 23\.75 in"
+    with pytest.raises(ValueError, match=says.format(r"26 x 27\.5")):
         load_design("demo_drivetrain", {"length": "26in"})
-    with pytest.raises(ValueError, match=r"at least 27\.5 in wide"):
+    with pytest.raises(ValueError, match=says.format(r"27\.25 x 27")):
         load_design("demo_drivetrain", {"width": "27in"})
 
 

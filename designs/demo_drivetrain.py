@@ -37,7 +37,7 @@ from frccad.generators.drive_wiring import (
     power_panel,
     systemcore_on_pan,
 )
-from frccad.generators.drivetrain import SwerveDrivetrain, swerve_drivetrain
+from frccad.generators.drivetrain import PANEL_FITS, SwerveDrivetrain, swerve_drivetrain
 from frccad.generators.electronics import cable, point_in, radio_mast, where_in
 from frccad.parts.electrical import Wire
 from frccad.parts.stock import RectTube
@@ -62,14 +62,19 @@ def design(
 ) -> Design:
     """A swerve base that is ready to wire. Length runs front to back, width side to side, without bumpers.
 
-    A string round it is 109.5 in. 2026 allows 110, and saw cuts and drill guides may add 0.22 in.
+    A string round it is 109.5 in. 2026 allows 110, and saw cuts and drill guides may add 0.22 in. For other
+    limits, ``docs/guides/integration.md`` has a table of frames.
 
     Until a season's manual is out, its bumpers are planning estimates and the boards are marked DO NOT CUT.
     """
-    if width < inch(WIDTH) - 0.01:
+    shortest, narrowest = PANEL_FITS
+    if length < shortest - 0.01 or width < inch(WIDTH) - 0.01:
         raise ValueError(
-            f"this layout needs a frame at least {WIDTH} in wide, not {to_inch(width):g} in: in a narrower "
-            "one the CAN wire of the back right module crosses the space for the wires of the hub"
+            f"this demonstration needs a frame at least {to_inch(shortest):g} in long and {WIDTH} in wide, "
+            f"not {to_inch(length):g} x {to_inch(width):g} in. In a shorter one the battery does not lie "
+            "along the robot. In a narrower one the CAN wire of the back right module crosses the space for "
+            "the wires of the hub. The power panel and the main wires alone, from generators.drive_wiring, "
+            f"fit from {to_inch(shortest):g} x {to_inch(narrowest):g} in"
         )
     rules = BumperRules.from_season(load_season(season), allow_estimates=True)
     base = swerve_drivetrain(length=length, width=width, ratio=ratio, motor=motor, bumper_rules=rules)
