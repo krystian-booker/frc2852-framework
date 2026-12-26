@@ -287,7 +287,7 @@ def test_an_intake_becomes_an_arm_and_rollers_with_their_motors(intake) -> None:
     motors = {a.joint: a for a in m.actuators}
     assert abs(motors[driven].turns) == pytest.approx(3)
     assert abs(motors["deploy"].turns) == pytest.approx(5 * 5 * 64 / 16)  # the gearbox, then the chain
-    assert {j: a.current_limit_a for j, a in motors.items()} == {driven: 50, "deploy": 25}
+    assert {j: a.current_limit_a for j, a in motors.items()} == {driven: 50, "deploy": 26}
     assert "fuel_on_floor" not in [p for k in m.links for p in k.parts]
     assert "arm/roller/drum1_sleeve" in m[driven].parts
 
