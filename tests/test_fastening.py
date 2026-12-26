@@ -13,7 +13,7 @@ from frccad.core import geometry
 from frccad.core.assembly import Assembly, Joint, Node
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole
-from frccad.core.part import Mirrored
+from frccad.core.part import Mirrored, Part
 from frccad.generators.fastening import (
     FastenError,
     crossings,
@@ -21,9 +21,12 @@ from frccad.generators.fastening import (
     mount_and_fasten,
     rivet,
 )
-from frccad.parts.fasteners import BlindRivet, Nut, Screw, Washer
+from frccad.parts.electrical import PDH, Systemcore, device
+from frccad.parts.fasteners import BlindRivet, Nut, RivetNut, Screw, Washer
 from frccad.parts.gussets import Gusset, TubePlug
-from frccad.parts.spacers import CrushBlock, Spacer, Standoff
+from frccad.parts.motors import motor
+from frccad.parts.sensors import CANcoder, LimitSwitch
+from frccad.parts.spacers import CrushBlock, Spacer, Standoff, TurnedSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd
 from frccad.select.fasteners import NoFastenerError, fastener_list, fastener_table
 from frccad.units import inch
@@ -444,6 +447,283 @@ def test_a_rivet_will_not_bridge_a_gap() -> None:
     with pytest.raises(FastenError, match=r"2\.0 mm gap"):
         rivet(a, plate["top"], [tube])
     assert tube.item.holes == []
+
+
+def two_plates(*, gap: float = 0.0, material: str = "6061-T6") -> tuple[Assembly, Node, Node]:
+    """Two 1/4 in plates, "top" on "low"."""
+    a = Assembly("pair")
+    top = a.add(Plate(thickness=QUARTER, size=(80, 40)), "top", at=Frame.identity())
+    low = a.add(Plate(thickness=QUARTER, size=(80, 40), material=material), "low")
+    a.mount(low["top"], top["bottom"], gap=gap)
+    return a, top, low
+
+
+# Boxed devices -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("part", "ear", "length"),
+    [
+        # Ear, 1/8 in pan, nut and two threads: 6.35 + 3.18 + 6.32 + 1.59 = 17.4 mm needs 3/4 in.
+        (PDH(), 6.35, inch(0.75)),  # REV-11-1850.STEP: ears from 0 to 6.35 mm
+        (Mirrored(base=PDH()), 6.35, inch(0.75)),
+        (device("rev.pneumatic-hub"), 6.35, inch(0.75)),
+        (LimitSwitch(component_id="rev.magnetic-limit-switch"), 3.0, 12),  # 3 + 3.18 + 4 + 1 = 11.2 mm of M3
+        (device("ctre.pigeon-2"), inch(0.37), 20),  # Pigeon 2 User's Guide, mechanical drawing
+        (Systemcore(), 23.18, inch(1.5)),  # 23.18 + 3.18 + 6.07 + 1.59 = 34 mm of 8-32
+    ],
+)
+def test_screws_for_a_boxed_device_fit_its_real_ears(part: Part, ear, length) -> None:
+    a = Assembly("t")
+    pan = a.add(Plate(thickness=EIGHTH, size=(300, 200)), "pan", at=Frame.identity())
+    box = a.add(part, "box")
+    a.mount(box["mount"], pan["top"])
+    r = fasten(a, box["mount"], [pan])
+    assert [n.thickness for n in r.stacks[0].layers] == pytest.approx([ear, EIGHTH], abs=0.01)
+    frame, screw = head_at(a, r.fasteners[0])
+    assert frame.origin[2] == pytest.approx(EIGHTH + ear, abs=0.01)
+    assert screw.length == pytest.approx(length)
+
+
+@pytest.mark.parametrize("part", [CANcoder(), device("rev.servo-hub")])
+def test_ears_nobody_measured_are_not_guessed(part: Part) -> None:
+    a = Assembly("t")
+    pan = a.add(Plate(thickness=EIGHTH, size=(300, 200)), "pan", at=Frame.identity())
+    box = a.add(part, "box")
+    a.mount(box["mount"], pan["top"])
+    with pytest.raises(FastenError, match="screw_seat_height"):
+        fasten(a, box["mount"], [pan])
+    assert set(a.nodes) == {"pan", "box"}
+
+
+# Hardware that covers its hole -------------------------------------------------------------------------
+
+
+def test_washers_cover_the_hole_they_sit_on() -> None:
+    a, top, low = two_plates()
+    low.item.drill("top", 0, 0, 12.8)  # the usual 1/2 in washer falls through
+    r = fasten(a, top["top"], [low])
+    (washer,) = r.washers
+    assert isinstance(washer.item, Washer)
+    assert washer.item.outer_diameter == pytest.approx(inch(0.625))
+
+    a, top, low = two_plates()
+    low.item.drill("top", 0, 0, 15.5)
+    with pytest.raises(FastenError, match=r"the nut for 10-32 .* pulls through the 15"):
+        fasten(a, top["top"], [low])
+
+
+def test_washers_that_cover_the_hole_but_not_each_other() -> None:
+    a, top, low = two_plates()
+    holes = [(0, 0), (12.6, 0)]
+    for x, y in holes:
+        top.item.drill("top", x, y, 10.0)  # needs 11 mm of washer, and the smallest of those is 12.7 mm
+    with pytest.raises(FastenError, match="move the holes apart"):
+        fasten(a, top["top"], [low], points=holes)
+
+
+@pytest.mark.parametrize(("plate", "what"), [("top", "head"), ("low", "nut")])
+def test_no_washers_still_means_no_head_or_nut_through_the_hole(plate, what) -> None:
+    a, top, low = two_plates()
+    a.nodes[plate].item.drill("top", 0, 0, 11.0)  # type: ignore[union-attr]
+    with pytest.raises(FastenError, match=f"the {what} for 10-32 .* pulls through"):
+        fasten(a, top["top"], [low], washers="none")
+
+
+# Which walls, and how deep -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("into", "material"), [("tapped", "6061-T6"), ("insert", "PETG")])
+def test_a_thread_beyond_a_tube_gets_a_hole_through_both_walls(into, material) -> None:
+    a = Assembly("t")
+    base = a.add(Plate(thickness=15, size=(120, 60), material=material), "base", at=Frame.identity())
+    tube = a.add(RectTube(length=100, width=inch(1), height=inch(1)), "tube")
+    a.mount(tube["bottom"].shifted(x=50), base["top"])
+    r = fasten(a, tube["top"].shifted(x=50), [base], into=into, crush="sleeve")
+    assert [(n.part, round(n.start, 2)) for n in r.stacks[0].layers] == [("tube", 0.0), ("tube", 22.23)]
+    (sleeve,) = r.supports
+    assert isinstance(sleeve.item, Spacer)
+    assert sleeve.item.length == pytest.approx(inch(0.75))  # a 1 in tube with 1/8 in walls
+    assert_sound(a)
+
+
+def test_near_wall_still_takes_one_wall_only() -> None:
+    a = Assembly("t")
+    base = a.add(Plate(thickness=15, size=(120, 60)), "base", at=Frame.identity())
+    tube = a.add(RectTube(length=100, width=inch(1), height=inch(1)), "tube")
+    a.mount(tube["bottom"].shifted(x=50), base["top"])
+    r = fasten(a, tube["bottom"].shifted(x=50), [base], into="tapped", near_wall=True, head_on=tube)
+    assert [n.thickness for n in r.stacks[0].layers] == pytest.approx([EIGHTH], abs=0.01)
+    assert [h.through for h in tube.item.holes] == ["wall"]
+
+
+def test_a_screw_may_not_reach_the_far_wall() -> None:
+    # The far wall starts 1/4 + 1/8 + 3/4 = 1.125 in below the head.
+    a, tube, plate = tube_and_plate()
+    with pytest.raises(FastenError, match=r"1\.125 in below its head"):
+        fasten(a, plate["top"], [tube], length=inch(1.25), near_wall=True)
+    fasten(a, plate["top"], [tube], length=inch(1), near_wall=True)
+    assert_sound(a)
+    # Through a 1/8 in plate it starts at 25.4 mm. An M5 x 25 has thread all the way, and leaves 0.4 mm.
+    a, tube, plate = tube_and_plate(thick=EIGHTH)
+    with pytest.raises(FastenError, match=r"1\.000 in below its head"):
+        fasten(a, plate["top"], [tube], thread="M5", into="tapped", length=25, reason="ours")
+    fasten(a, plate["top"], [tube], thread="M5", into="tapped", length=20, reason="ours")
+    assert_sound(a)
+
+
+def test_a_screw_with_a_plain_shank_is_refused_where_it_would_jam() -> None:
+    a, tube, plate = tube_and_plate()  # M5 x 30 has 22 mm of thread, and the thread starts 6.35 mm down
+    with pytest.raises(FastenError, match=r"not threaded for the first 8.0 mm.*starts 6.3 mm below"):
+        fasten(a, plate["top"], [tube], thread="M5", into="tapped", length=30, reason="ours")
+
+
+def test_a_rivet_nut_fills_only_its_flange_of_a_gap() -> None:
+    a, tube, plate = tube_and_plate(gap=5.0)
+    r = fasten(a, plate["top"], [tube], into="rivet_nut")
+    (nut,) = r.nuts
+    assert isinstance(nut.item, RivetNut)
+    (gap,) = r.stacks[0].gaps
+    assert not gap.filled
+    assert gap.length == pytest.approx(5.0 - nut.item.flange_thickness)
+    assert "between separate parts" in r.text()
+
+
+# One part used twice -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("make", [fasten, rivet])
+def test_a_plate_used_on_both_sides_gets_each_hole_once(make) -> None:
+    a = Assembly("arm")
+    side = Plate(thickness=EIGHTH, size=(100, 60))
+    left = a.add(side, "left", at=Frame.identity())
+    right = a.add(side, "right")
+    a.mount(right["bottom"], left["bottom"])
+    r = make(a, left["top"], [right], points=[(-25, 10), (25, 10), (-25, -10), (25, -10)])
+    assert sorted((h.x, h.y) for h in side.holes) == [(-25, -10), (-25, 10), (25, -10), (25, 10)]
+    assert not r.notes
+    assert_sound(a)
+
+
+def test_a_plate_used_on_both_sides_with_different_holes_says_so() -> None:
+    a = Assembly("arm")
+    side = Plate(thickness=EIGHTH, size=(100, 60))
+    left = a.add(side, "left", at=Frame.identity())
+    a.mount(a.add(side, "right")["bottom"], left["bottom"])
+    r = fasten(a, left["top"], [a.nodes["right"]], points=[(-25, 10)])  # seen from below, (-25, -10)
+    assert len(side.holes) == 2
+    assert "drilled in different places" in r.text()
+
+
+def test_one_part_cannot_be_both_tapped_and_drilled_at_one_place() -> None:
+    a = Assembly("t")
+    block = Plate(thickness=9, size=(80, 40))
+    upper = a.add(block, "upper", at=Frame.identity())
+    lower = a.add(block, "lower")
+    a.mount(lower["bottom"], upper["bottom"])  # turned over, so its thread starts on the other face
+    with pytest.raises(FastenError, match="only_here=True"):
+        fasten(a, upper["top"], [lower], into="tapped")
+    assert block.holes == []
+    fasten(a, upper["top"], [lower], into="tapped", only_here=True)
+    assert_sound(a)
+
+
+# Materials ---------------------------------------------------------------------------------------------
+
+
+def test_a_material_by_its_shop_name_is_still_plastic() -> None:
+    a, tube, shield = tube_and_plate(material="polycarb")
+    r = fasten(a, shield["top"], [tube], into="tapped")
+    assert [n.item.outer_diameter for n in r.washers] == [pytest.approx(inch(0.625))]  # type: ignore[union-attr]
+    assert not r.fasteners[0].item.threadlocker  # type: ignore[union-attr]
+    for name in ("PET-CF", "PLA+", "PA6-GF"):
+        a, top, low = two_plates(material=name)
+        with pytest.raises(FastenError, match="strip; use into='insert'"):
+            fasten(a, top["top"], [low], into="tapped")
+
+
+def test_a_material_nobody_knows_is_named_and_not_trusted() -> None:
+    a, top, low = two_plates(material="unobtainium")
+    with pytest.raises(FastenError, match="Name it as the catalog does"):
+        fasten(a, top["top"], [low], into="tapped")
+    with pytest.raises(FastenError, match="nothing says is plastic"):
+        fasten(a, top["top"], [low], into="insert")
+    r = fasten(a, top["top"], [low])
+    assert "'unobtainium', the material of low" in r.text()
+    assert len(r.washers) == 1
+
+
+def test_printed_parts_are_plastic_whatever_they_are_called() -> None:
+    a = Assembly("t")
+    block = a.add(
+        CrushBlock(length=60, width=40, height=20, material="the grey stuff"), "b", at=Frame.identity()
+    )
+    plate = a.add(Plate(thickness=QUARTER, size=(60, 40)), "plate")
+    a.mount(plate["bottom"], block["top"].shifted(x=30))
+    with pytest.raises(FastenError, match="strip; use into='insert'"):
+        fasten(a, plate["top"], [block], into="tapped")
+    fasten(a, plate["top"], [block], into="insert")
+
+
+def test_polycarbonate_on_a_motor_is_not_told_to_use_a_nut() -> None:
+    a = Assembly("t")
+    neo = a.add(motor("rev.neo-v1-1"), "neo", at=Frame.identity())
+    shield = a.add(Plate(thickness=QUARTER, size=(80, 80), material="polycarbonate"), "shield")
+    a.mount(shield["bottom"], neo["mount"])
+    text = fasten(a, neo["mount"], [shield]).text()
+    assert "locknut instead" not in text
+    assert "lock washers" in text
+
+
+# Shaft ends --------------------------------------------------------------------------------------------
+
+
+def shaft_with_hub(proud: float) -> tuple[Assembly, Node, Node]:
+    """A tapped 1/2 in hex shaft with a hub at its end. The hub stands out by ``proud`` mm."""
+    a = Assembly("t")
+    end = TappedEnd("10-32", TAPPED, 20)
+    shaft = a.add(HexShaft(length=100, end_tap=end), "shaft", at=Frame.identity())
+    hub = a.add(TurnedSpacer(length=12.7, bore=14.7, outside_diameter=25.4), "hub")
+    a.on_shaft(hub["bore"], shaft["axis"], at=100 - 12.7 + proud, contact="clear")
+    return a, shaft, hub
+
+
+@pytest.mark.parametrize("proud", [0.0, 1.0])
+def test_shaft_end_screw_holds_a_hub(proud) -> None:
+    a, shaft, hub = shaft_with_hub(proud)
+    r = fasten(a, shaft["end_tap"], [hub], head="shaft_end")
+    frame, screw = head_at(a, r.fasteners[0])
+    assert frame.origin == pytest.approx((0, 0, 100 + proud), abs=0.01)
+    assert screw.length == inch(0.5)
+    assert screw.head_diameter > 14.7 + 1  # it covers the bore
+    assert not r.washers
+    assert_sound(a)
+
+
+def test_shaft_end_screw_needs_no_other_part() -> None:
+    a, shaft, _ = shaft_with_hub(0)
+    r = fasten(a, shaft["end_tap"], [], head="shaft_end")
+    assert a.locate(r.fasteners[0]).origin == pytest.approx((0, 0, 100))
+    assert r.stacks[0].grip == 0
+    assert_sound(a)
+
+
+def test_shaft_end_screw_that_would_not_reach_the_hub() -> None:
+    a, shaft, hub = shaft_with_hub(-2)
+    with pytest.raises(FastenError, match="stands out past hub"):
+        fasten(a, shaft["end_tap"], [hub], head="shaft_end")
+    a2, top, low = two_plates()
+    with pytest.raises(FastenError, match="needs a tapped shaft end"):
+        fasten(a2, top["top"], [low], head="shaft_end")
+
+
+def test_a_head_without_a_list_of_lengths_says_what_to_pass() -> None:
+    a, tube, plate = tube_and_plate()
+    # 1.25 in of parts, a nut of 8 mm and two threads of 1.27 mm: about 1.67 in.
+    with pytest.raises(FastenError, match=r"at least 1\.6\d+ in .* pass length="):
+        fasten(a, plate["top"], [tube], thread="1/4-20", head="hex", reason="ours")
+    fasten(a, plate["top"], [tube], thread="1/4-20", head="hex", reason="ours", length=inch(1.75))
+    assert_sound(a)
 
 
 def test_a_bolt_may_not_destroy_a_thread_on_the_far_side() -> None:

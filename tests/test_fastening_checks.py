@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
-from frccad.checks import fastening  # noqa: F401 - registers the checks
+from frccad.checks import fastening, structure  # noqa: F401 - registers the checks
 from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Report, Severity, run_checks
 from frccad.core.assembly import Assembly, Node
+from frccad.core.features import made
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Hole
+from frccad.core.interfaces import Hole, HolePattern
+from frccad.core.part import Mirrored
 from frccad.generators.fastening import Fastening, fasten, rivet
-from frccad.parts.fasteners import BlindRivet, Nut, Screw, hex_key_reach, thread
+from frccad.parts.electrical import device
+from frccad.parts.fasteners import BlindRivet, Nut, Screw, ShoulderScrew, hex_key_reach, thread
 from frccad.parts.gussets import Gusset
+from frccad.parts.motors import motor
+from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd
 from frccad.units import inch
 
@@ -202,8 +209,8 @@ def test_head_that_pulls_through() -> None:
     base = a.add(Plate(thickness=6, size=(60, 60)), "base", at=Frame.identity())
     lid = a.add(Plate(thickness=6, size=(60, 60)), "lid")
     a.mount(lid["bottom"], base["top"])
-    lid.item.drill("top", 0, 0, Hole(7.5, for_fastener="10-32"))
-    fasten(a, lid["top"], [base], washers="none")
+    fasten(a, lid["top"], [base])
+    lid.item.holes = [replace(lid.item.holes[0], hole=Hole(7.5, for_fastener="10-32"))]
     (f,) = found(a, "holes", E)
     assert "pull through the 7.5 mm hole" in f.message
 
@@ -358,3 +365,231 @@ def test_rivet_in_the_wrong_hole() -> None:
     plate.holes[0] = type(hole)(hole.face, hole.x, hole.y, Hole(5.6))
     (f,) = found(a, "rivets", E)
     assert "5.60 mm hole in plate" in f.message
+
+
+# The stack between the head and the nut ----------------------------------------------------------------
+
+
+def two_plates(*, gap: float = 0.0, material: str = "6061-T6") -> tuple[Assembly, Node, Node]:
+    """Two 1/4 in plates, "top" on "low"."""
+    a = Assembly("pair")
+    top = a.add(Plate(thickness=6.35, size=(80, 40)), "top", at=Frame.identity())
+    low = a.add(Plate(thickness=6.35, size=(80, 40), material=material), "low")
+    a.mount(low["top"], top["bottom"], gap=gap)
+    return a, top, low
+
+
+def by_hand(a: Assembly, top: Node, low: Node, screw: Screw, nut_at: float | None = None) -> None:
+    """A screw, and a nut ``nut_at`` mm below its head, put in without fasten()."""
+    for node in (top, low):
+        node.item.drill("top", 0, 0, thread(screw.thread).hole("close"))  # type: ignore[union-attr]
+    s = a.add(screw, "screw")
+    a.mount(s["mount"], top["top"])
+    if nut_at is not None:
+        nut = a.add(Nut(thread=screw.thread), "nut")
+        a.on_shaft(nut["bore"], s["axis"], at=nut_at, contact="thread")
+
+
+def test_a_nut_that_floats() -> None:
+    a, top, low = two_plates()
+    fasten(a, top["top"], [low], points=[(-20, 0), (20, 0)])
+    assert not found(a, "holes", E)
+    low.item.thickness = 3.175  # type: ignore[union-attr] - somebody changes 1/4 in plate to 1/8 in
+    first, second = found(a, "holes", E)
+    assert "nut_1 floats 3.2 mm from low" in first.message
+    assert "nut_2" in second.message
+
+    a, top, low = two_plates()
+    by_hand(a, top, low, Screw(length=inch(1.5)), nut_at=28)
+    (f,) = found(a, "holes", E)
+    assert f.measured == pytest.approx(28 - 12.7)
+
+
+def test_a_washer_that_floats() -> None:
+    a, top, low = two_plates()
+    r = fasten(a, top["top"], [low], washers="nut", length=inch(1.25))
+    washer, nut = r.washers[0], r.nuts[0]
+    for node, at in ((washer, 15.0), (nut, 15.0 + washer.item.thickness)):  # type: ignore[union-attr]
+        join = node.placed_by
+        assert join is not None
+        moved = replace(join, link=Frame.at(z=at))
+        a.joins[a.joins.index(join)] = node.placed_by = moved
+    (f,) = found(a, "holes", E)
+    assert "nutwasher_1 floats 2.3 mm from low" in f.message
+
+
+def test_air_between_plates_is_not_a_joint() -> None:
+    a, top, low = two_plates(gap=12)
+    fasten(a, top["top"], [low], points=[(-20, 0), (20, 0)])
+    (f,) = found(a, "crush", E)
+    assert "pull top and low together across 12.0 mm of air" in f.message
+    a, top, low = two_plates(gap=12.7)
+    fasten(a, top["top"], [low], crush="sleeve")
+    assert report(a).findings() == []
+
+
+def test_air_behind_the_flange_of_a_rivet_nut() -> None:
+    for gap, faults in ((0.8, 0), (5.0, 1)):  # the flange takes about 0.7 mm
+        a = Assembly("joint")
+        tube = a.add(RectTube(length=300), "tube", at=Frame.identity())
+        plate = a.add(Plate(thickness=6.35, size=(80, 40)), "plate")
+        a.mount(plate["bottom"], tube["left"].shifted(x=100), gap=gap)
+        fasten(a, plate["top"], [tube], into="rivet_nut")
+        assert len(found(a, "crush", E)) == faults
+
+
+@pytest.mark.parametrize(("node", "what"), [("top", "the head of"), ("low", "nut_1")])
+def test_nut_or_washer_that_falls_through_its_hole(node, what) -> None:
+    for washers in ("none", "both"):
+        a, top, low = two_plates()
+        r = fasten(a, top["top"], [low], washers=washers)
+        assert not found(a, "holes", E)
+        part = a.nodes[node].item
+        wide = 9.0 if washers == "none" else 12.0  # a 1/2 in washer is 12.7 mm wide, the nut 9.55
+        part.holes = [replace(part.holes[0], hole=Hole(wide, for_fastener="10-32"))]  # type: ignore[union-attr]
+        (f,) = found(a, "holes", E)
+        assert f"can pull through the {wide:.1f} mm hole in {node}" in f.message
+        assert (what if washers == "none" else "washer_1") in f.message
+        assert r.fasteners[0].name in f.parts
+
+
+def test_a_nut_on_a_narrow_spacer_is_fine() -> None:
+    a, top, low = two_plates()
+    post = a.add(TurnedSpacer(length=10, bore=5.2, outside_diameter=8), "post")  # narrower than the nut
+    a.mount(post["start"], low["bottom"])
+    fasten(a, top["top"], [low, post])
+    assert not found(a, "holes", E)
+
+
+# How far the screw goes --------------------------------------------------------------------------------
+
+
+def test_screw_that_runs_into_the_far_wall_of_the_part_it_is_threaded_in() -> None:
+    a, tube, *_ = joint(crush=None, into="tapped", points=((0, 0),))
+    assert not found(a, "holes", E)
+    screw = a.nodes["plate_top_screw_1"]
+    screw.item = Screw(length=inch(1.25))  # the far wall starts 1.125 in below the head
+    (f,) = found(a, "holes", E)
+    assert "runs into solid material of tube" in f.message
+    assert f.at is not None
+    assert abs(f.at[1]) == pytest.approx(12.7 - 3.175, abs=0.1)
+    tube.item.drill("right", 100, 0, 4.2)  # type: ignore[union-attr] - a hole there, but too small
+    assert "smaller than" in found(a, "holes", E)[0].message
+
+
+def test_metric_screws_have_a_plain_shank_too() -> None:
+    a, *_ = joint(crush=None, into="tapped", points=((0, 0),), thread="M5", reason="ours", length=12)
+    assert not found(a, "engagement", E)
+    a.nodes["plate_top_screw_1"].item = Screw(thread="M5", length=30, reason="ours")
+    f = found(a, "engagement", E)[0]
+    assert "the unthreaded part of plate_top_screw_1 goes 1.7 mm into tube" in f.message
+    # LG is 8 mm (Unbrako p. 18) and the plate takes 6.35 mm of it.
+
+
+def test_a_thread_start_nobody_gives_is_unresolved() -> None:
+    a = Assembly("t")
+    end = TappedEnd("10-32", inch(0.159), 40)
+    shaft = a.add(HexShaft(length=100, end_tap=end), "shaft", at=Frame.identity())
+    fasten(a, shaft["end_tap"], [], head="shaft_end", length=inch(1.25))
+    assert ["where the thread" in f.message for f in found(a, "engagement", U)] == [True]
+
+
+def pivot(thick: float) -> Assembly:
+    """A lever that turns on a 5/16 in shoulder screw, 3/8 in long, in a tapped base."""
+    a = Assembly("t")
+    lever = a.add(Plate(thickness=thick, size=(80, 40)), "lever", at=Frame.identity())
+    base = a.add(Plate(thickness=12.7, size=(80, 40)), "base")
+    a.mount(base["top"], lever["bottom"])
+    s = ShoulderScrew(shoulder="5/16", length=inch(0.375), threadlocker=True)
+    lever.item.drill("top", 0, 0, 8.1)  # type: ignore[union-attr]
+    base.item.drill("top", 0, 0, thread(s.thread).hole("tapped"))  # type: ignore[union-attr]
+    n = a.add(s, "pivot")
+    a.mount(n["mount"], lever["top"])
+    a.mount(n["mount"], base["top"].shifted(z=thick), contact="thread")
+    return a
+
+
+def test_a_shoulder_does_not_go_into_a_tapped_hole() -> None:
+    assert not found(pivot(inch(0.375)), "engagement", E)
+    (f,) = found(pivot(inch(0.25)), "engagement", E)
+    assert "the shoulder of pivot goes 3.2 mm into base" in f.message
+
+
+def test_a_shoulder_that_is_too_short_clamps_the_pivot() -> None:
+    (f,) = found(pivot(inch(0.5)), "engagement", W)
+    assert "squeezes the parts that should turn" in f.message
+
+
+# Devices, blocks, hubs and materials -------------------------------------------------------------------
+
+
+def test_a_device_with_unknown_ears_is_not_passed() -> None:
+    a = Assembly("t")
+    pan = a.add(Plate(thickness=3.175, size=(300, 200)), "pan", at=Frame.identity())
+    hub = a.add(device("rev.servo-hub"), "hub")
+    a.mount(hub["mount"], pan["top"])
+    spec = hub["mount"].interface.spec
+    assert isinstance(spec, HolePattern)
+    x, y = spec.points[0]
+    pan.item.drill("top", x, -y, thread("10-32").hole("close"))  # type: ignore[union-attr]
+    screw = a.add(Screw(length=inch(0.75)), "screw")
+    a.mount(screw["mount"], pan["top"].shifted(x, -y, 6.35), contact="clear")
+    nut = a.add(Nut(), "nut")
+    a.on_shaft(nut["bore"], screw["axis"], at=6.35 + 3.175, contact="thread")
+    (f,) = [f for f in found(a, "engagement", U) if "thickness" in f.message]
+    assert set(f.parts) == {"hub", "screw"}
+    assert "screw_seat_height" in f.fix
+
+
+def test_a_crush_block_is_held_by_its_bolts() -> None:
+    for thread_name in ("10-32", "M5"):
+        a, *_ = joint(crush="block", thread=thread_name, reason="ours")
+        r = run_checks(Context(a), only=["fastening", "structure"])
+        assert [f for f in r.findings() if f.severity in (E, W)] == []
+
+
+@pytest.mark.parametrize("proud", [0.0, 1.0])
+def test_a_hub_under_a_shaft_end_screw_is_quiet(proud) -> None:
+    a = Assembly("t")
+    end = TappedEnd("10-32", inch(0.159), 20)
+    shaft = a.add(HexShaft(length=100, end_tap=end), "shaft", at=Frame.identity())
+    hub = a.add(TurnedSpacer(length=12.7, bore=14.7, outside_diameter=25.4), "hub")
+    a.on_shaft(hub["bore"], shaft["axis"], at=100 - 12.7 + proud, contact="clear")
+    fasten(a, shaft["end_tap"], [hub], head="shaft_end")
+    assert report(a).findings() == []
+
+
+def test_a_material_nobody_knows_is_unresolved() -> None:
+    a, top, low = two_plates(material="unobtainium")
+    fasten(a, top["top"], [low])
+    (f,) = found(a, "threadlocker", U)
+    assert "'unobtainium', the material of low" in f.message
+
+
+def test_threadlocker_on_polycarbonate_by_its_short_name() -> None:
+    a, _, _, _ = joint(material="polycarb", crush=None, into="tapped", threadlocker=True)
+    assert found(a, "threadlocker", E)
+
+
+def test_polycarbonate_on_a_motor_gets_advice_that_works() -> None:
+    a = Assembly("t")
+    neo = a.add(motor("rev.neo-v1-1"), "neo", at=Frame.identity())
+    shield = a.add(Plate(thickness=6.35, size=(80, 80), material="polycarbonate"), "shield")
+    a.mount(shield["bottom"], neo["mount"])
+    fasten(a, neo["mount"], [shield])
+    (f,) = found(a, "threadlocker", W)
+    assert "lock washers" in f.fix
+    assert "locknut" not in f.fix
+
+
+def test_empty_holes_are_named_as_the_drawing_of_a_mirrored_part_does() -> None:
+    a = Assembly("t")
+    plate = Plate(thickness=6.35, size=(80, 40))
+    plate.drill("top", 20, 10, thread("10-32").hole("close"))
+    a.add(Mirrored(base=plate), "other_hand", at=Frame.identity())
+    (f,) = found(a, "holes", W)
+    drawn = made(a.nodes["other_hand"].item)  # type: ignore[arg-type]
+    assert drawn is not None
+    h = drawn.holes[0]
+    assert f"{h.face} x={h.x:.1f} y={h.y:.1f}" in f.message
+    assert h.y == pytest.approx(-10)

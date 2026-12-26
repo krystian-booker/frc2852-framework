@@ -269,8 +269,8 @@ class CrushBlock(MadePart):
     """A printed block that fills a tube so a bolt cannot crush it.
 
     It lies along +X, centred on the X axis, like the tube it goes in. Its holes are drilled by ``fasten``
-    or with ``drill("top", x, y, ...)``. Print it with the bolt load across the layers squeezing them
-    together, with 4 to 6 walls.
+    or with ``drill("top", x, y, ...)``. Each one is also a bore, ``bore_1`` and so on, for the bolt through
+    it. Print it with the bolt load across the layers squeezing them together, with 4 to 6 walls.
     """
 
     length: float
@@ -314,6 +314,10 @@ class CrushBlock(MadePart):
         ends = Face(self.width, self.height)
         out["start"] = Interface("start", Frame.looking((0, 0, 0), "-X", "+Y"), ends)
         out["end"] = Interface("end", Frame.looking((self.length, 0, 0), "+X", "+Y"), ends)
+        for i, h in enumerate(self.holes, 1):
+            deep = self.height if h.face in {"top", "bottom"} else self.width
+            mouth = self.faces()[h.face].shifted(h.x, h.y).flipped()
+            out[f"bore_{i}"] = Interface(f"bore_{i}", mouth, Bore(Profile.ROUND, h.hole.diameter, deep))
         return out
 
     def stock(self) -> dict[str, str | float]:

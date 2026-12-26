@@ -16,6 +16,7 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 from frccad.catalog import materials
 from frccad.catalog.registry import Component, of_category
@@ -34,6 +35,8 @@ EDGE_MINIMUM = 1.5  # NASA RP-1228 minimum
 EDGE_TARGET_PLASTIC = 2.5  # estimated: cracks start at holes in polycarbonate (research 07, FAS-04)
 SPACING_TARGET = 4.0  # NASA RP-1228 nominal spacing, in diameters
 SPACING_MINIMUM = 2.5  # Aluminum Design Manual 2015 J.5, screws; the 1/2 in grid gives 2.63 for a #10
+
+OVERLAP = 1.0  # mm that a head, washer or nut must be wider than its hole; estimated, half on each side
 
 THREADS_WANTED = 5.0  # full threads in a tapped hole; FRCDesign fastener page
 THREADS_MINIMUM = 4.0  # the same source allows four for light loads
@@ -58,25 +61,48 @@ def find_material(name: str) -> Component:
     raise MissingDataError(f"material {name!r}", "catalog")
 
 
-_POLYCARBONATE = {"pc", "polycarbonate", "lexan", "tuffak", "makrolon"}
-_PLASTICS = _POLYCARBONATE | {
-    "abs", "acetal", "acrylic", "asa", "delrin", "hdpe", "nylon", "pa", "pa6", "pa12", "paht", "pctg", "petg",
-    "pla", "pvc", "srpp", "tpu", "uhmw",
-}  # fmt: skip
+_POLYCARBONATE = {"pc", "polycarb", "polycarbonate", "lexan", "tuffak", "makrolon"}
+_PLASTIC = re.compile(
+    r"(poly\w*|pc|lexan|tuffak|makrolon|abs|asa|acetal|delrin|pom|acrylic|plexiglass?|hdpe|ldpe|uhmw\w*|nylon\w*"
+    r"|onyx|pa\d*|paht|ppa|pla|petg?|pctg|pp|ppe|pps|pei|ultem|peek|pekk|ptfe|teflon|pvc|hips|srpp|tp[ue]\d*a?"
+    r"|resin|rubber|neoprene|foam|plastic)(cf|gf|hf)?"
+)
+_COMPOSITE = re.compile(
+    r"carbonfiber|carbonfibre|cfrp|gfrp|fiberglass|fibreglass|garolite|g10|fr4|composite|dibond"
+)
+_WOOD = re.compile(r"plywood|birch|wood|hardwood|mdf|oak|pine|maple|osb")
+_METAL = re.compile(
+    r"al|alumini?um|alloy|\w*steel|stainless|iron|brass|bronze|copper|titanium|magnesium|zinc"
+    r"|[1-8]\d{3}(t\d+|h\d+)?|30[34]l?|316l?|4[124]0c?|6al4v|ti6al4v"
+)
 
 
-def _words(name: str) -> set[str]:
-    return set(re.split(r"[^a-z0-9]+", name.lower()))
+def _words(name: str) -> list[str]:
+    text = re.sub(r"carbon[ -]fib(er|re)", "carbonfiber", name.lower())
+    return re.split(r"[^a-z0-9]+", text)
+
+
+def material_kind(name: str) -> Literal["metal", "plastic", "wood", "composite"] | None:
+    """What a material is, from its name or its catalog entry, or None when neither tells.
+
+    Never treat None as metal: a thread in plastic strips, and threadlocker cracks polycarbonate.
+    """
+    listed = materials.material(name)
+    kinds: tuple[tuple[Literal["metal", "plastic", "wood", "composite"], re.Pattern[str]], ...] = (
+        ("plastic", _PLASTIC), ("composite", _COMPOSITE), ("wood", _WOOD), ("metal", _METAL),
+    )  # fmt: skip
+    words = [*_words(name), *(_words(listed.name) if listed else [])]
+    return next((kind for kind, known in kinds if any(known.fullmatch(w) for w in words)), None)
 
 
 def is_polycarbonate(name: str) -> bool:
     """True for polycarbonate sheet and for filaments that contain it."""
-    return bool(_words(name) & _POLYCARBONATE)
+    return bool(set(_words(name)) & _POLYCARBONATE)
 
 
 def is_plastic(name: str) -> bool:
     """True for sheet plastics and printed parts, which crack, creep and need wide washers."""
-    return bool(_words(name) & _PLASTICS)
+    return material_kind(name) == "plastic"
 
 
 def ultimate_tensile(name: str) -> Sourced:
@@ -267,9 +293,10 @@ def torque_guide(
 def edge_limits(material: str) -> tuple[float, float]:
     """(minimum, wanted) distance from hole centre to edge, in fastener diameters.
 
-    1.5 and 2 are from NASA RP-1228 p. 21. 2.5 for plastic is an estimate from cracked robot parts.
+    1.5 and 2 are from NASA RP-1228 p. 21. 2.5 is an estimate from cracked robot parts, for everything that
+    is not known to be metal.
     """
-    return EDGE_MINIMUM, EDGE_TARGET_PLASTIC if is_plastic(material) else EDGE_TARGET
+    return EDGE_MINIMUM, EDGE_TARGET if material_kind(material) == "metal" else EDGE_TARGET_PLASTIC
 
 
 def bearing_strength(diameter: float, thickness: float, material: str, edge: float | None = None) -> Sourced:

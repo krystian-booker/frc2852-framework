@@ -2085,32 +2085,39 @@
         sliding it over the shaft end., values: {pack_quantity: {value: 4, unit: count, status: manufacturer_verified, source: s1}}},
     {id: rev.10-32-shaft-end-screw, category: fastener, name: '#10-32 Shaft End Screw', manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/10-32-Shaft-End-Screws/',
       sources: {s1: {url: 'https://www.revrobotics.com/10-32-Shaft-End-Screws/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/rev-21-2056/',
-          kind: product_page, retrieved: 2026-12-25}}, values: {v2_head_diameter: {value: 17, unit: mm, status: manufacturer_verified,
-          source: s1}, v1_head_diameter: {value: 15.88, unit: mm, status: manufacturer_verified, source: s1}, v2_hex_key: {value: 0.15625,
-          unit: in, status: manufacturer_verified, source: s1, note: 5/32 in}, v1_hex_key: {value: 0.125, unit: in, status: manufacturer_verified,
-          source: s1}, pack_quantity: {value: 25, unit: count, status: manufacturer_verified, source: s1}}, options: [{version: V2,
-          length_in: 0.5, part_number: REV-21-2805-PK25, mass_g: 5, cad_url: 'https://revrobotics.com/content/cad/REV-21-2805.STEP',
-          status: manufacturer_verified, source: s1}, {version: V2, length_in: 1.25, part_number: REV-21-3738-PK25, mass_g: 7, cad_url: 'https://revrobotics.com/content/cad/REV-21-3738.STEP',
+          kind: product_page, retrieved: 2026-12-25}, cad2805: {url: 'https://www.revrobotics.com/content/cad/REV-21-2805.STEP', kind: cad,
+          retrieved: '2026-12-26'}, cad3739: {url: 'https://www.revrobotics.com/content/cad/REV-21-3739.STEP', kind: cad, retrieved: '2026-12-26'},
+        cad3740: {url: 'https://www.revrobotics.com/content/cad/REV-21-3740.STEP', kind: cad, retrieved: '2026-12-26'}, cad3741: {url: 'https://www.revrobotics.com/content/cad/REV-21-3741.STEP',
+          kind: cad, retrieved: '2026-12-26'}, cad2056: {url: 'https://www.revrobotics.com/content/cad/REV-21-2056.STEP', kind: cad,
+          retrieved: '2026-12-26'}}, values: {v2_head_diameter: {value: 17, unit: mm, status: manufacturer_verified, source: s1}, v1_head_diameter: {
+          value: 15.88, unit: mm, status: manufacturer_verified, source: s1}, v2_hex_key: {value: 0.15625, unit: in, status: manufacturer_verified,
+          source: s1, note: 5/32 in}, v1_hex_key: {value: 0.125, unit: in, status: manufacturer_verified, source: s1}, pack_quantity: {
+          value: 25, unit: count, status: manufacturer_verified, source: s1}}, options: [{version: V2, length_in: 0.5, part_number: REV-21-2805-PK25,
+          mass_g: 5, cad_url: 'https://revrobotics.com/content/cad/REV-21-2805.STEP', status: manufacturer_verified, source: s1, thread_length_mm: 10.6,
+          thread_source: cad2805, neck_dia_mm: 3.81}, {version: V2, length_in: 1.25, part_number: REV-21-3738-PK25, mass_g: 7, cad_url: 'https://revrobotics.com/content/cad/REV-21-3738.STEP',
           status: manufacturer_verified, source: s1}, {version: V2, length_in: 1.75, part_number: REV-21-3739-PK25, mass_g: 9, cad_url: 'https://revrobotics.com/content/cad/REV-21-3739.STEP',
-          status: manufacturer_verified, source: s1}, {version: V2, length_in: 2.75, part_number: REV-21-3740-PK25, mass_g: 13, cad_url: 'https://revrobotics.com/content/cad/REV-21-3740.STEP',
-          status: manufacturer_verified, source: s1}, {version: V2, length_in: 3.75, part_number: REV-21-3741-PK25, mass_g: 17, cad_url: 'https://revrobotics.com/content/cad/REV-21-3741.STEP',
-          status: manufacturer_verified, source: s1}, {version: V1, length_in: 0.5, part_number: REV-21-2056-PK10, mass_g: 3, price_usd: 12.75,
-          cad_url: 'https://revrobotics.com/content/cad/REV-21-2056.STEP', status: manufacturer_verified, source: s2}], prices: [{value: 13.0,
-          currency: USD, source: s1, retrieved: 2026-12-25, note: 25 pack; range 13.00 to 17.50, high: 17.5}], notes: 'Nylon patch,
-        so no thread locker needed. The wide head stops a gear, hub or bearing inner race on the shaft end: the cheapest way to retain
-        parts at a tapped shaft end. The V2 0.5 in screw also holds shafts in the NEO Vortex.'}, {id: rev.half-hex-spacer, category: spacer,
-      name: 1/2 in Hex Shaft Spacer, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/.5in-Hex-Shaft-Spacers/',
-      sources: {s1: {url: 'https://www.revrobotics.com/.5in-Hex-Shaft-Spacers/', kind: product_page, retrieved: 2026-12-25}}, values: {
-        outer_diameter: {value: 0.72, unit: in, status: manufacturer_verified, source: s1}, pack_quantity: {value: 10, unit: count,
-          status: manufacturer_verified, source: s1}}, options: [{width_in: 0.0625, part_number: REV-21-2003-PK10, mass_g: 0.2, status: manufacturer_verified,
-          source: s1}, {width_in: 0.125, part_number: REV-21-2004-PK10, mass_g: 0.5, status: manufacturer_verified, source: s1}, {width_in: 0.25,
-          part_number: REV-21-2005-PK10, mass_g: 1.0, status: manufacturer_verified, source: s1}, {width_in: 0.5, part_number: REV-21-2006-PK10,
-          mass_g: 1.9, status: manufacturer_verified, source: s1}], prices: [{value: 2.75, currency: USD, source: s1, retrieved: 2026-12-25,
-          note: 10 pack}], notes: Acetal. Team can also print these.}, {id: rev.maxspline-spacer, category: spacer, name: MAXSpline
-        Spacer, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/MAXSpline-Spacers/', sources: {s1: {url: 'https://www.revrobotics.com/MAXSpline-Spacers/',
-          kind: product_page, retrieved: 2026-12-25}}, values: {outer_diameter: {value: 1.5, unit: in, status: manufacturer_verified,
-          source: s1}}, options: [{width_in: 0.0625, part_number: REV-21-2540-PK10, mass_g: 0.8, cad_url: 'https://revrobotics.com/content/cad/REV-21-2540.STEP',
-          status: manufacturer_verified, source: s1}, {width_in: 0.125, part_number: REV-21-2541-PK10, mass_g: 1.4, cad_url: 'https://revrobotics.com/content/cad/REV-21-2541.STEP',
+          status: manufacturer_verified, source: s1, thread_length_mm: 25.4, thread_source: cad3739}, {version: V2, length_in: 2.75,
+          part_number: REV-21-3740-PK25, mass_g: 13, cad_url: 'https://revrobotics.com/content/cad/REV-21-3740.STEP', status: manufacturer_verified,
+          source: s1, thread_length_mm: 25.4, thread_source: cad3740}, {version: V2, length_in: 3.75, part_number: REV-21-3741-PK25,
+          mass_g: 17, cad_url: 'https://revrobotics.com/content/cad/REV-21-3741.STEP', status: manufacturer_verified, source: s1, thread_length_mm: 25.4,
+          thread_source: cad3741}, {version: V1, length_in: 0.5, part_number: REV-21-2056-PK10, mass_g: 3, price_usd: 12.75, cad_url: 'https://revrobotics.com/content/cad/REV-21-2056.STEP',
+          status: manufacturer_verified, source: s2, thread_length_mm: 10.6, thread_source: cad2056, neck_dia_mm: 3.81}], prices: [
+        {value: 13.0, currency: USD, source: s1, retrieved: 2026-12-25, note: 25 pack; range 13.00 to 17.50, high: 17.5}], notes: 'Nylon
+        patch, so no thread locker needed. The wide head stops a gear, hub or bearing inner race on the shaft end: the cheapest way
+        to retain parts at a tapped shaft end. The V2 0.5 in screw also holds shafts in the NEO Vortex.', unknown: ['thread length of
+          the 1-1/4 in screw: its file does not show where the thread starts']}, {id: rev.half-hex-spacer, category: spacer, name: 1/2
+        in Hex Shaft Spacer, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/.5in-Hex-Shaft-Spacers/', sources: {
+        s1: {url: 'https://www.revrobotics.com/.5in-Hex-Shaft-Spacers/', kind: product_page, retrieved: 2026-12-25}}, values: {outer_diameter: {
+          value: 0.72, unit: in, status: manufacturer_verified, source: s1}, pack_quantity: {value: 10, unit: count, status: manufacturer_verified,
+          source: s1}}, options: [{width_in: 0.0625, part_number: REV-21-2003-PK10, mass_g: 0.2, status: manufacturer_verified, source: s1},
+        {width_in: 0.125, part_number: REV-21-2004-PK10, mass_g: 0.5, status: manufacturer_verified, source: s1}, {width_in: 0.25, part_number: REV-21-2005-PK10,
+          mass_g: 1.0, status: manufacturer_verified, source: s1}, {width_in: 0.5, part_number: REV-21-2006-PK10, mass_g: 1.9, status: manufacturer_verified,
+          source: s1}], prices: [{value: 2.75, currency: USD, source: s1, retrieved: 2026-12-25, note: 10 pack}], notes: Acetal. Team
+        can also print these.}, {id: rev.maxspline-spacer, category: spacer, name: MAXSpline Spacer, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/MAXSpline-Spacers/',
+      sources: {s1: {url: 'https://www.revrobotics.com/MAXSpline-Spacers/', kind: product_page, retrieved: 2026-12-25}}, values: {outer_diameter: {
+          value: 1.5, unit: in, status: manufacturer_verified, source: s1}}, options: [{width_in: 0.0625, part_number: REV-21-2540-PK10,
+          mass_g: 0.8, cad_url: 'https://revrobotics.com/content/cad/REV-21-2540.STEP', status: manufacturer_verified, source: s1},
+        {width_in: 0.125, part_number: REV-21-2541-PK10, mass_g: 1.4, cad_url: 'https://revrobotics.com/content/cad/REV-21-2541.STEP',
           status: manufacturer_verified, source: s1}, {width_in: 0.25, part_number: REV-21-2542-PK10, mass_g: 2.7, cad_url: 'https://revrobotics.com/content/cad/REV-21-2542.STEP',
           status: manufacturer_verified, source: s1}, {width_in: 0.5, part_number: REV-21-2543-PK5, mass_g: 5.3, cad_url: 'https://revrobotics.com/content/cad/REV-21-2543.STEP',
           status: manufacturer_verified, source: s1}], prices: [{value: 4.0, currency: USD, source: s1, retrieved: 2026-12-25, note: range

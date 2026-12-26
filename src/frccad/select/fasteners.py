@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
-from frccad.calc.fasteners import THREADS_MINIMUM, is_plastic
+from frccad.calc.fasteners import THREADS_MINIMUM, material_kind
 from frccad.catalog.registry import component
 from frccad.core.assembly import Assembly
 from frccad.core.part import Part
@@ -139,9 +139,10 @@ def _other_head(thread_name: str, needed: float, head: str, material: str, most:
 def choose_washer(thread: str, bearing_material: str) -> Washer | None:
     """The washer to put between a head or nut and a part, or None when metal can take it directly.
 
-    Plastic gets a wide washer, because it cracks and creeps under a small head.
+    Plastic and wood get a wide washer, because they crack and creep under a small head. So does a material
+    that nobody recognises. ``bearing_material`` is empty for a bought part, whose maker chose the bearing.
     """
-    if not is_plastic(bearing_material):
+    if not bearing_material or material_kind(bearing_material) == "metal":
         return None
     try:
         return Washer(thread=thread, style="large")

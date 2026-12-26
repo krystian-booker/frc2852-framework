@@ -15,6 +15,7 @@ from frccad.calc.fasteners import (
     group_shear,
     is_plastic,
     is_polycarbonate,
+    material_kind,
     pull_out,
     rivet_joint,
     screw_joint,
@@ -23,6 +24,7 @@ from frccad.calc.fasteners import (
     seating_torque,
     torque_guide,
 )
+from frccad.catalog.registry import of_category
 from frccad.parts.fasteners import BlindRivet, Nut, Screw
 from frccad.select.fasteners import (
     NoFastenerError,
@@ -137,6 +139,36 @@ def test_materials_by_everyday_name() -> None:
     assert not is_plastic("plain carbon steel")
     assert is_polycarbonate("Polymaker PolyMax PC")
     assert edge_limits("polycarbonate")[1] > edge_limits("6061-T6")[1]
+
+
+@pytest.mark.parametrize(
+    ("kind", "names"),
+    [
+        ("plastic", "polycarb,Lexan,PC-ABS,PET-CF,PLA+,PLA-CF,Onyx,NylonX,PPA-CF,PAHT-CF,TPU95A,PP,POM,PEI,"
+         "PEEK,ABS,Carbon Fibre PLA,UHMW,maxcomposite-sheets"),
+        ("metal", "6061,6061-T6,7075-T651,5052-H32,2024-T3,4130,steel,stainless,brass,aluminium"),
+        ("wood", "plywood,Baltic birch,MDF"),
+        ("composite", "carbon fiber,G10/FR4"),
+        (None, "unobtainium,the grey stuff,"),
+    ],
+)  # fmt: skip
+def test_what_a_material_is(kind, names) -> None:
+    assert {n: material_kind(n) for n in names.split(",")} == dict.fromkeys(names.split(","), kind)
+
+
+def test_every_material_in_the_catalog_is_recognised() -> None:
+    for c in of_category("material", "sheet"):
+        names = [c.id, c.name, *(c.text("aliases") or "").split("|")]
+        assert not [n for n in names if n and material_kind(n) is None]
+
+
+def test_a_material_nobody_knows_is_not_treated_as_metal() -> None:
+    assert is_polycarbonate("polycarb")
+    assert edge_limits("unobtainium") == edge_limits("polycarbonate")
+    wide = choose_washer("10-32", "unobtainium")
+    assert wide is not None
+    assert wide.outer_diameter == pytest.approx(inch(0.625))
+    assert choose_washer("10-32", "") is None  # a bought part: its maker chose the face
 
 
 # Choosing ----------------------------------------------------------------------------------------------
