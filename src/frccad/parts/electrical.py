@@ -1,0 +1,690 @@
+"""Control system parts: Systemcore, power distribution, radio, breaker, signal light, connectors and wire.
+
+Every device lies flat: length along X, width along Y, its mounting face at z=0 and its lid facing +Z.
+
+    from frccad.parts.electrical import PDH, Systemcore, Wire, device
+
+    brain = Systemcore()              # .provisional is True until the 2027 manual and a real unit confirm it
+    hub = PDH()                       # hub.channels -> {"high": 20, "low": 3, "switched": 1}
+    imu = device("ctre.pigeon-2")     # any other boxed part in the catalog, by id
+    feed = Wire(gauge_awg=12, path=((0, 0, 0), (100, 0, 0), (100, 80, 0)))
+
+Catalog numbers are read when they are needed. A part whose size nobody has published raises
+``MissingDataError`` when its shape is asked for, and says what to measure.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import warnings
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from frccad.catalog.assets import place_cad
+from frccad.catalog.registry import Component, component
+from frccad.catalog.schema import InterfaceRecord
+from frccad.core.frames import Frame, Vec3
+from frccad.core.interfaces import Face, Hole, HolePattern, Interface, Port, Zone
+from frccad.core.part import LOD, MassProperties, Representation
+from frccad.parts.bought import BoughtPart
+from frccad.values import MissingDataError, Sourced, Status
+
+if TYPE_CHECKING:
+    from build123d.topology import Compound, Solid
+
+    Body = Solid | Compound
+
+OUT_OF = {"+X": "+X", "-X": "-X", "+Y": "+Y", "-Y": "-Y", "+Z": "+Z"}
+MISPLACED = 5.0  # mm: a maker's file further than this from our part is probably turned
+CONTROL_WIRE_AWG = 22  # the size of CAN and sensor wire on REV and Systemcore cables
+
+
+def interface_record(part: Component, name: str) -> InterfaceRecord:
+    found = next((i for i in part.record.interfaces if i.name == name), None)
+    if found is None:
+        raise MissingDataError(f"interface {name!r}", part.id)
+    return found
+
+
+def interface_value(part: Component, interface: str, name: str) -> Sourced:
+    """A number kept under one of a component's catalog interfaces, in internal units."""
+    record = interface_record(part, interface).values.get(name)
+    return Sourced.unknown("not in the catalog") if record is None else part.record.sourced(record)
+
+
+def positions(part: Component, interface: str) -> list[tuple[float, float]]:
+    """The (x, y) places, in mm, that a catalog interface describes in words.
+
+    Reads ``centre (-38.17, 26.22) mm`` and ``y = 28.54 mm, x = -4.91, 8.79 mm``.
+    """
+    text = interface_record(part, interface).position or ""
+    if found := re.search(r"centre \((-?[\d.]+), *(-?[\d.]+)\) *mm", text):
+        return [(float(found[1]), float(found[2]))]
+    row = re.search(r"y = (-?[\d.]+) *mm, *x = ((?:-?[\d.]+(?:, *)?)+) *mm", text)
+    if row:
+        return [(float(x), float(row[1])) for x in re.findall(r"-?[\d.]+", row[2])]
+    raise MissingDataError(f"position of {interface}", part.id)
+
+
+def wire_component(gauge_awg: int) -> Component:
+    welding = "generic.wire-6awg-welding" if gauge_awg == 6 else f"generic.wire-{gauge_awg}awg"
+    return component(welding)
+
+
+def bend_radius_min(gauge_awg: int) -> Sourced:
+    """The tightest bend for a wire size, measured to the middle of the wire. Estimated: see the catalog."""
+    return wire_component(gauge_awg).value("bend_radius_min")
+
+
+_THREADS = {"M3": 3.0, "M4": 4.0, "M5": 5.0, "M6": 6.0}  # an ISO metric thread is named by its size
+_INCH_THREADS = ("8-32", "10-32", "1/4-20")
+
+
+def screw_for(hole_diameter: float) -> str | None:
+    """The largest common screw that passes a hole with at least 0.13 mm to spare, or None.
+
+    That is just under what the standard close-fit hole leaves for #8 and #10, and too little for M5 in a
+    #10 hole.
+    """
+    table = component("generic.thread-and-hole-table-inch").record.options
+    sizes = _THREADS | {o["thread"]: o["major_dia_in"] * 25.4 for o in table if o["thread"] in _INCH_THREADS}
+    fits = [(size, name) for name, size in sizes.items() if size + 0.13 <= hole_diameter]
+    return max(fits)[1] if fits else None
+
+
+class FromMakersFile(BoughtPart):
+    """A bought part whose detailed shape comes from the cached and repaired copy of its maker's file.
+
+    It warns when that file does not lie where the simplified part does, which means that nobody has said how
+    the file's axes run. See :func:`frccad.catalog.assets.place_cad`.
+    """
+
+    def build(self, lod: LOD) -> Body:
+        vendor = self._vendor() if lod is LOD.DETAILED else None
+        if vendor is None:
+            return self.model()
+        body = vendor.body()
+        (low, high), box = self.bounds(), body.bounding_box()
+        off = max(abs(a - b) for a, b in zip((*low, *high), (*box.min, *box.max), strict=True))
+        if off > MISPLACED:
+            warnings.warn(
+                f"{self.component_id}: the maker's file is up to {off:.0f} mm from where the simplified part "
+                f"is. If it is turned or moved, add place_cad({self.component_id!r}, origin=..., z=..., "
+                "x=...) beside the part's class",
+                stacklevel=2,
+            )
+        return body
+
+
+@dataclass(eq=False, kw_only=True)
+class Device(FromMakersFile):
+    """A boxed electrical part, built from its catalog length, width, height and hole pattern.
+
+    ``port_room`` is the straight space, in mm, that a plug and its wire need outside each connector. Few
+    makers publish it. Measure it with a real plug fitted; until then the connector check says so.
+    """
+
+    port_room: float | None = None
+
+    provisional: ClassVar[bool] = False
+    pin_colour: ClassVar[str] = "#2b2f36"
+
+    def __post_init__(self) -> None:
+        self.color = self.color or self.pin_colour
+        self._guessed: list[str] | None = None
+
+    # Catalog reading --------------------------------------------------------------------------------------
+
+    def size(self) -> Vec3:
+        return self.dim("length"), self.dim("width"), self.dim("height")
+
+    def _or_guess(self, value: Sourced, fallback: float, what: str) -> float:
+        """The catalog value, or a stand-in that is reported by :meth:`guesses`."""
+        if value.value is not None:
+            return value.value
+        if self._guessed is not None and what not in self._guessed:
+            self._guessed.append(what)
+        return fallback
+
+    def guesses(self) -> list[str]:
+        self._guessed = []
+        try:
+            self.interfaces()
+            found = self._guessed
+        except MissingDataError as missing:
+            found = [str(missing)]
+        finally:
+            self._guessed = None
+        return [*found, *self._shape_guesses()]
+
+    def _shape_guesses(self) -> list[str]:
+        return []
+
+    # Interfaces -------------------------------------------------------------------------------------------
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        length, width, height = self.size()
+        out = {"top": Interface("top", Frame.at(z=height), Face(length, width))}
+        out["mount"] = self.mount_interface()
+        for port in self.ports():
+            out[port.name] = port
+        return out
+
+    def ports(self) -> Iterable[Interface]:
+        """Connectors. The base class has none, because the catalog does not say where they are."""
+        return ()
+
+    @property
+    def ports_known(self) -> bool:
+        return type(self).ports is not Device.ports
+
+    def _port(
+        self,
+        name: str,
+        at: Vec3,
+        way: str,
+        connector: str,
+        *,
+        wire_awg: int | None = None,
+        signals: tuple[str, ...] = (),
+        note: str = "",
+    ) -> Interface:
+        """``wire_awg`` is given for bare wire in a terminal, where the bend is all the room needed."""
+        room = self.port_room
+        if room is None and wire_awg is not None:
+            room = bend_radius_min(wire_awg).value
+        return Interface(name, Frame.looking(at, OUT_OF[way]), Port(connector, room, signals), note)
+
+    def mount_interface(self) -> Interface:
+        """The screw holes, or a plain face for a part that has none. It points out of the base."""
+        length, width, _ = self.size()
+        seat = Frame.looking((0, 0, 0), "-Z", "+X")
+        records = [i for i in self.component.record.interfaces if _is_mount(i.kind)]
+        if not records:
+            return Interface(
+                "mount", seat, Face(length, width), "no screw holes: hold it with ties or a clip"
+            )
+        record = records[0]
+        diameter = self._or_guess(
+            interface_value(self.component, record.name, "hole_diameter"), 3.4, "mounting hole diameter"
+        )
+        points = tuple((x, -y) for x, y in self._hole_points(record))  # Y reads reversed from below
+        return Interface("mount", seat, HolePattern(points, Hole(diameter, for_fastener=screw_for(diameter))))
+
+    def _hole_points(self, record: InterfaceRecord) -> list[tuple[float, float]]:
+        def get(name: str) -> Sourced:
+            return interface_value(self.component, record.name, name)
+
+        if record.kind == "hole_row":
+            half = get("spacing").require(f"{record.name}.spacing", self.component_id) / 2
+            x0 = self._or_guess(get("offset_x"), 0.0, "where the hole row sits along the part")
+            y0 = self._or_guess(get("offset_y"), 0.0, "where the hole row sits across the part")
+            return [(x0 - half, y0), (x0 + half, y0)]
+        x = get("spacing_x").require(f"{record.name}.spacing_x", self.component_id) / 2
+        y = get("spacing_y").require(f"{record.name}.spacing_y", self.component_id) / 2
+        if record.kind == "rectangular_hole_pattern":
+            return [(-x, -y), (x, -y), (x, y), (-x, y)]
+        way = record.values.get("diagonal")  # "+x+y" or "+x-y", seen from above
+        self._or_guess(Sourced.calculated(1, "") if way else Sourced.unknown(), 1, "which diagonal has holes")
+        side = -1 if way is not None and way.value == "+x-y" else 1
+        return [(-x, -side * y), (x, side * y)]
+
+    # Geometry ---------------------------------------------------------------------------------------------
+
+    def model(self) -> Body:
+        from build123d import Box, Pos
+
+        length, width, height = self.size()
+        return self._drilled(Pos(0, 0, height / 2) * Box(length, width, height))
+
+    def _drilled(self, body: Any) -> Any:
+        from build123d import Cylinder, Pos
+
+        spec = self.mount_interface().spec
+        if not isinstance(spec, HolePattern):
+            return body
+        _, _, height = self.size()
+        drill = [
+            Pos(x, -y, height / 2) * Cylinder(spec.hole.diameter / 2, height * 1.2) for x, y in spec.points
+        ]
+        return body - drill
+
+
+_MOUNTS = ("rectangular_hole_pattern", "diagonal_hole_pair", "hole_row")
+
+
+def _is_mount(kind: str) -> bool:
+    return kind in _MOUNTS
+
+
+@dataclass(eq=False, kw_only=True)
+class Systemcore(Device):
+    """The 2027 robot controller. Provisional: from CAD dated 2026-11 and alpha documents.
+
+    Every connector faces +Z, so the space above it must stay open. Its 4.5 mm holes do not pass a #10
+    screw. ``plug_height`` is how far a fitted plug stands above the lid. Nobody has published it. Measure
+    one and pass it here; until then the room above each port counts only the wire.
+    """
+
+    component_id: str = "limelight.systemcore"
+    plug_height: float | None = None
+
+    provisional: ClassVar[bool] = True
+    pin_colour: ClassVar[str] = "#d9dce1"
+
+    @property
+    def wire_room(self) -> float:
+        """Straight wire behind a plug, plus the bend. The plug itself is not included."""
+        bend = bend_radius_min(CONTROL_WIRE_AWG).require("bend radius", "sensor wire")
+        return self.dim("free_wire_behind_connector") + bend
+
+    def ports(self) -> Iterable[Interface]:
+        room = self.port_room
+        note = ""
+        if room is None:
+            room = self.wire_room + (self.plug_height or 0.0)
+            note = "" if self.plug_height is not None else "plug height unknown: room counts the wire only"
+        lid, tall = self.dim("lid_height"), self.dim("height")
+        for record in self.component.record.interfaces:
+            if record.cable_exit != "+Z":
+                continue
+            for name, signals, (x, y) in _named_ports(record, positions(self.component, record.name)):
+                z = tall if record.kind.startswith(("usb_a", "rj45")) else lid
+                yield Interface(name, Frame.at(x, y, z), Port(record.kind, room, signals), note)
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        out = dict(super().interfaces())
+        length, width, height = self.size()
+        room = self.port_room if self.port_room is not None else self.wire_room + (self.plug_height or 0)
+        size = (length, width, room)
+        out["plug_room"] = Interface(
+            "plug_room", Frame.at(z=height), Zone(size, "plugs and wire above Systemcore"), "provisional"
+        )
+        return out
+
+    def model(self) -> Body:
+        """A slab to the lid, and a raised block between the screw corners up to the tallest connector."""
+        from build123d import Box, Pos
+
+        length, width, height = self.size()
+        lid = self.dim("lid_height")
+        pattern = self.mount_interface().spec
+        assert isinstance(pattern, HolePattern)
+        clear = 2 * (length / 2 - max(x for x, _ in pattern.points) + pattern.hole.diameter)
+        raised = Pos(0, 0, (lid + height) / 2) * Box(length - clear, width, height - lid)
+        return self._drilled(Pos(0, 0, lid / 2) * Box(length, width, lid) + raised)
+
+
+def _named_ports(
+    record: InterfaceRecord, places: list[tuple[float, float]]
+) -> Iterable[tuple[str, tuple[str, ...], tuple[float, float]]]:
+    """One port for each place. ``can_s0_to_s4`` becomes can_s0 ... can_s4."""
+    span = re.match(r"(.*?)(\d+)_to_\D*(\d+)$", record.name)
+    if span is None:
+        yield record.name, (), places[0]
+        return
+    names = [f"{span[1]}{i}" for i in range(int(span[2]), int(span[3]) + 1)]
+    if len(names) == len(places):
+        for name, place in zip(names, places, strict=True):
+            yield name, (name,), place
+    else:  # the catalog gives only the middle of the block of sockets
+        yield span[1].rstrip("_"), tuple(names), places[0]
+
+
+@dataclass(eq=False, kw_only=True)
+class PowerDistribution(Device):
+    """A power distribution device. ``PDH()`` is the usual one; pass ``component_id`` for another.
+
+    Wires leave both long sides, so ``wires_left`` and ``wires_right`` are keep-clear zones. The battery
+    input is at the -X end.
+    """
+
+    component_id: str = "rev.pdh"
+    branch_wire_awg: int = 12
+
+    pin_colour: ClassVar[str] = "#33373f"
+
+    @property
+    def channels(self) -> dict[str, int]:
+        """How many circuits it can feed: ``high`` (motor controllers), ``low`` and ``switched``."""
+        c = self.component
+        high = c.value("high_current_channels")
+        if high.known:
+            return {
+                "high": int(high.require("high_current_channels")),
+                "low": int(c.value("low_current_channels").value or 0),
+                "switched": int(c.value("switched_channels").value or 0),
+            }
+        return {"high": int(c.get("channels")), "low": 0, "switched": 0}
+
+    @property
+    def overall_height(self) -> float:
+        fitted = self.component.value("height_with_breakers")
+        return fitted.value if fitted.value is not None else self.dim("height")
+
+    def size(self) -> Vec3:
+        """Case length, width over the terminal levers, and height with breakers fitted."""
+        over = self.component.value("width_over_terminals").value
+        return self.dim("length"), over or self.dim("width"), self.overall_height
+
+    @property
+    def _input_end(self) -> float:
+        """X of the battery terminals, which stick out past the case on some hubs."""
+        length = self.dim("length")
+        return length / 2 - (self.component.value("length_over_terminals").value or length)
+
+    def ports(self) -> Iterable[Interface]:
+        _, _, height = self.size()
+        at = (self._input_end, 0, height / 2)
+        note = "middle of the end; the exact terminal position is not in the catalog"
+        yield self._port("battery_input", at, "-X", "lever terminal", wire_awg=6, note=note)
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        out = dict(super().interfaces())
+        length, width, height = self.size()
+        room = self.port_room or bend_radius_min(self.branch_wire_awg).require("bend radius", "branch wire")
+        for name, side in (("wires_left", 1), ("wires_right", -1)):
+            seat = Frame.looking((0, side * width / 2, height / 2), "+Y" if side > 0 else "-Y", "+X")
+            out[name] = Interface(name, seat, Zone((length, height, room), "wires leaving the power hub"))
+        return out
+
+    def model(self) -> Body:
+        """The case at its body size, and a terminal strip along each long side at the size over terminals."""
+        from build123d import Box, Pos
+
+        length, width, height = self.size()
+        body = Pos(0, 0, height / 2) * Box(length, self.dim("width"), height)
+        pattern = self.mount_interface().spec
+        assert isinstance(pattern, HolePattern)
+        strip = 2 * max(x for x, _ in pattern.points) - 4 * pattern.hole.diameter
+        body += Pos(0, 0, height / 2) * Box(strip, width, height / 2)
+        end = self._input_end
+        body += Pos(end / 2, 0, height / 2) * Box(-end, width / 4, height / 2)
+        return self._drilled(body)
+
+
+def PDH(**fields: Any) -> PowerDistribution:  # noqa: N802 - reads like the part it makes
+    """REV Power Distribution Hub."""
+    return PowerDistribution(component_id="rev.pdh", **fields)
+
+
+@dataclass(eq=False, kw_only=True)
+class Radio(Device):
+    """The VH-109 robot radio. It has no screw holes: hold it with ``generators.electronics.cradle(Radio())``.
+
+    Do not use this outline for the Robot Radio V2, whose size is not published.
+    """
+
+    component_id: str = "vivid.vh-109"
+
+    pin_colour: ClassVar[str] = "#1f3a5f"
+
+    def ports(self) -> Iterable[Interface]:
+        length, _, height = self.size()
+        for name, side in (("ports_end_a", -1), ("ports_end_b", 1)):
+            kind = interface_record(self.component, name).kind
+            yield self._port(name, (side * length / 2, 0, height / 2), "+X" if side > 0 else "-X", kind)
+
+    def tie_notches(self) -> list[tuple[float, float]]:
+        """Centres of the four cable-tie notches, two on each long edge."""
+        half = interface_value(self.component, "tie_notches", "spacing").require("notch spacing") / 2
+        y = self.dim("width") / 2
+        return [(-half, y), (half, y), (-half, -y), (half, -y)]
+
+
+@dataclass(eq=False, kw_only=True)
+class MainBreaker(Device):
+    """The 120 A main breaker. ``hand_room`` is open space above it, so it can be switched off quickly.
+
+    The dimensions come from a distributor's catalogue. Measure a real one before drilling a plate.
+    """
+
+    component_id: str = "bussmann.cb185-120"
+    hand_room: float = 75.0  # our choice: room for a flat hand
+
+    pin_colour: ClassVar[str] = "#3b3b3b"
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        out = dict(super().interfaces())
+        length, width, height = self.size()
+        zone = Zone((length, width, self.hand_room), "reaching the main breaker")
+        out["access"] = Interface("access", Frame.at(z=height), zone)
+        return out
+
+    def ports(self) -> Iterable[Interface]:
+        length, _, _ = self.size()
+        z = self.dim("base_thickness")
+        note = "drawn at the ends; stud positions are not in the catalog"
+        for name, way in (("battery_stud", "-X"), ("load_stud", "+X")):
+            x = length / 2 if way == "+X" else -length / 2
+            yield self._port(name, (x, 0, z), way, "1/4-28 stud", wire_awg=6, note=note)
+
+    def model(self) -> Body:
+        from build123d import Box, Pos
+
+        length, width, height = self.size()
+        base = self.dim("base_thickness")
+        pattern = self.mount_interface().spec
+        assert isinstance(pattern, HolePattern)
+        clear = length / 2 - max(x for x, _ in pattern.points) + pattern.hole.diameter
+        body = Pos(0, 0, base / 2) * Box(length, width, base)
+        body += Pos(0, 0, (base + height) / 2) * Box(length - 2 * clear, width, height - base)
+        return self._drilled(body)
+
+
+@dataclass(eq=False, kw_only=True)
+class BatteryConnector(Device):
+    """One half of an SB50 battery connector, mating face at +X. ``mated=True`` draws the joined pair."""
+
+    component_id: str = "anderson.sb50"
+    mated: bool = False
+    pull_room: float = 60.0  # our choice: room to grip and pull the plug
+
+    pin_colour: ClassVar[str] = "#b3261e"
+
+    def size(self) -> Vec3:
+        length = self.dim("mated_length") if self.mated else self.dim("length")
+        return length, self.dim("width"), self.dim("height")
+
+    def _hole_points(self, record: InterfaceRecord) -> list[tuple[float, float]]:
+        spacing = interface_value(self.component, record.name, "spacing").require("hole spacing", self.name)
+        half = self.dim("length")
+        from_face = self._or_guess(
+            interface_value(self.component, record.name, "first_hole_from_face"),
+            half - 1.5 * spacing,
+            "how far the first hole is behind the mating face",
+        )
+        fixed_end = -self.size()[0] / 2
+        first = fixed_end + half - from_face
+        return [(first, 0.0), (first - spacing, 0.0)]
+
+    def ports(self) -> Iterable[Interface]:
+        length, _, height = self.size()
+        yield self._port("cable", (-length / 2, 0, height / 2), "-X", "6 AWG pair", wire_awg=6)
+        if not self.mated:
+            grip = Port("SB50", self.pull_room)
+            yield Interface("plug", Frame.looking((length / 2, 0, height / 2), "+X"), grip)
+
+
+@dataclass(eq=False, kw_only=True)
+class SignalLight(BoughtPart):
+    """The robot signal light. The catalog has no dimensions, so measure yours and pass all three."""
+
+    component_id: str = "rockwell.855pb-b12me522"
+    diameter: float | None = None
+    height: float | None = None
+    mount_hole: float | None = None
+
+    def _need(self, name: str) -> float:
+        value = getattr(self, name)
+        if value is None:
+            raise MissingDataError(f"{name} (measure your light and pass {name}=...)", "robot signal light")
+        return value
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        d, h = self._need("diameter"), self._need("height")
+        hole = Hole(self._need("mount_hole"))
+        return {
+            "mount": Interface("mount", Frame.looking((0, 0, 0), "-Z", "+X"), HolePattern(((0, 0),), hole)),
+            "top": Interface("top", Frame.at(z=h), Face(d, d)),
+        }
+
+    def model(self) -> Body:
+        from build123d import Cylinder, Pos
+
+        h = self._need("height")
+        return Pos(0, 0, h / 2) * Cylinder(self._need("diameter") / 2, h)
+
+
+# REV draws these parts standing on edge: the file's Y is our Z. The hub's battery terminals are at the
+# file's +Z end, which is our -X.
+place_cad("rev.radio-power-module", z="-Y", x="+X")
+place_cad("rev.pdh", z="-X", x="-Y")
+
+_CLASSES: dict[str, type[Device]] = {
+    "limelight.systemcore": Systemcore,
+    "rev.pdh": PowerDistribution,
+    "ctre.pdp-2": PowerDistribution,
+    "ctre.pdp": PowerDistribution,
+    "andymark.ampd": PowerDistribution,
+    "thriftybot.power-hub": PowerDistribution,
+    "vivid.vh-109": Radio,
+    "bussmann.cb185-120": MainBreaker,
+    "anderson.sb50": BatteryConnector,
+}
+
+
+def device(component_id: str, **fields: Any) -> Device:
+    """The part for a boxed device in the catalog, such as ``device("rev.mini-power-module")``.
+
+    Motor controllers are in :mod:`frccad.parts.controllers`, and sensors in :mod:`frccad.parts.sensors`.
+    """
+    found = component(component_id)  # a wrong id fails here, with suggestions
+    if found.category in {"motor", "motor_controller"}:
+        raise ValueError(f"{found.name} is made by frccad.parts.motors.motor() or parts.controllers.SparkMax")
+    return _CLASSES.get(component_id, Device)(component_id=component_id, **fields)
+
+
+# Wire ----------------------------------------------------------------------------------------------------
+
+
+@dataclass(eq=False, kw_only=True)
+class Wire(BoughtPart):
+    """A run of wire along straight lines through ``path``, with a round bend at each corner.
+
+    ``gauge_awg`` is 22, 18, 14, 12, 10 or 6. ``conductors`` lays that many side by side as one bundle.
+    ``bend_radius`` is to the middle of the wire; leave it out to use the smallest the catalog allows.
+    """
+
+    component_id: str = ""
+    gauge_awg: int
+    path: tuple[Vec3, ...]
+    bend_radius: float | None = None
+    conductors: int = 1
+
+    def __post_init__(self) -> None:
+        if len(self.path) < 2:
+            raise ValueError("a wire needs a path of at least two points")
+        for a, b in pairwise(self.path):
+            if math.dist(a, b) < 1e-6:
+                raise ValueError(f"two points in a row are the same: {a}")
+        if self.conductors < 1:
+            raise ValueError("conductors must be 1 or more")
+        self.component_id = wire_component(self.gauge_awg).id
+        self.color = self.color or "#c0392b"
+
+    @property
+    def description(self) -> str:
+        count = f"{self.conductors} x " if self.conductors > 1 else ""
+        return self.name or f"{count}{self.gauge_awg} AWG wire, {self.length():.0f} mm"
+
+    @property
+    def diameter(self) -> float:
+        """Over the insulation, using the thicker listed wire. A bundle counts as one round of equal area."""
+        c = self.component
+        for name in ("od", "od_general_purpose", "od_thin_wall"):
+            if c.value(name).known:
+                packing = 1.0 if self.conductors == 1 else math.sqrt(self.conductors / 0.75)
+                return c.get(name) * packing
+        raise MissingDataError("outside diameter", c.id)
+
+    @property
+    def radius_wanted(self) -> float:
+        if self.bend_radius is not None:
+            return self.bend_radius
+        return bend_radius_min(self.gauge_awg).require("bend_radius_min", self.component_id)
+
+    def corners(self) -> list[tuple[Vec3, float, float]]:
+        """Each corner: where it is, the turn in degrees, and the largest radius its straight parts allow."""
+        out = []
+        p = self.path
+        lengths = [math.dist(a, b) for a, b in pairwise(p)]
+        for i in range(1, len(p) - 1):
+            u = [(b - a) / lengths[i - 1] for a, b in zip(p[i - 1], p[i], strict=True)]
+            v = [(b - a) / lengths[i] for a, b in zip(p[i], p[i + 1], strict=True)]
+            turn = math.degrees(math.acos(max(-1.0, min(1.0, sum(a * b for a, b in zip(u, v, strict=True))))))
+            if turn < 0.01:
+                continue
+            # A segment between two corners is shared, so each corner may use half of it.
+            before = lengths[i - 1] if i == 1 else lengths[i - 1] / 2
+            after = lengths[i] if i == len(p) - 2 else lengths[i] / 2
+            tangent = math.tan(math.radians(turn) / 2)
+            out.append((p[i], turn, min(before, after) / tangent if tangent > 1e-9 else math.inf))
+        return out
+
+    def tightest_bend(self) -> tuple[Vec3, float] | None:
+        """The sharpest corner as it will really be bent: (where, radius). None for a straight wire."""
+        bends = [(where, min(self.radius_wanted, room)) for where, _, room in self.corners()]
+        return min(bends, key=lambda b: b[1]) if bends else None
+
+    def length(self) -> float:
+        """Length along the middle of the wire, with rounded corners."""
+        total = sum(math.dist(a, b) for a, b in pairwise(self.path))
+        for _, turn, room in self.corners():
+            r, half = min(self.radius_wanted, room), math.radians(turn) / 2
+            total -= 2 * r * (math.tan(half) - half)
+        return total
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        first, last = self.path[0], self.path[-1]
+        back = [a - b for a, b in zip(first, self.path[1], strict=True)]
+        on = [b - a for a, b in zip(self.path[-2], last, strict=True)]
+        spec = Port(f"{self.gauge_awg} AWG wire end")
+        return {
+            "start": Interface("start", Frame.looking(first, back), spec),
+            "end": Interface("end", Frame.looking(last, on), spec),
+        }
+
+    def mass(self) -> Sourced:
+        per = self.component.value("mass_per_length")
+        if per.value is None:
+            return per
+        note = f"{self.length():.0f} mm at the catalog mass per length"
+        return Sourced(
+            per.value * self.length() / 1000 * self.conductors, Status.CALCULATED, per.source, note
+        )
+
+    def representation(self, lod: LOD) -> Representation:
+        return Representation.ENVELOPE if lod is LOD.ENVELOPE else Representation.SIMPLIFIED
+
+    def model(self) -> Body:
+        from build123d import Circle, FilletPolyline, Plane, Polyline, sweep
+
+        corners = self.corners()
+        points = (self.path[0], *(where for where, _, _ in corners), self.path[-1])
+        if corners:
+            limit = min(min(self.radius_wanted, room) for _, _, room in corners)
+            line = FilletPolyline(*points, radius=max(limit * 0.999, 0.05))
+        else:
+            line = Polyline(*points)
+        start = Frame.looking(
+            self.path[0], [b - a for a, b in zip(self.path[0], self.path[1], strict=True)]
+        ).to_location()
+        return sweep(Plane(start) * Circle(self.diameter / 2), path=line)
+
+    def mass_properties(self) -> MassProperties:
+        c = self.shape().center()
+        return MassProperties(self.mass(), (c.X, c.Y, c.Z), Status.CALCULATED)

@@ -1,0 +1,304 @@
+"""Bumpers for a rectangular frame: two U-shaped halves of plywood and foam that bolt to the frame rails.
+
+    from frccad.generators.bumpers import BumperRules, bumpers
+    from frccad.rules import load_season
+
+    rules = BumperRules.from_season(load_season(2026))
+    pair = bumpers(length=inch(28), width=inch(28), rules=rules, bolt_height=inch(2.75),
+                   front_bolts=[-inch(5), inch(5)], side_bolts=[inch(5.5)])
+    robot.add(pair, "bumpers", at=Frame.identity())
+
+``generators.drivetrain`` calls this and drills the frame rails to match. Nothing here is a rule: every limit
+comes from :class:`BumperRules`, which a season fills in. The origin is on the floor in the middle of the
+frame. Not modelled: the cloth, the team numbers, the screws, and the wood screws that join the boards.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, fields
+from typing import TYPE_CHECKING
+
+from frccad.core.assembly import Assembly
+from frccad.core.frames import Frame
+from frccad.core.interfaces import Face, Hole, HolePattern, Interface
+from frccad.core.part import LOD
+from frccad.parts.battery import PrintedPart
+from frccad.parts.bought import BoughtPart
+from frccad.parts.fasteners import thread
+from frccad.parts.stock import Plate
+from frccad.units import inch, to_inch, to_internal
+from frccad.values import MissingDataError, Sourced, Status
+
+if TYPE_CHECKING:
+    from build123d.topology import Compound, Solid
+
+    from frccad.rules.package import Season
+
+    Body = Solid | Compound
+
+# Where each number is found in a season package: evaluator, its argument, and the field here.
+_FROM_SEASON = {
+    ("bumper_zone", "bottom"): "zone_bottom",
+    ("bumper_zone", "top"): "zone_top",
+    ("bumper_section", "padding_depth"): "foam_depth_min",
+    ("bumper_section", "padding_height"): "foam_height_min",
+    ("bumper_section", "backing_height"): "backing_height_min",
+    ("bumper_extension", "limit"): "depth_max",
+    ("bumper_hard_parts", "limit"): "hard_depth_max",
+    ("bumper_hard_parts", "padding_beyond"): "foam_beyond_hard_min",
+    ("bumper_coverage", "small_gap"): "gap_max",
+}
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BumperRules:
+    """The season's bumper limits, in mm. ``None`` means that the season sets no such limit.
+
+    Heights are above the floor and depths are outwards from the frame perimeter.
+    """
+
+    zone_bottom: float
+    zone_top: float
+    foam_depth_min: float | None
+    foam_height_min: float | None
+    backing_height_min: float | None
+    depth_max: float | None
+    hard_depth_max: float | None
+    foam_beyond_hard_min: float | None
+    gap_max: float | None
+
+    def __post_init__(self) -> None:
+        if self.zone_top <= self.zone_bottom:
+            raise ValueError("the top of the bumper zone must be above its bottom")
+
+    @classmethod
+    def from_season(cls, season: Season) -> BumperRules:
+        """Read the limits from a season package. A limit nobody knows yet raises ``MissingDataError``."""
+        found: dict[str, float | None] = {}
+        for rule_id in season.rules:
+            for bound in season.checks(rule_id):
+                for argument, limit in bound.arguments.items():
+                    name = _FROM_SEASON.get((bound.evaluator.name, argument))
+                    if name:
+                        found[name] = None if limit.none else limit.value
+        if missing := [f.name for f in fields(cls) if f.name not in found]:
+            raise MissingDataError(f"bumper limits {', '.join(missing)}", f"the {season.year} season package")
+        return cls(**found)  # type: ignore[arg-type]
+
+
+@dataclass(eq=False, kw_only=True)
+class BumperFoam(BoughtPart):
+    """A length of bumper foam lying along X, with its inner face at z=0 and its height along Y."""
+
+    component_id: str = "wcp.bumper-foam"
+    length: float
+
+    def __post_init__(self) -> None:
+        self.color = self.color or "#b03a2e"
+        if self.length > self.sold_length + 1e-6:
+            raise ValueError(
+                f"{self.component.name} is sold in {to_inch(self.sold_length):g} in lengths; use two"
+            )
+
+    def _section(self) -> tuple[float, float, float]:
+        record = self.component.record.values.get("size") or self.component.record.values.get("section")
+        if record is None or not isinstance(record.value, list):
+            raise MissingDataError("size", self.component_id)
+        sizes = [to_internal(float(v), record.unit) for v in record.value]
+        if len(sizes) == 2:
+            sizes.append(self.dim("length"))
+        return sizes[0], sizes[1], sizes[2]
+
+    @property
+    def depth(self) -> float:
+        return self._section()[0]
+
+    @property
+    def height(self) -> float:
+        return self._section()[1]
+
+    @property
+    def sold_length(self) -> float:
+        return self._section()[2]
+
+    @property
+    def description(self) -> str:
+        return self.name or f"{self.component.name}, {to_inch(self.length):.2f} in"
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        size = Face(self.length, self.height)
+        return {
+            "back": Interface(
+                "back", Frame.looking((0, 0, 0), "-Z", "+X"), size, "glue or staple to the board"
+            ),
+            "front": Interface("front", Frame.at(z=self.depth), size),
+        }
+
+    def mass(self) -> Sourced:
+        density = self.component.value("density")
+        if density.value is None:
+            return Sourced.unknown("no foam density")
+        volume = self.length * self.height * self.depth
+        return Sourced(volume * 1e-9 * density.value, Status.CALCULATED, density.source, "volume x density")
+
+    def model(self) -> Body:
+        from build123d import Box, Pos
+
+        return Pos(0, 0, self.depth / 2) * Box(self.length, self.height, self.depth)
+
+
+@dataclass(eq=False, kw_only=True)
+class GapPad(PrintedPart):
+    """A printed pad that fills the gap between the frame and the board at a bolt."""
+
+    thickness: float
+    hole: float
+    size: float = 40.0
+
+    def __post_init__(self) -> None:
+        self.color = self.color or "#4a90a4"
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        spec = HolePattern(((0.0, 0.0),), Hole(self.hole))
+        faces = {"frame": Frame.looking((0, 0, 0), "-Z", "+X"), "board": Frame.at(z=self.thickness)}
+        return {n: Interface(n, f, spec) for n, f in faces.items()}
+
+    def build(self, lod: LOD) -> Body:
+        from build123d import Box, Cylinder, Pos
+
+        t = self.thickness
+        return Pos(0, 0, t / 2) * (Box(self.size, self.size, t) - Cylinder(self.hole / 2, t + 2))
+
+
+def bumpers(
+    *,
+    length: float,
+    width: float,
+    rules: BumperRules,
+    front_bolts: Sequence[float],
+    side_bolts: Sequence[float],
+    bolt_height: float,
+    foam: str = "wcp.bumper-foam",
+    backing: float = inch(0.75),
+    gap: float = inch(0.25),
+    split: float = 6.0,
+    screw: str = "1/4-20",
+    backing_material: str = "plywood",
+) -> Assembly:
+    """Two equal halves, front and back, round a ``length`` x ``width`` frame (outside sizes, X and Y).
+
+    ``front_bolts`` are Y positions on the front board. ``side_bolts`` are X positions on the front half's
+    side boards, so they are above zero. The back half is the front half turned round. ``gap`` is the space
+    between frame and board, filled by a pad at each bolt. ``split`` is the opening between the halves.
+
+    Raises ``ValueError`` when these sizes break a limit in ``rules``.
+    """
+    strip = BumperFoam(component_id=foam, length=10)
+    _refuse(rules, strip, backing, gap, split)
+    slack = strip.height - (rules.zone_top - rules.zone_bottom)
+    bottom = rules.zone_bottom - slack / 2
+    if bottom <= 0:
+        raise ValueError("this foam would touch the floor; choose a lower foam")
+    middle = bottom + strip.height / 2
+    if not all(split / 2 < x < length / 2 for x in side_bolts):
+        raise ValueError(
+            "side_bolts are on the front half, so give X positions between the split and the front"
+        )
+    if not bottom < bolt_height < bottom + strip.height:
+        raise ValueError("bolt_height is above or below the boards; it is measured from the floor")
+
+    hole = thread(screw).hole("close").diameter
+    plan = _Plan(length / 2, width / 2, gap, backing, strip.depth, split / 2, middle, strip.height)
+
+    def half(name: str) -> Assembly:
+        unit = Assembly(name)
+        _half(unit, plan, foam, front_bolts, side_bolts, bolt_height, hole, screw, backing_material)
+        return unit
+
+    both = Assembly("bumpers")
+    both.add(half("front bumper"), "front", at=Frame.identity())
+    both.add(half("back bumper"), "back", at=Frame.identity().turned(180))
+    both.notes.append(
+        f"Bumpers: {screw} screws go from the outside of each board, before the foam is fixed, through the "
+        "pad and the frame rail, with a washer and nut inside the frame. Sink the heads into the wood."
+    )
+    both.notes.append(
+        "Bumpers: glue and screw the boards together at the corners, and cover both halves with cloth."
+    )
+    return both
+
+
+@dataclass(frozen=True, slots=True)
+class _Plan:
+    """Half sizes and stack-up of one half, in mm."""
+
+    x: float  # half the frame length
+    y: float  # half the frame width
+    gap: float
+    board: float
+    foam: float
+    start: float  # where the side boards begin
+    z: float  # middle height
+    height: float
+
+
+def _refuse(rules: BumperRules, foam: BumperFoam, backing: float, gap: float, split: float) -> None:
+    """Stop when the chosen sizes cannot meet the season's limits."""
+    checks = (
+        ("foam depth", foam.depth, rules.foam_depth_min, 1),
+        ("foam height", foam.height, rules.foam_height_min, 1),
+        ("height of the foam over the bumper zone", foam.height, rules.zone_top - rules.zone_bottom, 1),
+        ("backing height", foam.height, rules.backing_height_min, 1),
+        ("foam beyond the board", foam.depth, rules.foam_beyond_hard_min, 1),
+        ("bumper depth", gap + backing + foam.depth, rules.depth_max, -1),
+        ("depth of hard parts", gap + backing, rules.hard_depth_max, -1),
+        ("gap between the halves", split, rules.gap_max, -1),
+    )
+    for what, have, limit, sign in checks:
+        if limit is not None and sign * (have - limit) < -1e-6:
+            word = "at least" if sign > 0 else "at most"
+            raise ValueError(
+                f"the {what} is {to_inch(have):.2f} in, but must be {word} {to_inch(limit):.2f} in"
+            )
+
+
+def _half(
+    unit: Assembly, p: _Plan, foam: str, front: Sequence[float], side: Sequence[float], height: float,
+    hole: float, screw: str, material: str,
+) -> None:  # fmt: skip
+    """The front half. Boards butt against the front board; foam overlaps at the corners."""
+    wall_x, wall_y = p.x + p.gap, p.y + p.gap
+    wide, deep = 2 * (wall_y + p.board), wall_x - p.start
+    centre = (wall_x + p.start) / 2
+    seats = {
+        # name: (size along the board, where its inner face is, the foam's length and shift along it)
+        "front": (wide, Frame.looking((wall_x, 0, p.z), "+X", "+Y"), wide + 2 * p.foam, 0.0),
+        "left": (deep, Frame.looking((centre, wall_y, p.z), "+Y", "-X"), deep + p.board, -p.board / 2),
+        "right": (deep, Frame.looking((centre, -wall_y, p.z), "-Y", "+X"), deep + p.board, p.board / 2),
+    }
+    spec = Hole(hole, for_fastener=screw)
+    for name, (run, seat, soft, shift) in seats.items():
+        board = Plate(thickness=p.board, size=(run, p.height), material=material, color="#c49a6c")
+        board.name = f"{name if name == 'front' else 'side'} bumper board, {to_inch(run):.2f} in"
+        along = {
+            "front": list(front),
+            "left": [centre - x for x in side],
+            "right": [x - centre for x in side],
+        }[name]
+        for i, x in enumerate(along):
+            board.drill("top", x, height - p.z, spec, reason="bumper bolt")
+            unit.add(
+                GapPad(thickness=p.gap, hole=hole), f"{name}_pad_{i + 1}",
+                at=seat.shifted(x, height - p.z, -p.gap), tags={"bumper"},
+            )  # fmt: skip
+        node = unit.add(board, f"{name}_board", at=seat, tags={"bumper_backing"})
+        pieces = math.ceil(soft / BumperFoam(component_id=foam, length=1).sold_length - 1e-9)
+        for i in range(pieces):
+            length = soft / pieces
+            strip = unit.add(
+                BumperFoam(component_id=foam, length=length),
+                f"{name}_foam" + (f"_{i + 1}" if pieces > 1 else ""), tags={"bumper_padding"},
+            )  # fmt: skip
+            unit.mount(strip["back"], node["top"].shifted(shift + (i + 0.5) * length - soft / 2))
