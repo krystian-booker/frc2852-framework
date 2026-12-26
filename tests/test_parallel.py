@@ -151,4 +151,5 @@ def test_each_check_is_in_one_group(project) -> None:
     ids = sorted(findings.REGISTRY)
     made = parallel.groups(ids)
     assert sorted(i for group in made for i in group) == ids
-    assert [group[0].partition(".")[0] for group in made[:3]] == ["fastening", "motion", "contract"]
+    assert made[0] == ["fastening.access"]
+    assert [group[0].partition(".")[0] for group in made[1:4]] == ["motion", "fastening", "contract"]

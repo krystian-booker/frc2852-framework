@@ -317,7 +317,7 @@ def summary(report: Report, *, most: int = 25) -> str:
         f"{counted(counts[Severity.UNRESOLVED], 'thing')} not checked, "
         f"{counted(counts[Severity.WARNING], 'warning')}",
         f"{counted(len(looked), 'check')} looked at {counted(sum(r.examined for r in looked), 'item')} "
-        f"in {sum(r.seconds for r in report.results):.1f} s",
+        f"in {sum(r.seconds for r in report.results):.1f} s of work",
     ]
     if len(listed) < len(found):
         lines.append(f"What one change puts right is listed as one: {len(found)} findings in all")

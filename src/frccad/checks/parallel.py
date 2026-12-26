@@ -27,7 +27,14 @@ if TYPE_CHECKING:
 
 HELPERS = 2
 ENOUGH = 300  # parts. A smaller design is done before a helper has started.
-SLOW = ("fastening", "motion", "suite", "season")  # the modules to begin with, so that nobody waits for one
+LONGEST = "fastening.access"  # half of the time. It goes first, and alone
+SLOW = (
+    LONGEST,
+    "motion",
+    "fastening",
+    "suite",
+    "season",
+)  # what to begin with, so that nobody waits at the end
 
 
 def validate(design: Design, *, only: Iterable[str] = (), season: int | None = None) -> Report:
@@ -39,7 +46,7 @@ def groups(ids: Iterable[str]) -> list[list[str]]:
     """The checks by module, the slow ones first. The checks of one module use the same preparation."""
     found: dict[str, list[str]] = defaultdict(list)
     for i in ids:
-        found[REGISTRY[i].run.__module__.rpartition(".")[2]].append(i)
+        found[i if i == LONGEST else REGISTRY[i].run.__module__.rpartition(".")[2]].append(i)
     rank = {name: n for n, name in enumerate(SLOW)}
     return [found[name] for name in sorted(found, key=lambda name: rank.get(name, len(rank)))]
 

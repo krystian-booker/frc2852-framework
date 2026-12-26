@@ -2,7 +2,7 @@
 
 ## Working quickly
 
-A whole robot takes about ten times as long to check as one mechanism, and you will check dozens of times.
+A whole robot takes several times as long to check as one mechanism, and you will check dozens of times.
 
 1. **Design the mechanism alone, on a small stand**: the few tubes that it will bolt to, in their real places.
    `designs/demo_intake.py` does this. `_stand` makes the stand, and `demo_robot.py` uses the same intake without
@@ -14,12 +14,16 @@ A whole robot takes about ten times as long to check as one mechanism, and you w
 4. **Run the full report, without `--only`, before you say that it is done**: first of the mechanism, then of the
    whole robot. What you changed can break a check that you left out.
 
-`validate` takes three processes for a large design. If the computer is busy, wait for one report rather than
-starting a second. Do not check two designs at once.
+`validate` uses three processes for a design of 300 parts or more. If the computer is busy, wait for one report
+before you start another. Measured on an Apple M5 Pro that was busy with other work:
 
-| Checking | One process | Three |
-|---|---|---|
-@@TIMES@@
+| Command | Time |
+|---|---|
+| `validate demo_robot`, 651 parts | 35 to 55 s |
+| `validate demo_robot --only structure --only geometry` | 18 s |
+| `validate demo_intake`, the intake of that robot on a stand | 13 s |
+| `validate demo_intake --only structure --only geometry` | 8 s |
+| `render demo_intake` | 6 s |
 
 ## Building a design
 
