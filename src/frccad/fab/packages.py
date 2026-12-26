@@ -495,8 +495,8 @@ def _slug(text: str) -> str:
 
 
 def _digest(part: MadePart, *settings: Any) -> str:
-    shape = geometry.cache_name(part, LOD.MECHANICAL)  # changes with the file that the part's class is in
-    words = [part.key, part.part_id, code_version(), shape, *shop_notes(part)]
+    shape = geometry.cache_name(part, LOD.MECHANICAL)  # changes with the files that the part's class uses
+    words = [part.key, part.part_id, part.color, code_version(), shape, *shop_notes(part)]
     for s in settings:
         if isinstance(s, OnRobot):
             words += [repr(s.use), s.settings, hashlib.sha256(s.where.tobytes()).hexdigest()]

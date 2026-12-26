@@ -820,7 +820,7 @@ def test_package_is_complete_and_only_rebuilt_when_something_changed(tmp_path: P
     assert make(small_tube(), tmp_path, quantity=3).rebuilt  # a missing file is made again
 
 
-def test_a_part_whose_class_has_changed_gets_a_new_package(tmp_path: Path) -> None:
+def test_a_part_whose_class_has_changed_gets_a_new_package(tmp_path: Path, saved_long_ago: None) -> None:
     """The part has the same parameters, so its key is the same. Only the code of the design is different."""
     code = """
 from frccad.core.interfaces import Hole

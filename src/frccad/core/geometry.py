@@ -1,30 +1,28 @@
 """Building, caching and meshing part geometry.
 
 Shapes are cached twice: in memory for this run, and on disk between runs. A cache entry is named by
-the part's key plus a fingerprint of the code that builds it, so editing a parameter *or* the building
-code gives a new entry. Nothing stale is ever reused, and nothing needs to be cleared by hand.
+the part's key plus the version of the code and the data that it can depend on (:mod:`frccad.core.sources`),
+so editing a parameter *or* the building code gives a new entry. Nothing stale is ever reused, and nothing
+needs to be cleared by hand.
 """
 
 from __future__ import annotations
 
-import ast
 import hashlib
-import inspect
 import os
-import sys
-import tempfile
-from collections.abc import Callable
-from dataclasses import dataclass
-from functools import cache
-from importlib.metadata import version
+from collections.abc import Mapping
+from dataclasses import dataclass, fields, is_dataclass
+from io import BytesIO
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
 
 from frccad.core.frames import Vec3
+from frccad.core.kept import keep, kept
 from frccad.core.part import LOD, Part
+from frccad.core.sources import Version, version_of
 
 if TYPE_CHECKING:
     from build123d.topology import Compound, Solid
@@ -55,78 +53,36 @@ def cache_dir() -> Path:
     return Path(os.environ.get("FRCCAD_CACHE", ".frccad-cache"))
 
 
-@cache
-def _framework_fingerprint() -> str:
-    root = Path(__file__).resolve().parent.parent
-    digest = hashlib.sha256(version("build123d").encode() + version("nanocct").encode())
-    for folder in ("core", "parts", "generators", "fab", "catalog", "rules", "sim"):  # what may define parts
-        for path in sorted((root / folder).rglob("*.*")):
-            if path.suffix in {".py", ".yaml"}:
-                digest.update(path.read_bytes())
-    return digest.hexdigest()[:16]
+def _classes(value: Any) -> set[type]:
+    """The classes of a part and of what is in its fields, such as the base of a mirrored part."""
+    if isinstance(value, Part):
+        inside = value.parameters().values()
+    elif isinstance(value, Mapping):
+        return set[type]().union(*map(_classes, value.values()))
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        return set[type]().union(*map(_classes, value))
+    elif is_dataclass(value) and not isinstance(value, type):
+        inside = [getattr(value, f.name) for f in fields(value)]
+    else:
+        return set()
+    return {type(value)}.union(*map(_classes, inside))
 
 
-def _classes(part: Part) -> set[type]:
-    """The part's class, and those of the parts in its fields, such as the base of a mirrored part."""
-    out = {type(part)}
-    for value in part.parameters().values():
-        for item in value if isinstance(value, (list, tuple)) else (value,):
-            if isinstance(item, Part):
-                out |= _classes(item)
-    return out
-
-
-@cache
-def _code_fingerprint(classes: frozenset[type]) -> str:
-    """Changes when the framework's building code changes, or any design file that these classes use."""
-    digest = hashlib.sha256(_framework_fingerprint().encode())
-    files: dict[str, Path] = {}
-    for base in {b for c in classes for b in c.__mro__ if b is not object}:
-        if base.__module__.partition(".")[0] == "frccad":
-            continue
-        try:
-            _follow_imports(Path(inspect.getfile(base)).resolve(), base.__module__, files)
-        except (TypeError, OSError):
-            digest.update(f"{base.__module__}.{base.__qualname__}".encode())
-    for path in sorted(set(files.values())):
-        digest.update(path.read_bytes())
-    return digest.hexdigest()[:16]
-
-
-def _follow_imports(path: Path, module: str, files: dict[str, Path]) -> None:
-    """Add a design file and every file of the same project that it imports, directly or not."""
-    if module in files:
-        return
-    files[module] = path
-    package = module if path.name == "__init__.py" else module.rpartition(".")[0]
-    for node in ast.walk(ast.parse(path.read_bytes())):
-        names: list[str] = []
-        if isinstance(node, ast.Import):
-            names = [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            above = package.split(".")[: len(package.split(".")) - node.level + 1] if node.level else []
-            source = ".".join([*above, *([node.module] if node.module else [])])
-            names = [source, *(f"{source}.{a.name}" for a in node.names)]
-        for name in names:
-            found = getattr(sys.modules.get(name), "__file__", None)
-            if found and name.partition(".")[0] != "frccad" and _is_design_file(Path(found)):
-                _follow_imports(Path(found).resolve(), name, files)
-
-
-def _is_design_file(path: Path) -> bool:
-    """Not part of Python and not an installed package."""
-    return (
-        path.suffix == ".py" and "site-packages" not in path.parts and _PYTHON not in path.resolve().parents
-    )
-
-
-_PYTHON = Path(ast.__file__).resolve().parent
+def version_for(part: Part) -> Version:
+    """Of the code and the data that this part's shape can depend on."""
+    return version_of(frozenset(_classes(part)))
 
 
 def cache_name(part: Part, lod: LOD) -> str:
+    """Changes with the parameters of a part and with every file that its shape can depend on."""
     inputs = part.geometry_inputs()
     extra = "-" + hashlib.sha256(inputs.encode()).hexdigest()[:12] if inputs else ""
-    return f"{part.key}-{_code_fingerprint(frozenset(_classes(part)))}{extra}-{int(lod)}"
+    return f"{part.key}-{version_for(part).name}{extra}-{int(lod)}"
+
+
+def _may_be_kept(part: Part, lod: LOD, name: str) -> bool:
+    """Whether everything that a shape was made from is still what its name says."""
+    return version_for(part).holds() and cache_name(part, lod) == name
 
 
 def shape(part: Part, lod: LOD = LOD.MECHANICAL) -> Body:
@@ -140,7 +96,8 @@ def shape(part: Part, lod: LOD = LOD.MECHANICAL) -> Body:
     if built is None:
         built = _envelope(part) if lod is LOD.ENVELOPE else part.build(lod)
         _require_solid(built, part)
-        _write_brep(built, path)
+        if _may_be_kept(part, lod, entry):
+            _write_brep(built, path)
         stats["built"] += 1
     else:
         stats["disk"] += 1
@@ -173,20 +130,17 @@ def bounds(part: Part) -> tuple[Vec3, Vec3]:
 
 def mesh(part: Part, lod: LOD = LOD.MECHANICAL, tolerance: float = 0.1, angle_deg: float = 15) -> Mesh:
     """Triangles for display and collision. ``tolerance`` is the largest gap from the true surface."""
-    entry = f"{cache_name(part, lod)}-{tolerance:g}-{angle_deg:g}"
+    name = cache_name(part, lod)
+    entry = f"{name}-{tolerance:g}-{angle_deg:g}"
     if entry in _meshes:
         return _meshes[entry]
     path = cache_dir() / "mesh" / f"{entry}.npz"
-    if path.exists():
-        try:
-            with np.load(path) as data:
-                _meshes[entry] = Mesh(data["v"], data["f"])
-            return _meshes[entry]
-        except (OSError, ValueError, KeyError):
-            path.unlink(missing_ok=True)
-    points, triangles = _triangles(shape(part, lod), tolerance, float(np.radians(angle_deg)))
-    result = Mesh(np.array([tuple(p) for p in points], dtype=float), np.array(triangles, dtype=np.int64))
-    _atomic_write(path, lambda f: np.savez_compressed(f, v=result.vertices, f=result.faces))
+    result = _read_mesh(path)
+    if result is None:
+        points, triangles = _triangles(shape(part, lod), tolerance, float(np.radians(angle_deg)))
+        result = Mesh(np.array([tuple(p) for p in points], dtype=float), np.array(triangles, dtype=np.int64))
+        if _may_be_kept(part, lod, name):
+            _write_mesh(result, path)
     _meshes[entry] = result
     return result
 
@@ -206,35 +160,41 @@ def _triangles(body: Body, tolerance: float, angle: float) -> tuple[Any, Any]:
 
 
 def _read_brep(path: Path) -> Body | None:
-    if not path.exists():
+    data = kept(path)
+    if data is None:
         return None
     from build123d import import_brep
 
     try:
-        loaded = cast("Body", import_brep(path, binary=True))
+        loaded = cast("Body", import_brep(BytesIO(data), binary=True))
         return loaded if loaded.solids() else None
-    except Exception:  # a damaged cache file is rebuilt, never trusted
-        path.unlink(missing_ok=True)
+    except Exception:  # whatever is wrong with it, the shape is built again
         return None
 
 
 def _write_brep(built: Body, path: Path) -> None:
     from build123d import export_brep
 
-    _atomic_write(path, lambda f: export_brep(built, f.name, binary=True, triangulation=False))
+    data = BytesIO()
+    export_brep(built, data, binary=True, triangulation=False)
+    keep(path, data.getvalue())
 
 
-def _atomic_write(path: Path, write: Callable[[IO[bytes]], object]) -> None:
-    """Write beside the target and rename, so parallel workers never see half a file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
-        temporary = Path(handle.name)
-        try:
-            write(handle)
-        except BaseException:
-            temporary.unlink(missing_ok=True)
-            raise
-    temporary.replace(path)
+def _read_mesh(path: Path) -> Mesh | None:
+    data = kept(path)
+    if data is None:
+        return None
+    try:
+        with np.load(BytesIO(data)) as arrays:
+            return Mesh(arrays["v"], arrays["f"])
+    except Exception:  # whatever is wrong with it, the mesh is made again
+        return None
+
+
+def _write_mesh(mesh: Mesh, path: Path) -> None:
+    data = BytesIO()
+    np.savez_compressed(data, v=mesh.vertices, f=mesh.faces)
+    keep(path, data.getvalue())
 
 
 def forget() -> None:

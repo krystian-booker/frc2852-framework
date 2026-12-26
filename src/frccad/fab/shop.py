@@ -9,16 +9,13 @@ here, so hole "A3" is the same hole on every sheet and on the printed guide::
 
 from __future__ import annotations
 
-import hashlib
 import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache, cached_property
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
-import frccad
 from frccad.catalog.registry import component
 from frccad.checks.manufacturing import (
     LARGE_HOLE,
@@ -32,6 +29,7 @@ from frccad.core.assembly import Assembly
 from frccad.core.features import DrilledHole, MadePart, Process
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Interface, Profile, Shaft
+from frccad.core.sources import version_of_papers
 from frccad.fab.sheets import both
 from frccad.parts.bought import BoughtPart
 from frccad.parts.stock import Plate, RectTube
@@ -91,17 +89,9 @@ def refuse_to_make(assembly: Assembly) -> None:
             refuse_to_make(node.item)
 
 
-@cache
 def code_version() -> str:
-    """Changes when the code that writes papers, the shapes or the catalog change."""
-    root = Path(frccad.__file__).parent
-    digest = hashlib.sha256()
-    files = [*root.glob("fab/*.py"), *root.glob("core/*.py"), *root.glob("catalog/data/*.yaml")]
-    files += [*root.glob("parts/*.py"), root / "units.py"]
-    files += [root / "checks/manufacturing.py", root / "checks/fastening.py", root / "export/step.py"]
-    for path in sorted(files):
-        digest.update(path.read_bytes())
-    return digest.hexdigest()
+    """Changes when the code that writes papers, the shapes, the catalog or the team's numbers change."""
+    return version_of_papers().name
 
 
 def stamp(part: MadePart) -> str:

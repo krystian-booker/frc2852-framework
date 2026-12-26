@@ -264,7 +264,9 @@ def test_an_index_that_points_outside_the_folder_is_refused(folder):
         local_cad(HUB)
 
 
-def test_the_shape_is_converted_once_and_a_broken_copy_is_made_again(listed, step, folder, monkeypatch):
+def test_the_shape_is_converted_once_and_a_broken_copy_is_made_again(
+    listed, step, folder, monkeypatch, saved_long_ago
+):
     listed()
     cad = use_file(HUB, step)
     assert cad.body().volume == pytest.approx(40 * 20 * 10)
@@ -272,9 +274,45 @@ def test_the_shape_is_converted_once_and_a_broken_copy_is_made_again(listed, ste
     monkeypatch.setattr("build123d.import_step", lambda path: pytest.fail("the STEP file was read again"))
     assert cad.body().volume == pytest.approx(8000)
     monkeypatch.undo()
-    fast.write_text("broken")
     monkeypatch.setenv("FRCCAD_VENDOR_CAD", str(folder))
-    assert cad.body().volume == pytest.approx(8000)
+    good = fast.read_bytes()
+    for damaged in (b"broken", b"", good[: len(good) // 2], good.replace(b"40", b"41", 1)):
+        assert damaged != good
+        fast.write_bytes(damaged)
+        assert cad.body().volume == pytest.approx(8000)
+        assert fast.read_bytes() == good
+
+
+def test_a_copy_from_other_code_is_not_used(listed, step, folder, monkeypatch, saved_long_ago):
+    listed()
+    cad = use_file(HUB, step)
+    cad.body()
+    [fast] = (folder / "brep").iterdir()
+    monkeypatch.setattr(assets.sources, "libraries", lambda: ("build123d-99.dist-info",))
+    cad.body()
+    [other] = (folder / "brep").iterdir()  # and the old copy is gone
+    assert other.name != fast.name
+
+
+def test_a_file_that_was_changed_is_not_kept_under_the_name_of_the_download(listed, step, folder):
+    listed()
+    cad = use_file(HUB, step)
+    cad.path.write_bytes(step.read_bytes().replace(b"40.", b"41."))
+    with pytest.raises(AssetError, match="altered after the download"):
+        cad.body()
+    assert not (folder / "brep").exists()
+
+
+def test_a_fingerprint_changes_with_the_file_and_with_how_it_lies(listed, step, monkeypatch):
+    listed()
+    monkeypatch.setattr(assets, "_PLACEMENTS", {})
+    plain = use_file(HUB, step)
+    assets.place_cad(HUB, origin=(100, 0, 0), z="+X", x="+Y")
+    placed = local_cad(HUB)
+    assert placed is not None
+    assert plain.sha256 == placed.sha256
+    assert plain.fingerprint != placed.fingerprint
+    assert placed.fingerprint == local_cad(HUB).fingerprint
 
 
 def test_placement_turns_the_file_onto_the_part(listed, step, monkeypatch):

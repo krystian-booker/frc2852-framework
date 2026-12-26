@@ -20,10 +20,13 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cache
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from frccad.core import sources
 from frccad.core.frames import Frame, Vec3
+from frccad.core.kept import keep, kept
 
 if TYPE_CHECKING:
     from build123d.topology import Compound, Solid
@@ -47,6 +50,11 @@ class LocalCad:
     path: Path
     sha256: str
     to_part: Frame  # moves the vendor's coordinates onto the part's
+
+    @property
+    def fingerprint(self) -> str:
+        """Changes with the file, and with how it lies on the part."""
+        return hashlib.sha256(repr((self.sha256, self.to_part.rounded())).encode()).hexdigest()
 
     def body(self) -> Body:
         """The vendor's shape in the part's own coordinates. The STEP file is converted only once."""
@@ -211,31 +219,42 @@ def _state(id: str, entry: dict[str, Any] | None, expected: set[str], folder: Pa
 
 def _converted(path: Path, sha256: str) -> Any:
     """The shape in the vendor's coordinates, from a BREP copy named by the STEP file's checksum."""
-    from build123d import Compound, export_brep, import_brep, import_step
+    from build123d import Compound, import_brep, import_step
 
-    fast = asset_dir() / "brep" / f"{sha256[:24]}.brep"
-    if fast.exists():
+    ours = sources.read({Path(__file__).resolve(): "assets.py"})  # nothing else here decides the shape
+    fast = asset_dir() / "brep" / f"{sha256[:24]}-{ours.name}.brep"
+    if data := kept(fast):
         try:
-            return import_brep(fast)
-        except Exception:  # a damaged copy is made again, never trusted
-            fast.unlink(missing_ok=True)
+            return import_brep(BytesIO(data))
+        except Exception:  # whatever is wrong with the copy, it is made again
+            pass
     try:
         shape = import_step(path)
     except Exception as problem:
         raise AssetError(f"{path} could not be read as STEP: {problem}") from problem
     if not shape.solids():
         raise AssetError(f"{path} holds no solid shapes")
-    fast.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=fast.parent, delete=False) as handle:
-        temporary = Path(handle.name)
-    export_brep(shape, str(temporary))
-    kept = import_brep(temporary)
-    if not kept.is_valid:
+    if sha256_of(path) != sha256:
+        raise AssetError(f"{path} was altered after the download; download it again with replace=True")
+    data = _brep(shape)
+    copy = import_brep(BytesIO(data))
+    if not copy.is_valid:
         # A piece can be sound in the STEP file and faulty in the saved copy, which is what everyone uses.
-        kept = Compound(children=[s if s.is_valid else _mended(s) for s in kept.solids()])
-        export_brep(kept, str(temporary))
-    temporary.replace(fast)
-    return kept
+        copy = Compound(children=[s if s.is_valid else _mended(s) for s in copy.solids()])
+        data = _brep(copy)
+    if ours.holds():
+        for old in fast.parent.glob(f"{sha256[:24]}*"):
+            old.unlink(missing_ok=True)
+        keep(fast, data)
+    return copy
+
+
+def _brep(shape: Any) -> bytes:
+    from build123d import export_brep
+
+    data = BytesIO()
+    export_brep(shape, data)
+    return data.getvalue()
 
 
 def _mended(piece: Solid) -> Solid:

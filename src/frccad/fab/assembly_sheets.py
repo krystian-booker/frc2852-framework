@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +28,10 @@ from numpy.typing import NDArray
 from frccad.checks.context import Context
 from frccad.checks.fastening import _Fastener
 from frccad.core import geometry
-from frccad.core.assembly import Placed
+from frccad.core.assembly import Assembly, Placed
 from frccad.core.frames import Vec3
 from frccad.core.part import LOD
+from frccad.core.sources import version_of_papers
 from frccad.export.bom import hub_screws
 from frccad.export.step import shop_number
 from frccad.fab.assembly_words import LABEL, Book, Chapter, Step, hub_of, is_block
@@ -69,17 +70,31 @@ def assembly_sheets(ctx: Context, folder: Path, *, settings: str = "") -> Path |
             s.next_page("")
         book.first_page |= dict.fromkeys(alike, s.page)
         _Pages(Chapter(book, order, alike), s).write()
+    if not version_of_papers().holds():
+        s.pdf.setSubject("")  # somebody has saved some of the code since, so this one is not kept
     s.save()
     return path
 
 
 def _mark(ctx: Context, settings: str) -> str:
-    """Changes when a part, its place, a note or this code changes."""
-    words = [code_version(), settings, ctx.assembly.name, *map(str, ctx.assembly.all_notes())]
+    """Changes when a part, its number, its place, what it is mounted on, a note or this code changes."""
+    words = [code_version(), settings, repr(ctx.team), *map(str, ctx.assembly.all_notes())]
+    words += _told(ctx.assembly)
     for p in ctx.parts:
         words += [p.path, geometry.cache_name(p.part, LOD.MECHANICAL), p.part.name, repr(sorted(p.tags))]
-        words += [repr(p.frame.rounded(4)), on_shaft(p) or ""]
+        words += [shop_number(p.part), repr(p.frame.rounded(4)), on_shaft(p) or ""]
     return hashlib.sha256("\n".join(words).encode()).hexdigest()
+
+
+def _told(assembly: Assembly) -> Iterator[str]:
+    """What the assemblies say beside their parts: their names, and what is mounted on what."""
+    yield assembly.name
+    yield repr(assembly.exposed)
+    for join in assembly.joins:
+        yield repr((join, *(f.rounded(4) for f in (join.moving.local, join.fixed.local, join.link))))
+    for node in assembly.nodes.values():
+        if isinstance(node.item, Assembly):
+            yield from _told(node.item)
 
 
 class _Pages:
