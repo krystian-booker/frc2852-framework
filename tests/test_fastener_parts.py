@@ -156,6 +156,24 @@ def test_the_hole_of_every_blind_rivet_is_the_one_its_maker_gives() -> None:
         assert found == {(size, *hole) for size, hole in marson.items()}, family
 
 
+# Typed in from the column "Drill Bit Size" of McMaster-Carr's pages of rivet nuts, 10-32 and 1/4-20:
+# https://www.mcmaster.com/products/rivet-nuts/thread-size~10-32/
+# https://www.mcmaster.com/products/rivet-nuts/thread-size~1-4-20/
+RIVET_NUT_DRILLS = {
+    "mcmaster.rivet-nut-10-32": {
+        "94020A335": "19/64", "94020A339": "19/64", "95105A135": "19/64", "95105A139": "19/64",
+        "93482A651": "1/4", "93482A661": "1/4", "93482A671": "1/4", "98560A562": "9/32",
+    },
+    "mcmaster.rivet-nut-1-4-20": {"94020A343": "25/64", "94020A347": "25/64", "93482A681": "Q"},
+}  # fmt: skip
+
+
+def test_the_drill_of_every_rivet_nut_is_the_one_its_maker_gives() -> None:
+    # That the name of a drill and its size agree is tested for the whole catalog, in test_catalog.py.
+    for family, drills in RIVET_NUT_DRILLS.items():
+        assert {r["part_number"]: r["drill"] for r in component(family).record.options} == drills, family
+
+
 @pytest.mark.parametrize("name", ["#10-32", "10-32 UNF", " 10-32 "])
 def test_people_write_threads_in_many_ways(name) -> None:
     assert thread(name).name == "10-32"
@@ -347,6 +365,25 @@ def test_retaining_ring_makes_its_own_groove() -> None:
     assert shaft.shape().is_valid
     with pytest.raises(MissingDataError, match="listed"):
         RetainingRing(shaft_diameter=11.1)
+
+
+# Typed in from page 20 of Rotor Clip's catalog, in inches: shaft diameter Ds, groove diameter Dg and width W.
+# https://www.rotorclip.com/wp-content/uploads/2023/06/sh.pdf
+ROTOR_CLIP_GROOVES = {
+    "SH-25": (0.250, 0.230, 0.029), "SH-31": (0.312, 0.290, 0.029), "SH-37": (0.375, 0.352, 0.029),
+    "SH-50": (0.500, 0.468, 0.039), "SH-55": (0.551, 0.519, 0.039), "SH-62": (0.625, 0.588, 0.039),
+    "SH-75": (0.750, 0.704, 0.046), "SH-87": (0.875, 0.821, 0.046),
+}  # fmt: skip
+
+
+def test_the_groove_of_every_ring_is_the_one_its_maker_gives() -> None:
+    rows = component(RetainingRing.component_id).record.options
+    assert {r["ring_no"] for r in rows} == set(ROTOR_CLIP_GROOVES)
+    for name, (shaft, diameter, width) in ROTOR_CLIP_GROOVES.items():
+        ring = RetainingRing(shaft_diameter=inch(shaft))
+        assert ring.order_number == name
+        groove = ring.groove(at=10)
+        assert (groove.diameter, groove.width) == pytest.approx((inch(diameter), inch(width))), name
 
 
 def test_spacer_is_stocked_or_turned() -> None:
