@@ -28,13 +28,7 @@ if TYPE_CHECKING:
 HELPERS = 2
 ENOUGH = 300  # parts. A smaller design is done before a helper has started.
 LONGEST = "fastening.access"  # half of the time. It goes first, and alone
-SLOW = (
-    LONGEST,
-    "motion",
-    "fastening",
-    "suite",
-    "season",
-)  # what to begin with, so that nobody waits at the end
+SLOW = (LONGEST, "motion", "fastening", "suite", "season")  # the first ones, so that nobody waits at the end
 
 
 def validate(design: Design, *, only: Iterable[str] = (), season: int | None = None) -> Report:
