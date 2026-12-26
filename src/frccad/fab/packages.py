@@ -625,14 +625,20 @@ class _Writer:
             self.tools.append((base if names[base] == 1 else f"{base}-{names[base]}", tool))
 
     def _good(self, kind: str, tools: Sequence[Tool]) -> list[Tool]:
-        """These tools, or none when one fails its checks, because guides are pinned to each other's holes."""
+        """These tools without those that fail their checks.
+
+        Guides are pinned to each other's holes, so one that fails takes the others along. Only a guide that
+        is put on a hole of its own, and turned to a line, has nothing to do with the rest.
+        """
         if not tools:
             return []
         said: dict[str, tuple[float, str]] = {}  # the worst case of each thing there is to say
         for f in check_guides(self.part, tools, self.team).findings():
             if f.severity is Severity.ERROR:
                 self.notes.append(f"No {kind}: it failed its own check {f.check}: {f.message}")
-                return []
+                bad = tools[int(re.findall(r"guide(\d+)_", f.parts[0])[0]) - 1]
+                alone = _is_alone(bad)
+                return self._good(kind, [t for t in tools if t is not bad and (alone or _is_alone(t))])
             if f.message.startswith(NOT_DRILLED) and self.later:
                 left = [
                     p for p in not_drilled(self.part, _drilled(self.part, tools)) if p[0] not in self.later
@@ -709,12 +715,16 @@ def _drilled(part: MadePart, tools: Sequence[Tool]) -> set[tuple[str, str]]:
     return {d for g in tools if isinstance(g, DrillGuide) for s in g.setups for d in drilled_by(part, g, s)}
 
 
+def _is_alone(tool: Tool) -> bool:
+    return isinstance(tool, DrillGuide) and tool.setups[0].locate == "hole"
+
+
 def _tool_name(tool: Tool) -> str:
     if isinstance(tool, MiterGuide):
         return f"saw-{tool.end}"
     s = tool.setups[0]
     faces = "-".join(dict.fromkeys(x.face for x in tool.setups))
-    if s.locate == "hole":
+    if _is_alone(tool):
         return f"{faces}-line"
     if isinstance(tool, (TubeGuide, ShaftGuide)):
         ends = "-".join(dict.fromkeys(x.end for x in tool.setups)) if s.locate == "stop" else "middle"

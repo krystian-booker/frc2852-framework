@@ -10,7 +10,7 @@ import random
 import re
 import sys
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -781,6 +781,30 @@ def test_guide_that_fails_its_checks_is_never_written(
     assert not list(tmp_path.rglob("*.stl"))
     assert any(n.startswith("No drill guide: it failed its own check fixture.") for n in package.notes)
     assert "No guide covers A1, A2" in words(package.index)
+
+
+def test_a_bad_guide_for_one_group_costs_the_others_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One of them is moved by 3 mm, and the plate has guides from its corner and for another group."""
+    robot = far_brace()
+    low, high = robot.nodes["low"], robot.nodes["high"]
+    brace(robot, low["top"].shifted(180, 60), high["bottom"], name="second")
+    assert isinstance(low.item, Plate)
+    low.item.drill("top", -240, -210, NINE)  # beside the corner
+    honest = packages_module.group_guides
+
+    def careless(*args: Any, **more: Any) -> list[PlateGuide]:
+        first, *others = honest(*args, **more)
+        moved = tuple(replace(s, x=s.x + 3) for s in first.stations)
+        return [replace(first, stations=moved), *others]
+
+    monkeypatch.setattr(packages_module, "group_guides", careless)
+    package = next(p for p in part_packages(robot, tmp_path, pictures=False) if p.folder.name == "F-6")
+    card = words(package.index)
+    assert sorted(f.name for f in package.folder.glob("*.stl")) == ["F-6-top-line.stl", "F-6-top.stl"]
+    assert [n for n in package.notes if n.startswith("No drill guide: it failed its own check fixture.holes")]
+    assert card.count("by hand marks alone") == 1
 
 
 def test_part_without_a_possible_guide_still_gets_a_card(tmp_path: Path) -> None:

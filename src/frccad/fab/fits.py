@@ -37,6 +37,7 @@ from frccad.fab.shop import HoleRow, hole_table
 from frccad.parts.bearings import Bearing
 from frccad.parts.belts import Belt
 from frccad.parts.bought import BoughtPart
+from frccad.parts.elevator import Turnbuckle
 from frccad.parts.fasteners import HARDWARE, BlindRivet
 from frccad.parts.gussets import TubePlug
 from frccad.parts.rollers import RollerHub, RollerTube
@@ -302,15 +303,17 @@ def _needs(f: _Fastener) -> list[float]:
 
 def _fixed_loops(ctx: Context) -> Iterator[tuple[str, Frame]]:
     """Belts and chains between two shafts that nothing can move: what each needs, once for each shaft."""
-    for run in power_model(ctx).loops:
-        if len(run.wheels) != 2:
-            continue  # a third wheel or a cam takes up what the shafts are off
+    model = power_model(ctx)
+    for run in model.loops:
+        joined = [k.other(run.path).part for k in model.by_part[run.path]]
+        if len(run.wheels) != 2 or any(isinstance(p, Turnbuckle) for p in joined):
+            continue  # a third wheel, a cam or a turnbuckle takes up what the shafts are off
         a, b = run.wheels
         way = (b.x - a.x, b.y - a.y)
         try:
             right = math.hypot(*way) + fit_loop(run.wheels, run.part.nominal_length, 1, way)
-        except LoopError:
-            continue  # power.belt-length reports it
+        except (LoopError, MissingDataError):
+            continue  # power.belt-length and power.chain-length report it
         belt = isinstance(run.part, Belt)
         tight, slack = (BELT_TIGHT, BELT_SLACK) if belt else (CHAIN_TIGHT, CHAIN_SLACK)
         name = run.path.rpartition("/")[2].replace("_", " ")
