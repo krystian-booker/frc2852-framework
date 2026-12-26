@@ -90,8 +90,39 @@ share more than one such screw do not both get a guide. `READ-FIRST.pdf` and the
 2. The other is pinned to it at one hole, turned to a measured distance, clamped, and drilled *through* it.
 
 Its card says which part to have beside you, and which holes to leave until then. The holes of a bought part, such
-as a bracket, are used in the same way. A bought plug that sits inside a tube is only tried in place, because no
-drill can follow it. All this needs the whole design: `part_package` alone does not know the neighbours.
+as a bracket, are used in the same way. All this needs the whole design: `part_package` alone does not know the
+neighbours.
+
+### Holes that meet threads somebody else has cut
+
+Nothing can be drilled through the threads of a gearbox, a swerve module or a tube plug. So these holes have to be
+right by themselves, and what counts is where they are **beside each other**. The threads do not give way. So each
+hole may be off by the gap round its screw, which is half of what the hole and the screw differ:
+
+| Hole for a 10-32 screw | Each hole may be off by |
+|---|---|
+| #9, 0.196 in: our usual size | 0.08 mm |
+| #7, 0.201 in | 0.14 mm |
+| 0.2055 in: the close fit of ASME B18.3 | 0.20 mm |
+| 7/32 in: a hair under the normal fit of ASME B18.3, 0.221 in | 0.36 mm |
+
+- `fasten` gives 7/32 in where several screws go into such threads. The standard means its normal fit for this
+  (Unbrako Engineering Guide, page 82). The head of the screw still covers the hole. Holes with a nut, single
+  screws and printed parts keep their size. `fit="close"` or `fit="roomy"` asks for one or the other.
+- A printed guide is good to 0.30 mm, so it is good enough for a 7/32 in hole. A hand mark, at 0.80 mm, never is.
+- **Far from every edge** a plate gets a small guide marked LINE for each such group. The student drills one hole
+  from a mark, puts the drill through the guide into it, turns the guide to a line drawn on the plate, clamps it and
+  drills the rest. The holes are then within 0.35 mm beside each other. All of them together are as far off as that
+  first mark, and a little more at the end of the guide: the card gives the number.
+- A group that is 0.8 mm off as a whole does no harm to its own screws. A tube between two plates leans by up to
+  1.6 mm from end to end, so put in all its screws before you tighten any. **A belt or a chain between two fixed
+  shafts can be too tight or too loose.** The card names it and says what the distance must be.
+- If no guide can hold such a group, the first page says "Do not make this part yet", and why.
+- The last steps of the card try the bought part on. A REV tube plug is open at the back, because its holes are
+  "10-32 UNF THRU ALL" (REV drawing REV-21-3612-DR). So a pen from behind shows which way a hole is off, as long as
+  the plug is not in its tube yet. A mark like that is a way to find a mistake. It is not good enough to drill from.
+- SDS asks for 0.201 in holes for its MK4i modules, which leaves less room than a guide needs. The card says so,
+  and that a mentor may open them to 7/32 in when a screw does not start.
 
 ### Two lengths for the lathe
 
@@ -149,6 +180,8 @@ listed counts as too short.
   the moves stop where the paper template is more accurate.
 - A hole with no bushing of its size gets a smaller pilot bushing. Open the hole up after the guide is off.
 - Plates get a guide with two fences. Hex shaft gets a V-block that closes round the shaft.
+- `group_guides(plate, [["A1", "A2", "A3"]])` from `frccad.fab.planning` makes the guides marked LINE for groups
+  far from the edges. The packages of a whole design do it by themselves.
 
 Every guide is engraved with the part number, a version code, the face, the end and the drill. **The code on
 the guide must match the code on the card.** If it does not, scrap the guide.
@@ -180,6 +213,8 @@ guide only when the guide does better, in the worst case:
 | Guide moved along once with a pin: 0.30 for the first guide, 0.30 for this one, 0.10 of play | 0.70 mm |
 | Paper template | 0.80 mm |
 | Guide moved along twice, so it is not used | 1.10 mm |
+| Guide marked LINE, each hole beside the others | 0.35 mm |
+| Guide marked LINE, all of them together, on a plate 21 in wide | about 0.9 mm |
 
 A guide on the far end of a tube is right to 0.30 mm from *that* end. From the start end it is also off by the
 error in the cut length, so the card asks you to measure the tube first. Every step on the card says how far off

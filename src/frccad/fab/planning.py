@@ -75,6 +75,7 @@ FENCE_CONTACT = 60.0  # mm of straight edge that keeps a sliding plate guide fro
 DRILL_CLEARANCE = inch(0.0014)
 LINE_SIDE = 100.0  # mm of straight side to lay along a line on a plate. A shorter one is hard to set straight
 NEAT = inch(1 / 8)  # the line is a whole number of these from the plate's edge, because a tape shows them
+NAME = 3.0  # mm more behind the bushings of such a guide, for the names of its holes
 OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 
 
@@ -1105,7 +1106,8 @@ def _line_guide(job: _Job, tags: Sequence[str]) -> PlateGuide | None:
     corner = _Corner(shots[tags[0]].face, (d.x0, d.y0), (d.way, d.side), (d.end, d.edge))
     mine = [corner.measured(shots[t], 0) for t in tags]
     middle = [(min(v) + max(v)) / 2 for v in ([s.x for s in mine], [s.y for s in mine])]
-    mine.sort(key=lambda s: math.dist((s.x, s.y), middle))  # the first hole is near to all the others
+    first = min(mine, key=lambda s: math.dist((s.x, s.y), middle))  # it is near to all the others
+    mine = [first, *(s for s in mine if s is not first)]
     xs, ys = [s.x for s in mine], [s.y for s in mine]
     others = [corner.measured(s, 0) for t, s in shots.items() if t not in tags and s.face == corner.face]
     between = [s for s in others if min(xs) <= s.x <= max(xs) and min(ys) <= s.y <= max(ys)]
@@ -1137,7 +1139,7 @@ def _one_line_guide(job: _Job, c: _Corner, along: int, items: Sequence[Shot]) ->
             middle = min(max((first + last) / 2, LINE_SIDE / 2), plate[k] - LINE_SIDE / 2)
             first, last = min(first, middle - LINE_SIDE / 2), max(last, middle + LINE_SIDE / 2)
         low[k] = first if k == along else NEAT * math.floor(first / NEAT)
-        size[k] = last - low[k]
+        size[k] = last - low[k] + (0.0 if k == along else NAME)
     if min(low) < 0 or size[along] <= size[1 - along]:
         return None  # over the edge that the line is measured from, or the other side is the longer one
     gap, roof = _heights([b for b, _ in chosen], job.printer.clearance_press_mm)

@@ -493,8 +493,8 @@ def _on_a_line(
     edge = g.edges[g.line].upper()
     away = abs(g.corner[g.line] - (d.x0, d.y0)[g.line])
     todo = [
-        f"Tape the paper template on. Center punch {first} through it, and only {first}. Take the template "
-        f"off and drill {first} with {drill}, right through.",
+        f"Print the paper template at 100 %, measure both 6 in bars, and tape it on. Center punch {first} "
+        f"through it, and only {first}. Take it off and drill {first} with {drill}, right through.",
         f"Measure {both(away)} from {edge} near both ends of the plate, and draw a straight line through the "
         "two marks.",
         f"Put the guide on the {s.face.upper()} face with its LINE side towards {edge}. Put the shank of a "
@@ -826,8 +826,8 @@ def _try(
             "empty thread: it goes right through the plug. The mark shows which way the hole is off. "
         )
     else:
-        words += "Do not drill through it: that spoils its threads. "
-    return Step(f"Try {_short_name(t.other)}", words + "Then stop and show it to a mentor.")
+        words += "Do not drill through its threads either: that spoils them. "
+    return Step(f"Try {_short_name(t.other)}", words + "Stop and show it to a mentor.")
 
 
 def _tap(part: MadePart, rows: Sequence[HoleRow]) -> list[Step]:
@@ -990,10 +990,12 @@ def _drills(
     for x in through:
         if x.rule.then == "open" and x.rule.hole:
             out.setdefault(str(drill_for(x.rule.hole)), x.rule.hole)
+    firsts = {g.stations[0].part.bore for _, g in guides if g.setups[0].locate == "hole"}
     for _, g in guides:
         for s in g.stations:
             if s.use == "pilot":
-                out[f"{drill_for(s.part.bore)}, pilot"] = s.part.bore
+                pin = ", and a second one as a pin" if s.part.bore in firsts else ""
+                out[f"{drill_for(s.part.bore)}, pilot{pin}"] = s.part.bore
     return sorted(out, key=lambda k: out[k])
 
 

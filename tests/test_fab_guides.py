@@ -32,7 +32,14 @@ from frccad.fab import (
 from frccad.fab import guides as guides_module
 from frccad.fab.fixtures import MiterGuide
 from frccad.fab.guides import PlateGuide, ShaftGuide
-from frccad.fab.planning import error_stack, place_error, split
+from frccad.fab.planning import (
+    error_stack,
+    group_error,
+    group_guides,
+    place_error,
+    split,
+    turned_error,
+)
 from frccad.fab.printed import box, join
 from frccad.fab.shop import bushing_choices, datum, tag_list
 from frccad.fab.validate import hollows
@@ -446,6 +453,105 @@ def test_holes_out_of_reach_from_both_edges_are_named() -> None:
     [left] = [f.message for f in report.findings() if "no guide here drills" in f.message]
     [far] = [r for r in hole_table(p) if min(r.from_end, r.from_edge) > inch(10)]
     assert left.split()[-1] == far.tag  # the corner across from the datum corner, and only that one
+
+
+# Groups far from every edge -----------------------------------------------------------------------------
+
+ROOMY = Hole(inch(7 / 32), for_fastener="10-32")
+
+
+def far_plate(turned: float = 0.0, size: tuple[float, float] = (535, 480)) -> tuple[Plate, list[str]]:
+    """A plate with the three holes of a tube plug where no guide reaches from an edge."""
+    p = Plate(thickness=inch(0.25), size=size, part_id="P-12")
+    for n in (-1, 0, 1):
+        a = math.radians(turned)
+        p.drill("top", 90 + n * 12.7 * math.cos(a), 60 + n * 12.7 * math.sin(a), ROOMY)
+    return p, [r.tag for r in hole_table(p)]
+
+
+@pytest.mark.parametrize("turned", [0, 37, 90])
+def test_a_group_far_from_every_edge_gets_a_guide_that_is_turned_to_a_line(turned: float) -> None:
+    p, tags = far_plate(turned)
+    with pytest.raises(FabError, match="use the paper template there"):
+        drill_guides(p)
+    [guide] = group_guides(p, [tags])
+    report = check_guides(p, guide)
+    assert not failed(report), [f.message for f in report.findings()]
+    assert not [f for f in report.findings() if f.severity.value in {"warning", "unresolved"}]
+    assert {*guide.setups[0].tags} == {*tags}
+    assert guide.setups[0].tags[0] == tags[1]  # the middle one is drilled by hand
+    assert guide.line is not None
+    assert guide.size[1 - guide.line] >= 100  # the side that is laid along the line
+    d = datum(p, "top")
+    away = (guide.corner[0] - d.x0) * d.way if guide.line == 0 else (guide.corner[1] - d.y0) * d.side
+    assert away / inch(1 / 8) == pytest.approx(round(away / inch(1 / 8)), abs=1e-4)
+    # The LINE side is flat plastic that reaches down to the plate, where the line is.
+    low, _ = guide.bounds()
+    side = [f for f in guide.without_text().shape().faces() if abs(f.bounding_box().min.Z) < 1e-6]
+    x_or_y = [(f.bounding_box().min.X, f.bounding_box().min.Y)[guide.line] for f in side]
+    assert min(x_or_y) == pytest.approx(low[guide.line]) == pytest.approx(guide.corner[guide.line])
+
+
+def test_a_group_guide_drills_the_hole_in_its_middle_too_and_leaves_out_what_it_must() -> None:
+    p, _ = far_plate()
+    p.holes.clear()
+    for x, y in ((-25, -5), (-18, 18), (25, 5), (18, -18)):
+        p.drill("top", 90 + x, 60 + y, ROOMY)
+    p.drill("top", 90, 60, Hole(inch(0.875)))
+    big, *small = sorted(hole_table(p), key=lambda r: -r.hole.hole.diameter)
+    tags = [r.tag for r in small]
+    [guide] = group_guides(p, [tags])
+    assert {*guide.setups[0].tags} == {big.tag, *tags}
+    assert guide.setups[0].tags[0] != big.tag
+    assert not failed(check_guides(p, guide))
+    [guide] = group_guides(p, [tags], skip=[big.tag])
+    assert {*guide.setups[0].tags} == {*tags}
+    assert group_guides(p, [tags], skip=tags[:1]) == []
+
+
+def test_a_group_that_no_guide_can_hold_gets_none() -> None:
+    p = Plate(thickness=inch(0.25), size=(900, 900), part_id="P-13")
+    for x in (-150, 150):
+        p.drill("top", x, 0, ROOMY)  # wider than the printer
+    for x in (-4, 4):
+        p.drill("top", x, 200, ROOMY)  # no plastic between two bushings
+    wide, close = ([r.tag for r in hole_table(p) if (r.hole.y > 100) is up] for up in (False, True))
+    assert group_guides(p, [wide, close]) == []
+
+
+def test_how_far_the_holes_of_a_group_are_off_beside_each_other() -> None:
+    """With the worst errors that the team's numbers allow, a screw goes in as :func:`group_error` says."""
+    team, chance = load_profile(), random.Random(7)
+    one = team.accuracy[Accuracy.GUIDE].value
+    p, tags = far_plate()
+    [guide] = group_guides(p, [tags])
+    said = group_error(p, [guide], tags, team)
+    play = 2 * (said - one)
+    assert play == pytest.approx(0.1, abs=0.01)  # the drill in its bushing and in the first hole
+    assert said < (ROOMY.diameter - 4.826) / 2  # all the room that a #10 screw has in a 7/32 in hole
+    for _ in range(500):
+        off = [one * complex(math.cos(a), math.sin(a)) for a in (chance.uniform(0, 7) for _ in range(3))]
+        off[0] *= 1 + play / one  # the first hole was there before the guide was
+        shift = off[0] / abs(off[0]) * play / 2  # the bought part takes half of it
+        assert max(abs(o - shift) for o in off) <= said + 1e-9
+    paper = team.accuracy[Accuracy.HAND].value
+    assert group_error(p, [], tags, team) == paper
+    near = Plate(thickness=inch(0.25), size=(200, 200), part_id="P-14")
+    for x in (-60, -30):
+        near.drill("top", x, -60, ROOMY)
+    assert group_error(near, drill_guides(near), ["A1", "A2"], team) == one
+    assert place_error(guide, 0, team) == paper  # on the plate it is as good as the mark for its first hole
+    assert paper < turned_error(p, guide, team) < 1.1 * paper
+
+
+def test_a_group_guide_names_its_line_and_all_its_holes(monkeypatch: pytest.MonkeyPatch) -> None:
+    for turned in (0, 90):
+        p, tags = far_plate(turned)
+        [guide] = group_guides(p, [tags])
+        text = engraved(guide, monkeypatch)
+        assert {*tags, "CLAMP"} <= {*text}
+        assert text[0].split() == ["LINE"] * 3
+        assert text[1] == f"P-12 {guide.revision} TOP FACE  A=#21"
 
 
 def test_random_plates_get_guides_that_pass_every_check() -> None:

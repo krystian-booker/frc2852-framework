@@ -14,10 +14,13 @@ starting points. The team's own measurements win.
 ## Making parts by hand
 
 A student with a scribe and a drill press places a hole within about 0.8 mm. A printed drill guide gets about
-0.3 mm. A #10 clearance hole forgives 0.15 mm. So:
+0.3 mm. A #9 hole for a #10 screw forgives 0.15 mm, and half of that where the screw goes into bought threads.
+There `fasten` drills 7/32 in, which forgives 0.36 mm. So:
 
 - **Let one part place the others.** Drill the second part through the first, or bolt both and drill them together.
 - **Use bought hole patterns.** Gussets, bearing blocks and gearbox faces are already accurate.
+- **Keep gearboxes and tube plugs near two square edges of a plate**, within about 9 in of one of them. A guide
+  that is pushed against the edges puts them within 0.3 mm. Further in, the whole group can be 0.9 mm off.
 - **Give every belt and chain a way to be tightened**, unless its two bearings sit in one plate that is drilled with a guide.
   A chain that runs more than 18 in from sprocket to sprocket needs a turnbuckle or an idler in any case, because chain
   gets longer as it wears.

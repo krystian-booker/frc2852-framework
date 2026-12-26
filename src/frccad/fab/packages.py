@@ -64,7 +64,7 @@ from frccad.fab.assembly_sheets import ASSEMBLY, assembly_sheets
 from frccad.fab.drawings import drawing, hole_cells, stock_lines, view_frame
 from frccad.fab.fits import PartUse, find_uses, part_key
 from frccad.fab.fixtures import MiterGuide, miter_guide
-from frccad.fab.guides import DrillGuide, Setup, ShaftGuide, Style, TubeGuide
+from frccad.fab.guides import DrillGuide, PlateGuide, Setup, ShaftGuide, Style, TubeGuide
 from frccad.fab.index import Entry, Pictures, read_first
 from frccad.fab.planning import drill_guides, drilled_by, group_error, group_guides, not_drilled
 from frccad.fab.sheets import GREY, MARGIN, Sheet, line_step, look, wrap
@@ -74,6 +74,7 @@ from frccad.fab.shop import (
     as_drilled,
     code_version,
     datum,
+    face_limits,
     hole_table,
     is_drilled_on_lathe,
     is_drilled_with_guide,
@@ -84,7 +85,7 @@ from frccad.fab.shop import (
 )
 from frccad.fab.steps import Step, WorkPlan, drilled_through, must_fit, plan_work, shop_notes
 from frccad.fab.templates import has_template, paper_template
-from frccad.fab.validate import NOT_DRILLED, check_guides
+from frccad.fab.validate import NOT_DRILLED, DrillPath, check_guides
 from frccad.parts.bought import BoughtPart
 from frccad.parts.stock import HexShaft, RectTube
 from frccad.team.profile import Accuracy, TeamProfile, load_profile
@@ -749,6 +750,13 @@ def on_short_stock(part: MadePart, tool: Tool, setup: int = 0, room: float = 60.
     for i, b in enumerate(bushings, 1):
         assert isinstance(tool, DrillGuide)
         scene.add(b.part, f"bushing{i}", at=where @ tool.pocket(b))
+    if isinstance(tool, PlateGuide) and tool.line is not None:  # the line that the student draws
+        limits = face_limits(part, tool.setups[0].face)
+        start = [tool.corner[0], tool.corner[1]]
+        start[1 - tool.line], far = limits[1 - tool.line]
+        way = (0.0, 1.0, 0.0) if tool.line == 0 else (1.0, 0.0, 0.0)
+        drawn = DrillPath(diameter=1.5, length=far - start[1 - tool.line])
+        scene.add(drawn, "line", at=where @ Frame.looking((start[0], start[1], 0.0), way))
     return scene, where
 
 

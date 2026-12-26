@@ -647,15 +647,19 @@ class PlateGuide(DrillGuide):
             Frame.looking((x, cy - j * SIDE, (self.top - self.fence) / 2), (0, -j, 0), (j, 0, 0)),
         ]
         out: list[Any] = []
+        first = [0.0, 0.0]  # where the room for the names of the holes starts, along both edges
         if self.line is not None:
-            band = LAND + EDGE - 1  # clear of every bushing
-            low = Frame.at(cx + i * dx / 2, cy + j * band / 2, self.top)
-            left = Frame.at(cx + i * band / 2, cy + j * dy / 2, self.top).turned(90)
-            high = Frame.at(cx + i * dx / 2, cy + j * (dy - band / 2), self.top)
-            right = Frame.at(cx + i * (dx - band / 2), cy + j * dy / 2, self.top).turned(90)
-            here, there = (low, high) if self.line else (left, right)
-            out += engrave(["LINE      LINE      LINE"], here, (max(dx, dy) - 4, band - 1), 5.0)
-            out += engrave([line], there, (max(dx, dy) - 4, band - 1), 5.0)
+            band, long = LAND + EDGE - 1, max(dx, dy)  # clear of every bushing
+            first[self.line] = band + 2
+            z = (self.chip_gap + self.top) / 2
+            if self.line == 0:
+                here = Frame.at(cx + i * band / 2, cy + j * dy / 2, self.top).turned(90)
+                back = Frame.looking((cx + i * dx, cy + j * dy / 2, z), (i, 0, 0), (0, i, 0))
+            else:
+                here = Frame.at(cx + i * dx / 2, cy + j * band / 2, self.top)
+                back = Frame.looking((cx + i * dx / 2, cy + j * dy, z), (0, j, 0), (-j, 0, 0))
+            out += engrave(["LINE      LINE      LINE"], here, (long - 4, band - 1), 5.0)
+            out += engrave([line], back, (long - 4, self.roof - 2), 6.0)
         elif self.fences[1]:
             out += engrave([line], front, (dx, SIDE - 2), 5.0)
             out += engrave([self.edges[1].upper()], outside[1], (dx, tall), 6.0)
@@ -670,7 +674,7 @@ class PlateGuide(DrillGuide):
             r = (s.part.head or (s.part.body, 0))[0] / 2 + 3.2
             for tx, ty in ((0, r), (0, -r), (r + 1.5, 0), (-r - 1.5, 0)):
                 x, y = s.x + tx, s.y + ty
-                inside = 0 < i * (x - cx) < dx - 3 and 0 < j * (y - cy) < dy - 3
+                inside = first[0] < i * (x - cx) < dx - 3 and first[1] < j * (y - cy) < dy - 3
                 clear = all(math.hypot(o.x - x, o.y - y) > o.part.body / 2 + 3 for o in self.stations)
                 if inside and clear:
                     out += engrave([tag], Frame.at(x, y, self.top), (9, 5), 4.0, 2.5)

@@ -97,6 +97,21 @@ def test_a_brace_is_as_long_as_the_gap_and_screwed_at_both_ends() -> None:
         assert sum(p[1] for p in spots) / 3 == pytest.approx(10)
 
 
+def test_the_screws_of_a_brace_have_room_in_their_holes() -> None:
+    """A maker cut the threads of the plugs, so our holes give all the room. #9 left 0.08 mm all round."""
+    a, low, high = between_plates(300)
+    flat = brace(a, low["top"].shifted(x=-40), high["bottom"], name="flat")
+    square = brace(a, low["top"].shifted(x=40), high["bottom"], height=inch(1), name="square")
+    roomy, close = inch(7 / 32), inch(0.196)
+    for tube in (flat.item, square.item):  # one screw in each side of the square one, but two hold the plug
+        assert isinstance(tube, RectTube)
+        assert all(h.hole.diameter == pytest.approx(roomy) for h in tube.holes)
+    for plate in (low.item, high.item):  # the single screw in the square plug finds its thread by itself
+        assert isinstance(plate, Plate)
+        assert [h.hole.diameter for h in plate.holes] == pytest.approx([roomy, roomy, roomy, close])
+    assert errors(a) == []
+
+
 def test_a_brace_with_a_title_is_called_that_on_its_drawing() -> None:
     a, low, high = between_plates(300)
     named = brace(a, low["top"].shifted(x=-40), high["bottom"], title="Arm tie tube", name="tie")
