@@ -1180,18 +1180,37 @@ def test_measure_finds_a_round_edge_that_is_partly_out_of_the_picture(bench) -> 
     clicks = bench.run("""(async () => {
       const [probe, { stage }] = [await prober(), viewer];
       const [hole, out] = [[[60, 0, 0], [0, 0, 1]], []];
-      for (const cut of [null, { axis: "x", at: 60.5, flip: false }]) for (const pixels of [300, 1500]) {
+      for (const cut of [null, { axis: "x", at: 60.5, flip: false }]) for (const pixels of [300, 4000]) {
         stage.cut = cut;
         probe.alone("part");
         for (const perspective of [false, true]) for (let angle = 3.15; angle < 6.3; angle += 0.07) {
-          const place = probe.beside(hole, 25 + 50 / pixels, angle); // in the half that the section leaves
-          probe.aim(place.toArray(), [0.3, -0.2, 0.4], 25, pixels, perspective);
+          const place = probe.beside(hole, 25 + 25 / pixels, angle); // in the half that the section leaves
+          probe.aim(place.toArray(), [0.3, -0.2, 0.2], 25, pixels, perspective);
           out.push([Boolean(cut), pixels, perspective, angle, probe.click(place).at]);
         }
       }
       return out;
     })()""")
     assert not [c for c in clicks if c[-1] != pytest.approx([60, 0, 0], abs=0.03)]
+
+
+@pytest.mark.browser
+def test_measure_never_takes_what_is_behind_the_eye(bench) -> None:
+    """In perspective, a corner behind the eye also has a position on the page, perhaps in the empty sky."""
+    a = Assembly("a")
+    a.add(Stepped(), "part", at=Frame.identity())
+    bench.start(a)
+    bench.run(PROBE)
+    eye, corner, sky = bench.run("""(async () => {
+      const [probe, { stage }] = [await prober(), viewer];
+      const tall = 2 * 50 * Math.tan((14 * Math.PI) / 180); // mm on the page, so that the eye is at x=50
+      probe.aim([100, 0, 5], [-1, 0, 0], tall, stage.height, true);
+      const places = [[-100, 40, 0], [200, -40, 10]]; // a corner, and the place opposite to it
+      return [stage.camera.position.x, ...places.map((p) => probe.click(stage.target.clone().set(...p)))];
+    })()""")
+    assert eye == pytest.approx(50, abs=0.01)
+    assert (corner["x"], corner["y"]) == pytest.approx((sky["x"], sky["y"]))
+    assert sky["at"] is None
 
 
 @pytest.mark.browser
