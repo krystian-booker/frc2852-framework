@@ -18,13 +18,15 @@ from frccad.checks.findings import run_checks
 from frccad.core.assembly import Assembly
 from frccad.generators import elevator as elevators
 from frccad.generators import pivots
-from frccad.generators.drives import peak_torque_nm
+from frccad.generators.drives import efficiency, peak_torque_nm
 from frccad.generators.elevator import Lift, elevator
 from frccad.generators.pivots import plan_pivot_drive
 from frccad.parts.collars import bore_texts, same_bore
 from frccad.parts.planetary import MaxPlanetary, best_order, ratios_sold
 from frccad.parts.sprockets import Sprocket
+from frccad.select import gearbox as gearboxes
 from frccad.select.gearbox import Move, NoGearboxError, gear_sets, select_gearbox, shaft_limit
+from frccad.team.profile import load_profile
 from frccad.units import inch
 from frccad.values import MissingDataError
 
@@ -279,6 +281,18 @@ def test_the_chain_is_sized_for_the_jam_that_the_checks_assume() -> None:
     twisted = next(f for f in report.findings() if "on the output shaft" in f.message)
     option = replace(drive.gearbox, gearbox=strong)
     assert peak_torque_nm(option) == pytest.approx(twisted.measured)
+
+
+def test_the_speed_of_a_drive_uses_the_efficiency_that_the_team_measured(monkeypatch) -> None:
+    """As the choice of the gearbox and the checks do."""
+    drive = plan_pivot_drive(**SIX_KG)
+    usual, sets = efficiency(drive.gearbox), gear_sets(drive.gearbox.gearbox)
+    team = load_profile()
+    worse = team.limits["planetary_stage_efficiency"].model_copy(update={"value": 0.8})
+    limits = {**team.limits, "planetary_stage_efficiency": worse}
+    monkeypatch.setattr(gearboxes, "load_profile", lambda: team.model_copy(update={"limits": limits}))
+    assert usual == pytest.approx(0.9**sets)
+    assert efficiency(drive.gearbox) == pytest.approx(0.8**sets)
 
 
 def test_the_words_about_a_drive_say_when_it_is_tight_and_why_the_limit_is_low() -> None:

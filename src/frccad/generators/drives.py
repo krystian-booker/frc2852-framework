@@ -29,12 +29,12 @@ from frccad.parts.rollers import TubeSpacer
 from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import Plate
 from frccad.select.gearbox import (
-    STAGE_EFFICIENCY,
     GearboxOption,
     NoGearboxError,
     Rejected,
     jam_torque_nm,
     select_gearbox,
+    team_stage_efficiency,
     train_efficiency,
 )
 from frccad.select.transmission import DriveChoice, DriveOption
@@ -105,7 +105,8 @@ def flange_thickness() -> float:
 
 
 def efficiency(option: GearboxOption) -> float:
-    return train_efficiency(option.gearbox, STAGE_EFFICIENCY.require("stage efficiency"))
+    """The share of the motor's torque that is left at the output when the gearbox moves a load."""
+    return train_efficiency(option.gearbox, team_stage_efficiency().require("stage efficiency"))
 
 
 def peak_torque_nm(option: GearboxOption) -> float:

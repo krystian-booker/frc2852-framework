@@ -217,6 +217,15 @@ def gear_sets(gearbox: MaxPlanetary) -> int:
     return sum(2 if s == 9 else 1 for s in gearbox.stack)
 
 
+def team_stage_efficiency() -> Sourced:
+    """The share of torque that a gear set passes on: the team's own number, or our estimate."""
+    try:
+        team = load_profile()
+    except FileNotFoundError:
+        team = None
+    return assumed("planetary_stage_efficiency", STAGE_EFFICIENCY, team=team)
+
+
 def train_efficiency(gearbox: MaxPlanetary, stage_efficiency: float) -> float:
     """Efficiency of the whole gearbox from an assumed efficiency for each gear set."""
     return stage_efficiency ** gear_sets(gearbox)
