@@ -263,17 +263,24 @@ def suggested_current_limit(motor: str) -> tuple[float, float]:
     return min(numbers), max(numbers)
 
 
-def stall_time(motor: str, current_a: float) -> Sourced:
-    """Seconds a stopped motor lasted in REV's test at this current, or at the next higher one tested.
-
-    Unknown when nothing that high was tested. Motors warmed by earlier work fail sooner.
-    """
+def stall_tests(motor: str) -> dict[float, Sourced]:
+    """Seconds a stopped motor lasted in REV's tests, by current in amps. Empty when it was not tested."""
     found: Component = component(motor)
     tested = {}
     for name in found.record.values:
         match = re.fullmatch(r"stall_time_to_failure_(\d+)a", name)
         if match and found.value(name).known:
             tested[float(match[1])] = found.value(name)
+    return tested
+
+
+def stall_time(motor: str, current_a: float) -> Sourced:
+    """Seconds a stopped motor lasted in REV's test at this current, or at the next higher one tested.
+
+    Unknown when nothing that high was tested; the motor then fails sooner than in any of the
+    :func:`stall_tests`. Motors warmed by earlier work fail sooner too.
+    """
+    tested = stall_tests(motor)
     enough = [amps for amps in tested if amps >= current_a - 1e-9]
     if not enough:
         return Sourced.unknown(f"no stall test of {motor} at {current_a:g} A or more")

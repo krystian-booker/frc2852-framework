@@ -243,7 +243,7 @@ class _Job:
     torque_nm: float | None
     speed_rpm: float | None
     move: Move | None
-    hold_torque_nm: float
+    hold_torque_nm: float | None  # None when nobody said
     hold_unpowered: bool
     max_length: float | None
     max_mass_kg: float | None
@@ -297,8 +297,12 @@ def select_gearbox(
         raise ValueError("torque_nm and speed_rpm must both be given, and both be more than zero")
     if move is not None and move.seconds <= 0:
         raise ValueError("a move needs seconds above zero")
-    hold = hold_torque_nm if hold_torque_nm is not None else (move.load_torque_nm if move else 0.0)
-    if hold_unpowered and hold <= 0:
+    if hold_torque_nm is not None and not 0 <= hold_torque_nm < math.inf:
+        raise ValueError(
+            f"hold_torque_nm={hold_torque_nm} must be zero or more: give its size, not its direction"
+        )
+    hold = abs(move.load_torque_nm) if hold_torque_nm is None and move else hold_torque_nm
+    if hold_unpowered and not hold:
         raise ValueError(
             "hold_unpowered needs hold_torque_nm: the torque the stopped load puts on the output"
         )
@@ -445,10 +449,9 @@ class _Judge:
         self.reasons.append(
             f"at the current limit the {self.weakest} carries {used:.0%} of its allowed torque"
         )
-        holding = self._hold(self.job.hold_torque_nm) if self.job.hold_torque_nm > 0 else None
-        built = replace(
-            self.gearbox, current_limit_a=self.limit, load_torque_nm=self.job.hold_torque_nm or None
-        )
+        load = self.job.hold_torque_nm
+        holding = self._hold(load) if load else None
+        built = replace(self.gearbox, current_limit_a=self.limit, load_torque_nm=load)
         length, mass = built.overall_length, built.mass()
         self._envelope(length, mass)
         return GearboxOption(
@@ -516,11 +519,13 @@ class _Judge:
 
     def _hold(self, load: float) -> float:
         """Current in the motor that keeps the stopped load where it is."""
+        self._shaft_holds(load)
         if self.gearbox.brake != "none":
             most = self.gearbox.holding_limit(safety_factor=self.job.safety_factor)
             if load > most:
                 detail = f"holds {most:.3g} N-m with the power off; the load is {load:.3g} N-m"
                 raise _Refused("have too small a brake", detail, most / load)
+            self._lifts(load)
             release = self.gearbox.release_torque(load)
             if release > self.curve.torque_at(0, self.limit):
                 raise _Refused("cannot release the brake", f"needs {release:.3g} N-m from the motor")
@@ -536,6 +541,7 @@ class _Judge:
         if amps > self.limit:
             detail = f"holding still takes {amps:.0f} A, over the {self.limit:g} A limit"
             raise _Refused("cannot hold the load", detail, self.limit / amps)
+        self._lifts(load)
         self.reasons.append(
             f"holding the load still takes {amps:.0f} A without help from friction; with no power it falls"
         )
@@ -548,6 +554,24 @@ class _Judge:
                 f"{amps:.0f} A while standing still heats the motor: hold only briefly, or add a spring"
             )
         return amps
+
+    def _lifts(self, load: float) -> None:
+        most = self.curve.torque_at(0, self.limit) * self.gearbox.ratio * self.efficiency
+        if load > most:
+            detail = f"gives {most:.3g} N-m {self.at_limit}; the load is {load:.3g} N-m"
+            raise _Refused("cannot lift the load", detail, most / load)
+
+    def _shaft_holds(self, load: float) -> None:
+        """The stopped load goes through the output shaft, whatever holds it."""
+        if self.job.shaft_material is None:
+            return
+        twist = shaft_limit(self.job.shaft_material).value
+        if twist is None:
+            return
+        most = twist / SHAFT_SAFETY_FACTOR.require("shaft safety factor")
+        if load > most:
+            detail = f"the shaft may carry {most:.3g} N-m; the load is {load:.3g} N-m"
+            raise _Refused("have too weak an output shaft", detail, most / load)
 
     def _envelope(self, length: Sourced, mass: Sourced) -> None:
         room, budget = self.job.max_length, self.job.max_mass_kg

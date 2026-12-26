@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-from frccad.calc.motors import MotorCurve, OverloadError, stall_time, suggested_current_limit
+from frccad.calc.motors import MotorCurve, stall_tests, stall_time, suggested_current_limit
 from frccad.calc.shafts import spans_of, yield_torque_nm
 from frccad.catalog.registry import component
 from frccad.checks.context import Context
@@ -27,9 +27,17 @@ from frccad.parts.motors import Motor, VortexMotor
 from frccad.parts.planetary import PlanetaryGearbox, PlanetaryShaft
 from frccad.parts.rollers import TubeSpacer
 from frccad.parts.spacers import TurnedSpacer
-from frccad.select.gearbox import SAFETY_FACTOR, SHAFT_SAFETY_FACTOR, assumed, shaft_limit
+from frccad.select.gearbox import (
+    SAFETY_FACTOR,
+    SHAFT_SAFETY_FACTOR,
+    STAGE_EFFICIENCY,
+    assumed,
+    shaft_limit,
+    train_efficiency,
+)
 from frccad.values import MissingDataError, Sourced
 
+NO_STEADY_LOAD = ("roller", "flywheel")  # they may leave load_torque_nm out
 QUICK_FAILURE = 10.0  # s: a motor that burns out sooner than this at stall will be lost in one jam. Estimated
 
 BESIDE = (
@@ -79,15 +87,19 @@ def stack(ctx: Context) -> Iterator[Finding]:
 
 @check(
     "power.planetary-torque",
-    "Gears and output shaft survive a jam at the motor's current limit",
+    "The motor can move the load, and gears and output shaft survive a jam at its current limit",
     Method.CALCULATION,
     assumes=[
         "a jam lets the motor push at its full current limit, and friction in the gearbox takes none of it",
         f"safety factor {SAFETY_FACTOR.value:g} on REV's breaking loads, unless team/profile.yaml sets "
         "limits.planetary_safety_factor (estimated)",
         f"safety factor {SHAFT_SAFETY_FACTOR.value:g} on permanent twist of the output shaft (estimated)",
+        f"when it moves a load, each gear set passes on {STAGE_EFFICIENCY.value:.0%} of the torque, unless "
+        "team/profile.yaml sets limits.planetary_stage_efficiency (estimated)",
     ],
     limits=[
+        "shows only that the load can be moved, not how fast; frccad.select.gearbox works that out",
+        "a roller or flywheel may leave out load_torque_nm, and is then not compared with its motor",
         "steady torque only: shock from hitting a hard stop at speed, and side load, can break it sooner",
         "a shaft is checked in twist only where it joins the gearbox directly; bending is a separate check",
     ],
@@ -117,6 +129,33 @@ def torque(ctx: Context) -> Iterator[Finding]:
                     unit="N-m",
                 )
         yield from _shafts(ctx, path, box, push * spec.ratio)
+        yield from _moves_load(ctx, name, box, push)
+
+
+def _moves_load(ctx: Context, name: str, box: PlanetaryGearbox, push: float) -> Iterator[Finding]:
+    """Compare the load with what the motor gives at its current limit."""
+    spec = box.spec
+    if spec.load_torque_nm is None:
+        if spec.use not in NO_STEADY_LOAD:
+            yield unresolved(
+                "cannot tell whether the motor can move the load: the load is not given",
+                name,
+                fix="pass load_torque_nm, the largest torque the load puts on the gearbox output, or "
+                'use="roller" if it only turns freely',
+            )
+        return
+    each = assumed("planetary_stage_efficiency", STAGE_EFFICIENCY, team=ctx.team).require("efficiency")
+    most = push * spec.ratio * train_efficiency(spec, each)
+    if spec.load_torque_nm > most:
+        yield error(
+            f"the motor cannot move the load: it gives {most:.1f} N-m at the output on "
+            f"{spec.current_limit_a:g} A, and the load is {spec.load_torque_nm:.1f} N-m",
+            name,
+            fix="use a higher ratio or a stronger motor, or balance the load with a spring",
+            measured=most,
+            limit=spec.load_torque_nm,
+            unit="N-m",
+        )
 
 
 def _lower(motor: str, torque_nm: float) -> str:
@@ -127,38 +166,59 @@ def _lower(motor: str, torque_nm: float) -> str:
 
 
 def _shafts(ctx: Context, path: str, box: PlanetaryGearbox, load: float) -> Iterator[Finding]:
-    factor = SHAFT_SAFETY_FACTOR.require("safety factor")
-    for part_path, part in _output_shafts(ctx, path, box):
-        if isinstance(part, PlanetaryShaft):
-            twist = shaft_limit()
-        else:
-            try:
-                sections = [s.section for s in spans_of(part)]
-            except MissingDataError as problem:
-                yield unresolved(f"cannot check the twist of the output shaft: {problem}", part_path)
-                continue
-            limits = [yield_torque_nm(s, getattr(part, "material", "")) for s in sections]
-            twist = min(limits, key=lambda t: -1.0 if t.value is None else t.value)
+    """Compare a jam with the twist each output shaft may take."""
+    for part_path, twist in _twists(ctx, path, box):
         if twist.value is None:
-            yield unresolved(f"cannot check the twist of the output shaft: {twist.note}", part_path)
-        elif load > twist.value / factor:
+            yield _unknown_twist(part_path, twist)
+            continue
+        most = twist.value / SHAFT_SAFETY_FACTOR.require("safety factor")
+        if load > most:
             yield error(
-                f"a jam puts {load:.0f} N-m on the output shaft; it may carry {twist.value / factor:.0f} N-m "
+                f"a jam puts {load:.0f} N-m on the output shaft; it may carry {most:.0f} N-m "
                 f"before it stays twisted (yields at {twist.value:.0f} N-m)",
                 part_path,
-                fix=f"{_lower(box.spec.motor, twist.value / factor / box.spec.ratio)}, or make the last "
+                fix=f"{_lower(box.spec.motor, most / box.spec.ratio)}, or make the last "
                 "reduction a chain or belt after the gearbox",
                 measured=load,
-                limit=twist.value / factor,
+                limit=most,
                 unit="N-m",
             )
+
+
+def _unknown_twist(path: str, twist: Sourced) -> Finding:
+    return unresolved(
+        f"cannot check the twist of the output shaft: {twist.note}",
+        path,
+        fix="pass output_shaft with a length REV sells, or join your own hex shaft to the gearbox's output",
+    )
+
+
+def _twists(ctx: Context, path: str, box: PlanetaryGearbox) -> Iterator[tuple[str, Sourced]]:
+    """Torque at which each output shaft stays twisted. Unknown, with the reason, when it cannot be said."""
+    shafts = _output_shafts(ctx, path, box)
+    if not shafts:
+        yield _inside(path, "base_kit"), Sourced.unknown("no shaft is joined to the gearbox")
+    for part_path, part in shafts:
+        if isinstance(part, PlanetaryShaft):
+            yield part_path, shaft_limit()
+            continue
+        try:
+            sections = [s.section for s in spans_of(part)]
+        except MissingDataError as problem:
+            yield part_path, Sourced.unknown(str(problem))
+            continue
+        limits = [yield_torque_nm(s, getattr(part, "material", "")) for s in sections]
+        yield part_path, min(limits, key=lambda t: -1.0 if t.value is None else t.value)
 
 
 @check(
     "power.planetary-brake",
     "A MAXPlanetary brake is used where REV allows it, and holds the load",
     Method.CALCULATION,
-    assumes=["REV's 150 in-lb is a working limit, so no more safety factor is put on the brake itself"],
+    assumes=[
+        "REV's 150 in-lb is a working limit, so no more safety factor is put on the brake itself",
+        f"safety factor {SHAFT_SAFETY_FACTOR.value:g} on permanent twist of the output shaft (estimated)",
+    ],
     limits=[
         "needs load_torque_nm from the design, and does not work it out",
         "sudden loads on a stopped mechanism are not included; REV gives no figure for them",
@@ -193,6 +253,51 @@ def brake(ctx: Context) -> Iterator[Finding]:
                 limit=most,
                 unit="N-m",
             )
+        yield from _shaft_holds(ctx, path, box, spec.load_torque_nm)
+        yield from _releases(name, box, spec.load_torque_nm)
+
+
+def _shaft_holds(ctx: Context, path: str, box: PlanetaryGearbox, load: float) -> Iterator[Finding]:
+    """The stopped load goes through the output shaft before it reaches the brake."""
+    for part_path, twist in _twists(ctx, path, box):
+        if twist.value is None:
+            yield _unknown_twist(part_path, twist)
+            continue
+        most = twist.value / SHAFT_SAFETY_FACTOR.require("safety factor")
+        if load > most:
+            yield error(
+                f"the stopped load puts {load:.0f} N-m on the output shaft; it may carry {most:.0f} N-m "
+                f"before it stays twisted (yields at {twist.value:.0f} N-m)",
+                part_path,
+                fix="add a chain or belt reduction after the gearbox, so the shaft carries less",
+                measured=load,
+                limit=most,
+                unit="N-m",
+            )
+
+
+def _releases(name: str, box: PlanetaryGearbox, load: float) -> Iterator[Finding]:
+    """The motor must overcome the brake, even to lower the load."""
+    spec = box.spec
+    if spec.current_limit_a is None:
+        yield unresolved(
+            "cannot tell whether the motor can release the brake: no current limit is given",
+            name,
+            fix="pass current_limit_a, the same number the robot code will set",
+        )
+        return
+    push = MotorCurve.from_catalog(spec.motor).torque_at(0, spec.current_limit_a)
+    needed = spec.release_torque(load)
+    if needed > push:
+        yield error(
+            f"the motor needs {needed:.2f} N-m to release the brake under this load, and gives "
+            f"{push:.2f} N-m at {spec.current_limit_a:g} A",
+            name,
+            fix="raise the ratio, use a stronger motor, or lock the mechanism another way",
+            measured=push,
+            limit=needed,
+            unit="N-m",
+        )
 
 
 @check(
@@ -201,13 +306,13 @@ def brake(ctx: Context) -> Iterator[Finding]:
     Method.EXACT,
     assumes=["two bearings outside the gearbox are enough to carry an arm's shaft"],
     limits=[
-        'looks only at gearboxes whose use is "arm"',
+        'looks only at gearboxes whose use is "arm" or is not given',
         "a hub on the same shaft as a sprocket, pulley or gear is taken to belong to it",
         "power.shaft-support covers every other output shaft that has no second bearing",
     ],
 )
 def arm_on_gearbox(ctx: Context) -> Iterator[Finding]:
-    arms = {_inside(p, "base_kit"): g for p, g in gearboxes(ctx.assembly) if g.spec.use == "arm"}
+    arms = {_inside(p, "base_kit"): g for p, g in gearboxes(ctx.assembly) if g.spec.use in ("arm", None)}
     lines = power_model(ctx).lines if arms else []
     for name in ctx.examine(arms):
         for line in lines:
@@ -223,7 +328,18 @@ def arm_on_gearbox(ctx: Context) -> Iterator[Finding]:
                 if not isinstance(r.part, ToothedWheel | TurnedSpacer | TubeSpacer)
                 and _category(r.part) not in passive
             ]
-            if carried and len(bearings) < 2:
+            if not carried or len(bearings) >= 2:
+                continue
+            if arms[name].spec.use is None:
+                yield unresolved(
+                    f"{', '.join(carried)} hangs on the gearbox's own output shaft, and use is not given; an "
+                    "arm there often breaks the shaft",
+                    line.path,
+                    name,
+                    *carried,
+                    fix='say what the gearbox moves, such as use="arm" or use="roller"',
+                )
+            else:
                 yield error(
                     f"{', '.join(carried)} hangs on the gearbox's own output shaft, which arms often break",
                     line.path,
@@ -282,8 +398,31 @@ def current_limit(ctx: Context) -> Iterator[Finding]:
                 f"{part.component.name} has no current limit", placed.path, fix="pass current_limit_a"
             )
             continue
+        free = part.component.value("free_current").value
+        stopped = part.component.value("stall_current").value
+        if free is not None and not limit > free:
+            yield error(
+                f"{part.component.name} cannot turn on {limit:g} A: it takes {free:g} A with no load",
+                placed.path,
+                fix="pass a current_limit_a in the range REV suggests for this motor",
+                measured=limit,
+                limit=free,
+                unit="A",
+            )
+            continue
+        if stopped is not None and limit >= stopped:
+            yield error(
+                f"{part.component.name} {said} {limit:g} A, which protects nothing: stopped, it draws "
+                f"{stopped:g} A at 12 V",
+                placed.path,
+                fix="pass a current_limit_a in the range REV suggests for this motor",
+                measured=limit,
+                limit=stopped,
+                unit="A",
+            )
+            continue
         try:
-            low, high = suggested_current_limit(part.component_id)
+            _, high = suggested_current_limit(part.component_id)
         except MissingDataError:
             yield unresolved(
                 f"{part.component.name} {said} {limit:g} A, and REV suggests no limit to compare it with",
@@ -299,23 +438,15 @@ def current_limit(ctx: Context) -> Iterator[Finding]:
                 placed.path,
                 fix="pass current_limit_a so torque can be checked",
             )
-        elif _never_moves(part.component_id, limit):
-            yield error(
-                f"{part.component.name} cannot turn on {limit:g} A", placed.path, fix=f"use {low:g} A or more"
-            )
-
-
-def _never_moves(motor: str, limit: float) -> bool:
-    try:
-        return MotorCurve.from_catalog(motor).torque_at(0, limit) <= 0
-    except OverloadError:
-        return True
 
 
 def _too_much(path: str, part: Motor | VortexMotor, limit: float, high: float, said: str) -> Finding:
-    lasts: Sourced = stall_time(part.component_id, limit)
-    burns = lasts.value is not None and lasts.value < QUICK_FAILURE
-    detail = f"; stalled at that current it fails in about {lasts.value:g} s" if burns else ""
+    lasts, about = stall_time(part.component_id, limit).value, "about"
+    tested = stall_tests(part.component_id)
+    if lasts is None and tested:  # beyond every test, so it fails sooner than in the hardest one
+        lasts, about = tested[max(tested)].value, "less than"
+    detail = "" if lasts is None else f"; stalled at that current it fails in {about} {lasts:g} s"
+    burns = lasts is not None and lasts < QUICK_FAILURE
     return (error if burns else warning)(
         f"{part.component.name} {said} {limit:g} A, above REV's maximum of {high:g} A{detail}",
         path,

@@ -18,7 +18,7 @@ from frccad.core.interfaces import Bore, Interface, Profile
 from frccad.core.part import Part
 from frccad.parts.bearings import half_hex_bearing
 from frccad.parts.motors import motor
-from frccad.parts.planetary import MaxPlanetary
+from frccad.parts.planetary import MaxPlanetary, Use
 from frccad.parts.sprockets import Sprocket
 from frccad.parts.stock import HexShaft
 from frccad.select.gearbox import (
@@ -31,6 +31,7 @@ from frccad.select.gearbox import (
     train_efficiency,
 )
 from frccad.team.profile import load_profile
+from frccad.units import inch
 
 VORTEX, NEO, NEO2, NEO550 = "rev.neo-vortex", "rev.neo-v1-1", "rev.neo-2-0", "rev.neo-550"
 
@@ -132,6 +133,55 @@ def test_lift_and_brake():
     assert all(o.gearbox.brake == "motor_end" for o in parked.options)
 
 
+def test_the_output_shaft_and_the_motor_must_hold_the_load_too():
+    """A 1/2 in 7075-T6 hex twists for good at about 106 N-m: with a factor of 1.5 it may carry about 71.
+
+    A jam may not pass 71 either, so after three gear sets and the brake at 90 % each, the motor lifts at most
+    71 x 0.66 = 47.
+    """
+    choose = partial(select_gearbox, torque_nm=5, speed_rpm=20, use="climber", hold_unpowered=True)
+    assert choose(hold_torque_nm=44).options
+    over = choose(hold_torque_nm=80)
+    assert not over.options
+    assert "have too weak an output shaft" in {r.why for r in over.rejected}
+    # With a stronger shaft of your own, the gears set the limit: 250 / 2 = 125 N-m in the socket.
+    assert choose(hold_torque_nm=80, shaft_material=None).options
+    # Every option left can lift what it holds.
+    for option in choose(hold_torque_nm=40).options:
+        box = option.gearbox
+        give = MotorCurve.from_catalog(box.motor).torque_at(0, option.current_limit_a)
+        assert give * box.ratio * 0.9 ** gear_sets(box) >= 40
+
+
+def test_options_pass_the_checks():
+    """What the selector offers, the checks accept."""
+    move = Move.lift(mass_kg=55, drum_diameter=25, travel=500, seconds=3)
+    lifts = select_gearbox(move=move, use="lift", hold_unpowered=True)  # type: ignore[arg-type]
+    rollers = select_gearbox(torque_nm=3, speed_rpm=500, use="roller")
+    clean = [o.gearbox for o in (*lifts.options[:4], *rollers.options[:4]) if not o.warnings]
+    assert len(clean) > 4
+    for box in clean:
+        report = check(drive(box))
+        for name in ("stack", "torque", "brake"):
+            assert found(report, f"power.planetary-{name}") == [], box.title
+
+
+def test_the_load_is_a_size_without_a_direction():
+    down = Move(0.01, 360, 1, load_torque_nm=-6.7)
+    helped = select_gearbox(move=down, use="climber", hold_unpowered=True)
+    assert helped.best.gearbox.load_torque_nm == 6.7
+    assert select_gearbox(torque_nm=2, speed_rpm=600, hold_torque_nm=0).best.gearbox.load_torque_nm == 0
+    assert select_gearbox(torque_nm=2, speed_rpm=600).best.gearbox.load_torque_nm is None
+    for wrong in (-20, math.nan):
+        with pytest.raises(ValueError, match="hold_torque_nm"):
+            select_gearbox(torque_nm=2, speed_rpm=600, hold_torque_nm=wrong)
+
+
+def test_unknown_use_is_refused():
+    with pytest.raises(ValueError, match="'climber'"):
+        select_gearbox(torque_nm=2, speed_rpm=600, use="turret")  # type: ignore[arg-type]
+
+
 def test_limits_on_size_mass_and_direction(rev_cad):  # noqa: F811
     choose = partial(select_gearbox, torque_nm=4, speed_rpm=500)
     every = choose()
@@ -212,7 +262,7 @@ def test_a_good_drive_passes_every_check():
         ("power.planetary-stack", {"stages": (4, 5)}, "error", "wrong order"),
         ("power.planetary-stack", {"stages": (9, 9)}, "warning", "does not recommend"),
         ("power.planetary-stack", {"stages": (9, 5, 4)}, "error", "does not allow"),
-        ("power.planetary-stack", {"stages": (2, 5)}, "warning", "not published"),
+        ("power.planetary-stack", {"stages": (2, 5)}, "unresolved", "not published"),
         ("power.planetary-torque", {"stages": (9, 4, 4)}, "error", "stays twisted"),
         ("power.planetary-torque", {"stages": (9, 4, 4), "current_limit_a": 60}, "error", "4:1"),
         ("power.planetary-torque", {"current_limit_a": None}, "unresolved", "no current limit"),
@@ -225,6 +275,31 @@ def test_a_good_drive_passes_every_check():
             "may hold 16.9",
         ),
         ("power.motor-current-limit", {"current_limit_a": 75}, "warning", "above REV's maximum"),
+        # A NEO at 40 A gives 2.6 x 38.2 / 103.2 = 0.962 N-m; x 20 with 0.9 lost twice is 15.6 N-m.
+        ("power.planetary-torque", {"use": "arm", "load_torque_nm": 15.7}, "error", "gives 15.6 N-m"),
+        ("power.planetary-torque", {"load_torque_nm": 15.7}, "error", "cannot move the load"),
+        ("power.planetary-torque", {"use": "elevator"}, "unresolved", "load is not given"),
+        ("power.planetary-torque", {"use": None}, "unresolved", "load is not given"),
+        # The shaft yields at about 106 N-m and may carry 71; gears and brake alone would hold 120.
+        (
+            "power.planetary-brake",
+            {"stages": (5, 5, 4), "brake": "motor_end", "use": "climber", "load_torque_nm": 80},
+            "error",
+            "may carry 71 N-m",
+        ),
+        # 80 % of 60 N-m through 5:1 is 9.6 N-m to unlock the brake.
+        (
+            "power.planetary-brake",
+            {"stages": (5,), "brake": "motor_end", "use": "climber", "load_torque_nm": 60},
+            "error",
+            "needs 9.60 N-m to release",
+        ),
+        (
+            "power.planetary-brake",
+            {"brake": "motor_end", "use": "climber", "load_torque_nm": 5, "current_limit_a": None},
+            "unresolved",
+            "can release the brake",
+        ),
     ],
 )
 def test_planted_faults(check_id, changes, severity, words):
@@ -233,13 +308,29 @@ def test_planted_faults(check_id, changes, severity, words):
 
 
 def test_a_good_brake_passes():
-    climber = replace(GOOD, brake="motor_end", use="climber", load_torque_nm=20)
-    assert found(check(drive(climber)), "power.planetary-brake") == []
+    climber = replace(GOOD, brake="motor_end", use="climber", load_torque_nm=13)
+    report = check(drive(climber))
+    assert found(report, "power.planetary-brake") == []
+    assert found(report, "power.planetary-torque") == []
 
 
-def arm_drive(*, by_chain: bool, bearings: int) -> Assembly:
+def test_a_gearbox_without_its_shaft_is_unresolved():
+    """Most often the shaft is the weakest part, so leaving it out may not look like a pass."""
+    climber = replace(GOOD, brake="motor_end", use="climber", load_torque_nm=13)
+    bare = Assembly("bench")
+    bare.add(climber.assembly(), "gearbox", at=Frame.identity())
+    for name in ("power.planetary-torque", "power.planetary-brake"):
+        assert found(check(bare), name) == [
+            ("unresolved", "cannot check the twist of the output shaft: no shaft is joined to the gearbox")
+        ]
+    own = Assembly("bench")
+    own.add(replace(climber, output_shaft=inch(3)).assembly(), "gearbox", at=Frame.identity())
+    assert found(check(own), "power.planetary-brake") == []
+
+
+def arm_drive(*, by_chain: bool, bearings: int, use: Use | None = "arm") -> Assembly:
     """An arm hub, or a sprocket for a chain to the arm, on the gearbox's output shaft."""
-    a = drive(replace(GOOD, use="arm"), supported=bearings > 0)
+    a = drive(replace(GOOD, use=use), supported=bearings > 0)
     if bearings > 1:
         a.on_shaft(a.add(half_hex_bearing(), "inner")["bore"], a.nodes["shaft"]["axis"], at=30)
     wheel = Sprocket(component_id="rev.25-sprocket", teeth=16, bore="1/2 in hex", part_number="REV-21-2016")
@@ -267,6 +358,9 @@ def test_an_arm_may_not_hang_on_the_gearbox():
     assert "rider" in hung[0][1]
     assert found(check(arm_drive(by_chain=False, bearings=2)), "power.arm-on-gearbox") == []
     assert found(check(arm_drive(by_chain=True, bearings=1)), "power.arm-on-gearbox") == []
+    unsaid = found(check(arm_drive(by_chain=False, bearings=1, use=None)), "power.arm-on-gearbox")
+    assert [s for s, _ in unsaid] == ["unresolved"]
+    assert found(check(arm_drive(by_chain=False, bearings=1, use="roller")), "power.arm-on-gearbox") == []
 
 
 def test_a_shaft_of_unknown_strength_is_unresolved():
@@ -286,3 +380,30 @@ def test_neo_550_left_at_the_default_limit_is_an_error():
     b = Assembly("bench")
     b.add(motor(NEO550, current_limit_a=30), "small", at=Frame.identity())
     assert found(check(b), "power.motor-current-limit") == []
+
+
+@pytest.mark.parametrize(
+    ("which", "amps", "severity", "words"),
+    [  # REV's locked rotor test of the NEO 550: 27 s at 40 A, 5.5 s at 60 A, 2 s at 80 A
+        (NEO550, 81, "error", "less than 2 s"),
+        (NEO550, 99, "error", "less than 2 s"),
+        (NEO550, 80, "error", "about 2 s"),
+        # At or above the current of a stopped motor at 12 V, a limit does nothing.
+        (NEO550, 100, "error", "protects nothing"),
+        (NEO, 105, "error", "protects nothing"),
+        (NEO2, 200, "error", "protects nothing"),
+        (NEO, 61, "warning", "above REV's maximum"),
+        (NEO2, 40, "unresolved", "suggests no limit"),
+        # At or below free current nothing is left to push with.
+        (NEO, 0, "error", "cannot turn"),
+        (NEO, 1.8, "error", "cannot turn"),
+        (NEO2, 1, "error", "cannot turn"),
+        (NEO, math.nan, "error", "cannot turn"),
+    ],
+)
+def test_every_wrong_limit_is_found(which, amps, severity, words):
+    a = Assembly("bench")
+    a.add(motor(which, current_limit_a=amps), "motor", at=Frame.identity())
+    ((said, message),) = found(check(a), "power.motor-current-limit")
+    assert said == severity
+    assert words in message

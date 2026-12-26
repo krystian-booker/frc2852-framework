@@ -15,6 +15,7 @@ from frccad.calc.motors import (
     MotorCurve,
     OverloadError,
     require_same_constants,
+    stall_tests,
     stall_time,
     suggested_current_limit,
     time_to_move,
@@ -108,6 +109,9 @@ def test_current_limits_come_from_rev():
     assert suggested_current_limit(NEO) == (40, 60)
     assert stall_time(NEO550, 80).value == pytest.approx(2)  # REV's locked rotor test
     assert not stall_time(VORTEX, 80).known  # never tested, so never claimed
+    assert {amps: s.value for amps, s in stall_tests(NEO550).items()} == {40: 27, 60: 5.5, 80: 2}
+    assert not stall_time(NEO550, 81).known
+    assert stall_tests(VORTEX) == {}
 
 
 # Moving a load ---------------------------------------------------------------------------------------------
@@ -160,6 +164,11 @@ def test_controllers():
     with pytest.raises(ValueError, match="not a motor controller"):
         how_to_drive(NEO, "rev.maxplanetary-base-kit")
     assert [d.controller for d in controllers_for(VORTEX)] == ["rev.spark-flex", "rev.spark-max"]
+    for motor_id, adapter in ((VORTEX, "rev.vortex-solo-adapter"), (NEO, "rev.flex-dock")):
+        alone = how_to_drive(motor_id, adapter)  # it only joins a motor to a controller
+        assert not alone.ok
+        assert "adapter, not a controller" in alone.reason
+        assert adapter not in {d.controller for d in controllers_for(motor_id)}
     with pytest.raises(ValueError, match="solo-adapter"):
         motor(VORTEX, controller="rev.spark-max")
 
@@ -214,6 +223,21 @@ def test_shafts():
         motor(VORTEX, shaft="nine")
     with pytest.raises(MissingDataError):
         motor(VORTEX, shaft="maxswerve").interface("output")
+
+
+def test_a_shaft_cut_shorter():
+    """REV's drawing: the NEO's shaft ends 35 mm from its face, past a pilot 3.5 mm high or less."""
+    whole, cut = motor(NEO), Motor(component_id=NEO, shaft_cut_to=22)
+    assert isinstance(whole, Motor)
+    shaft = cut.interface("output").spec
+    assert isinstance(shaft, Shaft)
+    assert shaft.length == 22
+    assert (whole.bounds()[1][2], cut.bounds()[1][2]) == pytest.approx((35, 22), abs=0.05)
+    assert cut.key != whole.key
+    assert "cut to 22 mm" in cut.description
+    for wrong in (36, 1, -5, math.nan):
+        with pytest.raises(ValueError, match="can be cut to"):
+            Motor(component_id=NEO, shaft_cut_to=wrong)
 
 
 def test_a_bare_vortex_has_nothing_to_bolt_to():

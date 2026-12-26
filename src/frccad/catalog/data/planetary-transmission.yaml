@@ -113,24 +113,25 @@
       sources: {s1: {url: 'https://docs.revrobotics.com/ion-build/build-guides/maxplanetary-gearbox-assembly/neo-and-other-500-motors',
           kind: manual, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/maxplanetary-system-kit/', kind: product_page,
           retrieved: 2026-12-25}}, values: {hex_key: {value: 0.15625, unit: in, status: manufacturer_verified, source: s1, note: 5/32
-            in}}, options: [{cartridges_including_brake: 0, screw: 10-32 x 0.5 in socket head, screw_length_in: 0.5, quantity: 2, in_base_kit: true,
-          gearbox_length_in: 1.5, status: manufacturer_verified, source: s1}, {cartridges_including_brake: 1, screw: 10-32 x 1.0 in
-            socket head, screw_length_in: 1.0, quantity: 2, in_base_kit: true, gearbox_length_in: 2.0, status: manufacturer_verified,
-          source: s1}, {cartridges_including_brake: 2, screw: 10-32 x 1.5 in socket head, screw_length_in: 1.5, quantity: 2, in_base_kit: true,
-          gearbox_length_in: 2.5, status: manufacturer_verified, source: s1}, {cartridges_including_brake: 3, screw: 10-32 x 2.0 in
-            socket head, screw_length_in: 2.0, quantity: 2, in_base_kit: true, gearbox_length_in: 3.0, status: manufacturer_verified,
-          source: s1}, {cartridges_including_brake: 4, screw: 10-32 x 2.5 in socket head, screw_length_in: 2.5, quantity: 2, in_base_kit: false,
-          gearbox_length_in: 3.5, status: manufacturer_verified, source: s1}], unknown: [tightening_torque], notes: '4 = three reductions
-        plus the brake cartridge. The 3.5 in total length for 4 cartridges is the published 0.5 in step continued, not a published figure.'},
-    {id: rev.maxplanetary-brake-cartridge, category: gear_stage, name: 'MAXPlanetary 1:1 Brake Cartridge (mechanical no-back)', manufacturer: REV
-        Robotics, part_number: REV-21-2131, product_url: 'https://www.revrobotics.com/rev-21-2131/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2131.STEP',
-      datasheet_url: 'https://revrobotics.com/content/docs/REV-21-2131-DR.PDF', sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2131/',
-          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://revrobotics.com/content/docs/REV-21-2131-DR.PDF', kind: drawing,
-          retrieved: 2026-12-25}, s3: {url: 'https://docs.revrobotics.com/ion-build/motion/maxplanetary-system/system-features', kind: manual,
-          retrieved: 2026-12-25}}, values: {ratio: {value: 1, unit: ratio, status: manufacturer_verified, source: s1}, mass: {value: 154,
-          unit: g, status: manufacturer_verified, source: s1}, static_output_torque_no_failure: {value: 1200, unit: N*m, status: manufacturer_verified,
-          source: s1}, working_output_torque: {value: 16.95, unit: N*m, status: manufacturer_verified, source: s1, note: 150 in-lb.
-            This is the number to design to}, unlock_torque_fraction_of_load: {value: 0.8, unit: ratio, status: manufacturer_verified,
+            in}, motor_screw_length: {value: 0.5, unit: in, status: manufacturer_verified, source: s1, note: two 10-32 socket head screws
+            hold a NEO to the universal input stage. No kit contents list includes them}}, options: [{cartridges_including_brake: 0,
+          screw: 10-32 x 0.5 in socket head, screw_length_in: 0.5, quantity: 2, in_base_kit: true, gearbox_length_in: 1.5, status: manufacturer_verified,
+          source: s1}, {cartridges_including_brake: 1, screw: 10-32 x 1.0 in socket head, screw_length_in: 1.0, quantity: 2, in_base_kit: true,
+          gearbox_length_in: 2.0, status: manufacturer_verified, source: s1}, {cartridges_including_brake: 2, screw: 10-32 x 1.5 in
+            socket head, screw_length_in: 1.5, quantity: 2, in_base_kit: true, gearbox_length_in: 2.5, status: manufacturer_verified,
+          source: s1}, {cartridges_including_brake: 3, screw: 10-32 x 2.0 in socket head, screw_length_in: 2.0, quantity: 2, in_base_kit: true,
+          gearbox_length_in: 3.0, status: manufacturer_verified, source: s1}, {cartridges_including_brake: 4, screw: 10-32 x 2.5 in
+            socket head, screw_length_in: 2.5, quantity: 2, in_base_kit: false, gearbox_length_in: 3.5, status: manufacturer_verified,
+          source: s1}], unknown: [tightening_torque], notes: '4 = three reductions plus the brake cartridge. The 3.5 in total length
+        for 4 cartridges is the published 0.5 in step continued, not a published figure.'}, {id: rev.maxplanetary-brake-cartridge, category: gear_stage,
+      name: 'MAXPlanetary 1:1 Brake Cartridge (mechanical no-back)', manufacturer: REV Robotics, part_number: REV-21-2131, product_url: 'https://www.revrobotics.com/rev-21-2131/',
+      cad_url: 'https://revrobotics.com/content/cad/REV-21-2131.STEP', datasheet_url: 'https://revrobotics.com/content/docs/REV-21-2131-DR.PDF',
+      sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2131/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://revrobotics.com/content/docs/REV-21-2131-DR.PDF',
+          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://docs.revrobotics.com/ion-build/motion/maxplanetary-system/system-features',
+          kind: manual, retrieved: 2026-12-25}}, values: {ratio: {value: 1, unit: ratio, status: manufacturer_verified, source: s1},
+        mass: {value: 154, unit: g, status: manufacturer_verified, source: s1}, static_output_torque_no_failure: {value: 1200, unit: N*m,
+          status: manufacturer_verified, source: s1}, working_output_torque: {value: 16.95, unit: N*m, status: manufacturer_verified,
+          source: s1, note: 150 in-lb. This is the number to design to}, unlock_torque_fraction_of_load: {value: 0.8, unit: ratio, status: manufacturer_verified,
           source: s1, note: the motor needs about 80 % of the load torque to release the brake}, stack_pitch: {value: 12.7, unit: mm,
           status: manufacturer_verified, source: s2}, length_including_splines: {value: 16.2, unit: mm, status: manufacturer_verified,
           source: s2}, width: {value: 61.9, unit: mm, status: manufacturer_verified, source: s2}, height: {value: 50.8, unit: mm, status: manufacturer_verified,
@@ -145,94 +146,115 @@
           kind: cad, retrieved: 2026-12-25}}, values: {body_length: {value: 19.05, unit: mm, status: measured_from_cad, source: s3},
         static_failure_torque: {value: 250, unit: N*m, status: manufacturer_verified, source: s1, note: 2213 in-lb}, socket_across_flats: {
           value: 0.5, unit: in, status: manufacturer_verified, source: s1}, socket_depth: {value: 0.438, unit: in, status: manufacturer_verified,
-          source: s1}}, interfaces: [{name: face_mount, kind: hole_pattern, values: {bolt_circle: {value: 2.0, unit: in, status: manufacturer_verified,
-              source: s1}, hole_xy: {value: [[25.4, 0], [-17.96, 17.96], [-25.4, 0], [17.96, -17.96]], unit: mm, status: measured_from_cad,
-              source: s3, note: 'x to the right, y up, looking at the output face'}, max_screw_depth: {value: 15.1, unit: mm, status: measured_from_cad,
+          source: s1}, retaining_screw_seat_depth: {value: 12.39, unit: mm, status: measured_from_cad, source: s3, note: 'from the output
+            face to where the head of the shaft''s retaining screw sits, in an 11.1 mm pocket open to the back'}}, interfaces: [{name: face_mount,
+          kind: hole_pattern, values: {bolt_circle: {value: 2.0, unit: in, status: manufacturer_verified, source: s1}, hole_xy: {value: [
+                [25.4, 0], [-17.96, 17.96], [-25.4, 0], [17.96, -17.96]], unit: mm, status: measured_from_cad, source: s3, note: 'x
+                to the right, y up, looking at the output face'}, max_screw_depth: {value: 15.1, unit: mm, status: measured_from_cad,
               source: s3}}, count: 4, hole: 10-32 tapped}, {name: assembly_screws, kind: hole_pattern, values: {hole_xy: {value: [[
-                  26.99, 21.43], [-26.99, -21.43]], unit: mm, status: measured_from_cad, source: s3, note: same frame as face_mount}},
-          count: 2, hole: '10-32 tapped, joins the stack'}, {name: side_mount, kind: hole_row, values: {max_screw_depth: {value: 8.6,
-              unit: mm, status: measured_from_cad, source: s3, note: the centre hole is the shallowest; the outer two are 12.0 mm}},
-          count: 3, hole: 10-32 tapped}], unknown: [bearing_part_number, radial_load_rating, thrust_load_rating, price, mass]}, {id: rev.maxplanetary-universal-input-v1,
+                  26.99, 21.43], [-26.99, -21.43]], unit: mm, status: measured_from_cad, source: s3, note: same frame as face_mount},
+            max_screw_depth: {value: 12.7, unit: mm, status: measured_from_cad, source: s3, note: tapped from the back face}}, count: 2,
+          hole: '10-32 tapped, joins the stack'}, {name: side_mount, kind: hole_row, values: {max_screw_depth: {value: 8.6, unit: mm,
+              status: measured_from_cad, source: s3, note: the centre hole is the shallowest; the outer two are 12.0 mm}}, count: 3,
+          hole: 10-32 tapped}], unknown: [bearing_part_number, radial_load_rating, thrust_load_rating, price, mass]}, {id: rev.maxplanetary-universal-input-v1,
       category: gearbox, name: 'MAXPlanetary Universal Input Stage (V1, in the base kit)', manufacturer: REV Robotics, part_number: REV-21-2106,
       product_url: 'https://www.revrobotics.com/maxplanetary-system-kit/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2106.STEP',
       datasheet_url: 'https://revrobotics.com/content/docs/REV-21-2106-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/maxplanetary-system-kit/',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://revrobotics.com/content/docs/REV-21-2106-DR.pdf', kind: drawing,
           retrieved: 2026-12-25}, s3: {url: 'https://revrobotics.com/content/cad/REV-21-2106.STEP', kind: cad, retrieved: 2026-12-25}},
       values: {length: {value: 0.75, unit: in, status: manufacturer_verified, source: s2}, tab_thickness: {value: 0.125, unit: in, status: manufacturer_verified,
-          source: s2}}, interfaces: [{name: neo_mount, kind: bolt_circle, values: {diameter: {value: 50.8, unit: mm, status: measured_from_cad,
-              source: s3}, clocking: {value: 33.7, unit: deg, status: measured_from_cad, source: s3, note: 'from the 61.9 mm width axis,
-                clockwise looking at the output face: holes at (-21.14, 14.09) and (21.14, -14.09)'}}, count: 2, hole: 5.0 mm through},
-        {name: 550_mount, kind: bolt_circle, values: {diameter: {value: 25.0, unit: mm, status: measured_from_cad, source: s3}, clocking: {
-              value: 0, unit: deg, status: measured_from_cad, source: s3}}, count: 2, hole: 3.2 mm through}, {name: 775_mount, kind: bolt_circle,
-          values: {diameter: {value: 29.0, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: 4.3 mm through}, {name: pilot,
-          kind: bore, values: {diameter: {value: 19.1, unit: mm, status: measured_from_cad, source: s3}}}], unknown: [mass, price],
-      notes: Holds a NEO with only two screws.}, {id: rev.maxplanetary-universal-input-v2, category: gearbox, name: MAXPlanetary Universal
-        Input Stage V2, manufacturer: REV Robotics, part_number: REV-21-2146, product_url: 'https://www.revrobotics.com/rev-21-2146/',
+          source: s2}, motor_tab_thickness: {value: 3.175, unit: mm, status: measured_from_cad, source: s3, note: under the heads of
+            the motor screws}, screw_ear_thickness: {value: 3.175, unit: mm, status: measured_from_cad, source: s3, note: 'under the
+            heads of the two long screws, at the side that meets the first cartridge'}, screw_pocket_diameter: {value: 8.43, unit: mm,
+          status: measured_from_cad, source: s3, note: round the heads of the motor screws}}, interfaces: [{name: neo_mount, kind: bolt_circle,
+          values: {diameter: {value: 50.8, unit: mm, status: measured_from_cad, source: s3}, clocking: {value: 33.7, unit: deg, status: measured_from_cad,
+              source: s3, note: 'from the 61.9 mm width axis, clockwise looking at the output face: holes at (-21.14, 14.09) and (21.14,
+                -14.09)'}}, count: 2, hole: 5.0 mm through}, {name: 550_mount, kind: bolt_circle, values: {diameter: {value: 25.0, unit: mm,
+              status: measured_from_cad, source: s3}, clocking: {value: 0, unit: deg, status: measured_from_cad, source: s3}}, count: 2,
+          hole: 3.2 mm through}, {name: 775_mount, kind: bolt_circle, values: {diameter: {value: 29.0, unit: mm, status: measured_from_cad,
+              source: s3}}, count: 2, hole: 4.3 mm through}, {name: pilot, kind: bore, values: {diameter: {value: 19.1, unit: mm, status: measured_from_cad,
+              source: s3}}}], unknown: [mass, price], notes: Holds a NEO with only two screws.}, {id: rev.maxplanetary-universal-input-v2,
+      category: gearbox, name: MAXPlanetary Universal Input Stage V2, manufacturer: REV Robotics, part_number: REV-21-2146, product_url: 'https://www.revrobotics.com/rev-21-2146/',
       cad_url: 'https://revrobotics.com/content/cad/REV-21-2146.STEP', datasheet_url: 'https://revrobotics.com/content/docs/REV-21-2146-DR.PDF',
       sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2146/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://revrobotics.com/content/docs/REV-21-2146-DR.PDF',
           kind: drawing, retrieved: 2026-12-25}, c46: {url: 'https://revrobotics.com/content/cad/REV-21-2146.STEP', kind: cad, retrieved: 2026-12-25}},
       values: {mass: {value: 57, unit: g, status: manufacturer_verified, source: s1}, length: {value: 19.1, unit: mm, status: manufacturer_verified,
-          source: s1}, tab_thickness: {value: 6.4, unit: mm, status: manufacturer_verified, source: s1}}, interfaces: [{name: motor_2in,
-          kind: bolt_circle, values: {diameter: {value: 50.8, unit: mm, status: manufacturer_verified, source: s2}, clocking: {value: 45,
-              unit: deg, status: measured_from_cad, source: c46}}, hole: 5.0 mm through, count: 2}, {name: motor_1p375in, kind: bolt_circle,
-          values: {diameter: {value: 34.9, unit: mm, status: manufacturer_verified, source: s2}}, hole: 5.0 mm through}, {name: motor_775,
-          kind: bolt_circle, values: {diameter: {value: 29.0, unit: mm, status: manufacturer_verified, source: s2}}, count: 2, hole: 4.3
-            mm through}, {name: motor_550, kind: bolt_circle, values: {diameter: {value: 25.0, unit: mm, status: manufacturer_verified,
-              source: s2}, clocking: {value: 0, unit: deg, status: measured_from_cad, source: c46}}, count: 2, hole: 3.2 mm through},
-        {name: pilot, kind: bore, values: {diameter: {value: 19.1, unit: mm, status: manufacturer_verified, source: s2}}}, {name: side_mount,
-          kind: hole_row, values: {pitch: {value: 0.5, unit: in, status: manufacturer_verified, source: s1}, top_x: {value: [0, 12.7],
-              unit: mm, status: measured_from_cad, source: c46, note: in the frame of the output stage's hole_xy}, bottom_x: {value: [
-                -12.7, 0], unit: mm, status: measured_from_cad, source: c46}}, hole: '10-32 tapped, two sides'}], prices: [{value: 12.0,
-          currency: USD, source: s1, retrieved: 2026-12-25}], notes: 'REV lists NEO 2.0, NEO 1.1/1.0, Kraken X60/X44, Pulsar 775 and
-        CIM as direct fits; NEO 550 needs REV-21-2117. The tab at the motor holes is 3.175 mm thick; the listed 6.4 mm is the screw
-        ear.'}, {id: rev.maxplanetary-vortex-input-kit, category: gearbox, name: Vortex MAXPlanetary Input Kit, manufacturer: REV Robotics,
-      part_number: REV-21-2130, product_url: 'https://www.revrobotics.com/rev-21-2130/', cad_url: 'https://revrobotics.com/content/cad/NEO-Vortex-Moter-and-SPARK-Flex-Motor-Controller-with-8mm-Shaft.STEP',
+          source: s1}, tab_thickness: {value: 6.4, unit: mm, status: manufacturer_verified, source: s1}, motor_tab_thickness: {value: 3.175,
+          unit: mm, status: measured_from_cad, source: c46, note: under the heads of the motor screws}, screw_ear_thickness: {value: 6.35,
+          unit: mm, status: measured_from_cad, source: c46, note: 'under the heads of the two long screws, at the side that meets the
+            first cartridge'}, screw_pocket_diameter: {value: 8.43, unit: mm, status: measured_from_cad, source: c46, note: round the
+            heads of the motor screws}}, interfaces: [{name: motor_2in, kind: bolt_circle, values: {diameter: {value: 50.8, unit: mm,
+              status: manufacturer_verified, source: s2}, clocking: {value: 45, unit: deg, status: measured_from_cad, source: c46}},
+          hole: 5.0 mm through, count: 2}, {name: motor_1p375in, kind: bolt_circle, values: {diameter: {value: 34.9, unit: mm, status: manufacturer_verified,
+              source: s2}}, hole: 5.0 mm through}, {name: motor_775, kind: bolt_circle, values: {diameter: {value: 29.0, unit: mm, status: manufacturer_verified,
+              source: s2}}, count: 2, hole: 4.3 mm through}, {name: motor_550, kind: bolt_circle, values: {diameter: {value: 25.0, unit: mm,
+              status: manufacturer_verified, source: s2}, clocking: {value: 0, unit: deg, status: measured_from_cad, source: c46}},
+          count: 2, hole: 3.2 mm through}, {name: pilot, kind: bore, values: {diameter: {value: 19.1, unit: mm, status: manufacturer_verified,
+              source: s2}}}, {name: side_mount, kind: hole_row, values: {pitch: {value: 0.5, unit: in, status: manufacturer_verified,
+              source: s1}, top_x: {value: [0, 12.7], unit: mm, status: measured_from_cad, source: c46, note: in the frame of the output
+                stage's hole_xy}, bottom_x: {value: [-12.7, 0], unit: mm, status: measured_from_cad, source: c46}}, hole: '10-32 tapped,
+            two sides'}], prices: [{value: 12.0, currency: USD, source: s1, retrieved: 2026-12-25}], notes: 'REV lists NEO 2.0, NEO
+        1.1/1.0, Kraken X60/X44, Pulsar 775 and CIM as direct fits; NEO 550 needs REV-21-2117. The tab at the motor holes is 3.175 mm
+        thick; the listed 6.4 mm is the screw ear.'}, {id: rev.maxplanetary-vortex-input-kit, category: gearbox, name: Vortex MAXPlanetary
+        Input Kit, manufacturer: REV Robotics, part_number: REV-21-2130, product_url: 'https://www.revrobotics.com/rev-21-2130/', cad_url: 'https://revrobotics.com/content/cad/NEO-Vortex-Moter-and-SPARK-Flex-Motor-Controller-with-8mm-Shaft.STEP',
       sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2130/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://docs.revrobotics.com/ion-build/build-guides/maxplanetary-gearbox-assembly/neo-vortex',
-          kind: manual, retrieved: 2026-12-25}, c28: {url: 'https://www.revrobotics.com/content/cad/REV-21-2128.STEP', kind: cad, retrieved: 2026-12-25}},
-      values: {mass_total: {value: 94, unit: g, status: manufacturer_verified, source: s1}, shaft_coupler_mass: {value: 51, unit: g,
-          status: manufacturer_verified, source: s1}, mass: {value: 94, unit: g, status: manufacturer_verified, source: s1, note: kit
-            total}, mounting_screw: {value: four 10-32 x 5/16 socket head, unit: text, status: manufacturer_verified, source: s1}, input_stage_length: {
-          value: 7.0, unit: mm, status: measured_from_cad, source: c28}}, prices: [{value: 17.5, currency: USD, source: s1, retrieved: 2026-12-25}],
-      notes: 'Contents: stainless coupler REV-21-2127 (replaces the Vortex shaft), input stage REV-21-2128, shaft end screw REV-21-2805,
-        four 10-32 x 5/16 in screws. Kits sold after November 2024 may have a shallow coupler and need spacer REV-21-3249 (included
-        from 10 March 2025; printable STL at https://revrobotics.com/content/docs/Spacer_REV21-2130.STL). The cad_url is the assembly
-        REV links from this page; no STEP of the kit alone was found (REV-21-2130.STEP returns 404). Contains REV-21-2127 coupler, REV-21-2128
-        input stage, REV-21-2805 end screw. This input stage has no side mounting holes, and its motor tab is 2.05 mm thick. STEP files
-        exist for REV-21-2128 and REV-21-2127.', interfaces: [{name: motor_mount, kind: bolt_circle, values: {diameter: {value: 50.8,
-              unit: mm, status: measured_from_cad, source: c28}, clocking: {value: 45, unit: deg, status: measured_from_cad, source: c28}},
-          count: 4, hole: 5.0 mm through}, {name: pilot, kind: bore, values: {diameter: {value: 28.575, unit: mm, status: measured_from_cad,
-              source: c28}}}]}, {id: rev.maxplanetary-neo-2-input-kit, category: gearbox, name: NEO 2.0 MAXPlanetary Input Kit, manufacturer: REV
-        Robotics, part_number: REV-21-2147, product_url: 'https://www.revrobotics.com/rev-21-2147/', sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2147/',
-          kind: product_page, retrieved: 2026-12-25}}, prices: [{value: 15.25, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [
-        mass], notes: Universal Input Stage V2 (REV-21-2146) plus 15T spline coupler (REV-21-2138).}, {id: rev.maxplanetary-neo-550-input-kit,
-      category: gearbox, name: MAXPlanetary 550 Input Kit, manufacturer: REV Robotics, part_number: REV-21-2117, product_url: 'https://www.revrobotics.com/rev-21-2117/',
-      cad_url: 'https://revrobotics.com/content/cad/REV-21-2117.STEP', datasheet_url: 'https://revrobotics.com/content/docs/REV-21-2117-DR.pdf',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2117/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://revrobotics.com/content/docs/REV-21-2116-DR.pdf',
-          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://docs.revrobotics.com/ion-build/build-guides/maxplanetary-gearbox-assembly/neo-550-and-550-sized-motors',
+          kind: manual, retrieved: 2026-12-25}, c28: {url: 'https://www.revrobotics.com/content/cad/REV-21-2128.STEP', kind: cad, retrieved: 2026-12-25},
+        stl: {url: 'https://revrobotics.com/content/docs/Spacer_REV21-2130.STL', kind: cad, retrieved: 2026-12-25}}, values: {mass_total: {
+          value: 94, unit: g, status: manufacturer_verified, source: s1}, shaft_coupler_mass: {value: 51, unit: g, status: manufacturer_verified,
+          source: s1}, mass: {value: 94, unit: g, status: manufacturer_verified, source: s1, note: kit total}, mounting_screw: {value: four
+            10-32 x 5/16 socket head, unit: text, status: manufacturer_verified, source: s1}, input_stage_length: {value: 7.0, unit: mm,
+          status: measured_from_cad, source: c28}, screw_ear_thickness: {value: 3.17, unit: mm, status: measured_from_cad, source: c28,
+          note: 'under the heads of the two long screws, at the side that meets the first cartridge'}, screw_pocket_diameter: {value: 9.52,
+          unit: mm, status: measured_from_cad, source: c28, note: round the heads of the two long screws}, motor_spacer_thickness: {
+          value: 1.0, unit: mm, status: measured_from_cad, source: stl, note: 'spacer REV-21-3249, between the SPARK Flex or Solo Adapter
+            and the input stage'}, motor_spacer_round: {value: 60.5, unit: mm, status: measured_from_cad, source: stl}, motor_spacer_flats: {
+          value: 50.8, unit: mm, status: measured_from_cad, source: stl}, motor_spacer_bore: {value: 31.5, unit: mm, status: measured_from_cad,
+          source: stl}}, prices: [{value: 17.5, currency: USD, source: s1, retrieved: 2026-12-25}], notes: 'Contents: stainless coupler
+        REV-21-2127 (replaces the Vortex shaft), input stage REV-21-2128, shaft end screw REV-21-2805, four 10-32 x 5/16 in screws.
+        Kits sold after November 2024 may have a shallow coupler and need spacer REV-21-3249 (included from 10 March 2025; printable
+        STL at https://revrobotics.com/content/docs/Spacer_REV21-2130.STL). The cad_url is the assembly REV links from this page; no
+        STEP of the kit alone was found (REV-21-2130.STEP returns 404). Contains REV-21-2127 coupler, REV-21-2128 input stage, REV-21-2805
+        end screw. This input stage has no side mounting holes, and its motor tab is 2.05 mm thick. STEP files exist for REV-21-2128
+        and REV-21-2127.', interfaces: [{name: motor_mount, kind: bolt_circle, values: {diameter: {value: 50.8, unit: mm, status: measured_from_cad,
+              source: c28}, clocking: {value: 45, unit: deg, status: measured_from_cad, source: c28}}, count: 4, hole: 5.0 mm through},
+        {name: pilot, kind: bore, values: {diameter: {value: 28.575, unit: mm, status: measured_from_cad, source: c28}}}]}, {id: rev.maxplanetary-neo-2-input-kit,
+      category: gearbox, name: NEO 2.0 MAXPlanetary Input Kit, manufacturer: REV Robotics, part_number: REV-21-2147, product_url: 'https://www.revrobotics.com/rev-21-2147/',
+      sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2147/', kind: product_page, retrieved: 2026-12-25}}, prices: [{value: 15.25,
+          currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: Universal Input Stage V2 (REV-21-2146) plus 15T
+        spline coupler (REV-21-2138).}, {id: rev.maxplanetary-neo-550-input-kit, category: gearbox, name: MAXPlanetary 550 Input Kit,
+      manufacturer: REV Robotics, part_number: REV-21-2117, product_url: 'https://www.revrobotics.com/rev-21-2117/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2117.STEP',
+      datasheet_url: 'https://revrobotics.com/content/docs/REV-21-2117-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2117/',
+          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://revrobotics.com/content/docs/REV-21-2116-DR.pdf', kind: drawing,
+          retrieved: 2026-12-25}, s3: {url: 'https://docs.revrobotics.com/ion-build/build-guides/maxplanetary-gearbox-assembly/neo-550-and-550-sized-motors',
           kind: manual, retrieved: 2026-12-25}}, values: {mass: {value: 13.6, unit: g, status: manufacturer_verified, source: s1}, motor_shaft_diameter: {
           value: 0.125, unit: in, status: manufacturer_verified, source: s1}, adapter_outer_diameter: {value: 8.0, unit: mm, status: manufacturer_verified,
           source: s1}, keyway_width: {value: 2.0, unit: mm, status: manufacturer_verified, source: s1}, motor_spacer_thickness: {value: 3.0,
-          unit: mm, status: manufacturer_verified, source: s2}}, prices: [{value: 6.5, currency: USD, source: s1, retrieved: 2026-12-25}],
-      notes: The shaft adapter is a press fit and needs an arbor press or vice. NEO 550 motors with date code 202109 may have an undersized
-        shaft; REV recommends Loctite 635/638 or equivalent there.}, {id: rev.maxplanetary-input-coupler, category: hub, name: MAXPlanetary
-        input coupler family, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/maxplanetary-input-couplers/', sources: {
-        s1: {url: 'https://www.revrobotics.com/maxplanetary-input-couplers/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/rev-21-2124/',
+          unit: mm, status: manufacturer_verified, source: s2}, motor_spacer_width: {value: 40.0, unit: mm, status: manufacturer_verified,
+          source: s2, note: square plate REV-21-2116}, motor_spacer_bore: {value: 19.2, unit: mm, status: manufacturer_verified, source: s2},
+        motor_spacer_corner_radius: {value: 12.7, unit: mm, status: estimated, source: s2, note: 'scaled from the lines of the drawing,
+            which gives no figure'}, motor_screw: {value: M3 x 10 mm socket head, unit: text, status: manufacturer_verified, source: s1,
+          note: 'two, in the kit'}}, prices: [{value: 6.5, currency: USD, source: s1, retrieved: 2026-12-25}], notes: The shaft adapter
+        is a press fit and needs an arbor press or vice. NEO 550 motors with date code 202109 may have an undersized shaft; REV recommends
+        Loctite 635/638 or equivalent there.}, {id: rev.maxplanetary-input-coupler, category: hub, name: MAXPlanetary input coupler
+        family, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/maxplanetary-input-couplers/', sources: {s1: {
+          url: 'https://www.revrobotics.com/maxplanetary-input-couplers/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/rev-21-2124/',
           kind: product_page, retrieved: 2026-12-25}, s3: {url: 'https://revrobotics.com/content/docs/REV-21-2138-DR.pdf', kind: drawing,
           retrieved: 2026-12-25}, s4: {url: 'https://www.revrobotics.com/rev-21-2139/', kind: product_page, retrieved: 2026-12-25},
         s5: {url: 'https://www.revrobotics.com/rev-21-2118/', kind: product_page, retrieved: 2026-12-25}}, options: [{input: 8 mm round
             with 2 mm key, part_number: REV-21-2108, mass_g: 29, motors: 'NEO 1.1/1.0, CIM, NEO 550 with REV-21-2117 adapter', cad_url: 'https://revrobotics.com/content/cad/REV-21-2108.STEP',
-          status: manufacturer_verified, source: s1}, {input: 1/2 in hex, part_number: REV-21-2110, mass_g: 33, motors: any 1/2 in hex
-            input shaft, cad_url: 'https://revrobotics.com/content/cad/REV-21-2110.STEP', status: manufacturer_verified, source: s1},
-        {input: 14T Falcon spline, part_number: REV-21-2124, mass_g: 23, price_usd: 6.8, motors: Falcon 500, cad_url: 'https://revrobotics.com/content/cad/REV-21-2124.STEP',
+          status: manufacturer_verified, source: s1, bore_length_mm: 10.8}, {input: 1/2 in hex, part_number: REV-21-2110, mass_g: 33,
+          motors: any 1/2 in hex input shaft, cad_url: 'https://revrobotics.com/content/cad/REV-21-2110.STEP', status: manufacturer_verified,
+          source: s1}, {input: 14T Falcon spline, part_number: REV-21-2124, mass_g: 23, price_usd: 6.8, motors: Falcon 500, cad_url: 'https://revrobotics.com/content/cad/REV-21-2124.STEP',
           status: manufacturer_verified, source: s2}, {input: 15T spline (SplineXS), part_number: REV-21-2138, mass_g: 18, motors: 'NEO
             2.0, Kraken X60', length_mm: 12.4, cad_url: 'https://revrobotics.com/content/cad/REV-21-2138.STEP', status: manufacturer_verified,
-          source: s1}, {input: Kraken X44 / Minion kit, part_number: REV-21-2139, price_usd: 16.25, status: manufacturer_verified, source: s4},
-        {input: 775 kit (5 mm shaft), part_number: REV-21-2118, price_usd: 6.5, mass_g: 18.1, cad_url: 'https://revrobotics.com/content/cad/REV-21-2118.STEP',
+          source: s1, bore_length_mm: 8.76}, {input: Kraken X44 / Minion kit, part_number: REV-21-2139, price_usd: 16.25, status: manufacturer_verified,
+          source: s4}, {input: 775 kit (5 mm shaft), part_number: REV-21-2118, price_usd: 6.5, mass_g: 18.1, cad_url: 'https://revrobotics.com/content/cad/REV-21-2118.STEP',
           status: manufacturer_verified, source: s5}], prices: [{value: 8.75, currency: USD, source: s1, retrieved: 2026-12-25, note: 'range
             8.75 to 10.00 for 2108, 2110 and 2138', high: 10.0}], notes: 'REV: with no cartridge, the motor shaft must be shortened
         on NEO 1.1, NEO 2.0, Falcon 500 and Kraken X60. With one cartridge, the Kraken X60 shaft must still be shortened, or the motor
-        is damaged. Vortex uses REV-21-2130 instead of these couplers.'}, {id: rev.maxplanetary-maxspline-output-coupler, category: hub,
-      name: MAXPlanetary MAXSpline Output Coupler, manufacturer: REV Robotics, part_number: REV-21-3630, product_url: 'https://www.revrobotics.com/rev-21-3630/',
+        is damaged. Vortex uses REV-21-2130 instead of these couplers. bore_length_mm is how much of the motor shaft the coupler grips,
+        measured in REV''s STEP files.'}, {id: rev.maxplanetary-maxspline-output-coupler, category: hub, name: MAXPlanetary MAXSpline
+        Output Coupler, manufacturer: REV Robotics, part_number: REV-21-3630, product_url: 'https://www.revrobotics.com/rev-21-3630/',
       cad_url: 'https://revrobotics.com/content/cad/REV-21-3630.STEP', datasheet_url: 'https://revrobotics.com/content/docs/REV-21-3630-DR.PDF',
       sources: {s1: {url: 'https://www.revrobotics.com/rev-21-3630/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://revrobotics.com/content/docs/REV-21-3630-DR.PDF',
           kind: drawing, retrieved: 2026-12-25}}, values: {mass: {value: 58, unit: g, status: manufacturer_verified, source: s1}, spigot_outside_diameter: {
