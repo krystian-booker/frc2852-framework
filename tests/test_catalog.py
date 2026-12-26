@@ -1,0 +1,56 @@
+import pytest
+
+from frccad.catalog.registry import CatalogError, read_file
+from frccad.values import MissingDataError, Status
+
+GOOD = """
+components:
+  - id: test.motor
+    category: motor
+    name: Test motor
+    manufacturer: Test
+    sources: {s1: {url: "https://example.com/a", kind: datasheet, retrieved: 2026-12-25}}
+    values:
+      mass: {value: 1.0, unit: lb, status: manufacturer_verified, source: s1}
+      inertia: {status: unknown, note: not published}
+    options: [{teeth: 24, width_mm: 9, part_number: A-1}, {teeth: 36, width_mm: 9, part_number: A-2}]
+"""
+
+
+def load(tmp_path, text):
+    path = tmp_path / "t.yaml"
+    path.write_text(text)
+    return read_file(path)
+
+
+def test_values_convert_and_keep_their_source(tmp_path) -> None:
+    (c,) = load(tmp_path, GOOD)
+    mass = c.value("mass")
+    assert mass.value == pytest.approx(0.45359237)
+    assert mass.source is not None
+    assert (mass.source.url, mass.dimension) == ("https://example.com/a", "mass")
+    assert c.value("inertia").status is Status.UNKNOWN
+    with pytest.raises(MissingDataError, match=r"test\.motor: torque is unknown"):
+        c.get("torque")
+    assert c.option(teeth=36)["part_number"] == "A-2"
+    with pytest.raises(CatalogError, match="2 options"):
+        c.option(width_mm=9)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("source: s1}", "source: s9}", "not listed under 'sources'"),
+        (", source: s1}", "}", "must name its source"),
+        ("unit: lb", "unit: stone", "unknown unit"),
+        ("status: unknown, note: not published", "value: 3, status: unknown", "exactly when"),
+        ("status: unknown, note: not published", "value: 3, status: estimated", "explain its basis"),
+        ("category: motor", "category: engine", "is not one of"),
+        ("name: Test motor", "name: Test motor\n    colour: red", "colour"),
+        ("id: test.motor", "id: Test Motor", "lower case"),
+    ],
+)
+def test_bad_data_is_refused_with_a_clear_message(tmp_path, old, new, message) -> None:
+    assert old in GOOD
+    with pytest.raises(CatalogError, match=message):
+        load(tmp_path, GOOD.replace(old, new))

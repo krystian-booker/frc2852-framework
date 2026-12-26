@@ -1,0 +1,122 @@
+"""Stock geometry against closed-form volumes."""
+
+import math
+
+import pytest
+
+from frccad.core.features import EndCut, HoleConflictError, Process
+from frccad.core.interfaces import Hole
+from frccad.parts.stock import Groove, HexShaft, Plate, RectTube, TappedEnd, TurnedEnd
+from frccad.units import inch
+
+HEX_AREA = math.sqrt(3) / 2 * 12.7**2
+
+
+def section(w=25.4, h=50.8, t=3.175):
+    return w * h - (w - 2 * t) * (h - 2 * t)
+
+
+def test_plain_tube_volume_and_bounds() -> None:
+    tube = RectTube(length=inch(10))
+    assert tube.shape().volume == pytest.approx(section() * 254)
+    lo, hi = tube.bounds()
+    assert lo == pytest.approx((0, -12.7, -25.4))
+    assert hi == pytest.approx((254, 12.7, 25.4))
+
+
+@pytest.mark.parametrize(("through", "walls"), [("wall", 1), ("all", 2)])
+@pytest.mark.parametrize("face", ["top", "bottom", "left", "right"])
+def test_holes_remove_exactly_the_walls_they_pass_through(face, through, walls) -> None:
+    tube = RectTube(length=200)
+    tube.drill(face, 50, 0, 5.0, through=through)
+    removed = section() * 200 - tube.shape().volume
+    assert removed == pytest.approx(walls * math.pi * 2.5**2 * 3.175, rel=1e-6)
+
+
+@pytest.mark.parametrize("face", ["top", "bottom", "left", "right"])
+def test_hole_is_where_the_face_coordinates_say(face) -> None:
+    from build123d import Vertex
+
+    tube = RectTube(length=200)
+    tube.drill(face, 60, 4, 5.0, through="wall")
+    in_wall = tube.faces()[face].shifted(60, 4, -1.5)
+    beside = tube.faces()[face].shifted(60, 4 - 3.5, -1.5)
+    solid = tube.shape().solids()[0]
+    assert not solid.is_inside(Vertex(*in_wall.origin).center())
+    assert solid.is_inside(Vertex(*beside.origin).center())
+
+
+@pytest.mark.parametrize("end", ["start", "end"])
+@pytest.mark.parametrize("angle", [30, -45])
+@pytest.mark.parametrize(("face", "across"), [("top", 25.4), ("left", 50.8)])
+def test_miter_removes_half_the_wedge_and_keeps_overall_length(end, angle, face, across) -> None:
+    cut = EndCut(end, angle, face)
+    tube = RectTube(length=300, **{f"{end}_cut": cut})
+    wedge = across * math.tan(math.radians(abs(angle)))
+    assert tube.shape().volume == pytest.approx(section() * (300 - wedge / 2), rel=1e-6)
+    lo, hi = tube.bounds()
+    assert (lo[0], hi[0]) == pytest.approx((0, 300), abs=1e-4)
+    assert Process.SAW_ANGLE in tube.processes()
+
+
+def test_drilling_twice_is_harmless_but_a_conflict_is_an_error() -> None:
+    tube = RectTube(length=100)
+    tube.drill("top", 20, 0, Hole(5), through="wall", reason="gusset")
+    tube.drill("top", 20.001, 0, Hole(5), through="all")
+    assert len(tube.holes) == 1
+    assert tube.holes[0].through == "all"
+    with pytest.raises(HoleConflictError, match="gusset"):
+        tube.drill("top", 20, 0, Hole(6.5), reason="bearing")
+    with pytest.raises(KeyError, match="top, bottom, left, right"):
+        tube.drill("front", 0)
+
+
+def test_key_follows_holes_but_not_names() -> None:
+    a, b = RectTube(length=100, name="left rail"), RectTube(length=100, name="right rail")
+    assert a.key == b.key
+    b.drill("top", 10)
+    assert a.key != b.key
+
+
+def test_plate_with_holes_and_cutout() -> None:
+    plate = Plate(thickness=6.35, size=(100, 60), cutouts=(((-10, -10), (10, -10), (10, 10), (-10, 10)),))
+    plate.drill("top", 40, 20, 5)
+    expected = (100 * 60 - 400 - math.pi * 6.25) * 6.35
+    assert plate.shape().volume == pytest.approx(expected, rel=1e-6)
+    assert Process.SHEET_CUT_CURVED in plate.processes()
+    with pytest.raises(ValueError, match="either a size or an outline"):
+        Plate(thickness=3)
+
+
+def test_hex_shaft_operations() -> None:
+    shaft = HexShaft(
+        length=200,
+        start_turn=TurnedEnd(9.525, 15),
+        end_tap=TappedEnd("10-32", 4.04, 20),
+        grooves=(Groove(100, 1, 11.5),),
+    )
+    ring = HEX_AREA - _hex_and_circle(12.7, 11.5)
+    expected = HEX_AREA * 185 + math.pi * (9.525 / 2) ** 2 * 15 - math.pi * 2.02**2 * 20 - ring
+    assert shaft.shape().volume == pytest.approx(expected, rel=1e-5)
+    assert shaft.interface("start_journal").spec.size == 9.525
+    assert shaft.interface("hex").frame.origin[2] == 15
+    assert {Process.LATHE_TURN, Process.LATHE_GROOVE, Process.TAP} <= shaft.processes()
+
+
+def test_hex_shaft_has_a_flat_facing_x() -> None:
+    lo, hi = HexShaft(length=50).bounds()
+    assert hi[0] - lo[0] == pytest.approx(12.7, abs=1e-6)
+    assert hi[1] - lo[1] == pytest.approx(12.7 * 2 / math.sqrt(3), abs=1e-6)
+
+
+def test_impossible_stock_is_refused() -> None:
+    with pytest.raises(ValueError, match="no hollow"):
+        RectTube(length=100, wall=13)
+    with pytest.raises(ValueError, match="longer than the shaft"):
+        HexShaft(length=20, start_turn=TurnedEnd(9, 12), end_turn=TurnedEnd(9, 12))
+
+
+def _hex_and_circle(flats: float, diameter: float) -> float:
+    """Area shared by a hexagon and a circle that is smaller than its flats."""
+    assert diameter < flats
+    return math.pi * diameter**2 / 4
