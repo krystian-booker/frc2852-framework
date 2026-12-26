@@ -184,7 +184,8 @@ def write_glb(
         if look not in material_index:
             material_index[look] = len(materials)
             r, g, b, opacity, metal, rough = look
-            pbr = {"baseColorFactor": [r, g, b, opacity], "metallicFactor": metal, "roughnessFactor": rough}
+            color = [_linear(v) for v in (r, g, b)]
+            pbr = {"baseColorFactor": [*color, opacity], "metallicFactor": metal, "roughnessFactor": rough}
             see_through = {"alphaMode": "BLEND", "doubleSided": True} if opacity < 1 else {}
             materials.append({"pbrMetallicRoughness": pbr, **see_through})
         key = p.part.key
@@ -255,3 +256,8 @@ def _pack(document: dict[str, Any], binary: bytes) -> bytes:
         + struct.pack("<I4s", len(binary), b"BIN\0")
         + binary
     )
+
+
+def _linear(v: float) -> float:
+    """A display (sRGB) colour value as the linear value that glTF asks for."""
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4

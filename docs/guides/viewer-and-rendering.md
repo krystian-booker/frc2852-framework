@@ -1,0 +1,186 @@
+# Looking at a design
+
+There are two ways to look at an assembly:
+
+- **The viewer** is a page in your browser. Use it to explore, measure and move joints.
+- **The renderer** writes PNG files without anyone at the screen. AI agents use it to check their own work.
+
+Both draw with the same code, so an agent and a student see the same thing.
+
+## Conventions
+
+The robot's axes are +X forward, +Y left and +Z up. Views are named for the side you stand on.
+
+| View | You look from | In the picture |
+|---|---|---|
+| `front` | the front | robot left is on the right |
+| `back` | behind | robot left is on the left |
+| `left` | robot left | forward is to the left |
+| `right` | robot right | forward is to the right |
+| `top` | above | forward is to the right, robot left is up |
+| `bottom` | below | forward is to the right, robot left is down |
+| `iso` | front right, above | |
+| `iso_back` | back left, above | |
+
+Every picture has a heading that says what you are looking at, the axes at the lower left and a scale bar in
+inches and mm. The heading also warns when shapes are simplified or incomplete, masses are missing, or a joint
+is outside its limits.
+
+## The viewer
+
+```python
+from pathlib import Path
+from frccad.export.glb import write_glb
+from frccad.viewer import serve
+
+glb = write_glb(robot, Path("out/robot.glb"))
+serve(glb)  # opens the page; Ctrl+C stops it
+```
+
+Leave it running while you work. When the file is written again the page loads the new model and keeps your
+camera, hidden parts and joint positions. If the new file is broken, the page says so and keeps the old model.
+
+The server answers only this computer, and the page needs no internet.
+
+| Action | How |
+|---|---|
+| Turn, pan, zoom | drag, right-drag, scroll |
+| Select | click a part or its name in the tree |
+| Standard views | `1` to `8`, in the order of the buttons |
+| Fit | `F` |
+| Perspective on or off | `P` |
+| Measure | `M`, then click two places |
+| Hide, isolate, see-through | `H`, `I`, `T` |
+| Show all | `A` |
+| Clear the selection, or stop measuring | `Esc` |
+
+**Measuring** snaps to corners and hole centres. Click two parallel flat faces to get the distance between them.
+
+**Section** cuts the model on X, Y or Z and hatches the cut faces. **Yellow means two parts occupy the same
+space.** Parts that only touch show no yellow. An overlap thinner than about two pixels hides under the
+outline, so zoom in, or use `close_up`. No yellow in a picture does not prove that parts are clear of each other:
+the interference check does that.
+
+**Findings** lists the check results stored in the file. Click one to colour its parts and fly to it.
+
+**Centre of mass** appears only when every part has a mass. Otherwise the page says how many are missing.
+
+## The renderer
+
+```python
+from pathlib import Path
+from frccad.viewer import close_up, contact_sheet, render, travel
+
+render(robot, ["iso", "front"], Path("out"))        # out/iso.png and out/front.png
+contact_sheet(robot, Path("out/sheet.png"))         # iso, front, right and top in one picture
+travel(robot, "arm/pivot", Path("out/pivot.png"))   # six positions of one joint, at one scale
+close_up(robot, finding, Path("out/clash.png"))     # outside, then cut on X, Y and Z at the problem
+```
+
+The first argument is an `Assembly` or the path of a GLB file. `close_up` takes a `Finding` or an `Overlap`.
+
+Start with a contact sheet. Then use `close_up` for each finding and `travel` for each joint.
+
+All four accept these options:
+
+| Option | Meaning |
+|---|---|
+| `size` | pixels, `(width, height)`; for a sheet, the size of each picture in it |
+| `pose` | a configuration name, or joint values such as `{"arm/pivot": 45}` |
+| `isolate`, `hide` | lists of parts to show alone, or to leave out |
+| `highlight` | list of parts to colour; the rest fade |
+| `section` | `"y"` cuts through the middle, `"y=25.4"` cuts at 25.4 mm |
+| `explode` | `0` is assembled; `1` doubles each part's distance from the middle |
+| `overlays` | boxes to draw, replacing those stored in the file |
+| `style` | `"shaded"`, `"xray"` or `"lines"` |
+| `show` | any of `"axes"`, `"boxes"`, `"interfaces"`, `"mass"` |
+| `perspective` | off by default, because the scale bar is exact only without it |
+| `dark` | dark background |
+
+Name parts by path (`"arm/motor"`), by subassembly (`"arm"`) or by pattern (`"frame/rail_*"`). A name that
+matches nothing is an error, so a typing mistake cannot give you a misleading picture.
+
+For another direction, pass `View("under", eye=(1, 1, -1))`. `eye` points from the model towards you. To choose
+which side of a cut is removed, pass `Section("y", 25.4, remove="+")`.
+
+### Browser
+
+The renderer uses Chrome, Chromium or Edge, whichever it finds first. Set `FRCCAD_BROWSER` to the full path of
+the program to choose one. It starts its own hidden copy with a temporary profile and never touches your open
+windows. The copy closes when Python exits, or when you call `stop_rendering()`.
+
+A Linux container also needs a font package, or labels are blank.
+
+## Findings and overlays in the file
+
+`write_glb` stores whatever you pass as `extras` beside the parts. `viewer_extras` builds the two lists that the
+viewer reads:
+
+```python
+from frccad.viewer import Overlay, viewer_extras, zones
+
+limit = Overlay("starting size", (-400, -400, 0), (400, 400, 1000))
+write_glb(robot, path, extras=viewer_extras(findings, [limit, *zones(robot)]))
+```
+
+`zones(robot)` makes a keep-out box for every `Zone` interface that a part declares.
+
+They are stored in `scenes[0].extras.frccad`. Lengths are in mm.
+
+`overlays` is a list of:
+
+| Key | Value |
+|---|---|
+| `name` | the label |
+| `kind` | `"envelope"` (stay inside) or `"keep_out"` (stay out) |
+| `min`, `max` | opposite corners, `[x, y, z]` |
+| `frame` | 12 numbers: the top three rows of the 4x4 matrix that places the box, row by row |
+| `part` | a part's path if the box moves with that part, otherwise `null` |
+
+`findings` is a list of:
+
+| Key | Value |
+|---|---|
+| `severity`, `message`, `fix`, `check` | text from the `Finding` |
+| `parts` | list of part paths |
+| `at` | `[x, y, z]` in the robot's frame, or `null` |
+| `pose` | the joint values at which the problem occurs |
+
+## Speed
+
+Measured on an Apple M5 Pro:
+
+| | 16 parts | 3,000 parts |
+|---|---|---|
+| First picture, with browser start | about 1.2 s | |
+| Each further 1200 x 900 picture | about 0.01 s | about 0.03 s |
+| Viewer, time per frame at 1920 x 1080 | | 6.5 ms |
+
+Without a graphics processor the browser draws in software. Sixteen parts still take well under 0.1 s, but
+3,000 parts take about 4.5 s per picture. Use `isolate` there.
+
+## Limits
+
+- A cut face is left open if the part's mesh has a gap in it.
+- Exploding moves parts straight out from the middle. It does not follow the assembly order.
+- Snapping uses the display mesh, so a measurement on a curved face is approximate. Hole centres are fitted.
+
+## Changing the code
+
+Everything is in `src/frccad/viewer/`. There is no build step: edit a file in `static/` and reload the page.
+
+| File | Job |
+|---|---|
+| `headless.py` | the rendering functions |
+| `browser.py`, `keeper.py` | start and control the hidden browser, and clean up after it |
+| `server.py` | the local web server and `serve` |
+| `overlays.py` | overlays and stored findings |
+| `static/model.js` | reads the GLB and calculates poses and masses |
+| `static/stage.js`, `shaders.js` | draw the parts, edges and sections |
+| `static/annotate.js` | draws headings, axes, scale bar and labels |
+| `static/render.js` | the renderer's page |
+| `static/app.js`, `tree.js`, `measure.js` | the viewer's page |
+| `static/vendor/three/` | three.js; see `VENDORED.md` before updating it |
+
+Run the tests with `uv run pytest tests/test_viewer.py`. After changing how something looks, also render a real
+assembly and look at the pictures.

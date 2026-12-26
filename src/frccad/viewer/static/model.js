@@ -1,0 +1,387 @@
+// The assembly as data: reading the GLB, finding CAD edges, posing joints, naming parts and adding mass.
+// Nothing here draws. Lengths are millimetres in robot axes (+X forward, +Y left, +Z up).
+
+import { Matrix4, Vector3 } from "three";
+
+const MAGIC = 0x46546c67; // "glTF"
+const MM_PER_INCH = 25.4;
+
+export async function loadModel(url) {
+  const answer = await fetch(url, { cache: "no-store" });
+  if (!answer.ok) throw new Error(`could not load the model: ${answer.status} ${await answer.text()}`);
+  return new Model(await answer.arrayBuffer());
+}
+
+/** Read the parts of glTF that `frccad.export.glb` writes: triangles with normals, and flat colours. */
+function readGlb(buffer) {
+  const view = new DataView(buffer);
+  if (buffer.byteLength < 20 || view.getUint32(0, true) !== MAGIC) throw new Error("this is not a GLB file");
+  const jsonLength = view.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jsonLength)));
+  const binary = 20 + jsonLength + 8;
+  const read = (index) => {
+    const a = json.accessors[index];
+    const v = json.bufferViews[a.bufferView];
+    const start = binary + (v.byteOffset ?? 0) + (a.byteOffset ?? 0);
+    const count = a.count * (a.type === "VEC3" ? 3 : 1);
+    return a.componentType === 5126
+      ? new Float32Array(buffer, start, count)
+      : new Uint32Array(buffer, start, count);
+  };
+  return { json, read };
+}
+
+export class Model {
+  constructor(buffer) {
+    const { json, read } = readGlb(buffer);
+    const extras = json.scenes?.[json.scene ?? 0]?.extras?.frccad;
+    if (!extras) throw new Error("this GLB has no frccad data; write it with frccad.export.glb.write_glb");
+    this.name = extras.name;
+    this.joints = extras.joints ?? {};
+    this.configurations = extras.configurations ?? {};
+    this.findings = extras.findings ?? null; // null: the checks were not run
+    this.overlays = extras.overlays ?? [];
+
+    this.shapes = new Map(); // part key -> Shape
+    const looks = new Map(); // part path -> material
+    const meshOf = new Map();
+    for (const node of json.nodes ?? []) {
+      if (node.mesh === undefined) continue;
+      const mesh = json.meshes[node.mesh];
+      const primitive = mesh.primitives[0];
+      if (!this.shapes.has(mesh.name)) {
+        const { POSITION, NORMAL } = primitive.attributes;
+        this.shapes.set(mesh.name, new Shape(mesh.name, read(POSITION), read(NORMAL), read(primitive.indices)));
+      }
+      meshOf.set(node.name, mesh.name);
+      looks.set(node.name, json.materials[primitive.material].pbrMetallicRoughness);
+    }
+    this.parts = (extras.parts ?? []).map((data, index) => new Part(data, index, this.shapes.get(meshOf.get(data.path)), looks.get(data.path)));
+    this.byPath = new Map(this.parts.map((p) => [p.path, p]));
+    this.pose = this.resolvePose({});
+  }
+
+  /** Every joint's value from the free joints' values; followers are calculated. */
+  resolvePose(values) {
+    if (typeof values === "string") {
+      if (values !== "home" && !this.configurations[values]) {
+        throw new Error(`no configuration "${values}"; known: ${["home", ...Object.keys(this.configurations)].join(", ")}`);
+      }
+      values = this.freeOnly(this.configurations[values] ?? {});
+    }
+    for (const path of Object.keys(values)) {
+      if (!this.joints[path]) throw new Error(`no joint "${path}"; known: ${Object.keys(this.joints).join(", ") || "none"}`);
+      if (this.joints[path].follows) throw new Error(`joint "${path}" follows "${this.joints[path].follows}", so set that one`);
+    }
+    const out = {};
+    const resolve = (path) => {
+      const j = this.joints[path];
+      out[path] ??= j.follows ? j.ratio * resolve(j.follows) + j.offset : (values[path] ?? j.home);
+      return out[path];
+    };
+    Object.keys(this.joints).forEach(resolve);
+    return out;
+  }
+
+  freeOnly(values) {
+    return Object.fromEntries(Object.entries(values).filter(([path]) => this.joints[path] && !this.joints[path].follows));
+  }
+
+  /** Move every part. Each joint contributes J M(q) J^-1, as described in `frccad.export.glb`. */
+  setPose(values) {
+    this.pose = this.resolvePose(values);
+    const steps = new Map();
+    for (const [path, joint] of Object.entries(this.joints)) {
+      const frame = matrixOf(joint.frame);
+      const q = this.pose[path];
+      const motion = joint.kind === "revolute"
+        ? new Matrix4().makeRotationZ((q * Math.PI) / 180)
+        : new Matrix4().makeTranslation(0, 0, q);
+      steps.set(path, frame.clone().multiply(motion).multiply(frame.clone().invert()));
+    }
+    const chains = new Map(); // parts moved by the same joints share one matrix
+    for (const part of this.parts) {
+      const key = part.data.moves_with.join("\n");
+      if (!chains.has(key)) {
+        chains.set(key, part.data.moves_with.reduce((m, path) => m.multiply(steps.get(path)), new Matrix4()));
+      }
+      part.matrix.multiplyMatrices(chains.get(key), part.rest);
+    }
+  }
+
+  /** Parts named by a path, a subassembly path, or a pattern with `*`. No match is an error, never a blank picture. */
+  find(pattern) {
+    const text = pattern.replace(/\/$/, "");
+    const wild = text.includes("*")
+      && new RegExp(`^${text.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+    const found = this.parts.filter((p) => (wild ? wild.test(p.path) : p.path === text || p.path.startsWith(`${text}/`)));
+    if (!found.length) {
+      const top = [...new Set(this.parts.map((p) => p.path.split("/")[0]))];
+      throw new Error(`no part or subassembly matches "${pattern}"; top level: ${top.slice(0, 20).join(", ")}${top.length > 20 ? ", ..." : ""}`);
+    }
+    return found;
+  }
+
+  findAll(patterns) {
+    return [...new Set((patterns ?? []).flatMap((p) => this.find(p)))];
+  }
+
+  /** Mass and centre of mass at the current pose. Reference items (game pieces, field) do not count. */
+  massOf(parts = this.parts) {
+    const real = parts.filter((p) => p.data.origin !== "reference");
+    const known = real.filter((p) => p.data.mass_kg !== null);
+    const mass = known.reduce((sum, p) => sum + p.data.mass_kg, 0);
+    const center = new Vector3();
+    for (const p of known) center.addScaledVector(p.massCenter(), p.data.mass_kg);
+    const rough = known.filter((p) => ["estimated", "provisional", "unknown"].includes(p.data.mass_status));
+    return {
+      mass,
+      center: mass > 0 ? center.divideScalar(mass) : null,
+      counted: real.length,
+      missing: real.length - known.length,
+      estimated: rough.length,
+    };
+  }
+}
+
+export class Part {
+  constructor(data, index, shape, look) {
+    if (!shape) throw new Error(`the GLB lists ${data.path} but has no geometry for it`);
+    this.data = data;
+    this.index = index;
+    this.path = data.path;
+    this.shape = shape;
+    this.color = look.baseColorFactor.slice(0, 3); // linear, as glTF defines it
+    this.opacity = look.baseColorFactor[3];
+    this.rest = matrixOf(data.frame); // every joint at zero
+    this.matrix = this.rest.clone();
+    this.offset = new Vector3(); // exploded-view shift, set by the stage
+  }
+
+  /** Where the part is drawn, including any exploded-view shift. */
+  drawn() {
+    const m = this.matrix.clone();
+    m.elements[12] += this.offset.x;
+    m.elements[13] += this.offset.y;
+    m.elements[14] += this.offset.z;
+    return m;
+  }
+
+  corners(matrix = this.drawn()) {
+    const { min, max } = this.shape;
+    return Array.from({ length: 8 }, (_, i) =>
+      new Vector3(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).applyMatrix4(matrix));
+  }
+
+  center(matrix = this.matrix) {
+    return this.shape.min.clone().add(this.shape.max).multiplyScalar(0.5).applyMatrix4(matrix);
+  }
+
+  massCenter() {
+    return new Vector3(...this.data.center_of_mass).applyMatrix4(this.matrix);
+  }
+
+  get approximate() {
+    return ["simplified", "envelope", "incomplete"].includes(this.data.representation);
+  }
+}
+
+/** One distinct geometry, shared by every part with the same key. */
+export class Shape {
+  constructor(key, position, normal, index) {
+    this.key = key;
+    this.position = position;
+    this.normal = normal;
+    this.index = index;
+    this.min = new Vector3(Infinity, Infinity, Infinity);
+    this.max = new Vector3(-Infinity, -Infinity, -Infinity);
+    const p = new Vector3();
+    for (let i = 0; i < position.length; i += 3) {
+      p.fromArray(position, i);
+      this.min.min(p);
+      this.max.max(p);
+    }
+    Object.assign(this, findLines(position, normal, index)); // edges and bends
+  }
+
+  vertex(i, out = new Vector3()) {
+    return out.fromArray(this.position, i * 3);
+  }
+
+  /** Points worth snapping to: sharp corners, and the centres of circular edges. */
+  get snaps() {
+    this._snaps ??= snapPoints(this.edges);
+    return this._snaps;
+  }
+
+  /** For each triangle, the CAD face it belongs to. The kernel meshes each face with its own vertices. */
+  get faces() {
+    if (!this._faces) {
+      const parent = new Uint32Array(this.position.length / 3).map((_, i) => i);
+      const root = (i) => {
+        while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+        return i;
+      };
+      for (let t = 0; t < this.index.length; t += 3) {
+        parent[root(this.index[t + 1])] = root(this.index[t]);
+        parent[root(this.index[t + 2])] = root(this.index[t]);
+      }
+      this._faces = new Uint32Array(this.index.length / 3).map((_, t) => root(this.index[t * 3]));
+    }
+    return this._faces;
+  }
+
+  /** The outward normal of a triangle's CAD face when that face is flat, otherwise null. */
+  flatNormal(triangle) {
+    const first = new Vector3().fromArray(this.normal, this.index[triangle * 3] * 3);
+    const n = new Vector3();
+    for (let t = 0; t < this.faces.length; t++) {
+      if (this.faces[t] !== this.faces[triangle]) continue;
+      for (let k = 0; k < 3; k++) {
+        if (n.fromArray(this.normal, this.index[t * 3 + k] * 3).dot(first) < 0.99999) return null;
+      }
+    }
+    return first;
+  }
+}
+
+/**
+ * Lines to draw on a solid: its real edges, and the places where a curved face might form an outline.
+ *
+ * Each CAD face has its own vertices, so a triangle side used only once lies on a face boundary. That finds
+ * true edges without guessing from angles, so round holes stay clean. A boundary where the surface carries on
+ * smoothly, such as the seam of a cylinder or the start of a fillet, counts as part of the curve.
+ *
+ * `edges` holds pairs of points. `bends` holds pairs of points followed by the facet normals on each side.
+ */
+function findLines(position, normal, index) {
+  const vertices = position.length / 3;
+  const dot = (i, j) => normal[i * 3] * normal[j * 3] + normal[i * 3 + 1] * normal[j * 3 + 1] + normal[i * 3 + 2] * normal[j * 3 + 2];
+  const curved = new Uint8Array(vertices);
+  const facet = new Float32Array(index.length); // the true normal of each triangle
+  const [p, q, r] = [new Vector3(), new Vector3(), new Vector3()];
+  for (let t = 0; t < index.length; t += 3) {
+    const [a, b, c] = [index[t], index[t + 1], index[t + 2]];
+    if (dot(a, b) < 0.99999 || dot(b, c) < 0.99999) curved[a] = curved[b] = curved[c] = 1;
+    p.fromArray(position, a * 3);
+    q.fromArray(position, b * 3).sub(p);
+    r.fromArray(position, c * 3).sub(p);
+    q.cross(r).normalize().toArray(facet, t);
+  }
+
+  // Group triangle sides by their lower vertex, so the two sides of an edge are found without a big sort.
+  const starts = new Uint32Array(vertices + 1);
+  const ends = (i) => [index[i], index[i % 3 === 2 ? i - 2 : i + 1]];
+  for (let i = 0; i < index.length; i++) starts[Math.min(...ends(i)) + 1]++;
+  for (let v = 0; v < vertices; v++) starts[v + 1] += starts[v];
+  const slots = new Uint32Array(index.length);
+  const next = starts.slice();
+  for (let i = 0; i < index.length; i++) slots[next[Math.min(...ends(i))]++] = i;
+
+  const edges = [];
+  const bends = [];
+  const bend = (a, b, one, two) => {
+    const [i, j] = [one - (one % 3), two - (two % 3)];
+    const turn = facet[i] * facet[j] + facet[i + 1] * facet[j + 1] + facet[i + 2] * facet[j + 2];
+    if (turn > 0.99999) return;
+    for (const v of [a, b]) bends.push(position[v * 3], position[v * 3 + 1], position[v * 3 + 2]);
+    for (const k of [i, j]) bends.push(facet[k], facet[k + 1], facet[k + 2]);
+  };
+  const point = (i) => `${Math.round(position[i * 3] * 1e3)},${Math.round(position[i * 3 + 1] * 1e3)},${Math.round(position[i * 3 + 2] * 1e3)}`;
+  const boundary = new Map(); // the edge's position in space -> [vertex a, vertex b, triangle side, sharp]
+  for (let v = 0; v < vertices; v++) {
+    const partner = new Map(); // higher vertex -> triangle side
+    for (let s = starts[v]; s < starts[v + 1]; s++) {
+      const [a, b] = ends(slots[s]);
+      const high = a === v ? b : a;
+      if (partner.has(high)) {
+        if (curved[v]) bend(v, high, partner.get(high), slots[s]);
+        partner.delete(high);
+      } else partner.set(high, slots[s]);
+    }
+    for (const [high, side] of partner) {
+      let [a, b] = [v, high];
+      let [pa, pb] = [point(a), point(b)];
+      if (pa === pb) continue;
+      if (pa > pb) [a, b, pa, pb] = [b, a, pb, pa];
+      const other = boundary.get(`${pa} ${pb}`);
+      if (!other) boundary.set(`${pa} ${pb}`, [a, b, side, true]);
+      // Normals on a curved face are averaged, so they may differ by one facet angle across a smooth join.
+      else if (dot(a, other[0]) > (curved[a] || curved[other[0]] ? 0.94 : 0.9998)) {
+        other[3] = false;
+        bend(a, b, other[2], side);
+      }
+    }
+  }
+  for (const [a, b, , sharp] of boundary.values()) {
+    if (sharp) for (const v of [a, b]) edges.push(position[v * 3], position[v * 3 + 1], position[v * 3 + 2]);
+  }
+  return { edges: new Float32Array(edges), bends: new Float32Array(bends) };
+}
+
+function snapPoints(edges) {
+  const ids = new Map();
+  const points = [];
+  const links = [];
+  const idOf = (i) => {
+    const p = new Vector3().fromArray(edges, i);
+    const key = p.toArray().map((v) => Math.round(v * 1e3)).join(",");
+    if (!ids.has(key)) {
+      ids.set(key, points.length);
+      points.push(p);
+      links.push([]);
+    }
+    return ids.get(key);
+  };
+  for (let i = 0; i < edges.length; i += 6) {
+    const [a, b] = [idOf(i), idOf(i + 3)];
+    links[a].push(b);
+    links[b].push(a);
+  }
+  const circles = [];
+  const onCircle = new Set();
+  const visited = new Set();
+  points.forEach((_, start) => {
+    if (visited.has(start) || links[start].length !== 2) return;
+    const loop = [];
+    for (let previous = -1, at = start; at !== undefined && !visited.has(at) && links[at].length === 2;) {
+      visited.add(at);
+      loop.push(at);
+      [previous, at] = [at, links[at].find((n) => n !== previous && !visited.has(n))];
+    }
+    const closed = loop.length >= 8 && links[loop.at(-1)].includes(start);
+    const circle = closed && fitCircle(loop.map((i) => points[i]));
+    if (circle) {
+      circles.push(circle);
+      loop.forEach((i) => onCircle.add(i));
+    }
+  });
+  return { circles, corners: points.filter((_, i) => !onCircle.has(i)) };
+}
+
+function fitCircle(points) {
+  const [a, b, c] = [0, 1, 2].map((i) => points[Math.floor((i * points.length) / 3)]);
+  const ab = b.clone().sub(a);
+  const ac = c.clone().sub(a);
+  const n = ab.clone().cross(ac);
+  if (n.lengthSq() < 1e-12) return null;
+  const center = n.clone().cross(ab).multiplyScalar(ac.lengthSq())
+    .add(ac.clone().cross(n).multiplyScalar(ab.lengthSq()))
+    .divideScalar(2 * n.lengthSq()).add(a);
+  const radius = center.distanceTo(a);
+  const round = points.every((p) => Math.abs(p.distanceTo(center) - radius) < 0.01);
+  return round ? { center, radius, normal: n.normalize(), rim: points } : null;
+}
+
+/** A row-major 3x4 list, as the GLB stores frames. */
+export function matrixOf(m) {
+  return new Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
+}
+
+// Text ------------------------------------------------------------------------------------------------
+
+export const inches = (mm, places = 3) => `${(mm / MM_PER_INCH).toFixed(places)} in`;
+export const length = (mm) => `${inches(mm)} (${mm.toFixed(2)} mm)`;
+export const mass = (kg) => `${(kg / 0.45359237).toFixed(2)} lb (${kg.toFixed(3)} kg)`;
+export const jointValue = (joint, q) => (joint.kind === "revolute" ? `${q.toFixed(1)}°` : `${inches(q, 2)} (${q.toFixed(1)} mm)`);
+export const outsideLimits = (joint, q) => q < joint.lower - 1e-6 || q > joint.upper + 1e-6;

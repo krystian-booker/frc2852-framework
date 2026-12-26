@@ -1,0 +1,143 @@
+"""A small web server for the interactive viewer and one GLB file. It answers this computer only."""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+STATIC = Path(__file__).parent / "static"
+# Written out because Windows can be configured to call .js files plain text, which browsers refuse to run.
+_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+}
+_POLL_SECONDS = 0.25
+DEFAULT_PORT = 2852
+
+
+class ViewerServer(ThreadingHTTPServer):
+    """Serves in a background thread from the moment it is made. ``model`` may be changed at any time."""
+
+    daemon_threads = True
+    allow_reuse_address = os.name != "nt"  # on Windows this would let two servers share one port
+
+    def __init__(self, model: Path | None = None, port: int = 0) -> None:
+        super().__init__(("127.0.0.1", port), _Handler)
+        self.model = model
+        self.stopping = threading.Event()
+        self._thread = threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True)
+        self._thread.start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.server_port}/"
+
+    def version(self) -> str:
+        """Changes whenever the model file is replaced. Empty while there is no file."""
+        try:
+            info = (self.model or Path("/nonexistent")).stat()
+        except OSError:
+            return ""
+        return f"{info.st_mtime_ns}-{info.st_size}"
+
+    def close(self) -> None:
+        self.stopping.set()
+        self.shutdown()
+        self.server_close()
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        """A closed browser tab is normal, so say nothing about dropped connections."""
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server: ViewerServer  # pyright: ignore[reportIncompatibleVariableOverride] - only it makes handlers
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self) -> None:
+        # Refusing other host names stops a web page elsewhere from reading the CAD through DNS tricks.
+        if self.headers.get("Host", "").rpartition(":")[0] not in {"127.0.0.1", "localhost"}:
+            self._send(HTTPStatus.FORBIDDEN, b"open the viewer as http://127.0.0.1", "text/plain")
+            return
+        path = unquote(urlsplit(self.path).path)
+        if path == "/model.glb":
+            self._send_model()
+        elif path == "/events":
+            self._send_events()
+        else:
+            self._send_static(path)
+
+    def _send_static(self, path: str) -> None:
+        file = (STATIC / (path.lstrip("/") or "index.html")).resolve()
+        if file.is_relative_to(STATIC.resolve()) and file.is_file() and file.suffix in _TYPES:
+            self._send(HTTPStatus.OK, file.read_bytes(), _TYPES[file.suffix])
+        else:
+            self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
+
+    def _send_model(self) -> None:
+        try:
+            data = (self.server.model or Path("/nonexistent")).read_bytes()
+        except OSError:
+            self._send(HTTPStatus.NOT_FOUND, f"{self.server.model} does not exist yet".encode(), "text/plain")
+            return
+        self._send(HTTPStatus.OK, data, "model/gltf-binary")
+
+    def _send_events(self) -> None:
+        """Tell the page which version of the model exists, now and after every change."""
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        sent, last = None, 0.0
+        try:
+            while not self.server.stopping.is_set():
+                version, now = self.server.version(), time.monotonic()
+                if version and version != sent:
+                    self.wfile.write(f"event: model\ndata: {version}\n\n".encode())
+                    sent, last = version, now
+                elif now - last > 10:  # a comment line, so that a closed tab is noticed
+                    self.wfile.write(b": still here\n\n")
+                    last = now
+                self.server.stopping.wait(_POLL_SECONDS)
+        except OSError:
+            return
+
+    def _send(self, status: HTTPStatus, body: bytes, kind: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        """Requests are not interesting."""
+
+
+def serve(glb: Path, *, port: int = DEFAULT_PORT, open_browser: bool = True) -> None:
+    """Show a GLB file and reload the page whenever the file is replaced. Runs until Ctrl+C.
+
+    The file does not have to exist yet. If the port is taken, a free one is used and printed.
+    """
+    try:
+        server = ViewerServer(Path(glb).resolve(), port)
+    except OSError:
+        server = ViewerServer(Path(glb).resolve())
+    print(f"Viewer: {server.url}  (showing {glb}; press Ctrl+C to stop)")
+    if open_browser:
+        webbrowser.open(server.url)
+    try:
+        server.stopping.wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.close()

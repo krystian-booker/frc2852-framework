@@ -48,3 +48,12 @@ cases at any size.
 ## 8. Python 3.12 to 3.14, developed on 3.13
 
 build123d needs 3.12 or later.
+
+## 9. Headless rendering drives an installed browser, with no Playwright
+
+The viewer page and the renderer share the same three.js scene code, so an agent sees what a student sees.
+The renderer finds Chrome, Chromium or Edge and talks to it over the DevTools protocol. This avoids a
+second browser download. A small supervisor process removes the browser even if Python is killed. Measured
+on an M5 Pro: 1.2 s for the first image, then 0.01 to 0.03 s each.
+
+*Revisit if* team laptops turn out not to have a Chromium-based browser.

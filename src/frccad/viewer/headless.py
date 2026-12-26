@@ -1,0 +1,285 @@
+"""Pictures of an assembly without a person at the screen.
+
+Four functions cover the ways an agent looks at its own work::
+
+    render(robot, ["iso", "front"], Path("out"))              # one picture per view
+    contact_sheet(robot, Path("out/sheet.png"))               # several views in one picture
+    travel(robot, "arm/pivot", Path("out/pivot.png"))         # one joint moving through its range
+    close_up(robot, finding, Path("out/clash.png"))           # one problem, from outside and cut open
+
+The first call starts a hidden browser, which later calls reuse. It stops when Python exits.
+"""
+
+from __future__ import annotations
+
+import atexit
+import base64
+import json
+import math
+import threading
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal, TypedDict, Unpack
+
+from frccad.checks.findings import Finding
+from frccad.checks.interference import Overlap
+from frccad.core.assembly import Assembly
+from frccad.core.frames import Vec3
+from frccad.export.glb import write_glb
+from frccad.viewer.browser import Browser
+from frccad.viewer.overlays import Overlay
+from frccad.viewer.server import ViewerServer
+
+VIEWS = ("iso", "front", "back", "left", "right", "top", "bottom", "iso_back")
+Axis = Literal["x", "y", "z"]
+Pose = str | Mapping[str, float]
+Source = Assembly | Path | str
+
+
+@dataclass(frozen=True, slots=True)
+class View:
+    """A view that is not one of :data:`VIEWS`. ``eye`` points from the model towards the viewer."""
+
+    name: str
+    eye: Vec3
+    up: Vec3 = (0, 0, 1)
+
+
+@dataclass(frozen=True, slots=True)
+class Section:
+    """Cut the model open at ``at`` mm along ``axis``; the middle of the visible parts when not given.
+
+    The half nearest the viewer is removed. Set ``remove`` to choose the side yourself.
+    """
+
+    axis: Axis
+    at: float | None = None
+    remove: Literal["+", "-"] | None = None
+
+    @classmethod
+    def parse(cls, text: str) -> Section:
+        """Read ``"y"`` or ``"y=25.4"``."""
+        axis, _, at = text.replace(" ", "").lower().partition("=")
+        try:
+            if axis in ("x", "y", "z"):
+                return cls(axis, float(at) if at else None)
+        except ValueError:
+            pass
+        raise ValueError(
+            f"cannot read section {text!r}; write an axis and a position in mm, such as 'y=25.4'"
+        )
+
+
+class Look(TypedDict, total=False):
+    """What every rendering function accepts. Name parts by path, subassembly path or ``*`` pattern."""
+
+    size: tuple[int, int]  # pixels; for a sheet, the size of each picture in it
+    pose: Pose | None  # a configuration name, or joint values; home when not given
+    isolate: Sequence[str]  # show only these
+    hide: Sequence[str]
+    section: Section | str | None
+    explode: float  # 0 is assembled; 1 doubles every part's distance from the middle
+    highlight: Sequence[str]  # each entry gets its own colour, and everything else fades
+    overlays: Sequence[Overlay] | None  # replaces the overlays stored in the GLB
+    style: Literal["shaded", "xray", "lines"]
+    show: Sequence[Literal["axes", "boxes", "interfaces", "mass"]]
+    perspective: bool  # off by default, because the scale bar is exact only without it
+    dark: bool
+
+
+class _Studio:
+    """The hidden browser, the server that feeds it, and the model it holds."""
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.server = ViewerServer()
+        self.loaded = ""
+        self.info: dict[str, Any] = {}
+        try:
+            self.browser = Browser()
+            self.browser.open(self.server.url + "render.html", ready="window.frccad")
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        if browser := getattr(self, "browser", None):
+            browser.close()
+        self.server.close()
+
+    def load(self, source: Source) -> dict[str, Any]:
+        if isinstance(source, Assembly):
+            path = write_glb(source, self.browser.folder / "model.glb")
+        elif not (path := Path(source)).is_file():
+            raise FileNotFoundError(f"there is no GLB file at {path}")
+        self.server.model = path.resolve()
+        version = f"{self.server.model} {self.server.version()}"
+        if version != self.loaded:
+            self.loaded = ""
+            self.info = self.browser.evaluate("frccad.load('/model.glb')")
+            self.loaded = version
+        return self.info
+
+    def draw(self, tiles: list[dict[str, Any]], out: Path, size: tuple[int, int], columns: int = 1) -> Path:
+        job = {"width": size[0], "height": size[1], "columns": columns, "tiles": tiles}
+        data = self.browser.evaluate(f"frccad.draw({json.dumps(job)})")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(base64.b64decode(data))
+        return out
+
+
+_studio: _Studio | None = None
+_studio_lock = threading.Lock()
+
+
+def _shared_studio() -> _Studio:
+    global _studio  # noqa: PLW0603 - one browser per process is the point
+    with _studio_lock:
+        if _studio is not None and not _studio.browser.alive:
+            _stop_studio()
+        if _studio is None:
+            _studio = _Studio()
+        return _studio
+
+
+def _stop_studio() -> None:
+    global _studio  # noqa: PLW0603
+    if _studio is not None:
+        _studio.close()
+        _studio = None
+
+
+@atexit.register
+def stop_rendering() -> None:
+    """Close the hidden browser now, rather than when Python exits."""
+    with _studio_lock:
+        _stop_studio()
+
+
+def _tile(view: str | View, look: Look, **more: Any) -> dict[str, Any]:
+    """One picture's description, as ``static/render.js`` reads it."""
+    if isinstance(view, str) and view not in VIEWS:
+        raise ValueError(f"no view named {view!r}; use one of {', '.join(VIEWS)}, or a View")
+    section = look.get("section")
+    if isinstance(section, str):
+        section = Section.parse(section)
+    overlays, pose = look.get("overlays"), look.get("pose")
+    return {
+        "view": view if isinstance(view, str) else {"name": view.name, "from": view.eye, "up": view.up},
+        "pose": pose if isinstance(pose, str) else dict(pose or {}),
+        "pose_name": pose if isinstance(pose, str) else "",
+        "isolate": list(look.get("isolate", ())),
+        "hide": list(look.get("hide", ())),
+        "highlight": list(look.get("highlight", ())),
+        "cut": section
+        and {
+            "axis": section.axis,
+            "at": section.at,
+            "flip": None if section.remove is None else section.remove == "-",
+        },
+        "explode": look.get("explode", 0.0),
+        "overlays": None if overlays is None else [o.to_dict() for o in overlays],
+        "style": look.get("style", "shaded"),
+        "show": list(look.get("show", ())),
+        "perspective": look.get("perspective", False),
+        "dark": look.get("dark", False),
+        "focus": None,
+        "frame_poses": [],
+        "title": None,
+        "note": "",
+        **more,
+    }
+
+
+def render(source: Source, views: Sequence[str | View], out_dir: Path, **look: Unpack[Look]) -> list[Path]:
+    """Write one PNG per view, named after the view. ``source`` is an assembly or a GLB file."""
+    studio = _shared_studio()
+    with studio.lock:
+        studio.load(source)
+        size = look.get("size", (1200, 900))
+        return [
+            studio.draw([_tile(v, look)], Path(out_dir) / f"{v if isinstance(v, str) else v.name}.png", size)
+            for v in views
+        ]
+
+
+def contact_sheet(
+    source: Source,
+    out: Path,
+    views: Sequence[str | View] = ("iso", "front", "right", "top"),
+    **look: Unpack[Look],
+) -> Path:
+    """Write one PNG that holds several labelled views."""
+    if not views:
+        raise ValueError("a contact sheet needs at least one view")
+    studio = _shared_studio()
+    with studio.lock:
+        studio.load(source)
+        return studio.draw([_tile(v, look) for v in views], Path(out), *_sheet_size(look, len(views)))
+
+
+def _sheet_size(look: Look, tiles: int) -> tuple[tuple[int, int], int]:
+    return look.get("size", (800, 600)), math.ceil(math.sqrt(tiles))
+
+
+def travel(
+    source: Source,
+    joint: str,
+    out: Path,
+    *,
+    steps: int = 6,
+    view: str | View = "right",
+    **look: Unpack[Look],
+) -> Path:
+    """Write one PNG that shows a joint at evenly spaced positions, all at the same scale."""
+    studio = _shared_studio()
+    with studio.lock:
+        info = studio.load(source)
+        if joint not in info["joints"]:
+            raise KeyError(f"no joint named {joint!r}; known: {', '.join(info['joints']) or 'none'}")
+        limits, pose = info["joints"][joint], look.get("pose")
+        base = info["configurations"].get(pose, {}) if isinstance(pose, str) else dict(pose or {})
+        count = max(steps, 2)
+        values = [
+            limits["lower"] + (limits["upper"] - limits["lower"]) * i / (count - 1) for i in range(count)
+        ]
+        poses = [{**_free(info, base), joint: v} for v in values]
+        unit = "°" if limits["kind"] == "revolute" else " mm"
+        tiles = [
+            _tile(view, {**look, "pose": p}, title=f"{joint} = {v:.1f}{unit}", frame_poses=poses)
+            for p, v in zip(poses, values, strict=True)
+        ]
+        size, _ = _sheet_size(look, count)
+        return studio.draw(tiles, Path(out), size, min(count, 3))
+
+
+def close_up(source: Source, problem: Finding | Overlap, out: Path, **look: Unpack[Look]) -> Path:
+    """Write one PNG of a finding or an overlap: from outside, then cut open along X, Y and Z.
+
+    The parts involved are coloured and the rest fade. A finding's own pose is used unless ``pose`` is given.
+    """
+    studio = _shared_studio()
+    with studio.lock:
+        info = studio.load(source)
+        if isinstance(problem, Overlap):
+            parts, label = (problem.a, problem.b), f"{problem.depth:.2f} mm deep"
+            note = f"{problem.a} and {problem.b} overlap by {problem.volume:.0f} mm³"
+        else:
+            parts, label, note = problem.parts, problem.severity.value, problem.message
+            if problem.pose and look.get("pose") is None:
+                look["pose"] = _free(info, problem.pose)
+        look = {"highlight": parts, **look}
+        focus = {"at": problem.at, "label": label, "parts": list(parts)}
+        tiles = [_tile("iso", look, focus=focus, title="CLOSE-UP", note=note)]
+        cuts: tuple[tuple[str, Axis, int], ...] = (("front", "x", 0), ("right", "y", 1), ("top", "z", 2))
+        for view, axis, i in cuts:
+            if problem.at is not None:
+                cut: Look = {**look, "section": Section(axis, problem.at[i])}
+                tiles.append(_tile(view, cut, focus=focus, title=f"CUT {axis.upper()}"))
+        return studio.draw(tiles, Path(out), *_sheet_size(look, len(tiles)))
+
+
+def _free(info: Mapping[str, Any], pose: Mapping[str, float]) -> dict[str, float]:
+    """The joints that can be set. A pose also lists followers, whose values are calculated."""
+    return {k: v for k, v in pose.items() if k not in info["joints"] or not info["joints"][k]["follows"]}

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>frccad viewer</title>
+  <link rel="icon" href="./icon.svg">
+  <link rel="stylesheet" href="./app.css">
+  <script type="importmap">{"imports": {"three": "./vendor/three/three.module.js"}}</script>
+</head>
+<body>
+  <header>
+    <h1 id="name">Loading…</h1>
+    <span id="live" class="live" title="The page reloads by itself when the model file changes">Connecting</span>
+    <div class="group" id="views" role="group" aria-label="Standard views"></div>
+    <button id="fit" title="Fit everything, or the selection, in view (F)">Fit</button>
+    <button id="perspective" aria-pressed="false" title="Switch between perspective and orthographic (P)">Perspective</button>
+    <label class="field">Style
+      <select id="style">
+        <option value="shaded">Shaded</option>
+        <option value="xray">X-ray</option>
+        <option value="lines">Lines</option>
+      </select>
+    </label>
+    <details class="menu" id="show">
+      <summary>Show</summary>
+      <div class="sheet">
+        <label><input type="checkbox" data-show="edges" checked> Edges</label>
+        <label><input type="checkbox" data-show="axes"> Robot axes</label>
+        <label><input type="checkbox" data-show="mass"> Centre of mass</label>
+        <label><input type="checkbox" data-show="interfaces"> Interface frames</label>
+        <label><input type="checkbox" data-show="boxes"> Bounding boxes</label>
+        <label><input type="checkbox" data-show="overlays" checked> Limits and keep-out zones</label>
+        <p>Interface frames and boxes show the selection, or every visible part when nothing is selected.</p>
+      </div>
+    </details>
+    <button id="measure" aria-pressed="false" title="Measure between two points or faces (M)">Measure</button>
+    <button id="theme" title="Switch between light and dark">Dark</button>
+  </header>
+
+  <aside id="parts" aria-label="Parts">
+    <input id="search" type="search" placeholder="Search parts, IDs and materials" aria-label="Search parts">
+    <div class="actions">
+      <button id="hide" title="Hide the selection (H)">Hide</button>
+      <button id="isolate" title="Show only the selection (I)">Isolate</button>
+      <button id="ghost" title="Make the selection see-through (T)">See-through</button>
+      <button id="showall" title="Show every part again (A)">Show all</button>
+    </div>
+    <div id="tree" role="tree" tabindex="0" aria-label="Assembly tree" aria-multiselectable="true"></div>
+    <p id="treenote"></p>
+  </aside>
+
+  <main id="stage">
+    <canvas id="gl"></canvas>
+    <canvas id="ink"></canvas>
+    <p id="message" role="status" hidden></p>
+  </main>
+
+  <aside id="panel" aria-label="Details and controls">
+    <section id="measurement" hidden>
+      <h2>Measure</h2>
+      <div id="measured"></div>
+    </section>
+    <section>
+      <h2>Selection</h2>
+      <div id="details"></div>
+    </section>
+    <section id="motion">
+      <h2>Joints</h2>
+      <div class="chips" id="configurations"></div>
+      <div id="joints"></div>
+    </section>
+    <section>
+      <h2>Section and exploded view</h2>
+      <div class="group" id="cutaxis" role="group" aria-label="Section plane">
+        <button data-axis="" aria-pressed="true">Off</button>
+        <button data-axis="x" aria-pressed="false">X</button>
+        <button data-axis="y" aria-pressed="false">Y</button>
+        <button data-axis="z" aria-pressed="false">Z</button>
+        <button id="flip" disabled title="Remove the other side">Flip</button>
+      </div>
+      <label class="slider">Cut at <output id="cutvalue">off</output>
+        <input id="cutat" type="range" step="0.5" disabled></label>
+      <label class="slider">Explode <output id="explodevalue">off</output>
+        <input id="explode" type="range" min="0" max="2" step="0.02" value="0"></label>
+    </section>
+    <section id="problems">
+      <h2>Findings</h2>
+      <div id="findings"></div>
+    </section>
+  </aside>
+
+  <footer>
+    <span id="hover">Drag to turn, right-drag to pan, scroll to zoom.</span>
+    <span id="mass"></span>
+  </footer>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
