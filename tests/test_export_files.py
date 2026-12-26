@@ -23,7 +23,7 @@ from frccad.core.part import Mirrored, Origin, Part
 from frccad.export import step
 from frccad.export.dxf import flat_profile, write_dxf
 from frccad.export.meshes import write_3mf, write_stl
-from frccad.export.reports import write_part_files
+from frccad.export.reports import MANIFEST, write_part_files
 from frccad.export.step import ExportError, read_step, write_part_step, write_step
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.units import inch
@@ -279,7 +279,7 @@ def test_the_arcs_bulge_outwards_as_the_solid_does(tmp_path):
 def test_the_other_hand_is_drawn_as_its_mirror_image():
     one, other = flat_profile(side_plate()), flat_profile(Mirrored(base=side_plate()))
     assert [(h.x, -h.y, h.label) for h in one.holes] == [(h.x, h.y, h.label) for h in other.holes]
-    assert one.outline.area == pytest.approx(-other.outline.area)
+    assert abs(one.outline.area) == pytest.approx(abs(other.outline.area))
     # The mirrored solid really does have its blind hole at y = -30, below the top face.
     from build123d import Vector
 
@@ -316,6 +316,69 @@ def test_a_hole_through_the_edge_is_pointed_out():
     assert flat_profile(side_plate()).notes == ()
 
 
+def test_half_a_small_hole_is_noticed_on_a_big_plate():
+    big = Plate(thickness=3, size=(600, 400))
+    big.drill("top", 300, 0, hole=Hole(3))  # removes only 5 of the 360,000 mm^3
+    big.drill("top", 0, 0, hole=Hole(3))
+    assert any("overlap" in n for n in flat_profile(big).notes)
+
+
+L_SHAPE = ((0, 0), (100, 0), (100, 40), (40, 40), (40, 100), (0, 100))
+WINDOW = ((10, 10), (30, 10), (30, 30), (10, 30))
+
+
+@pytest.mark.parametrize("turn", [1, -1])
+def test_a_plate_keeps_its_windows_whichever_way_the_points_run(turn):
+    plate = Plate(thickness=6, outline=L_SHAPE[::turn], cutouts=(WINDOW[::turn],))
+    plate.drill("top", 70, 20, hole=Hole(5))
+    profile = flat_profile(plate)
+    assert abs(profile.outline.area) == pytest.approx(100 * 40 + 60 * 40)
+    assert [abs(c.area) for c in profile.cutouts] == pytest.approx([400])
+    assert [(h.x, h.y, h.layer) for h in profile.holes] == [(70, 20, "HOLES")]
+    assert profile.notes == ()
+
+
+def test_rounded_corners_agree_with_the_asked_outline():
+    # Five outside corners lose (1 - pi/4) r^2 each, and the inside corner gains it.
+    profile = flat_profile(Plate(thickness=6, outline=L_SHAPE, corner_radius=8))
+    assert abs(profile.outline.area) == pytest.approx(6400 - 4 * (1 - math.pi / 4) * 64)
+    assert profile.notes == ()
+
+
+def test_a_solid_without_an_asked_window_or_hole_is_not_drawn(tmp_path):
+    @dataclass(eq=False, kw_only=True)
+    class Forgetful(Plate):
+        """Its ``build`` leaves out the windows, or the holes."""
+
+        forgets: str = "windows"
+
+        def build(self, lod):
+            from build123d import Box, Pos
+
+            windows = 0 if self.forgets == "windows" else self.cutouts
+            body = Pos(0, 0, 3) * Box(100, 100, 6)
+            return body - Pos(20, 20, 3) * Box(20, 20, 6) if windows else body
+
+    with pytest.raises(ExportError, match=r"window .*x=10, y=10 is not cut"):
+        write_dxf(Forgetful(thickness=6, size=(100, 100), cutouts=(WINDOW,)), tmp_path / "a.dxf")
+    plate = Forgetful(thickness=6, size=(100, 100), cutouts=(WINDOW,), forgets="holes")
+    assert flat_profile(plate).notes == ()
+    plate.drill("top", -20, 5, hole=Hole(5))
+    with pytest.raises(ExportError, match=r"hole at x=-20, y=5 .* is missing"):
+        write_dxf(plate, tmp_path / "b.dxf")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_windows_that_run_together_are_pointed_out():
+    beside = tuple((x + 10, y) for x, y in WINDOW)
+    profile = flat_profile(Plate(thickness=6, size=(100, 100), cutouts=(WINDOW, beside)))
+    assert len(profile.cutouts) == 1
+    assert any("asks for 2 windows and the drawing has 1" in n for n in profile.notes)
+    open_side = ((40, -10), (60, -10), (60, 10), (40, 10))
+    notes = flat_profile(Plate(thickness=6, size=(100, 100), cutouts=(open_side,))).notes
+    assert any("reach an edge" in n for n in notes)
+
+
 # Together ---------------------------------------------------------------------------------------------
 
 MAKE_ALL = """
@@ -349,5 +412,59 @@ def test_each_made_part_gets_its_files_and_they_never_change(tmp_path):
     command = [sys.executable, "-c", MAKE_ALL, str(tmp_path / "b"), str(Path(__file__).parent)]
     subprocess.run(command, check=True, env=fresh)
     second = {p.name: p.read_bytes() for p in (tmp_path / "b").iterdir()}
-    assert {n for n in first if first[n] != second.get(n)} == set()
-    assert set(first) == set(second)
+    assert second == {p.name: p.read_bytes() for p in (tmp_path / "a").iterdir()}
+    assert set(second) == {*first, MANIFEST}
+
+
+def side(x: float) -> Plate:
+    plate = Plate(thickness=3, size=(80, 40), name="side")
+    plate.drill("top", x, 0, 5)
+    return plate
+
+
+def design(*parts: Part, name: str = "t") -> Assembly:
+    a = Assembly(name)
+    for i, part in enumerate(parts):
+        a.add(part, f"p{i}", at=Frame.at(y=100 * i))
+    return a
+
+
+def test_an_old_drawing_does_not_stay_beside_the_new_one(tmp_path):
+    def names() -> set[str]:
+        return {p.name for p in tmp_path.iterdir()} - {MANIFEST}
+
+    (tmp_path / "notes.txt").write_text("written by a student")
+    write_part_files(design(Plate(thickness=3, size=(50, 30), name="other"), name="else"), tmp_path)
+    kept = {"notes.txt", "other.step", "other.dxf"}
+    write_part_files(design(side(0)), tmp_path)
+    assert names() == kept | {"side.step", "side.dxf"}
+    # Another format of the same part joins the first ones.
+    write_part_files(design(side(0)), tmp_path, formats=["step"])
+    assert names() == kept | {"side.step", "side.dxf"}
+    # The hole moved: the DXF from before must not survive a run that writes only STEP.
+    write_part_files(design(side(10)), tmp_path, formats=["step"])
+    assert names() == kept | {"side.step"}
+    two = {e.path.name for e in write_part_files(design(side(10), side(20)), tmp_path)}
+    assert len(two) == 4
+    assert names() == kept | two, "the file with the plain name is gone"
+
+
+def test_one_file_for_two_shop_numbers_names_both(tmp_path):
+    rails = [RectTube(length=300, part_id=n, name="tube") for n in ("INT-010", "INT-011")]
+    [done] = write_part_files(design(*rails), tmp_path)
+    assert done.path.name == "INT-010-INT-011-tube.step"
+    assert any("INT-010, INT-011" in n for n in done.notes)
+
+
+def test_the_other_hand_has_a_number_of_its_own_in_every_file(tmp_path):
+    pair = design(side_plate(), Mirrored(base=side_plate()))
+    names = {e.path.name for e in write_part_files(pair, tmp_path, formats=["step", "dxf"])}
+    assert {n.split("-side")[0] for n in names} == {"S-1", "S-1-M"}
+    [found] = read_step(tmp_path / "S-1-M-side-plate-mirrored.step")
+    assert found.product.startswith("S-1-M ")
+    texts = [
+        t.dxf.text for t in readfile(tmp_path / "S-1-M-side-plate-mirrored.dxf").modelspace().query("TEXT")
+    ]
+    assert any("S-1-M" in t for t in texts)
+    path = write_3mf(Mirrored(base=side_plate()), tmp_path / "m.3mf").path
+    assert "S-1-M" in zipfile.ZipFile(path).read("3D/3dmodel.model").decode()

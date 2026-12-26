@@ -6,7 +6,8 @@ import trimesh
 
 from frccad.core.assembly import Assembly, Joint
 from frccad.core.frames import Frame
-from frccad.export.glb import scene_data, write_glb
+from frccad.core.part import Mirrored
+from frccad.export.glb import appearance, scene_data, write_glb
 from frccad.parts.stock import HexShaft, Plate, RectTube
 
 
@@ -72,3 +73,15 @@ def test_joint_data_reproduces_the_named_pose() -> None:
                 move[2, 3] = pose[path]
             m = m @ frame @ move @ np.linalg.inv(frame)
         assert np.allclose(m @ matrix(entry["frame"]), real.frame.matrix, atol=1e-4)
+
+
+def test_a_mirrored_part_keeps_its_material_and_gets_its_own_number() -> None:
+    plate = Plate(thickness=6, size=(40, 30), material="polycarbonate", part_id="A-1")
+    a = Assembly("pair")
+    a.add(plate, "one", at=Frame.identity())
+    a.add(Mirrored(base=plate), "other", at=Frame.at(z=50))
+    one, other = scene_data(a)["parts"]
+    assert (one["part_id"], other["part_id"]) == ("A-1", "A-1-M")
+    assert one["material"] == other["material"] == "polycarbonate"
+    left, right = (appearance(p) for p in a.parts())
+    assert left == right

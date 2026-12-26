@@ -27,9 +27,11 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from frccad.core.features import DrilledHole, MadePart
-from frccad.core.part import LOD, Mirrored, Part
+from frccad.core.features import DrilledHole, made
+from frccad.core.frames import Frame
+from frccad.core.part import LOD, Part
 from frccad.export.step import Exported, ExportError, clean_body, product_name, shape_notes
+from frccad.parts.stock import Plate
 from frccad.units import format_length
 
 Point = tuple[float, float]
@@ -95,14 +97,16 @@ class Profile:
 
 
 def flat_profile(part: Part) -> Profile:
-    """The plate's outline, cutouts and holes. Raises ``ExportError`` when the part is not a flat plate."""
-    if isinstance(part, Mirrored) and isinstance(part.base, MadePart):
-        return _mirrored(flat_profile(part.base))
-    if not isinstance(part, MadePart) or "top" not in part.faces():
+    """The plate's outline, cutouts and holes, checked against what the part asks for.
+
+    Raises ``ExportError`` when the part is not a flat plate, or when its solid lacks a window or a hole.
+    """
+    plate = made(part)
+    if plate is None or "top" not in plate.faces():
         raise ExportError(f"{part.description} is not a plate with a 'top' face, so it has no flat profile")
-    blank = copy.copy(part)
+    blank = copy.copy(plate)
     blank.holes = []
-    to_flat = part.faces()["top"].inverse()
+    to_flat = plate.faces()["top"].inverse()
     body = clean_body(blank, LOD.MECHANICAL).moved(to_flat.to_location())
     tops = [f for f in body.faces() if _is_top(f)]
     box = body.bounding_box()
@@ -117,19 +121,76 @@ def flat_profile(part: Part) -> Profile:
     cutouts = tuple(_loop(w, notes) for w in face.inner_wires())
     if abs(abs(outline.area) - sum(abs(c.area) for c in cutouts) - face.area) > 1e-4 * face.area:
         raise ExportError(f"the drawn outline of {part.description} does not enclose the plate's area")
-    holes, removed = [], 0.0
-    for h in part.holes:
-        seat = to_flat @ part.faces()[h.face].shifted(h.x, h.y)
+    if isinstance(plate, Plate):
+        notes += _windows(plate, face, cutouts)
+        # A window that reaches the edge changes the outline; _windows has a note for that.
+        differs = abs(abs(outline.area) - _asked_area(plate)) > 1e-3 * face.area
+        if differs and len(cutouts) == len(plate.cutouts):
+            notes.append("the outline is not the one that 'size' or 'outline' asks for; check it")
+    holes, sizes = [], []
+    solid = plate.shape().moved(to_flat.to_location())
+    for h in plate.holes:
+        seat = to_flat @ plate.faces()[h.face].shifted(h.x, h.y)
         if abs(seat.z_axis[2]) < 0.999:
             notes.append(f"a hole in face {h.face} is not shown, because it is drilled into the edge")
             continue
         depth = thickness if h.hole.depth is None else min(h.hole.depth, thickness)
-        removed += math.pi * h.hole.diameter**2 / 4 * depth
+        if not _is_open(solid, seat, depth):
+            raise ExportError(
+                f"the hole at x={h.x:g}, y={h.y:g} in the {h.face} face of {part.description} is missing "
+                f"from its solid; correct the part's build() before making it"
+            )
+        sizes.append(math.pi * h.hole.diameter**2 / 4 * depth)
         holes.append(_flat_hole(h, (seat.origin[0], seat.origin[1]), depth, thickness))
-    if abs(body.volume - removed - part.shape().volume) > 1e-4 * body.volume:
+    # A hole on an edge or a window removes less than its own volume.
+    if abs(body.volume - sum(sizes) - solid.volume) > 1e-7 * body.volume + 1e-3 * min(sizes, default=0):
         notes.append("some holes overlap each other, an edge or a cutout; check them before cutting")
     order = sorted(holes, key=lambda h: (h.layer, h.diameter, h.x, h.y))
     return Profile(outline, cutouts, tuple(order), thickness, low, high, tuple(dict.fromkeys(notes)))
+
+
+def _windows(plate: Plate, face: Any, drawn: tuple[Loop, ...]) -> list[str]:
+    """Compare the windows in the drawing with those the part asks for."""
+    from build123d import Face, Polygon
+
+    asked = [abs(Loop(corners=tuple((x, y, 0.0) for x, y in c)).area) for c in plate.cutouts]
+    for corners in plate.cutouts:
+        left = face & Face(Polygon(*corners, align=None).wire())
+        if left is not None and sum(f.area for f in left.faces()) > 1e-3:
+            x, y = corners[0]
+            raise ExportError(
+                f"the window of {plate.description} with a corner at x={x:g}, y={y:g} is not cut out of its "
+                f"solid; correct the part's build() before making it"
+            )
+    same = len(asked) == len(drawn) and all(
+        abs(a - abs(d.area)) < 1e-4 * a
+        for a, d in zip(sorted(asked), sorted(drawn, key=lambda d: abs(d.area)), strict=True)
+    )
+    if same:
+        return []
+    return [
+        f"the part asks for {len(asked)} windows and the drawing has {len(drawn)}: some overlap or reach an "
+        f"edge; check that this is wanted"
+    ]
+
+
+def _asked_area(plate: Plate) -> float:
+    """The area inside the asked outline. Rounding a corner that turns by ``t`` takes r^2 (tan(t/2) - t/2)."""
+    area, taken = 0.0, 0.0
+    corners = plate.outline
+    for a, b, c in zip(corners[-1:] + corners[:-1], corners, corners[1:] + corners[:1], strict=True):
+        area += (b[0] * c[1] - c[0] * b[1]) / 2
+        before, after = (math.atan2(q[1] - p[1], q[0] - p[0]) for p, q in ((a, b), (b, c)))
+        turn = math.remainder(after - before, 2 * math.pi)
+        taken += math.tan(turn / 2) - turn / 2
+    return area - plate.corner_radius**2 * taken
+
+
+def _is_open(solid: Any, seat: Frame, depth: float) -> bool:
+    """Whether a hole's centre line is empty from its face to its full depth."""
+    from build123d import Vector
+
+    return not any(solid.is_inside(Vector(*seat.point((0, 0, -t * depth)))) for t in (0.02, 0.5, 0.98))
 
 
 def write_dxf(part: Part, path: Path) -> Exported:
@@ -167,21 +228,6 @@ def _drawing(part: Part, profile: Profile) -> Any:
     for name in sorted(document.entitydb.dxf_types_in_use()):  # otherwise listed in random order
         document.classes.add_class(name)
     return document
-
-
-def _mirrored(p: Profile) -> Profile:
-    """The other-hand plate, also seen from its own top face: Y changes sign and arcs turn the other way."""
-
-    def flip(loop: Loop) -> Loop:
-        if loop.circle:
-            x, y, radius = loop.circle
-            return Loop(circle=(x, -y, radius))
-        return Loop(corners=tuple((x, -y, -bulge) for x, y, bulge in loop.corners))
-
-    holes = tuple(FlatHole(h.x, -h.y, h.diameter, h.layer, h.label) for h in p.holes)
-    low = (p.low[0], -p.high[1])
-    high = (p.high[0], -p.low[1])
-    return Profile(flip(p.outline), tuple(map(flip, p.cutouts)), holes, p.thickness, low, high, p.notes)
 
 
 def _is_top(face: Any) -> bool:
@@ -279,8 +325,8 @@ def _sampled(edge: Any) -> list[tuple[float, float, float]]:
 def _write_notes(space: Any, part: Part, profile: Profile) -> None:
     """Text below the plate, and a line of known length to check the printer's scale."""
     left, bottom = profile.low
-    base = part.base if isinstance(part, Mirrored) else part
-    material = getattr(base, "material", "")
+    plate = made(part)
+    material = plate.material if plate else ""
     counts = Counter((h.label, h.layer) for h in profile.holes)
     lines = [
         product_name(part),

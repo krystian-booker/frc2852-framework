@@ -23,10 +23,9 @@ from xml.sax.saxutils import quoteattr
 import numpy as np
 from numpy.typing import NDArray
 
-from frccad.core.features import MadePart
 from frccad.core.geometry import Mesh
 from frccad.core.part import LOD, Mirrored, Part
-from frccad.export.step import Exported, ExportError, clean_body, product_name, shape_notes
+from frccad.export.step import Exported, ExportError, clean_body, product_name, shape_notes, shop_number
 
 TOLERANCE = 0.01  # mm: a 5 mm hole then prints within 0.02 mm of round
 WELD = 1e-4  # mm: corners closer than this are one corner
@@ -98,8 +97,7 @@ def write_3mf(part: Part, path: Path, *, lod: LOD = LOD.MECHANICAL, tolerance: f
     """Write a 3MF in millimetres with the part's name, number and colour."""
     m = solid_mesh(part, lod=lod, tolerance=tolerance)
     base: Any = part.base if isinstance(part, Mirrored) else part
-    number = base.part_id if isinstance(base, MadePart) else ""
-    number = f"{number or part.key}{' (mirrored)' if number and isinstance(part, Mirrored) else ''}"
+    number = shop_number(part) or part.key
     low = m.vertices.min(axis=0)  # a printer's plate starts at zero, so nothing may be negative
     vertices = "".join(f'<vertex x="{x:.5f}" y="{y:.5f}" z="{z:.5f}"/>' for x, y, z in m.vertices.tolist())
     triangles = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in m.faces.tolist())
