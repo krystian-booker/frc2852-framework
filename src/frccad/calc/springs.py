@@ -11,7 +11,8 @@
 
 Lengths are in mm and rates in N/mm. Every spring has ``force_at(length)``, positive when it pulls its ends
 together and negative when it pushes them apart, so any of them can assist an :class:`~frccad.calc.arm.Arm`.
-``problems(...)`` lists what is wrong with a planned travel, and says so when a limit is not known.
+Asking for the force past a known limit is an error. ``problems(...)`` lists what is wrong with a planned
+travel, and says so when a limit is not known.
 
 A stretched or squashed spring is dangerous. Plan how the mechanism is locked and unloaded before anyone works
 on it, and keep fingers and eyes out of the path. Fatigue life is not estimated: FRC suppliers do not publish
@@ -38,15 +39,18 @@ class CompressionSpring:
     max_load_n: float | None = None
 
     def force_at(self, length: float, /) -> float:
-        """Negative: it pushes. Zero when it is loose. Asking for less than solid length is an error."""
+        """Negative: it pushes. Zero when it is loose. Past the solid length or the load limit is an error."""
         if length < self.solid_length:
             raise ValueError(
                 f"{length:.1f} mm is shorter than the solid length {self.solid_length:.1f}: the coils bind"
             )
-        return -self.rate * max(self.free_length - length, 0.0)
+        load = self.rate * max(self.free_length - length, 0.0)
+        if self.max_load_n is not None and load > self.max_load_n:
+            raise ValueError(f"at {length:.1f} mm this spring is {_over_load(load, self.max_load_n)[0]}")
+        return -load
 
     def energy_j(self, length: float) -> float:
-        return self.rate * max(self.free_length - length, 0.0) ** 2 / 2000
+        return -self.force_at(length) * max(self.free_length - length, 0.0) / 2000
 
     def problems(self, *, shortest: float, longest: float, bind_clearance: float) -> tuple[str, ...]:
         """``bind_clearance`` is the gap you want left at the shortest length before the coils touch."""
@@ -74,19 +78,23 @@ class ExtensionSpring:
     max_length: float | None = None
 
     def force_at(self, length: float, /) -> float:
+        """Zero when it is loose. Past ``max_length`` is an error."""
+        _in_reach(length, self.max_length)
         stretch = length - self.free_length
         return self.initial_tension_n + self.rate * stretch if stretch > 0 else 0.0
 
     def energy_j(self, length: float) -> float:
         """Energy released if it lets go at this length."""
         stretch = max(length - self.free_length, 0.0)
-        return (self.initial_tension_n * stretch + self.rate * stretch**2 / 2) / 1000
+        return (self.initial_tension_n + self.force_at(length)) / 2 * stretch / 1000
 
     def length_for(self, preload_n: float) -> float:
         """The length that gives a wanted preload."""
         if preload_n < self.initial_tension_n:
             raise ValueError(f"this spring does not open below {self.initial_tension_n:.1f} N")
-        return self.free_length + (preload_n - self.initial_tension_n) / self.rate
+        length = self.free_length + (preload_n - self.initial_tension_n) / self.rate
+        _in_reach(length, self.max_length)
+        return length
 
     def problems(self, *, longest: float, shortest: float | None = None) -> tuple[str, ...]:
         out = []
@@ -115,9 +123,12 @@ class ConstantForceSpring:
         return cls(c.value("force"), c.value("travel"))
 
     def force_at(self, length: float, /) -> float:
+        """The same at any extension. Past ``max_extension`` is an error."""
+        _in_reach(length, self.max_extension.value)
         return known(self.force_n, "spring force") if length > 0 else 0.0
 
     def energy_j(self, length: float) -> Sourced:
+        _in_reach(length, self.max_extension.value)
         if self.force_n.value is None:
             return self.force_n
         return derived(self.force_n.value * max(length, 0.0) / 1000, "force x extension", self.force_n)
@@ -163,6 +174,14 @@ class GasSpring:
         if longest > self.extended_length:
             out.append(f"it is pulled past full extension, {self.extended_length:.1f} mm, and becomes a stop")
         return tuple(out)
+
+
+def _in_reach(length: float, limit: float | None) -> None:
+    if limit is not None and length > limit + 1e-6:
+        raise ValueError(
+            f"the spring is pulled out to {length:.1f} mm, past its limit of {limit:.1f} mm; use a longer "
+            "spring, or move its ends closer"
+        )
 
 
 def _over_load(load: float, limit: float | None) -> list[str]:

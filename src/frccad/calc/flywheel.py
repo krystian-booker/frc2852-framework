@@ -38,8 +38,8 @@ class Drive:
 
     ``ratio`` is motor turns per output turn: 5 for a 5:1 gearbox. ``motor`` holds how many motors there are.
     ``efficiency`` is your estimate for the whole train. It has no default, because it changes every answer
-    and REV publishes none. ``rotor_inertia_kg_m2`` is for one motor; when it is left out and the catalog does
-    not have it, times are too short and say so in their ``notes``.
+    and REV publishes none. ``rotor_inertia_kg_m2`` is for one motor. When it is left out and the catalog does
+    not have it, times are too short and say so in their ``notes``, and impact energies are unknown.
     """
 
     motor: MotorCurve
@@ -55,9 +55,21 @@ class Drive:
             raise ValueError("efficiency is a fraction, such as 0.85")
 
     def torque_nm(self, output_rpm: float = 0.0) -> float:
-        """The most torque available at the output while it turns at ``output_rpm``."""
+        """The most torque available at the output while it turns at ``output_rpm``.
+
+        Negative above the no-load speed: a load that turns the motor faster than that is braked, along the
+        same straight line that the motor drives on, and friction helps.
+        """
+        over = output_rpm * self.ratio - self.motor.top_speed_rpm
+        if over > 0:
+            return -over / self._rpm_per_nm * self.ratio / self.efficiency
         at_motor = self.motor.torque_at(output_rpm * self.ratio, self.current_limit_a)
         return at_motor * self.ratio * self.efficiency
+
+    @property
+    def _rpm_per_nm(self) -> float:
+        """Speed that all motors together lose for each N-m, at full voltage."""
+        return self.motor.free_speed_rpm / (self.motor.stall_torque_nm * self.motor.count)
 
     def amps_each(self, output_torque_nm: float) -> float:
         """Current in each motor to give a torque at the output, with friction working against the motor.
@@ -68,10 +80,16 @@ class Drive:
         return self.motor.current_at(abs(output_torque_nm) / (self.ratio * self.efficiency))
 
     def top_rpm(self, load_torque_nm: float = 0.0) -> float:
-        """The steady output speed where the motors just balance a load. 0 when they cannot move it."""
+        """The steady output speed where the motors just balance a load. 0 when they cannot move it.
+
+        A negative load pushes the way the drive turns, so it settles a little above the no-load speed.
+        """
         if self.torque_nm() <= load_torque_nm:
             return 0.0
-        needed = max(load_torque_nm, 0.0) / (self.ratio * self.efficiency)
+        if load_torque_nm < 0:
+            braked = -load_torque_nm * self.efficiency / self.ratio
+            return (self.motor.top_speed_rpm + braked * self._rpm_per_nm) / self.ratio
+        needed = load_torque_nm / (self.ratio * self.efficiency)
         return self.motor.speed_at(needed, self.current_limit_a) / self.ratio
 
     def spin_up(
@@ -101,7 +119,7 @@ class Drive:
         if rotor is None:
             return 0.0, (
                 f"the rotor inertia of {self.motor.motor} is not published, so it is left out and the real "
-                f"time is longer. At {self.ratio:g}:1 it counts {self.ratio**2:.0f} times. Measure it, or "
+                f"move is slower. At {self.ratio:g}:1 it counts {self.ratio**2:.0f} times. Measure it, or "
                 "pass rotor_inertia_kg_m2",
             )
         return self.motor.count * rotor * self.ratio**2, ()

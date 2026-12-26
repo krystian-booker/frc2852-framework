@@ -13,8 +13,9 @@ Results are :class:`~frccad.values.Sourced`. Their status is never better than t
 other sourced numbers behind them. A result that needs an unknown number is itself unknown. Plain numbers you
 pass in are taken as your own design choices; wrap a guess in ``Sourced.estimated(value, "basis")``.
 
-These formulas assume small, elastic deflection. They do not see wall crushing at a load, buckling, holes, or
-slip in bolted and riveted joints, so a real frame is softer than the result.
+These formulas assume small, elastic deflection. They do not see wall crushing at a load, buckling, or slip in
+bolted and riveted joints, so a real frame is softer than the result. :func:`bend` does not see holes either:
+one in the top or bottom wall near the largest moment makes a tube weaker than it says.
 """
 
 from __future__ import annotations
@@ -215,6 +216,58 @@ def _hex_factors(corner: float) -> tuple[float, float, float, float]:
     )
 
 
+Outline = NDArray[np.float64]  # corners of a polygon, one (x, y) in each row
+
+
+def net_section(gross: Section, loops: Sequence[Outline], removed: Sequence[Outline]) -> Section:
+    """``gross`` less the polygons ``removed``, as drilling across a shaft does.
+
+    ``loops`` is the shape of ``gross``: outside edges run counter-clockwise and inside ones clockwise. The
+    result is for the worst direction of bending, because a turning shaft meets every direction: ``i_`` is the
+    smallest second moment about the new centre, and moment x ``c_`` / ``i_`` is the highest stress. For
+    twist, both torsion values lose the same share as the polar second moment, which for a hole ``d`` through
+    a round bar ``D`` gives the usual pi D^3 / 16 - d D^2 / 6 (Peterson; Shigley, table A-15). The stress peak
+    at the edge of a hole is not included.
+    """
+    from manifold3d import CrossSection
+
+    # Clockwise loops would count as holes in what is removed, so turn them all the same way.
+    cutters = [r if _moments([r])[0] > 0 else r[::-1] for r in removed]
+    left = CrossSection(list(loops)) - CrossSection(cutters)
+    if left.area() < 0.01 * gross.area:
+        raise ValueError(f"the holes leave almost nothing of the {gross.name}; use smaller ones")
+    polar = np.trace(_moments(loops)[2])
+    edges = left.to_polygons()
+    area, centre, second = _moments(edges)
+    inertia = float(np.linalg.eigvalsh(second)[0])
+    # A moment m stresses the point r by m . (second^-1 r), so the worst direction gives the length of that.
+    peak = float(np.linalg.norm((np.vstack(edges) - centre) @ np.linalg.inv(second), axis=1).max())
+    kept = float(np.trace(second) / polar)
+    return Section(
+        f"{gross.name}, less the holes across it",
+        area,
+        inertia,
+        inertia,
+        peak * inertia,
+        peak * inertia,
+        gross.j * kept,
+        gross.torsion_modulus * kept,
+    )
+
+
+def _moments(loops: Sequence[Outline]) -> tuple[float, Outline, Outline]:
+    """(area, centre, second moments about the centre) of a shape whose inner loops run clockwise."""
+    area, first, second = 0.0, np.zeros(2), np.zeros((2, 2))
+    for a in loops:
+        b = np.roll(a, -1, axis=0)
+        cross = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+        area += cross.sum() / 2
+        first += ((a + b) * cross[:, None]).sum(axis=0) / 6
+        second += sum((np.einsum("i,ij,ik", cross, p, q) for p, q in ((a, a), (b, b), (a + b, a + b)))) / 24
+    centre = first / area
+    return float(area), centre, second - area * np.outer(centre, centre)
+
+
 # Beams ----------------------------------------------------------------------------------------------
 
 
@@ -233,6 +286,13 @@ class SpreadLoad:
     start: float
     end: float
     newtons: float
+
+    def __post_init__(self) -> None:
+        if not self.end > self.start:
+            raise ValueError(
+                f"a spread load must end after it starts, but this one runs from {self.start:g} to "
+                f"{self.end:g} mm; measure both from the start of the beam, and use PointLoad for one place"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,6 +372,20 @@ class Line:
     reactions: tuple[float, ...]  # N pushing on each support
 
 
+def _places(length: float, marks: Sequence[float]) -> NDArray[np.float64]:
+    """Where to divide a beam: at every mark, and in between. Marks closer than length / 5000 become one.
+
+    A piece much shorter than that would spoil the arithmetic of :func:`solve_line`.
+    """
+    close, kept = length / 5000, [0.0]
+    for mark in sorted(marks):
+        if mark - kept[-1] > close and length - mark > close:
+            kept.append(mark)
+    fixed = np.array([*kept, length])
+    filler = np.linspace(0, length, 121)
+    return np.sort([*fixed, *(p for p in filler if np.abs(fixed - p).min() > length / 500)])
+
+
 def solve_line(
     length: float,
     stiffness: Sequence[tuple[float, float, float]],
@@ -321,26 +395,36 @@ def solve_line(
 ) -> Line:
     """Euler-Bernoulli beam solved with cubic elements, which are exact between loads.
 
-    ``stiffness`` lists (start, end, E x I). Any number of supports is allowed.
+    ``stiffness`` lists (start, end, E x I). Any number of supports is allowed. The supports must carry what
+    the loads put on, or it raises ``ArithmeticError``.
     """
     if length <= 0:
         raise ValueError("a beam needs a positive length")
     if clamp is None and len(set(supports)) < 2:
         raise ValueError("a beam needs two supports, or fixed_at for a clamped end")
-    marks = [*supports, *(p for s in stiffness for p in s[:2])] + ([clamp] if clamp is not None else [])
-    for load in loads:
-        marks += [load.at] if isinstance(load, PointLoad) else [load.start, load.end]
-    if min(marks) < -1e-6 or max(marks) > length + 1e-6:
+    props = (*supports, *((clamp,) if clamp is not None else ()))
+    pushes = [
+        (p.at, p.at, p.newtons) if isinstance(p, PointLoad) else (p.start, p.end, p.newtons) for p in loads
+    ]
+    marks = [*props, *(p for s in (*stiffness, *pushes) for p in s[:2])]
+    if not all(-1e-6 <= m <= length + 1e-6 for m in marks):
         raise ValueError(f"a load or support at {min(marks):.1f} or {max(marks):.1f} mm is off the beam")
-    fixed = np.unique(np.round([0.0, *marks, length], 3)).clip(0, length)
-    filler = np.linspace(0, length, 121)  # tiny pieces would spoil the arithmetic, so keep these well apart
-    z = np.sort([*fixed, *(p for p in filler if np.abs(fixed - p).min() > length / 500)])
+    z = _places(length, marks)
     n = len(z)
 
     def node(at: float) -> int:
         return int(np.abs(z - at).argmin())
 
-    k, f = np.zeros((2 * n, 2 * n)), np.zeros(2 * n)
+    if len({node(p) for p in props}) < len(props):
+        places = ", ".join(f"{p:g}" for p in props)
+        raise ValueError(f"two of the supports at {places} mm are in the same place; give that place once")
+    k, f, evenly = np.zeros((2 * n, 2 * n)), np.zeros(2 * n), np.zeros(n - 1)
+    for start, end, newtons in pushes:
+        first, last = node(start), node(end)
+        if first == last:
+            f[2 * first] += newtons
+        else:
+            evenly[first:last] += newtons / (z[last] - z[first])
     pieces = []
     for i in range(n - 1):
         h, middle = z[i + 1] - z[i], (z[i] + z[i + 1]) / 2
@@ -359,19 +443,11 @@ def solve_line(
                 ]
             )
         )
-        q = sum(
-            s.newtons / (s.end - s.start)
-            for s in loads
-            if isinstance(s, SpreadLoad) and s.start <= middle <= s.end
-        )
-        own = q * np.array([h / 2, h * h / 12, h / 2, -h * h / 12])
+        own = evenly[i] * np.array([h / 2, h * h / 12, h / 2, -h * h / 12])
         at = slice(2 * i, 2 * i + 4)
         k[at, at] += e
         f[at] += own
         pieces.append((at, e, own))
-    for load in loads:
-        if isinstance(load, PointLoad):
-            f[2 * node(load.at)] += load.newtons
     held = [2 * node(s) for s in supports]
     if clamp is not None:
         held += [2 * node(clamp), 2 * node(clamp) + 1]
@@ -379,9 +455,11 @@ def solve_line(
     u = np.zeros(2 * n)
     u[free] = np.linalg.solve(k[np.ix_(free, free)], f[free])
     push = f - k @ u
+    applied, carried = sum(p[2] for p in pushes), sum(push[2 * node(p)] for p in props)
+    if not abs(applied - carried) <= 1e-3 * sum(abs(p[2]) for p in pushes) + 1e-9:
+        raise ArithmeticError(f"the supports carry {carried:.3g} N of the {applied:.3g} N on this beam")
     moment = np.empty(2 * (n - 1))
     for i, (at, e, own) in enumerate(pieces):
         ends = e @ u[at] - own
         moment[2 * i], moment[2 * i + 1] = -ends[1], ends[3]
-    props = tuple(supports) + ((clamp,) if clamp is not None else ())
     return Line(z, u[::2], u[1::2], moment, props, tuple(float(push[2 * node(s)]) for s in props))
