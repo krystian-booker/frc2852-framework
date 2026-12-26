@@ -6,6 +6,8 @@ The numbers for grip and squash in here are made up. No test says how a real rob
 import math
 from collections.abc import Mapping
 from dataclasses import replace
+from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -13,14 +15,16 @@ import pytest
 
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
+from frccad.core.part import Mirrored
 from frccad.design import load_design
 from frccad.generators.conveyor import grip_needed
 from frccad.parts.curved_sheet import Bend, CurvedSheet
 from frccad.parts.stock import Plate
 from frccad.rules.field import game_piece
-from frccad.sim.lane import Count, Lane, count, feed, fence, heap
+from frccad.sim.flow import Count, count
+from frccad.sim.lane import Lane, _main, feed, fence, heap
 from frccad.sim.mechanism import FIXED, Collider, Link, Mechanism, Motion, mechanism
-from frccad.sim.scene import NOT_MEASURED, Feel, Piece, Scene, Squash, Surface, is_measured
+from frccad.sim.scene import NOT_MEASURED, Feel, Measured, Piece, Scene, Squash, Surface
 from frccad.sim.shapes import Box, Cylinder, corners, depth, moved, shapes_of
 from frccad.units import inch
 
@@ -75,30 +79,104 @@ def test_a_piece_that_flies_past_the_edge_of_the_exit_is_not_counted_but_mention
     assert "300 mm or more from its middle" in said
 
 
-def test_a_piece_that_fell_out_is_called_lost_and_not_jammed() -> None:
+def table(*pieces: Piece, **more: Any) -> Scene:
+    """A small table with nothing round it."""
     small = {"floor": Box(Frame.at(0, 0, -50), (400, 400, 100))}
-    found = count(run(shelf([Piece(FUEL, (0, 0, R), (3, 0, 0))], obstacles=small, exit_radius=100), 1.5))
-    # It crosses the plane of the exit far below the gate, and falls for ever.
-    assert (found.passed, found.lost, found.left) == (0, 1, 0)
-    assert "1 fell or flew out somewhere else" in str(found)
+    return shelf(list(pieces), **{"obstacles": small, "exit_radius": 100, **more})
+
+
+def test_a_piece_that_fell_out_is_called_lost_and_not_jammed() -> None:
+    found = count(run(table(Piece(FUEL, (0, 0, R), (3, 0, 0))), 1.5))
+    # It crosses the plane of the exit far below the gate.
+    assert (found.passed, len(found.lost), found.left) == (0, 1, 0)
+    assert "fell or flew out somewhere else: piece 0 was gone at 0." in str(found)
+
+
+def test_a_piece_that_fell_out_is_taken_away_at_once_and_the_run_goes_on() -> None:
+    """It once fell on for 10 s, until its speed stopped the whole run as "impossibly fast"."""
+    done = run(table(Piece(FUEL, (0, 0, R), (2, 0, 0)), Piece(FUEL, (-100, -130, R))), 12)
+    (gone,) = done.lost
+    assert (gone.piece, gone.touched) == (0, "floor")
+    assert gone.touched_s == pytest.approx(0.1, abs=0.03)  # 200 mm at 2 m/s
+    assert gone.where[0] == pytest.approx(200, abs=20)
+    assert gone.touched_s < gone.at_s < 0.4
+    assert np.isnan(done.where[-1, 0]).all()
+    assert done.where[-1, 1, 2] == pytest.approx(R, abs=1)  # the other one still lies on the table
+    assert "it last touched floor at 0.1 s, with its middle at x=" in str(gone)
+
+
+def test_a_piece_that_is_only_high_up_is_not_lost() -> None:
+    """It flies 5 m up, far over everything, and comes down on the table again."""
+    done = run(table(Piece(FUEL, (0, 0, R), (0, 0, 10))), 2.5)
+    assert np.nanmax(done.where[:, 0, 2]) > 4500
+    assert done.lost == ()
+    assert np.nanmin(done.where[200:, 0, 2]) < 100
+
+
+def test_a_piece_that_a_moving_part_carries_away_is_not_lost() -> None:
+    """The box round everything moves with the parts."""
+    tray = {
+        "tray": Box(Frame.at(0, 0, -5), (400, 400, 10)), "back": Box(Frame.at(-100, 0, 50), (10, 400, 100)),
+    }  # fmt: skip
+    slide = Link(
+        "slide", FIXED, Motion("prismatic", Frame.looking((0, 0, 0), "+X")),
+        colliders=tuple(Collider(n, replace(b, frame=Frame.looking((0, 0, 0), "+X").inverse() @ b.frame))
+                        for n, b in tray.items()),
+    )  # fmt: skip
+    scene = Scene(
+        mechanism=Mechanism("sled", (Link(FIXED), slide)), feel=feel(), speeds={"slide": 1000},
+        pieces=[Piece(FUEL, (-15, 0, R), (1, 0, 0))],
+    )  # fmt: skip
+    done = run(scene, 1.5)
+    assert done.lost == ()
+    assert done.where[-1, 0, 0] > 1300
+
+
+def test_a_run_that_went_wrong_names_the_piece_and_what_it_touched() -> None:
+    from frccad.sim.run import SimulationError
+
+    walls = {
+        "left": Box(Frame.at(0, 700, 0), (4000, 100, 4000)),
+        "right": Box(Frame.at(0, -700, 0), (4000, 100, 4000)),
+    }
+    fast = shelf([Piece(FUEL, (0, 0, 0), (0, 150, 0))], obstacles=walls, exit=None)
+    with pytest.raises(SimulationError, match=r"piece 0 went 1\d\d m/s\. It last touched"):
+        run(fast, 0.1)
+
+
+# What the newtons are ---------------------------------------------------------------------------------------
+
+
+def test_a_ball_presses_on_the_floor_with_its_weight_and_on_what_squeezes_it() -> None:
+    done = run(shelf([Piece(FUEL, (0, 0, R))]), 1)
+    kg = done.scene.mass_of_piece(done.scene.pieces[0]).kg
+    assert done.touching(0, 0.5, 1) == {"floor": pytest.approx(kg * 9.80665, rel=0.01)}
+    # Two boards 10 mm closer than the ball is wide: 30 N squashed it by 10 mm.
+    boards = {n: Box(Frame.at(0, y * (R + 45), 100), (300, 100, 300)) for n, y in (("near", -1), ("far", 1))}
+    held = run(shelf([Piece(FUEL, (0, 0, 100))], obstacles=boards, exit=None), 0.5).touching(0, 0.3, 0.5)
+    assert held == {"near": pytest.approx(30, rel=0.02), "far": pytest.approx(30, rel=0.02)}
 
 
 # A jam is never missed --------------------------------------------------------------------------------------
 
 
 def gated(left: list[float], *, seconds: float = 6, fed: list[float] | None = None) -> Count:
-    """The count of a run in which pieces left at these times, NaN for never."""
-    from frccad.sim.run import Run
+    """The count of a run in which pieces stood still and left at these times, NaN for never."""
 
     start = fed or [0.0] * len(left)
     pieces = [Piece(FUEL, (300.0 * i, 0, R), when=t) for i, t in enumerate(start)]
     times = np.arange(0, seconds + 1e-9, 0.01)
-    still = np.array([p.at for p in pieces])
-    scene = shelf(pieces, exit=Frame.looking((9000, 0, R), "+X"))
-    where, speed = np.tile(still, (len(times), 1, 1)), np.zeros((len(times), len(left), 3))
-    return count(
-        Run(scene, times, where, speed, {}, {}, {}, np.array(start), np.array(left), lost=(), notes=())
-    )
+    where = np.tile(np.array([p.at for p in pieces]), (len(times), 1, 1))
+    where[times[:, None] >= np.nan_to_num(left, nan=math.inf)] = math.nan
+    return count(recorded(pieces, times, where, left, start))
+
+
+def recorded(pieces: list[Piece], times: Any, where: Any, left: Any, start: Any, **more: Any) -> Any:
+    from frccad.sim.run import Run
+
+    scene = shelf(pieces, exit=Frame.looking((9000, 0, R), "+X"), **more)
+    speed = np.gradient(where, 0.01, axis=0) / 1000
+    return Run(scene, times, where, speed, {}, {}, {}, np.array(start), np.array(left), lost=(), notes=())
 
 
 def test_a_jam_is_the_first_word_and_the_rate_is_over_the_whole_run() -> None:
@@ -109,8 +187,8 @@ def test_a_jam_is_the_first_word_and_the_rate_is_over_the_whole_run() -> None:
     assert lines[0] == (
         "JAMMED: 2 of 12 pieces came through, and then nothing for the last 5.2 s. 2 in 6 s is 0.3 a second"
     )
-    assert lines[1] == "left behind: 10 inside"
-    assert lines[2].startswith("look where they stopped: contact_sheet(run.picture(robot, at=6)")
+    assert lines[1] == "left behind: 10 inside (10 of them got nowhere)"
+    assert lines[5].startswith("look where they stopped: contact_sheet(run.picture(robot, at=6)")
 
 
 def test_nothing_at_all_is_a_jam_and_a_run_that_was_too_short_is_not() -> None:
@@ -123,7 +201,141 @@ def test_nothing_at_all_is_a_jam_and_a_run_that_was_too_short_is_not() -> None:
 def test_a_stop_that_cleared_by_itself_is_reported() -> None:
     found = gated([0.5, 0.7, 0.9, 1.1, 3.6, 3.8, 4.0])
     assert found.longest_wait_s == pytest.approx(2.5)
-    assert "STUCK FOR A WHILE: longest wait for the next one: 2.50 s, from 1.1 to 3.6 s" in str(found)
+    assert str(found).startswith("STOPS AND STARTS: 7 of 7 pieces came through")
+    assert "nothing came out once for 1 s or longer, because the next piece got nowhere" in str(found)
+    assert "from 1.1 to 3.6 s, piece 4 stood still for 2.5 s" in str(found)
+    assert found.look_at_s == pytest.approx(3.5)
+
+
+def test_a_stop_at_the_end_like_those_that_cleared_before_is_not_yet_a_jam() -> None:
+    again = gated([0.5, 0.7, 0.9, 1.1, 3.6, 3.8, math.nan])
+    assert again.stopped_s == pytest.approx(2.2)
+    assert again.verdict == "STOPS AND STARTS"
+    assert (
+        gated([0.5, 0.7, 0.9, 1.1, 3.6, 3.8, math.nan], seconds=8).verdict == "JAMMED"
+    )  # 4.2 s > 1.5 x 2.5 s
+
+
+# Slow is not jammed -----------------------------------------------------------------------------------------
+
+
+def slow_lane(rpm: float = 60, **how: Any) -> Scene:
+    """Touching balls pass at most at pi x 50.8 mm x rpm / 60 / 2 / 150 mm a second: 0.53 at 60 rpm."""
+    lane = Lane(rollers=4, pitch=80, gap=136, climb_deg=0)
+    balls = feed(FUEL, at=lane.frame.point((-20, R, 0)), speed_m_s=(0.1, 0, 0), **{"count": 12, **how})
+    return Scene(
+        mechanism=lane.mechanism(), feel=feel(rollers="roller*"), pieces=balls, exit=lane.exit,
+        speeds=dict.fromkeys(lane.names, rpm),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("seconds", [10.5, 11.0, 28.5])
+def test_a_slow_even_flow_is_called_slow_and_never_jammed(seconds: float) -> None:
+    """One ball every 2 s, like last year's indexer. No ball stands still at any time."""
+    found = count(run(slow_lane(), seconds))
+    assert found.verdict == "SLOW BUT STEADY", str(found)
+    assert not found.jammed
+    assert (found.stops, found.stuck) == ((), ())
+    assert found.every_s == pytest.approx(2.1, abs=0.2)
+    assert found.next_m_s == pytest.approx(
+        0.075, abs=0.01
+    )  # half of 0.16 m/s at the surface, and a little slip
+    assert (found.left == 0) is (seconds > 28)
+    said = str(found)
+    assert said.startswith("SLOW BUT STEADY: ")
+    assert "one every 2.1 s" in said
+    assert "nothing stopped: whenever nothing came out, the next piece kept moving, at 0.07 m/s" in said
+    assert "JAMMED" not in said
+    assert "STOPS" not in said
+
+
+def test_a_slow_feeder_is_not_blamed_on_the_mechanism() -> None:
+    for seconds in (9.5, 11.5):  # the last one is still inside, and then it is out
+        found = count(run(slow_lane(200, count=6, every_s=2.0), seconds))
+        assert found.passed == (5 if seconds < 10 else 6)
+        assert found.feeder_set_pace, str(found)
+        assert found.verdict in ("", "NOT FINISHED")
+        assert found.stops == ()
+
+
+def test_an_even_flow_in_which_each_ball_waits_for_the_next_one_stops_and_starts() -> None:
+    """Uphill past the last roller nothing drives a ball. It stands there until the next one pushes it out."""
+    lane = Lane(rollers=2, pitch=85, gap=136, climb_deg=20)
+    up = lane.frame.x_axis
+    balls = feed(FUEL, at=lane.entry(2 * R), speed_m_s=(up[0] / 2, 0, up[2] / 2), count=6, every_s=2)
+    scene = Scene(
+        mechanism=lane.mechanism(), feel=feel(rollers="roller*"), pieces=balls,
+        speeds=dict.fromkeys(lane.names, 300), exit=Frame.looking(lane.frame.point((85 + 140, 68, 0)), up),
+    )  # fmt: skip
+    found = count(run(scene, 12.5))
+    assert found.verdict == "STOPS AND STARTS", str(found)
+    assert not found.jammed
+    for stop in found.stops:
+        assert stop.stood_s > 1
+        assert lane.frame.inverse().point(stop.at)[0] == pytest.approx(
+            85 + 48, abs=12
+        )  # at the end of its reach
+        assert stop.moving == ("roller2",)
+        assert "wall" in stop.touching
+    assert "roller2 (under 1 N) moved against it; it pressed on wall" in str(found)
+
+
+def test_a_jam_names_the_roller_that_slips_on_the_ball_and_the_wall_behind_it() -> None:
+    """Rollers 140 mm apart in a steep lane: below the first one, a ball lies on nothing that drives it up."""
+    lane = Lane(pitch=140)
+    ways = {"roller*": Surface(0.6), "*": Surface(0.4)}
+    how = Feel(squash=Squash(30, 12), bounce=0.35, friction=0.5, surfaces=ways, measured_by=NOT_MEASURED)
+    scene = Scene(
+        mechanism=lane.mechanism(), feel=how, exit=lane.exit, speeds=dict.fromkeys(lane.names, 900),
+        pieces=feed(FUEL, at=lane.entry(2 * R), speed_m_s=(0, 0, 1.2), count=12),
+    )  # fmt: skip
+    found = count(run(scene, 5))
+    assert found.jammed, str(found)
+    first = found.stuck[0]
+    assert first.moving == ("roller1",)
+    assert set(first.touching) == {"roller1", "wall"}
+    assert first.stood_s > 2
+
+
+def test_a_motor_that_is_too_weak_is_named() -> None:
+    from frccad.sim.flow import Stop
+
+    said = str(Stop(1, 4, 2, 3, 0, (0, 0, 0), {"wall": 40.0, "roller1": 38.0}, stalled=("roller1",)))
+    assert (
+        "No moving part touched it; the motor could not turn roller1 (38 N); it pressed on wall (40 N)"
+        in said
+    )
+
+
+def test_a_ball_that_creeps_although_the_others_were_quick_is_stuck_too() -> None:
+    times = np.arange(0, 6.001, 0.01)
+    where = np.zeros((len(times), 5, 3))
+    where[:, :, 1] = 300 * np.arange(5)
+    where[:, 4, 0] = 18 * times  # mm: too fast to stand still, but it gets on by less than its own size
+    left = [0.2, 0.4, 0.6, 0.8, math.nan]
+    found = count(recorded([Piece(FUEL, (0, 300.0 * i, 0)) for i in range(5)], times, where, left, [0.0] * 5))
+    assert found.jammed
+    assert found.stuck[0].moved_mm == pytest.approx(18 * 5.2, abs=1)
+    assert "piece 4 got only 9" in str(found)
+
+
+def test_the_row_of_balls_that_holds_an_arch_is_named() -> None:
+    """Made-up pushes. A corner holds one ball harder, but only a row of balls goes from side to side."""
+    pushes = {
+        (0, "floor"): 50.0, (0, "back"): 45.0, (0, "piece 1"): 5.0,
+        (1, "piece 0"): 5.0, (1, "floor"): 20.0, (1, "piece 2"): 22.0,
+        (2, "piece 1"): 22.0, (2, "piece 3"): 24.0, (3, "piece 2"): 24.0, (3, "front"): 30.0,
+    }  # fmt: skip
+    walls = {n: Box(Frame.at(0, 0, -5000), (10, 10, 10)) for n in ("floor", "back", "front")}
+    pieces, times = [Piece(FUEL, (0, 300.0 * i, R)) for i in range(4)], np.arange(0, 3.001, 0.01)
+    where = np.tile(np.array([p.at for p in pieces]), (len(times), 1, 1))
+    still = recorded(pieces, times, where, [math.nan] * 4, [0.0] * 4, obstacles=walls)
+    found = count(replace(still, pushes=(pushes,) * len(times)))
+    assert found.jammed
+    row = ("floor", "piece 1", "piece 2", "piece 3", "front")
+    assert found.arch in (row, row[::-1])
+    assert found.arch_n == 20
+    assert "each pressing with 20 N or more" in str(found)
 
 
 def test_two_lanes_that_come_out_together_do_not_make_a_silly_rate() -> None:
@@ -195,22 +407,29 @@ def test_a_fence_keeps_a_heap_in_its_box() -> None:
 # True shapes ------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("hand", ["as drawn", "mirrored", "mirrored twice"])
 @pytest.mark.parametrize("name", ["demo_indexer", "demo_shooter"])
-def test_a_ball_that_just_touches_a_curved_sheet_is_not_inside_its_simple_shapes(name: str) -> None:
+def test_a_ball_that_just_touches_a_curved_sheet_is_not_inside_its_simple_shapes(
+    name: str, hand: str
+) -> None:
     """The boards may be 0.2 mm out. One flat board for each 45 degrees stood 12 to 13 mm into the channel."""
     parts = [p.part for p in load_design(name).assembly.parts()]
     sheet = next(p for p in parts if isinstance(p, CurvedSheet))
-    boards = shapes_of(sheet)
+    part = {"as drawn": sheet, "mirrored": Mirrored(base=sheet)}.get(
+        hand, Mirrored(base=Mirrored(base=sheet))
+    )
+    boards = shapes_of(part)
     assert all(isinstance(b, Box) for b in boards)
     for along in np.linspace(5, sheet.length - 5, 60):
         middle = np.array(sheet.at(along).shifted(z=R).origin)
+        middle = middle * (1, -1, 1) if hand == "mirrored" else middle
         gaps = []
         for b in boards:
             assert isinstance(b, Box)
             here, half = np.array(b.frame.inverse().point(tuple(middle))), np.array(b.size) / 2
             gaps.append(np.linalg.norm(here - np.clip(here, -half, half)))
         assert min(gaps) == pytest.approx(R, abs=0.25)
-        assert depth(sheet, middle[None], 2 * R)[0] == pytest.approx(0, abs=0.3)
+        assert depth(part, middle[None], 2 * R)[0] == pytest.approx(0, abs=0.3)
 
 
 def test_a_hard_ball_leaves_the_shooter_at_the_angle_it_was_drawn_for() -> None:
@@ -243,17 +462,17 @@ def test_how_deep_a_ball_is_in_a_plate() -> None:
     assert depth(plate, np.array(over), 2 * R) == pytest.approx(want, abs=0.01)
 
 
-def sinks(solids: Mapping[str, Any], push_n: float = 80.0) -> float:
-    """How far a ball sinks into solids whose top is at z=0, with a wanted force on it."""
+def sinks(solids: Mapping[str, Any], push_n: float = 80.0, *, held: bool = False) -> float:
+    """How far a ball sinks into solids whose top is at z=0, with a wanted force. ``held``: at its sides too."""
     robot = Mechanism("solids", (Link(FIXED, colliders=tuple(Collider(n, s) for n, s in solids.items())),))
+    sides = {f"side{i}": Box(Frame.at(x * (R + 50), y * (R + 50), 0), (100, 100, 600))
+             for i, (x, y) in enumerate(((1, 0), (-1, 0), (0, 1), (0, -1))) if held}  # fmt: skip
+    slippery = {"side*": Surface(0.001)} if held else {}
     how = Feel(
-        squash=Squash(60, 10),
-        bounce=0.3,
-        friction=0.5,
-        surfaces={"*": Surface(0.5)},
-        measured_by=NOT_MEASURED,
-    )
-    scene = Scene(mechanism=robot, feel=how, pieces=[Piece(FUEL, (0, 0, R - 5))])
+        squash=Squash(60, 10), bounce=0.3, friction=0.5, measured_by=NOT_MEASURED,
+        surfaces={**slippery, "*": Surface(0.5)},
+    )  # fmt: skip
+    scene = Scene(mechanism=robot, feel=how, pieces=[Piece(FUEL, (0, 0, R - 5))], obstacles=sides)
     kg = scene.mass_of_piece(scene.pieces[0]).kg
     scene.gravity_m_s2 = (0.0, 0.0, -push_n / kg)
     return R - float(run(scene, 1.5).where[-1, 0, 2])
@@ -274,6 +493,17 @@ def test_one_touch_has_one_spring_however_many_solids_the_part_is_cut_into() -> 
     lie = Frame.looking(curve.at(curve.length / 2).origin, curve.at(curve.length / 2).z_axis, "+Z").inverse()
     boards = {f"curve{i}": moved(b, lie) for i, b in enumerate(shapes_of(curve))}
     assert sinks(boards) == pytest.approx(by_hand, rel=0.05)
+
+
+def test_each_wheel_on_a_shaft_pushes_with_its_own_spring() -> None:
+    """The guide says so. Two wheels start 5.65 mm beside the ball's middle: by hand 3.57 mm for 80 N."""
+    two = {
+        f"wheel{i}": Cylinder(Frame.looking((x, 0, -25), "+X"), 50, 12.7) for i, x in enumerate((-12, 12))
+    }  # fmt: skip
+    deep = 80 / 2 / 12  # each takes half, if it pushed straight up
+    edge = 12 - 12.7 / 2
+    lower = R - math.sqrt((R - deep) ** 2 - edge**2)
+    assert sinks(two, held=True) == pytest.approx(lower, rel=0.03)
 
 
 def test_a_filled_in_hollow_that_a_ball_touched_is_reported() -> None:
@@ -331,22 +561,72 @@ def test_a_scene_says_which_part_got_which_grip() -> None:
     assert "friction 0.2 ('*'): wall" in said
 
 
+def test_a_measurement_names_who_how_and_the_day() -> None:
+    record = Measured(who="Ana and Ben", how="luggage scale, 3 balls", on=date(2026, 12, 20))
+    how = replace(feel(), measured_by=record)
+    assert how.is_measured
+    assert str(record) == "Ana and Ben, luggage scale, 3 balls, 2026-12-20"
+    said = str(replace(gated([1.0, 1.1]), measured_by=record))
+    assert "grip and squash: Ana and Ben, luggage scale, 3 balls, 2026-12-20. Check the rate" in said
+    assert "TRIAL" not in said
+    assert "TRIAL" in str(gated([1.0, 1.1]))
+
+
 @pytest.mark.parametrize(
-    ("words", "measured"),
+    "words",
+    ["Team 2852", "did not measure this, 2027-01-10", "NOT_MEASURED 9 January", "NOT MEASURED", "", "2027"],
+)
+def test_words_alone_are_never_a_measurement(words: str) -> None:
+    """Any text with a digit in it once took the warning TRIAL away."""
+    with pytest.raises(
+        TypeError, match=r"Measured\(who=\.\.\., how=\.\.\., on=date\(\.\.\.\)\), or NOT_MEASURED"
+    ):
+        replace(feel(), measured_by=words)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
     [
-        ("Ana and Ben, luggage scale, 2027-01-12", True),
-        ("Ana, luggage scale, 12 January", True),
-        (NOT_MEASURED, False),
-        ("not measured", False),
-        ("Not measured yet, 2027-01-12", False),
-        ("guess, 2027", False),
-        ("made up 2026-12-20", False),
-        ("Ana", False),
-        ("?", False),
+        ({"who": " "}, "who has measured"),
+        ({"how": "2027"}, "how it was measured"),
+        ({"on": "2026-12-20"}, "date\\(2027, 1, 12\\)"),
+        ({"on": date.today() + timedelta(days=1)}, "is still to come"),
     ],
 )
-def test_only_a_record_with_a_date_counts_as_measured(words: str, measured: bool) -> None:
-    assert is_measured(words) is measured
+def test_a_record_with_a_gap_or_a_day_to_come_is_refused(change: dict[str, Any], said: str) -> None:
+    given = {"who": "Ana", "how": "luggage scale", "on": date(2026, 12, 20), **change}
+    with pytest.raises((TypeError, ValueError), match=said):
+        Measured(**given)
+
+
+LANE = [
+    "--rpm=900", "--pitch=140", "--squash", "30", "12", "--bounce=.35", "--roller-friction=.6",
+    "--wall-friction=.4", "--ball-friction=.5",
+]  # fmt: skip
+
+
+def test_the_lane_command_says_only_what_its_reader_can_do(tmp_path: Path, monkeypatch, capsys) -> None:
+    """It has no ``run`` and no ``robot``, but it can draw the picture itself."""
+    pytest.importorskip("mujoco", reason="needs `uv sync --extra sim`")
+    drawn = []
+    monkeypatch.setattr("frccad.viewer.contact_sheet", lambda scene, to, **_: drawn.append((scene, to)) or to)
+    _main([*LANE, "--not-measured"])
+    said = capsys.readouterr().out
+    assert "JAMMED" in said
+    assert "run.picture" not in said
+    assert "look where they stopped: add --picture jam.png to this command" in said
+    assert not drawn
+    _main([*LANE, "--not-measured", "--picture", str(tmp_path / "jam.png")])
+    assert [to.name for _, to in drawn] == ["jam-1.png", "jam-2.png", "jam-3.png"]
+    assert any("piece" in p.path for p in drawn[0][0].parts())
+    assert f"picture: {tmp_path / 'jam-1.png'}" in capsys.readouterr().out
+
+
+def test_the_lane_command_wants_three_things_about_the_measurement(capsys) -> None:
+    for words in (["--measured-by", "Team 2852"], ["--measured-by", "Ana", "scale", "yesterday"], []):
+        with pytest.raises(SystemExit):
+            _main([*LANE, *words])
+        assert "measured" in capsys.readouterr().err
 
 
 # The grip that a still wall needs ---------------------------------------------------------------------------

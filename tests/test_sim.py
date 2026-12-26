@@ -26,7 +26,8 @@ from frccad.design import load_design
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.rules.field import game_piece
 from frccad.sim.advantagescope import component_poses, write_robot
-from frccad.sim.lane import Lane, _main, count, feed, most_per_second
+from frccad.sim.flow import count
+from frccad.sim.lane import Lane, _main, feed, most_per_second
 from frccad.sim.mechanism import (
     FIXED,
     Actuator,
@@ -359,7 +360,7 @@ def test_grip_and_squash_have_no_defaults() -> None:
         Scene(mechanism=NOTHING, pieces=[Piece(FUEL, (0, 0, 0))])
     with pytest.raises(MissingDataError, match="floor"):
         to_mjcf(ball_on(how=feel(surfaces={"wall*": Surface(0.3)})))
-    with pytest.raises(ValueError, match="measured_by"):
+    with pytest.raises(TypeError, match="measured_by"):
         feel(measured_by=" ")
 
 
