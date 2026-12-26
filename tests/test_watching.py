@@ -1,8 +1,11 @@
 """The viewer of one design: it follows the files, and always says which version it shows."""
 
 import json
+import os
 import re
 import struct
+import subprocess
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -111,6 +114,21 @@ def test_a_viewer_that_is_closed_stops_its_build(project) -> None:
     viewer.until("building")
     viewer.close()
     assert not (project / "one" / "model.glb").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a program without asking it")
+def test_a_viewer_that_another_program_stops_leaves_nothing_behind(project) -> None:
+    (project / "temporary").mkdir()
+    command = [sys.executable, "-m", "frccad.cli.main", "viewer", "rail", "--no-browser", "--port", "0"]
+    own = {**os.environ, "TMPDIR": str(project / "temporary")}
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=own) as viewer:
+        assert viewer.stdout
+        while "Viewer: http://127.0.0.1:" not in (line := viewer.stdout.readline()):
+            assert line, "it stopped by itself"
+        assert list((project / "temporary").glob("frccad-viewer-*"))
+        viewer.terminate()
+        assert viewer.wait(30) == 0
+    assert not list((project / "temporary").glob("frccad-viewer-*"))
 
 
 def test_a_build_that_breaks_down_is_a_failure_and_not_an_endless_wait(project, monkeypatch) -> None:

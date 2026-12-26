@@ -12,6 +12,7 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
+from frccad.checks.findings import Finding
 from frccad.cli.main import app
 from frccad.cli.output import Answer, respond
 from frccad.design import DesignError, arguments, available, load_design, output_folder
@@ -524,6 +525,26 @@ def test_the_view_also_counts_for_the_travel_of_a_joint(project, monkeypatch) ->
         (None, "travel-turn.png"), ("bottom", "travel-turn.png"),
         ("top", "travel-turn-top.png"), ("iso", "travel-turn-iso.png"),
     ]  # fmt: skip
+
+
+def test_pictures_name_the_settings_and_a_close_up_keeps_the_pose_of_its_finding(
+    project, monkeypatch
+) -> None:
+    looks = {}
+
+    def draw(source, *rest, **look):
+        looks["close-up" if isinstance(rest[0], Finding) else "sheet"] = look
+        return project / "x.png"
+
+    monkeypatch.setattr("frccad.viewer.headless.contact_sheet", draw)
+    monkeypatch.setattr("frccad.viewer.headless.close_up", draw)
+    assert run("render", "test-shelf", "--set", "gap=-20", "--section", "y").exit_code == 0
+    assert (looks["sheet"]["about"], looks["sheet"]["section"]) == ("gap=-20", "y")
+    done = run(
+        "render", "test-shelf", "--set", "gap=-20", "--problems", "1", "--pose", "home", "--hide", "low"
+    )
+    assert done.exit_code == 0
+    assert looks["close-up"] == {"about": "gap=-20", "hide": ["low"]}
 
 
 def test_designs_with_one_name_in_different_folders_never_share_a_folder(project) -> None:
