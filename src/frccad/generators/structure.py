@@ -135,12 +135,15 @@ def brace(
     height: float = inch(2),
     wall: float = inch(0.125),
     turn: float = 0.0,
+    title: str = "",
     name: str = "brace",
 ) -> Node:
     """A tube screwed between two parallel plates, with a tapped REV plug in each end.
 
     ``start`` is the point on the first plate's inside face where the middle of the tube goes. ``end`` names
     the inside face of the other plate; the point on it follows. The length is measured from the plates.
+    ``title`` is what the drawing and the lists call the tube. Without it they give its size only, and nobody
+    tells two tubes apart that differ by an inch.
     """
     here = assembly.locate(start.node) @ start.frame
     face = assembly.locate(end.node) @ end.node.item.interface(end.name).frame
@@ -152,7 +155,7 @@ def brace(
     across = face.inverse().point(here.origin)
     far = Ref(end.node, end.name, Frame.at(across[0], across[1]))
 
-    tube = assembly.add(RectTube(length=length, width=width, height=height, wall=wall), name)
+    tube = assembly.add(RectTube(length=length, width=width, height=height, wall=wall, name=title), name)
     assembly.mount(tube["start"], start, turn=turn)
     assembly.mount(tube["end"], far)
     for which, plate in (("start", start.node), ("end", end.node)):

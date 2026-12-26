@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
@@ -211,6 +211,7 @@ def belt_around(
     outside: Sequence[Node | Ref] = (),
     name: str = "belt",
     any_length: bool = False,
+    carried_by: Node | None = None,
 ) -> Node:
     """Run a belt round pulleys that are already on their shafts, and return its node.
 
@@ -221,7 +222,8 @@ def belt_around(
     catalog row lists, while you are still deciding; the ``power.belt-length`` check will still report it.
 
     The belt is carried by the *first* wheel. If one of the wheels turns when you pose the robot, such as
-    the big sprocket of an arm, list a wheel that does not turn first.
+    the big sprocket of an arm, list a wheel that does not turn first. A belt that runs along an arm swings
+    with it: give the arm's node as ``carried_by``, and see :func:`place_loop`.
     """
     plain = Belt(component_id=belt, teeth=teeth)
     if not plain.sold and not any_length:
@@ -233,7 +235,8 @@ def belt_around(
         return spec.size / 2 + (0 if spec.standard else plain.tooth_tip), None
 
     refs, wheels = loop_wheels(assembly, on, outside, running)
-    return place_loop(assembly, Belt(component_id=belt, teeth=teeth, wheels=wheels), refs, name)
+    part = Belt(component_id=belt, teeth=teeth, wheels=wheels)
+    return place_loop(assembly, part, refs, name, carried_by)
 
 
 def _nearest_lengths(belt: Belt) -> str:
@@ -291,15 +294,37 @@ def with_names(problem: LoopError, names: Sequence[str]) -> str:
     return f"{problem} (wheel {', '.join(f'{i} is {name}' for i, name in enumerate(names, start=1))})"
 
 
-def place_loop(assembly: Assembly, part: Any, refs: Sequence[Ref], name: str) -> Node:
-    """Put the loop on its first wheel, centred on the teeth, and claim the others."""
+def place_loop(
+    assembly: Assembly, part: Any, refs: Sequence[Ref], name: str, carried_by: Node | None = None
+) -> Node:
+    """Put the loop on its first wheel, centred on the teeth, and claim the others.
+
+    ``carried_by`` is a subassembly that moves, such as an arm with a chain along it. The loop then becomes a
+    part of it, and every wheel is a claim, so validation measures at each pose whether the wheels are still
+    where the loop runs. One wheel usually sits on the axis that the arm turns about. A wheel on the arm
+    itself is given by the interface that the arm exposes.
+    """
     try:
         _ = part.path  # fail now, with a clear message, if the loop is impossible
     except LoopError as problem:
         raise LoopError(with_names(problem, [r.node.name for r in refs])) from None
-    node = assembly.add(part, name)
-    for i, ref in enumerate(refs, start=1):
-        spec = ref.interface.spec
-        assert isinstance(spec, Shaft)
-        assembly.on_shaft(node[f"wheel{i}"], ref, at=(spec.length - part.band_width) / 2, contact="mesh")
+    middles = [(r.interface.spec.length - part.band_width) / 2 for r in refs]  # pyright: ignore
+    if carried_by is None:
+        node = assembly.add(part, name)
+        for i, (ref, at) in enumerate(zip(refs, middles, strict=True), start=1):
+            assembly.on_shaft(node[f"wheel{i}"], ref, at=at, contact="mesh")
+        return node
+    inner = carried_by.item
+    if not isinstance(inner, Assembly):
+        raise AssemblyError(f"carried_by={carried_by.name} is a single part: give the subassembly that moves")
+    first = assembly.locate(refs[0].node) @ refs[0].shifted(z=middles[0]).frame
+    node = inner.add(part, name, at=assembly.locate(carried_by).inverse() @ first)
+    for i, (ref, at) in enumerate(zip(refs, middles, strict=True), start=1):
+        wheel = node[f"wheel{i}"]
+        if ref.node is carried_by:
+            own = inner.exposed[ref.name]
+            inner.on_shaft(wheel, replace(own, local=own.local @ ref.local), at=at, contact="mesh")
+            continue
+        inner.expose(f"{name}_wheel{i}", wheel)
+        assembly.on_shaft(carried_by[f"{name}_wheel{i}"], ref, at=at, contact="mesh")
     return node

@@ -142,6 +142,7 @@ def chain_around(
     outside: Sequence[Node | Ref] = (),
     name: str = "chain",
     half_link: bool = False,
+    carried_by: Node | None = None,
 ) -> Node:
     """Run a chain round sprockets that are already on their shafts, and return its node.
 
@@ -151,7 +152,8 @@ def chain_around(
     round face.
 
     The chain is carried by the *first* wheel. If one of the wheels turns when you pose the robot, such as
-    the big sprocket of an arm, list a wheel that does not turn first.
+    the big sprocket of an arm, list a wheel that does not turn first. A chain that runs along an arm swings
+    with it: give the arm's node as ``carried_by``, and see :func:`~frccad.parts.belts.place_loop`.
     """
     plain = Chain(component_id=chain, links=links, half_link=half_link)
     if not plain.closes:
@@ -163,6 +165,16 @@ def chain_around(
             else f"{odd}: inner and outer links alternate, so the count is even; {near}, or half_link=True"
         )
 
+    refs, wheels = chain_wheels(assembly, plain, on, outside)
+    part = Chain(component_id=chain, links=links, half_link=half_link, wheels=wheels)
+    return place_loop(assembly, part, refs, name, carried_by)
+
+
+def chain_wheels(
+    assembly: Assembly, plain: Chain, on: Sequence[Node | Ref], outside: Sequence[Node | Ref] = ()
+) -> tuple[list[Ref], tuple[Wheel, ...]]:
+    """The faces that a chain runs on, and the wheels they make: see :func:`chain_around`."""
+
     def running(spec: Shaft, back: bool) -> tuple[float, float | None]:
         del back  # chain has teeth space on both sides
         radius = spec.size / 2
@@ -171,9 +183,7 @@ def chain_around(
         teeth = round(math.pi / math.asin(min(1.0, plain.pitch / spec.size)))
         return radius, teeth * plain.pitch / (2 * math.pi)
 
-    refs, wheels = loop_wheels(assembly, on, outside, running)
-    part = Chain(component_id=chain, links=links, half_link=half_link, wheels=wheels)
-    return place_loop(assembly, part, refs, name)
+    return loop_wheels(assembly, on, outside, running)
 
 
-__all__ = ["Chain", "chain_around", "chain_length", "even_links"]
+__all__ = ["Chain", "chain_around", "chain_length", "chain_wheels", "even_links"]

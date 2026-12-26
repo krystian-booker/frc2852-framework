@@ -467,7 +467,7 @@ def bars(
         if stock != "plate":
             raise ValueError("brace_at is for plates; tubes are held apart by the axles and the coupler")
         inner = [_through(unit, side) for side in sides]
-        brace(unit, inner[0].shifted(x=brace_at), inner[1], name="brace")
+        brace(unit, inner[0].shifted(x=brace_at), inner[1], title=f"{name} brace tube", name="brace")
     expose_corners(unit, sides[0], sides[1], (length, 0))
     return unit
 

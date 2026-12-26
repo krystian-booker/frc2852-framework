@@ -348,21 +348,21 @@ def chain_tab(
     for label, way in (("low", -1), ("high", 1)):
         along: Vec3 = (0, 0, way)
         link = frame.add(ConnectingLink(), f"{name}_{label}_link")
-        _on_pin(frame, link["pin"], plate[f"{label}_pin"], x_to=along)
+        on_pin(frame, link["pin"], plate[f"{label}_pin"], x_to=along)
         riders.append(link)
         if way == turnbuckle:
             near, far = ("low_pin", "high_pin") if way > 0 else ("high_pin", "low_pin")
             turn = frame.add(Turnbuckle(), f"{name}_turnbuckle")
-            _on_pin(frame, turn[near], link["far_pin"], x_to=up)
+            on_pin(frame, turn[near], link["far_pin"], x_to=up)
             last = frame.add(ConnectingLink(), f"{name}_end_link")
-            _on_pin(frame, last["pin"], turn[far], x_to=along)
+            on_pin(frame, last["pin"], turn[far], x_to=along)
             riders += [turn, last]
     for node in riders:
         frame.expose(node.name, node["links"])
     return [node.name for node in riders]
 
 
-def _on_pin(frame: Stage, moving: Ref, onto: Ref, *, x_to: Vec3) -> None:
+def on_pin(frame: Assembly, moving: Ref, onto: Ref, *, x_to: Vec3) -> None:
     """Put a pin in a hole, or a hole on a pin, middle to middle, with its X axis pointing along ``x_to``."""
     here, there = moving.interface.spec, onto.interface.spec
     assert isinstance(here, (Bore, Shaft))
@@ -833,6 +833,7 @@ __all__ = [
     "chain_tab",
     "elevator",
     "idler",
+    "on_pin",
     "rear_bar",
     "ride",
     "slide",
