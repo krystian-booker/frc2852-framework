@@ -870,4 +870,17 @@
             or print in place, clearance_mm_min: 0.3, clearance_mm_max: 0.4, status: provisional, source: s1}, {fit: 'moving parts,
             maker advice', clearance_mm_min: 0.3, status: manufacturer_verified, source: s2}], unknown: [press fit interference for
           a hardened steel bushing in each filament], notes: The source does not say whether the clearance is per side or total. Treat
-        it as total until a coupon proves otherwise.}]}
+        it as total until a coupon proves otherwise.}, {id: generic.tee-nut-1-4-20, category: insert, name: 'Tee nut, 1/4-20, four prongs,
+        for wood', manufacturer: various, datasheet_url: 'https://cdn2.shopify.com/s/files/1/0056/7856/3437/files/Nutstee.pdf', sources: {
+        s1: {url: 'https://cdn2.shopify.com/s/files/1/0056/7856/3437/files/Nutstee.pdf', kind: third_party, retrieved: '2026-12-26'}},
+      values: {flange_diameter: {value: 0.75, unit: in, status: provisional, source: s1, note: plus or minus 1/32 in}, barrel_diameter: {
+          value: 0.305, unit: in, status: provisional, source: s1, note: plus or minus 0.015 in}, flange_thickness: {value: 0.047, unit: in,
+          status: provisional, source: s1, note: plus or minus 0.015 in}, drill: {value: 0.3125, unit: in, status: provisional, source: s1},
+        material: {value: C1004-10 low-carbon steel, unit: text, status: provisional, source: s1}}, options: [{part_number: 1405NT4,
+          barrel_height_in: 0.3125, prong_height_in: 0.21875, status: provisional, source: s1}, {part_number: 1406NT4, barrel_height_in: 0.375,
+          prong_height_in: 0.21875, status: provisional, source: s1}, {part_number: 1407NT4, barrel_height_in: 0.4375, prong_height_in: 0.25,
+          status: provisional, source: s1}, {part_number: 1408NT4, barrel_height_in: 0.5, prong_height_in: 0.21875, status: provisional,
+          source: s1}, {part_number: 1409NT4, barrel_height_in: 0.5625, prong_height_in: 0.25, status: provisional, source: s1}], unknown: [
+        mass, price, strength], notes: 'From a distributor''s table, pages 189 and 190, which says that no single standard exists and
+        that sizes may differ. Measure the ones you buy. Hammer or pull it into the side of the wood that faces away from the screw''s
+        head.'}]}
