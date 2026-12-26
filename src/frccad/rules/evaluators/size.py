@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 
 import numpy as np
@@ -11,16 +11,19 @@ from frccad.checks.findings import Finding, Method, Severity, error, info, unres
 from frccad.core.assembly import Placed
 from frccad.rules.limits import Limit, at_most
 from frccad.rules.registry import evaluator
-from frccad.rules.robot import Reach, RobotView, is_fastener, mass_of, points
+from frccad.rules.robot import Reach, RobotView, hull_points, is_fastener, mass_of, points
 from frccad.units import to_inch
 from frccad.values import Status
 
 NOISE = 0.1  # mm: the mesh error of a curved part
 SHOWN = 6  # part names listed in one message
+WAY_STEPS = 361  # places looked at between named poses: a degree apart or less, which misses 0.04 mm at 1 m
 
 SWEEP = (
     "Joint travel is searched on a grid and then refined, one moving body at a time. A robot whose software "
-    "keeps joints apart is judged on its named configurations; anything else its joints allow is a warning."
+    "keeps joints apart is judged on its named configurations; anything else its joints allow is a warning, "
+    "unless one joint has to pass it on the way from one configuration to another. With two joints moving a "
+    "part, the way is not known, so it stays a warning."
 )
 
 
@@ -132,13 +135,10 @@ def height(robot: RobotView, *, limit: Limit, pose: str) -> Iterator[Finding]:
     yield from _worst(found)
     if limit.none or limit.unknown or any(f.severity is Severity.ERROR for f in found):
         return
-    for reach in robot.reaches:
-        if reach.top > limit.at_inspection + NOISE:
-            names = [p.path for p in reach.parts]
-            top = at_most(
-                f"the full travel of {_several(names)} takes it to a height that", reach.top, limit, *names
-            )
-            yield _reachable(robot, reach, top, reach.top_pose)
+    for reach, forced in _breaking(robot, lambda r: r.top > limit.at_inspection + NOISE):
+        names = [p.path for p in reach.parts]
+        top = at_most(f"the travel of {_several(names)} takes it to a height that", reach.top, limit, *names)
+        yield _reachable(robot, reach, top, reach.top_pose, forced)
 
 
 def _height_at(
@@ -192,11 +192,10 @@ def extension(robot: RobotView, *, limit: Limit) -> Iterator[Finding]:
     yield from _worst(found)
     if limit.none or limit.unknown or any(f.severity is Severity.ERROR for f in found):
         return
-    for reach in robot.reaches:
-        if reach.out > limit.at_inspection + NOISE:
-            names = [p.path for p in reach.parts]
-            text = f"the full travel of {_several(names)} takes it past the perimeter by a distance that"
-            yield _reachable(robot, reach, at_most(text, reach.out, limit, *names), reach.out_pose)
+    for reach, forced in _breaking(robot, lambda r: r.out > limit.at_inspection + NOISE):
+        names = [p.path for p in reach.parts]
+        text = f"the travel of {_several(names)} takes it past the perimeter by a distance that"
+        yield _reachable(robot, reach, at_most(text, reach.out, limit, *names), reach.out_pose, forced)
 
 
 @evaluator(
@@ -268,11 +267,11 @@ def _sides_in_pose(robot: RobotView, name: str, pose: dict[str, float], limit: L
 def _sides_in_reach(robot: RobotView, limit: Limit) -> Iterator[Finding]:
     """What the joints allow, beyond the poses that somebody named."""
     reaching = [r for r in robot.reaches if r.sides]
-    crossing = [r for r in reaching if r.crossing]
-    for r in crossing:
+    crossing = list(_breaking(robot, lambda r: r.crossing is not None))
+    for r, forced in crossing:
         names = [p.path for p in r.parts]
-        text = f"the full travel of {_several(names)} takes it over more than one side, or past a corner"
-        yield _reachable(robot, r, error(text, *names), r.crossing or {})
+        text = f"the travel of {_several(names)} takes it over more than one side, or past a corner"
+        yield _reachable(robot, r, error(text, *names), r.crossing or {}, forced)
     over = {i for r in reaching for i in r.sides if i >= 0}
     if len(over) > limit.value and not crossing:
         names = [p.path for r in reaching for p in r.parts]
@@ -312,21 +311,70 @@ def floor_contact(robot: RobotView) -> Iterator[Finding]:
                     unit="mm",
                     pose=pose,
                 )
-    for reach in robot.reaches if clean else ():
-        if reach.bottom < -1.0:
-            clean = False
-            names = [p.path for p in reach.parts]
-            text = (
-                f"the full travel of {_several(names)} goes {to_inch(-reach.bottom):.2f} in below the floor"
-            )
-            yield _reachable(robot, reach, error(text, *names), reach.bottom_pose)
+    for reach, forced in _breaking(robot, lambda r: r.bottom < -1.0) if clean else ():
+        clean = False
+        names = [p.path for p in reach.parts]
+        text = f"the travel of {_several(names)} goes {to_inch(-reach.bottom):.2f} in below the floor"
+        yield _reachable(robot, reach, error(text, *names), reach.bottom_pose, forced)
     if clean:
         yield info("no mechanism reaches below the floor")
 
 
-def _reachable(robot: RobotView, reach: Reach, finding: Finding, pose: dict[str, float]) -> Finding:
-    """A pose the joints allow but no configuration names. With named poses, software may prevent it."""
+def _breaking(robot: RobotView, breaks: Callable[[Reach], bool]) -> Iterator[tuple[Reach, bool]]:
+    """Each moving body that breaks a rule somewhere in its travel, and whether it has to pass that place."""
+    for reach in filter(breaks, robot.reaches):
+        way = _on_the_way(robot, reach)
+        forced = way is not None and breaks(way)
+        yield (way if way is not None and forced else reach), forced
+
+
+def _on_the_way(robot: RobotView, reach: Reach) -> Reach | None:
+    """How far a body gets between its named poses, or None when it need not go that way.
+
+    One joint passes every value between its lowest and its highest named one. Two joints can go round, and so
+    can a joint that turns a full circle.
+    """
+    name, *others = reach.joints
+    joint, named = robot.assembly.joints()[name], [pose[name] for pose in robot.match_poses.values()]
+    if others or min(named) == max(named) or (joint.kind == "revolute" and joint.upper - joint.lower >= 360):
+        return None
+    lead = reach.parts[0]
+    cloud = hull_points(np.vstack([lead.frame.inverse().points(points(p)) for p in reach.parts]))
+    way = []
+    for value in np.linspace(min(named), max(named), WAY_STEPS):
+        pose = robot.assembly.pose({name: float(value)})
+        xyz = robot.frame_of(lead.path, pose).points(cloud)
+        out = float(robot.perimeter.out(xyz[:, :2]).max())
+        way.append((out, float(xyz[:, 2].max()), float(xyz[:, 2].min()), robot.sides_over(xyz[:, :2]), pose))
+    far, high, low = max(way, key=lambda w: w[0]), max(way, key=lambda w: w[1]), min(way, key=lambda w: w[2])
+    return replace(
+        reach,
+        out=far[0], out_pose=far[-1], top=high[1], top_pose=high[-1], bottom=low[2], bottom_pose=low[-1],
+        sides=frozenset().union(*(w[3] for w in way)),
+        crossing=next((w[-1] for w in way if len(w[3]) > 1 or -1 in w[3]), None),
+    )  # fmt: skip
+
+
+def _reachable(
+    robot: RobotView, reach: Reach, finding: Finding, pose: dict[str, float], forced: bool
+) -> Finding:
+    """A pose the joints allow but no configuration names. ``forced`` when the way to one goes through it.
+
+    With named poses, software may prevent the others.
+    """
     values = ", ".join(f"{k}={v:.0f}" for k, v in pose.items() if any(k in p.moves_with for p in reach.parts))
+    if forced:
+        joint = reach.joints[0]
+        order = sorted((p[joint], name) for name, p in robot.match_poses.items())
+        before = [name for value, name in order if value <= pose[joint]][-1]
+        after = next(name for value, name in order if value >= pose[joint])
+        return replace(
+            finding,
+            message=f"{finding.message} (at {values}). It has to pass here between {before!r} and {after!r}",
+            fix="shorten the mechanism or move its pivot. Software cannot go round a place that the joint "
+            "has to pass",
+            pose=pose,
+        )
     if not robot.names_an_extended_pose:
         fix = "reduce the joint's limits, or name the poses used in a match with configure()"
         return replace(finding, message=f"{finding.message} (at {values})", fix=fix, pose=pose)
@@ -406,17 +454,19 @@ def weight(robot: RobotView, *, limit: Limit, leave_out: list[str]) -> Iterator[
         total += mass.value
         estimated += mass.status.rank > Status.CALCULATED.rank
     without = ", ".join(_LEAVE_OUT[name] for name in leave_out)
-    what = f"the weight of {count - len(missing)} parts, without {without},"
+    of = f"{count} parts" if not missing else f"only the {count - len(missing)} parts whose mass is known"
+    what = f"the weight of {of}, without {without},"
     judged = at_most(what, total, limit, fix="remove material, or choose lighter parts")
-    if judged.severity is Severity.ERROR or not missing:
-        yield judged
+    yield judged
     if missing:
+        n = len(missing)
         yield unresolved(
-            f"{len(missing)} parts have no known mass, so the weight is at least {limit.show(total)}: "
-            f"{_several(missing)}",
+            f"{n} part{' has' if n == 1 else 's have'} no known mass, so the weight is at least "
+            f"{limit.show(total)}: {_several(missing)}",
             *missing,
             fix="weigh them, and enter the mass in the catalog with its source",
             measured=total,
+            repeats=("robot.mass", *missing),
         )
     if estimated:
         yield info(f"{estimated} of the {count} masses are estimates, not measured or published values")
