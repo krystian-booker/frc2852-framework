@@ -25,9 +25,9 @@ from numpy.typing import NDArray
 
 from frccad.core import geometry
 from frccad.core.assembly import Assembly, Placed
-from frccad.core.features import MadePart
 from frccad.core.frames import Frame
-from frccad.core.part import LOD, Origin
+from frccad.core.part import LOD, Mirrored, Origin, Part
+from frccad.export.step import shop_number
 
 # mm with Z up, to metres with Y up.
 _TO_GLTF = np.array([[1e-3, 0, 0, 0], [0, 0, 1e-3, 0], [0, -1e-3, 0, 0], [0, 0, 0, 1]])
@@ -50,7 +50,7 @@ ORIGIN_COLORS = {
 def appearance(placed: Placed) -> tuple[float, float, float, float, float, float]:
     part = placed.part
     base = ORIGIN_COLORS[part.origin]
-    material = str(getattr(part, "material", "")).lower()
+    material = str(_material(part) or "").lower()
     for prefix, look in MATERIAL_COLORS.items():
         if material.startswith(prefix):
             base = look
@@ -58,6 +58,10 @@ def appearance(placed: Placed) -> tuple[float, float, float, float, float, float
         rgb = [int(part.color.lstrip("#")[i : i + 2], 16) / 255 for i in (0, 2, 4)]
         base = (rgb[0], rgb[1], rgb[2], *base[3:])
     return base
+
+
+def _material(part: Part) -> str | None:
+    return getattr(part.base if isinstance(part, Mirrored) else part, "material", None)
 
 
 def _joint_frames(
@@ -112,8 +116,8 @@ def _part_data(p: Placed) -> dict[str, Any]:
         "type": type(p.part).__name__,
         "origin": p.part.origin.value,
         "catalog_id": p.part.catalog_id,
-        "part_id": p.part.part_id if isinstance(p.part, MadePart) else None,
-        "material": getattr(p.part, "material", None),
+        "part_id": shop_number(p.part) or None,
+        "material": _material(p.part),
         "representation": p.part.representation(LOD.MECHANICAL).value,
         "mass_kg": mass.mass.value,
         "mass_status": mass.mass.status.value,

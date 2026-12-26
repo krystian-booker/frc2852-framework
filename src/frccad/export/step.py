@@ -25,7 +25,6 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 from frccad.core.assembly import Assembly, Placed
-from frccad.core.features import MadePart
 from frccad.core.frames import Frame, Vec3
 from frccad.core.part import LOD, Mirrored, Part, Representation
 
@@ -105,10 +104,19 @@ def write_part_step(part: Part, path: Path, *, lod: LOD = LOD.MECHANICAL) -> Exp
     return Exported(path, "STEP AP214, mm", 1, LOST, shape_notes([part], lod))
 
 
+def shop_number(part: Part) -> str:
+    """The number on the part's drawing, or empty. The other hand of a part has a number of its own."""
+    number = str(getattr(part, "part_id", "") or "")
+    if number or not isinstance(part, Mirrored):
+        return number
+    other = shop_number(part.base)
+    return f"{other}-M" if other else ""
+
+
 def product_name(part: Part) -> str:
     """Shop number or order number, then the description: ``"INT-003 left support"``."""
     base = part.base if isinstance(part, Mirrored) else part
-    number = base.part_id if isinstance(base, MadePart) else getattr(base, "order_number", None)
+    number = shop_number(part) or getattr(base, "order_number", None)
     return f"{number} {part.description}" if number else part.description
 
 
