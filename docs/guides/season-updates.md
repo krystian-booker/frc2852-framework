@@ -34,6 +34,8 @@ What the design must provide:
 - the robot standing on z = 0, with +X forward
 - the configurations `starting`, `driving` and `extended`, and any other pose used in a match
 - tags that say what a part is for, such as `propulsion` and `bumper_padding`; `frccad.rules.TAGS` lists them
+- the wiring, one `Circuit` for each breaker or fuse: `fuse=True` for a fuse, and `adapter_board="WCP-1903"` when a
+  motor controller and a sensor share a breaker through such a board
 
 | Outcome | Meaning |
 |---|---|
