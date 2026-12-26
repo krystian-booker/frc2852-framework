@@ -371,12 +371,12 @@ piece touches on the way. This is the first question to ask of any claw, intake 
 ```python
 from frccad.rules.carry import Stop, carry, story
 
-steps = carry(robot, game_piece(2027, "CONE", size="largest"), [
+way = [
     Stop("pickup", at=Frame.at(inch(29), 0, inch(6.25))),  # on the floor, in front of the robot
     Stop("pickup", at=Frame.at(inch(23), 0, inch(6.25))),  # straight in to here
-    Stop("score", held_by="lift/claw/back_plate"),         # then wherever that part takes it
-])
-print(story(steps))
+    Stop("score", held_by="lift/claw/back_plate"),  # then wherever that part takes it
+]
+print(story(carry(robot, game_piece(2027, "CONE", size="largest"), way)))
 ```
 
 It compares shapes only. Whether wheels grip the piece is a question for [the simulation](simulation.md), which knows
