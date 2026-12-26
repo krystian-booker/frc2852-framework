@@ -20,17 +20,41 @@ print(package.index)  # out/parts/INT-003/INT-003.pdf, the job card
 print(package.notes)  # what is wrong, tight or not checked: read these
 ```
 
-Run it inside the repository, so that the team profile is found. `part_packages(robot, Path("out/parts"))` does
-this for every made part in an assembly and counts them:
+Run it inside the repository, so that the team profile is found.
+
+## A whole design
+
+`frc-cad package <design>` does this for every made part and writes to `out/<design>/shop/`. In Python it is
+`part_packages(robot, Path("out/parts"), workers=4)`. Print two papers first:
+
+| Paper | What it answers |
+|---|---|
+| `READ-FIRST.pdf` | Every part with its picture, number, quantity and machines, and which part must be finished before it. Then what the design says to do, and the parts that nobody should make yet |
+| `ASSEMBLY.pdf` | How the robot goes together: what to collect, then pictures of each step with shop numbers, screws and reasons |
+
+- The software finds the order of assembly itself: it takes the robot apart with straight pulls, and turns that
+  round. **Nobody has tried it with real parts.** A mentor should read it before students start. Where no order
+  was found, the sheet says so and shows those parts together.
+- The order knows rigid parts only. A belt or a wire that you must bend, and a tool that must reach a screw, are
+  yours to think about.
+- Changed settings, such as `length=12in`, are printed on the cards, on both papers and on every list.
+- Cards are made in several processes at once, and the terminal says how far it is. A second run is quick when
+  nothing changed.
+
+Some rules for the parts:
 
 - A mirrored part gets its own package, such as `INT-003-M`. Do not make it from the drawing of the other hand.
 - Bought and printed parts get none. Write the STL files of printed parts with `frc-cad export --to stl`.
 - A part that fails does not stop the others. At the end `PackagesError` says what is wrong with each part that
   has no package (`.failed`), and holds the packages that were written (`.packages`).
+- A part whose name says `DO NOT CUT`, because its size is only an estimate, gets no card. `READ-FIRST.pdf` and
+  the cut list name it as a part to settle first.
+
+## One part
 
 | In the folder | What it is |
 |---|---|
-| `INT-003.pdf` | The job card: stock, tools, drills, steps with pictures, hole table, checklist, safety, QR code |
+| `INT-003.pdf` | The job card: where the part sits, stock, tools, steps with pictures, checklist, safety, QR code, and a hole table that says what each hole is for |
 | `INT-003-drawing.pdf` | Views, dimensions from the datum end, hole table, what the shop can hold |
 | `INT-003-template.pdf` | Full-size paper template on Letter. Round parts have none |
 | `INT-003-top-start.stl` | A drill guide, already turned the way it should be printed |
@@ -43,6 +67,23 @@ has a fault, the card says "Do not make this part yet" at the top.
 
 The QR code holds a relative path unless you pass `base_url="https://..."`. A phone can show a relative path but
 cannot open it.
+
+### Which of two parts is drilled first
+
+A printed guide is good to 0.3 mm, and a 10-32 screw in a #9 hole has only 0.15 mm of room. So two parts that
+share more than one such screw do not both get a guide. `READ-FIRST.pdf` and the cards give one plan:
+
+1. One of the two is drilled first, with its guide or template.
+2. The other is pinned to it at one hole, turned to a measured distance, clamped, and drilled *through* it.
+
+Its card says which part to have beside you, and which holes to leave until then. The holes of a bought part, such
+as a bracket, are used in the same way. A bought plug that sits inside a tube is only tried in place, because no
+drill can follow it. All this needs the whole design: `part_package` alone does not know the neighbours.
+
+### Two lengths for the lathe
+
+A part that the lathe faces is sawn 1/16 in longer than it will be. The card and the cut list give the same two
+numbers: "saw to" and "finished". 1/16 in is our own choice.
 
 ### What everything is measured from
 
@@ -114,8 +155,8 @@ only 0.15 mm (0.006 in) of room. So you will often see this warning, and it is r
 
 > holes may be 0.30 mm from their place (guide 0.30), and the tightest needs 0.15 mm
 
-Do one of these: use a larger clearance hole in one of the two parts, or drill the second part through the first
-while they are clamped together.
+Do one of these: use a larger clearance hole in one of the two parts, or drill the second part through the first.
+The cards of a whole design already say to do the second.
 
 **Guide or paper?** A hole marked from the paper template and center punched is within 0.8 mm. So a hole gets a
 guide only when the guide does better, in the worst case:
@@ -130,6 +171,12 @@ guide only when the guide does better, in the worst case:
 A guide on the far end of a tube is right to 0.30 mm from *that* end. From the start end it is also off by the
 error in the cut length, so the card asks you to measure the tube first. Every step on the card says how far off
 its holes may be. Set your own numbers in `accuracy` in `team/profile.yaml`, and the choice follows them.
+
+### What to buy for the guides
+
+`frc-cad bom <design>` lists the bushings, clamp screws and nuts for its guides, as "making the parts". The number
+of each is the most that one guide holds, because they can move to the next guide. The line also says how many
+all the guides hold together, for when several students drill at once. `guide_tools(robot)` gives the same list.
 
 ## What is checked
 
@@ -197,4 +244,6 @@ bearing remover either.
 - Holes that run into the next hole, or that an angled end cuts away, are refused with a message.
 - With `together=True` the guide may rest on a different side than the hole table measures from. Trust the
   guide's engraving for fitting, and the table for measuring.
-- There is one index per part, and none for the whole robot.
+- A big robot has groups of parts for which no order of assembly was found. The sheet says to ask a mentor.
+- The cut list keeps 1 in of every bar that several pieces share, for a bar that is a little short or a cut that
+  goes wrong. That is our own choice, not a measured one.
