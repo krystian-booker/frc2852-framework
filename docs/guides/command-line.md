@@ -8,7 +8,7 @@ Run every command from the repository, with `uv run` in front. Add `--help` to a
 | `new <name>` | Writes `designs/<name>.py`, a small design that passes its checks, to change into your own |
 | `build <design>` | Makes every part's shape, and a model for the viewer. Only parts that changed are made again |
 | `validate <design>` | Runs the checks. See `docs/guides/validation.md` |
-| `render <design>` | Writes pictures without opening a window |
+| `render <design>` | Writes pictures without opening a window. It refuses a number that is not finite, and a cut that misses everything that is shown |
 | `inspect <design> [part]` | The tree of parts; or one part's sizes, interfaces, holes and joins; or a gap, with `--to` |
 | `viewer <design>` | Opens the model in a browser and follows your changes as you save. See `docs/guides/viewer-and-rendering.md` |
 | `export <design> --to step` | CAD files: `step`, `glb`, `parts`, `stl`, `3mf` or `dxf` |
@@ -60,7 +60,7 @@ the text says `DO NOT MAKE` and why, and its row in `packages` has the reasons u
 |---|---|
 | `error` | The request was wrong: `message`, and `where` with the file and line of your design if it is known |
 | `design`, `settings` | The answer is about a design. `settings` holds what `--set` changed |
-| `warnings` | The answer may not mean what you asked, such as a pose outside a joint's limits |
+| `warnings` | The answer may not mean what you asked: a pose outside a joint's limits, a part without its maker's CAD after `--maker-cad`, or a close-up that `render --problems` could not draw as you asked |
 | `files` | Files were written |
 | `exit_code` | Always, except with `error`, where it is 2 |
 
