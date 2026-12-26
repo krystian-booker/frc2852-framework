@@ -30,6 +30,7 @@ from frccad.export.step import shop_number
 from frccad.fab.fits import whole
 from frccad.fab.order import TOUCH, Move, Order, between, build_orders, gripped, on_shaft, put_on, wheels_of
 from frccad.fab.sheets import wrap
+from frccad.generators.winch import WoundRope
 from frccad.parts.battery import BatteryStrap
 from frccad.parts.bearings import Bearing
 from frccad.parts.belts import LoopPart
@@ -260,6 +261,8 @@ class Chapter:
             yield self._around(part, there), ""
         if isinstance(part.part, Wire):
             yield self._along(part, there), ""
+        if isinstance(part.part, WoundRope) and (drum := self._shaft(m)) in self.placed:
+            yield f"around {book.label(self.placed[drum])}", ""
         way = np.array(m.way or (0, 0, 0))
         along = _axis(part)
         if along is not None and abs(float(along @ way)) > 0.99:
@@ -346,7 +349,7 @@ class Chapter:
         return strap is not None and any(s is not None and strap.min_gap(s, 1.0) < TOUCH for s in solids)
 
     def _floats(self, m: Move, step: Step) -> str:
-        """What to say of a piece that touches nothing yet: when something joins it to the first piece."""
+        """What to say of a piece that touches nothing yet: when a row of parts leads to it from the first."""
         touching = self.order.touching
         for i in range(self.moves.index(m) + 1, len(self.moves)):
             there = {x.name for x in self.moves[: i + 1]}
@@ -359,9 +362,10 @@ class Chapter:
                 when = self.when[self.moves[i].name]
                 if when == step.number:
                     return ""
+                last = self.book.label(self.moves[i])
                 return (
-                    f" Nothing that is there touches it before step {when}, when "
-                    f"{self.book.label(self.moves[i])} goes on. Ask a mentor how to hold it until then."
+                    " It touches nothing that is there. "
+                    f"Ask a mentor how to hold it until step {when}, when {last} goes on."
                 )
         return " It touches nothing that is there. Ask a mentor how this goes together."
 

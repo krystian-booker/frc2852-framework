@@ -156,13 +156,13 @@ class Reader:
             said = re.match(
                 r"(Start with|Put|Also put|Slide) "
                 r"(?:(onto (.+?) from the ([\w ]+), in this order): (.+)|(.+?))\."
-                r"( Nothing that is there touches it before step (\d+), when (.+) goes on\. Ask a mentor .+"
-                r"| It touches nothing that is there\. Ask a mentor .+)?$", line,
+                r"( It touches nothing that is there\. Ask a mentor how (?:this goes together\."
+                r"|to hold it until step (\d+), when (.+) goes on\.))?$", line,
             )  # fmt: skip
             if said is None or not todo:
                 rest.append(line)
                 continue
-            _, _, shaft, end, order, one, alone, *_ = said.groups()
+            _, _, shaft, end, order, one, alone, until, last = said.groups()
             names, where = (
                 (order.split(", "), f"onto {shaft} from the {end}") if order else self.names(one, todo)
             )
@@ -176,6 +176,11 @@ class Reader:
                     self.fail(f"the next piece is {c.book.label(m)} and not {name}", line)
                 self.place(m, where, line, alone)
                 self.there |= {p.path: p for p in m.parts}
+                if until and [self.joined(m, int(until), last, on=on) for on in (False, True)] != [
+                    False,
+                    True,
+                ]:
+                    self.fail("that is not what leads from the first piece to it", line)
         for m in todo:
             self.fail(f"nothing says where {c.book.label(m)} goes")
         return rest
@@ -240,6 +245,23 @@ class Reader:
         if alone and any(self.gap(p, q) < 0.25 for p in m.parts for q in there):
             self.fail("something there does touch it", line)
 
+    def joined(self, m, number: int, last: str, *, on: bool) -> bool:
+        """Whether parts that touch lead from the first piece to this one, before or after ``last`` is on."""
+        there = [x for x in self.c.moves if self.c.when[x.name] < number]
+        then = [x for x in self.c.moves if self.c.when[x.name] == number]
+        labels = [self.c.book.label(x) for x in then]
+        there += then[: labels.index(last) + (labels.count(last) if on else 0)] if last in labels else then
+        seen, todo = [m], [m]
+        while todo:
+            one = todo.pop()
+            new = [x for x in there if x not in seen and self.touch(one, x)]
+            seen += new
+            todo += new
+        return self.c.moves[0] in seen
+
+    def touch(self, a, b) -> bool:
+        return any(self.gap(p, q) < 0.3 for p in a.parts for q in b.parts)
+
     def lined_up(self, part: Placed) -> bool:
         return any(part.path in {p.path for *_, p in self.on_it(f.placed)} for f in self.c.order.fasteners)
 
@@ -266,7 +288,13 @@ class Reader:
             self.fail(f"it cannot come from the {end} past what is there", line)
 
     def wraps(self, loop: Placed, now: str, later: str, line: str) -> None:
-        assert isinstance(loop.part, LoopPart)
+        if not isinstance(loop.part, LoopPart):  # a rope on its drum lies on all four sides of it
+            drum = self.called(now)[0][0]
+            spots = drum.frame.inverse().points(self.solid[loop.path].to_mesh().vert_properties[:, :3])
+            near = spots[np.hypot(spots[:, 0], spots[:, 1]) < 60]
+            if len({(x > 0, y > 0) for x, y, _ in near}) < 4 or self.gap(loop, drum) > NEAR:
+                self.fail("it is not wound on that", line)
+            return
         teeth = [p for p in self.all.values() if isinstance(p.part, ToothedWheel) and self.inside(p, loop)]
         have = Counter(self.c._part_label(p) for p in teeth if p.path in self.there)
         come = Counter(self.c._part_label(p) for p in teeth if p.path not in self.there)

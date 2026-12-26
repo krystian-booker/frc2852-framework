@@ -35,7 +35,7 @@ from frccad.export.bom import hub_screws
 from frccad.export.step import shop_number
 from frccad.fab.assembly_words import LABEL, Book, Chapter, Step, hub_of, is_block
 from frccad.fab.fits import whole
-from frccad.fab.order import Move, between, on_shaft
+from frccad.fab.order import PRESSED_IN, Move, between, on_shaft
 from frccad.fab.pictures import NEW, OLD, SCREW, Item, Picture, View, draw, fit, look_at
 from frccad.fab.sheets import GREY, MARGIN, Sheet, has_mark, line_step, spread, text_width, wrap
 from frccad.fab.shop import code_version
@@ -147,8 +147,10 @@ class _Pages:
         self._read(y - tall - 9, wide)
 
     def _all_of(self, f: _Fastener) -> list[Placed]:
-        own = f.own - {p.path for p in between(f)}  # those went in with the parts
-        return [f.placed, *(p for p in self.book.study.parts if p.path in own)]
+        """A fastener with its nut and washers. Rivet nuts, and washers between parts, went in before it."""
+        own = f.own - {p.path for p in between(f)}
+        parts = [p for p in self.book.study.parts if p.path in own and not isinstance(p.part, PRESSED_IN)]
+        return [f.placed, *parts]
 
     def _collect(self, x: float, y: float, width: float) -> None:
         """What to have on the bench: pieces by number, and the hardware."""
@@ -285,6 +287,8 @@ class _Pages:
 
         for a, b in lines:
             s.line([page(a), page(b)], width=0.2, dash=(1.0, 0.8), color=GREY)
+        moves = (m for m in self.chapter.moves if is_block(m) or shop_number(whole(m.parts[0].part)))
+        made = {self.book.label(m) for m in moves}
         areas = np.bincount(picture.shown[picture.shown >= 0], minlength=1 + int(picture.shown.max()))
         found = []
         for words, pieces in labels.items():
@@ -296,14 +300,18 @@ class _Pages:
             spots = [page(p) for i in seen[:most] if (p := picture.spot(i))]
             if spots:
                 many = f" ({len(pieces)}x)" if len(pieces) > 1 else ""
-                found.append((wrap(words + many, SIDE - 3, 7.5, bold=True), spots))
+                area = sum(int(areas[i]) for i in seen)
+                found.append((wrap(words + many, SIDE - 3, 7.5, bold=True), spots, words not in made, -area))
+        # As many as fit without covering each other: what this team makes, and then what one sees best.
+        found = sorted(found, key=lambda f: f[2:])
+        gap = 3.1 * max((len(f[0]) for f in found), default=1) + 1.0
+        found = found[: 2 * int((tall - 16) / gap + 1)]
         found.sort(key=lambda f: sum(p[0] for p in f[1]) / len(f[1]))
         half = (len(found) + 1) // 2
         for group, left in ((found[:half], True), (found[half:], False)):
-            wanted = [sum(p[1] for p in spots) / len(spots) for _, spots in group]
-            low, high = y + (5 if left else 9), y + tall - (12 if left else 4)
-            gap = min(7.5, (high - low) / max(1, len(group)))
-            for (lines_, spots), level in zip(group, spread(wanted, gap, low, high), strict=True):
+            wanted = [sum(p[1] for p in f[1]) / len(f[1]) for f in group]
+            low, high = y + (4 if left else 7), y + tall - (12 if left else 9)
+            for (lines_, spots, *_), level in zip(group, spread(wanted, gap, low, high), strict=True):
                 long = max(text_width(t, 7.5, bold=True) for t in lines_)
                 edge = x + 2 + long + 0.8 if left else x + wide - 2 - long - 0.8
                 for spot in spots:
@@ -333,13 +341,21 @@ def _out(f: _Fastener, p: Placed) -> NDArray[Any]:
 
 
 def _shifts(moves: Sequence[Move], placed: Sequence[list[NDArray[Any]]], size: float) -> list[NDArray[Any]]:
-    """How far each piece is drawn from its place, so that one sees it and the way that it goes in."""
+    """How far each piece is drawn from its place, so that one sees it and the way that it goes in.
+
+    No farther than half the size of them all together, or the parts would be too small to recognize.
+    """
     gap = max(4.0, 0.035 * size)
+    every = np.concatenate([c.reshape(-1, 3) for corners in placed for c in corners])
+    most = max(2.5 * gap, float(np.linalg.norm(every.max(axis=0) - every.min(axis=0))) / 2)
+    lines: list[tuple[float, ...]] = []
     ends: dict[tuple[float, ...], float] = {}  # by the way out and the line: where the last one ends
+    far: dict[tuple[float, ...], float] = {(): most}  # and how far that one is from its place
     out = []
     for m, corners in zip(moves, placed, strict=True):
         if m.way is None:
             out.append(np.zeros(3))
+            lines.append(())
             continue
         way = np.array(m.way)
         points = np.concatenate([c.reshape(-1, 3) for c in corners])
@@ -349,7 +365,9 @@ def _shifts(moves: Sequence[Move], placed: Sequence[list[NDArray[Any]]], size: f
         shift = max(2.5 * gap, ends[line] + gap - float(along.min())) if line in ends else 2.5 * gap
         ends[line] = float(along.max()) + shift
         out.append(way * shift)
-    return out
+        far[line] = shift
+        lines.append(line)
+    return [way * min(1.0, most / far[line]) for way, line in zip(out, lines, strict=True)]
 
 
 def _shares(items: Sequence[Item], new: Iterable[int], view: View) -> NDArray[Any]:
