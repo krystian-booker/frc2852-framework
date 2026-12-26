@@ -34,14 +34,16 @@
           source: s6, note: gold contacts}}, interfaces: [{name: base_mount, kind: rectangular_hole_pattern, values: {spacing_x: {value: 128.0,
               unit: mm, status: measured_from_cad, source: s1, note: 'drawing in s3 gives the same 128.00 x 64.00, 4.50'}, spacing_y: {
               value: 64.0, unit: mm, status: measured_from_cad, source: s1}, hole_diameter: {value: 4.5, unit: mm, status: measured_from_cad,
-              source: s1}}, count: 4, hole: '4.5 mm plain through hole: M4 or #8 screw. A #10-32 screw (4.83 mm) does NOT fit'}, {name: power_bridge,
-          kind: molex_microfit_plus_4pin, values: {mating_housing: {value: '2064610400', unit: text, status: provisional, note: copied
-                without its own source}}, position: 'top face, centre (-38.17, 26.22) mm', cable_exit: +Z}, {name: usb_c, kind: usb_c_data_only,
-          values: {}, position: 'top face, centre (-21.24, 28.34) mm', cable_exit: +Z}, {name: can_s0_to_s4, kind: molex_sl_2pin, values: {
-            pitch: {value: 13.7, unit: mm, status: measured_from_cad, source: s1}}, position: 'top face, y = 28.54 mm, x = -4.91, 8.79,
-            22.49, 36.19, 49.89 mm (pitch 13.70 mm)', cable_exit: +Z}, {name: smart_io_0_to_5, kind: molex_sl_3pin, values: {mating_housing: {
-              value: '50579403', unit: text, status: provisional, note: copied without its own source}}, position: 'top face, block
-            centre (-28.75, -27.50) mm, 44.85 mm long', cable_exit: +Z}, {name: rsl, kind: molex_sl_2pin, values: {mating_housing: {
+              source: s1}, screw_seat_height: {value: 23.18, unit: mm, status: measured_from_cad, source: s1, note: top of the lid at
+                every hole}, screw_seat_diameter: {value: 10.7, unit: mm, status: measured_from_cad, source: s1, note: smallest clear
+                circle round any of the holes}}, count: 4, hole: '4.5 mm plain through hole: M4 or #8 screw. A #10-32 screw (4.83 mm)
+            does NOT fit'}, {name: power_bridge, kind: molex_microfit_plus_4pin, values: {mating_housing: {value: '2064610400', unit: text,
+              status: provisional, note: copied without its own source}}, position: 'top face, centre (-38.17, 26.22) mm', cable_exit: +Z},
+        {name: usb_c, kind: usb_c_data_only, values: {}, position: 'top face, centre (-21.24, 28.34) mm', cable_exit: +Z}, {name: can_s0_to_s4,
+          kind: molex_sl_2pin, values: {pitch: {value: 13.7, unit: mm, status: measured_from_cad, source: s1}}, position: 'top face,
+            y = 28.54 mm, x = -4.91, 8.79, 22.49, 36.19, 49.89 mm (pitch 13.70 mm)', cable_exit: +Z}, {name: smart_io_0_to_5, kind: molex_sl_3pin,
+          values: {mating_housing: {value: '50579403', unit: text, status: provisional, note: copied without its own source}}, position: 'top
+            face, block centre (-28.75, -27.50) mm, 44.85 mm long', cable_exit: +Z}, {name: rsl, kind: molex_sl_2pin, values: {mating_housing: {
               value: '50579402', unit: text, status: provisional, note: copied without its own source}}, position: 'top face, centre
             (-59.75, -21.72) mm', cable_exit: +Z}, {name: usb_a_x4, kind: usb_a, values: {}, position: 'top face, block centre (25.21,
             -23.56) mm', cable_exit: +Z}, {name: i2c_x2, kind: molex_sl_4pin, values: {mating_housing: {value: '50579404', unit: text,
@@ -82,7 +84,7 @@
       datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1850-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1850/',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1850-DR.pdf', kind: drawing,
           retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1850.STEP', kind: cad, retrieved: 2026-12-25,
-          note: '69.5 MB file; the download was cut off, so nothing was measured from it'}, s4: {url: 'https://docs.revrobotics.com/ion-control/pdh/specs',
+          note: 69.5 MB file; a complete copy was measured for the ears (sha256 starts bb14d12b)}, s4: {url: 'https://docs.revrobotics.com/ion-control/pdh/specs',
           kind: datasheet, retrieved: 2026-12-25}, s5: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf',
           kind: manual, retrieved: 2026-12-25}, can: {url: 'https://docs.wpilib.org/en/stable/docs/software/can-devices/power-distribution-module.html',
           kind: manual, retrieved: 2026-12-25}, wago: {url: 'https://cdn.soselectronic.com/productdata/53/11/53be46e2/2606-1102.pdf',
@@ -107,21 +109,24 @@
             input reaches about 56 mm. Leave finger room too'}}, interfaces: [{name: mount, kind: rectangular_hole_pattern, values: {
             spacing_x: {value: 215.9, unit: mm, status: manufacturer_verified, source: s2, note: '8.50 x 4.00 in, hole centres 4.8 mm
                 from the body edges'}, spacing_y: {value: 101.6, unit: mm, status: manufacturer_verified, source: s2}, hole_diameter: {
-              value: 5.0, unit: mm, status: manufacturer_verified, source: s2}}, count: 4, hole: '#10 clearance'}, {name: high_current_channels,
-          kind: lever_terminal, values: {}, position: 'both long sides, 10 per side', cable_exit: 'sideways, away from the body (wires
-            need room on BOTH long sides)'}, {name: battery_input, kind: lever_terminal, values: {offset_y: {value: -25.4, unit: mm,
-              status: measured_from_cad, source: s3, note: 'middle of the two terminals: lid up, input end at -X, hub length along X'},
-            spacing: {value: 15.0, unit: mm, status: measured_from_cad, source: s3}}, position: front face at one short end, cable_exit: toward
-            that short end}, {name: low_current_and_switched, kind: lever_terminal, values: {}, position: 'front face, long side near
-            the input end', cable_exit: sideways}], prices: [{value: 250.0, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [
-        center_of_mass, fatigue_or_vibration_rating], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
-        (2027-01-09). Contains a 120 ohm CAN terminator. Do not use thread-locking fluid: it damages the ABS case (s4). 2026 rule R613
-        required the device, wiring and breakers to be visible for inspection (s5).', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-1850.STEP',
-          bytes: 69542205, sha256: bb14d12b33e8b21bb49f85166f9fb55e358d3044f85580321a291e3a7b9a1fa9, name: REV-11-1850.STEP}]}, {id: rev.mini-power-module,
-      category: electrical, name: Mini Power Module (MPM), manufacturer: REV Robotics, part_number: REV-11-1956, product_url: 'https://www.revrobotics.com/rev-11-1956/',
-      cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1956/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf',
-          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP', kind: cad, retrieved: 2026-12-25},
+              value: 5.0, unit: mm, status: manufacturer_verified, source: s2}, screw_seat_height: {value: 6.35, unit: mm, status: measured_from_cad,
+              source: s3, note: 'top of the ear at every hole, above the mounting face'}, screw_seat_diameter: {value: 9.6, unit: mm,
+              status: measured_from_cad, source: s3, note: smallest clear circle round any of the holes}}, count: 4, hole: '#10 clearance'},
+        {name: high_current_channels, kind: lever_terminal, values: {}, position: 'both long sides, 10 per side', cable_exit: 'sideways,
+            away from the body (wires need room on BOTH long sides)'}, {name: battery_input, kind: lever_terminal, values: {offset_y: {
+              value: -25.4, unit: mm, status: measured_from_cad, source: s3, note: 'middle of the two terminals: lid up, input end at
+                -X, hub length along X'}, spacing: {value: 15.0, unit: mm, status: measured_from_cad, source: s3}}, position: front
+            face at one short end, cable_exit: toward that short end}, {name: low_current_and_switched, kind: lever_terminal, values: {},
+          position: 'front face, long side near the input end', cable_exit: sideways}], prices: [{value: 250.0, currency: USD, source: s1,
+          retrieved: 2026-12-25}], unknown: [center_of_mass, fatigue_or_vibration_rating], notes: '2027 legality PROVISIONAL until the
+        game manual is published at Kickoff (2027-01-09). Contains a 120 ohm CAN terminator. Do not use thread-locking fluid: it damages
+        the ABS case (s4). 2026 rule R613 required the device, wiring and breakers to be visible for inspection (s5).', cad_files: [
+        {url: 'https://www.revrobotics.com/content/cad/REV-11-1850.STEP', bytes: 69542205, sha256: bb14d12b33e8b21bb49f85166f9fb55e358d3044f85580321a291e3a7b9a1fa9,
+          name: REV-11-1850.STEP}]}, {id: rev.mini-power-module, category: electrical, name: Mini Power Module (MPM), manufacturer: REV
+        Robotics, part_number: REV-11-1956, product_url: 'https://www.revrobotics.com/rev-11-1956/', cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP',
+      datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1956/',
+          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf', kind: drawing,
+          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP', kind: cad, retrieved: 2026-12-25},
         s4: {url: 'https://docs.revrobotics.com/ion-control/mpm/specs', kind: datasheet, retrieved: 2026-12-25}}, values: {length: {
           value: 85.7, unit: mm, status: manufacturer_verified, source: s2}, width: {value: 47.6, unit: mm, status: manufacturer_verified,
           source: s2}, height: {value: 29.5, unit: mm, status: manufacturer_verified, source: s2, note: CAD 29.5}, mass: {value: 18,
@@ -133,10 +138,12 @@
           status: manufacturer_verified, source: s4}}, interfaces: [{name: mount, kind: rectangular_hole_pattern, values: {spacing_x: {
               value: 76.2, unit: mm, status: measured_from_cad, source: s3, note: 3.00 x 1.50 in; the drawing agrees}, spacing_y: {
               value: 38.1, unit: mm, status: measured_from_cad, source: s3}, hole_diameter: {value: 5.0, unit: mm, status: measured_from_cad,
-              source: s3}}, count: 4, hole: '#10 clearance'}], prices: [{value: 38.0, currency: USD, source: s1, retrieved: 2026-12-25}],
-      unknown: [center_of_mass, verified_mass], notes: 2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09).
-        Output follows battery voltage; it is not a regulator.}, {id: rev.radio-power-module, category: electrical, name: Radio Power
-        Module (RPM), manufacturer: REV Robotics, part_number: REV-11-1856, product_url: 'https://www.revrobotics.com/rev-11-1856/',
+              source: s3}, screw_seat_height: {value: 6.35, unit: mm, status: measured_from_cad, source: s3, note: 'top of the ear at
+                every hole, above the mounting face'}, screw_seat_diameter: {value: 9.6, unit: mm, status: measured_from_cad, source: s3,
+              note: smallest clear circle round any of the holes}}, count: 4, hole: '#10 clearance'}], prices: [{value: 38.0, currency: USD,
+          source: s1, retrieved: 2026-12-25}], unknown: [center_of_mass, verified_mass], notes: 2027 legality PROVISIONAL until the
+        game manual is published at Kickoff (2027-01-09). Output follows battery voltage; it is not a regulator.}, {id: rev.radio-power-module,
+      category: electrical, name: Radio Power Module (RPM), manufacturer: REV Robotics, part_number: REV-11-1856, product_url: 'https://www.revrobotics.com/rev-11-1856/',
       cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1856.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1856-DR.pdf',
       sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1856/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1856-DR.pdf',
           kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1856.STEP', kind: cad, retrieved: 2026-12-25},
@@ -149,8 +156,10 @@
         {name: mount, kind: hole_row, values: {spacing: {value: 76.2, unit: mm, status: measured_from_cad, source: s3, note: 'one row,
                 4.8 mm from the long edge; the drawing prints 4x but shows two holes and the CAD has two'}, hole_diameter: {value: 5.0,
               unit: mm, status: measured_from_cad, source: s3}, offset_x: {value: 0, unit: mm, status: measured_from_cad, source: s3},
-            offset_y: {value: 11.1, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: '#10 clearance'}], prices: [
-        {value: 34.0, currency: USD, source: s1, retrieved: 2026-12-25, note: list price 40}], unknown: [center_of_mass], notes: '2027
+            offset_y: {value: 11.1, unit: mm, status: measured_from_cad, source: s3}, screw_seat_height: {value: 6.35, unit: mm, status: measured_from_cad,
+              source: s3, note: 'top of the ear at every hole, above the mounting face'}, screw_seat_diameter: {value: 9.6, unit: mm,
+              status: measured_from_cad, source: s3, note: smallest clear circle round any of the holes}}, count: 2, hole: '#10 clearance'}],
+      prices: [{value: 34.0, currency: USD, source: s1, retrieved: 2026-12-25, note: list price 40}], unknown: [center_of_mass], notes: '2027
         legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Never connect the RPM and the 12 V input of
         a VH-109 together: REV says this damages the radio (s4). The 2026 rules did not list the RPM as a VH-109 power source.', cad_files: [
         {url: 'https://www.revrobotics.com/content/cad/REV-11-1856.STEP', bytes: 12600337, sha256: 5d8b07cea09e5a83b5250f22ba40d414bd9571cdd738f01a022e419a2af01e73,
@@ -170,11 +179,13 @@
           status: provisional, source: can, note: needs its own CAN id; WPILib expects this id}, can_id_default: {value: 1, unit: count,
           status: provisional, source: can}}, interfaces: [{name: mount, kind: rectangular_hole_pattern, values: {spacing_x: {value: 101.6,
               unit: mm, status: measured_from_cad, source: s3, note: 4.00 x 1.50 in}, spacing_y: {value: 38.1, unit: mm, status: measured_from_cad,
-              source: s3}, hole_diameter: {value: 5.0, unit: mm, status: measured_from_cad, source: s3}}, count: 4, hole: '#10 clearance'}],
-      prices: [{value: 90.0, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [center_of_mass], notes: 2027 legality PROVISIONAL
-        until the game manual is published at Kickoff (2027-01-09). FIRST said on 2026-08-31 that pneumatics rules will not change significantly
-        for 2027; 2028 and later are under review (s5). No thread-locking fluid on the ABS case.}, {id: rev.servo-hub, category: electrical,
-      name: Servo Hub, manufacturer: REV Robotics, part_number: REV-11-1855, product_url: 'https://www.revrobotics.com/rev-11-1855/',
+              source: s3}, hole_diameter: {value: 5.0, unit: mm, status: measured_from_cad, source: s3}, screw_seat_height: {value: 6.35,
+              unit: mm, status: measured_from_cad, source: s3, note: 'top of the ear at every hole, above the mounting face'}, screw_seat_diameter: {
+              value: 9.4, unit: mm, status: measured_from_cad, source: s3, note: smallest clear circle round any of the holes}}, count: 4,
+          hole: '#10 clearance'}], prices: [{value: 90.0, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [center_of_mass],
+      notes: 2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). FIRST said on 2026-08-31 that pneumatics
+        rules will not change significantly for 2027; 2028 and later are under review (s5). No thread-locking fluid on the ABS case.},
+    {id: rev.servo-hub, category: electrical, name: Servo Hub, manufacturer: REV Robotics, part_number: REV-11-1855, product_url: 'https://www.revrobotics.com/rev-11-1855/',
       cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1855.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1855-DR.pdf',
       sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1855/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2',
           kind: third_party, retrieved: 2026-12-25}, can: {url: 'https://docs.revrobotics.com/rev-hardware-client/crossover/servo-hub',
@@ -212,12 +223,14 @@
             the SPARK MAX rule}}, interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {value: 50.8, unit: mm, status: manufacturer_verified,
               source: s2, note: 2.00 x 1.00 in}, spacing_y: {value: 25.4, unit: mm, status: manufacturer_verified, source: s2}, hole_diameter: {
               value: 5.0, unit: mm, status: manufacturer_verified, source: s2}, diagonal: {value: +x-y, unit: text, status: measured_from_cad,
-              source: s3}}, count: 2, hole: '#10 clearance, two holes on the diagonal'}], prices: [{value: 60.0, currency: USD, source: s1,
-          retrieved: 2026-12-25}], unknown: [center_of_mass], notes: '2027 legality PROVISIONAL until the game manual is published at
-        Kickoff (2027-01-09). Page said coming soon, ahead of Kickoff; FIRST announced it as newly legal (s4). The team does not own
-        it; outside the allowed controller list.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-3350.STEP', bytes: 4487684,
-          sha256: 77270dd526b93b67c7ea299c5697babe2879ff8fbaa1eebe22bc78deca20a9d3, name: REV-11-3350.STEP}]}, {id: ctre.pdp-2, category: electrical,
-      name: Power Distribution Panel 2.0, manufacturer: CTR Electronics, part_number: 24-806880, datasheet_url: 'https://ctre.download/files/user-manual/PDP%202.0%20User''s%20Guide.pdf',
+              source: s3}, screw_seat_height: {value: 19.43, unit: mm, status: measured_from_cad, source: s3, note: top of the case
+                at both holes; it is rounded for 1 mm round the hole}, screw_seat_diameter: {value: 10.4, unit: mm, status: measured_from_cad,
+              source: s3, note: smallest clear circle round any of the holes}}, count: 2, hole: '#10 clearance, two holes on the diagonal'}],
+      prices: [{value: 60.0, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [center_of_mass], notes: '2027 legality PROVISIONAL
+        until the game manual is published at Kickoff (2027-01-09). Page said coming soon, ahead of Kickoff; FIRST announced it as newly
+        legal (s4). The team does not own it; outside the allowed controller list.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-3350.STEP',
+          bytes: 4487684, sha256: 77270dd526b93b67c7ea299c5697babe2879ff8fbaa1eebe22bc78deca20a9d3, name: REV-11-3350.STEP}]}, {id: ctre.pdp-2,
+      category: electrical, name: Power Distribution Panel 2.0, manufacturer: CTR Electronics, part_number: 24-806880, datasheet_url: 'https://ctre.download/files/user-manual/PDP%202.0%20User''s%20Guide.pdf',
       sources: {s1: {url: 'https://ctre.download/files/user-manual/PDP%202.0%20User''s%20Guide.pdf', kind: manual, retrieved: 2026-12-25},
         s2: {url: 'https://frcdocs.readthedocs.io/en/latest/docs/controls-overviews/control-system-hardware.html', kind: manual, retrieved: 2026-12-25},
         s3: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf', kind: manual, retrieved: 2026-12-25}},
@@ -568,14 +581,16 @@
           value: 5, unit: mm, status: manufacturer_verified, source: s1, note: 'typical, with the included magnet'}}, interfaces: [
         {name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: measured_from_cad, source: s3}, hole_diameter: {
               value: 3.4, unit: mm, status: measured_from_cad, source: s3}, offset_x: {value: 0, unit: mm, status: measured_from_cad,
-              source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: M3 clearance}], prices: [
-        {value: 17.5, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027 legality PROVISIONAL until the
-        game manual is published at Kickoff (2027-01-09). Senses on three sides. JST-PH 4-pin., cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1462.STEP',
-          bytes: 4443621, sha256: 614834dc196f9c8d32b9206af936bf8ea7328c12ca1d224e8ccca47b0135a966, name: REV-31-1462.STEP}]}, {id: rev.touch-sensor,
-      category: sensor, name: Touch Sensor (mechanical limit switch), manufacturer: REV Robotics, part_number: REV-31-1425, product_url: 'https://www.revrobotics.com/rev-31-1425/',
-      cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1425/',
-          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-31-1425-DR.pdf', kind: drawing,
-          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', kind: cad, retrieved: 2026-12-25},
+              source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad, source: s3}, screw_seat_height: {value: 3.0, unit: mm,
+              status: measured_from_cad, source: s3, note: 'top of the ear at every hole, above the mounting face'}, screw_seat_diameter: {
+              value: 8.8, unit: mm, status: measured_from_cad, source: s3, note: smallest clear circle round any of the holes}}, count: 2,
+          hole: M3 clearance}], prices: [{value: 17.5, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027
+        legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Senses on three sides. JST-PH 4-pin., cad_files: [
+        {url: 'https://www.revrobotics.com/content/cad/REV-31-1462.STEP', bytes: 4443621, sha256: 614834dc196f9c8d32b9206af936bf8ea7328c12ca1d224e8ccca47b0135a966,
+          name: REV-31-1462.STEP}]}, {id: rev.touch-sensor, category: sensor, name: Touch Sensor (mechanical limit switch), manufacturer: REV
+        Robotics, part_number: REV-31-1425, product_url: 'https://www.revrobotics.com/rev-31-1425/', cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP',
+      sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1425/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-31-1425-DR.pdf',
+          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', kind: cad, retrieved: 2026-12-25},
         cadw: {url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', kind: cad, retrieved: 2026-12-25}}, values: {length: {
           value: 46.0, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 15.0, unit: mm, status: manufacturer_verified,
           source: s1}, height: {value: 14.0, unit: mm, status: manufacturer_verified, source: s1, note: CAD 15.9 with the plunger},
@@ -583,48 +598,52 @@
             faces +X}}, interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: manufacturer_verified,
               source: s1}, offset_x: {value: 0, unit: mm, status: measured_from_cad, source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad,
               source: s3}, hole_diameter: {value: 3.4, unit: mm, status: measured_from_cad, source: cadw, note: 'tapered: 3.40 at the
-                base, 3.92 at the top'}}, count: 2, hole: M3 clearance}], prices: [{value: 8.75, currency: USD, source: s1, retrieved: 2026-12-25}],
-      unknown: [mass, plunger_travel, actuation_force], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
-        (2027-01-09). A hard stop must take the load, not the switch.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP',
-          bytes: 2807654, sha256: 7791adf5807288e7274d4f3633adb187838fc00ed15459d9a430afa4eb69d4b2, name: REV-31-1425.STEP}]}, {id: rev.color-sensor-v3,
-      category: sensor, name: Color Sensor V3, manufacturer: REV Robotics, part_number: REV-31-1557, product_url: 'https://www.revrobotics.com/rev-31-1557/',
-      cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1557/',
-          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-31-1557-DR.pdf', kind: drawing,
-          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', kind: cad, retrieved: 2026-12-25}},
+                base, 3.92 at the top'}, screw_seat_height: {value: 3.0, unit: mm, status: measured_from_cad, source: cadw, note: 'top
+                of the ear at every hole, above the mounting face'}, screw_seat_diameter: {value: 9.6, unit: mm, status: measured_from_cad,
+              source: cadw, note: smallest clear circle round any of the holes}}, count: 2, hole: M3 clearance}], prices: [{value: 8.75,
+          currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass, plunger_travel, actuation_force], notes: '2027 legality
+        PROVISIONAL until the game manual is published at Kickoff (2027-01-09). A hard stop must take the load, not the switch.', cad_files: [
+        {url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', bytes: 2807654, sha256: 7791adf5807288e7274d4f3633adb187838fc00ed15459d9a430afa4eb69d4b2,
+          name: REV-31-1425.STEP}]}, {id: rev.color-sensor-v3, category: sensor, name: Color Sensor V3, manufacturer: REV Robotics,
+      part_number: REV-31-1557, product_url: 'https://www.revrobotics.com/rev-31-1557/', cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP',
+      sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1557/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-31-1557-DR.pdf',
+          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', kind: cad, retrieved: 2026-12-25}},
       values: {length: {value: 41.7, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 17.0, unit: mm, status: manufacturer_verified,
           source: s1}, height: {value: 15.0, unit: mm, status: manufacturer_verified, source: s1, note: CAD 41.5 x 16.8 x 15.0}, range_min: {
           value: 1, unit: cm, status: manufacturer_verified, source: s1, note: proximity}, range_max: {value: 10, unit: cm, status: manufacturer_verified,
           source: s1}, supply_voltage: {value: 3.3, unit: V, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount,
           kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: manufacturer_verified, source: s1}, offset_x: {value: 0,
               unit: mm, status: measured_from_cad, source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad, source: s3},
-            hole_diameter: {value: 3.6, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: M3 clearance}], prices: [
-        {value: 20.75, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027 legality PROVISIONAL until the
-        game manual is published at Kickoff (2027-01-09). I2C. Systemcore has two I2C ports with a pin order different from the roboRIO.,
-      cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', bytes: 1657742, sha256: d618efeb64ecddcb4cb09ac8e00946dead395f359a339daeab5a12ec73e4f80a,
-          name: REV-31-1557.STEP}]}, {id: rev.distance-sensor-2m, category: sensor, name: 2 m Distance Sensor, manufacturer: REV Robotics,
-      part_number: REV-31-1505, product_url: 'https://www.revrobotics.com/rev-31-1505/', cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1505.STEP',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1505/', kind: product_page, retrieved: 2026-12-25}}, values: {length: {
-          value: 39.4, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 16.5, unit: mm, status: manufacturer_verified,
-          source: s1}, height: {value: 15.0, unit: mm, status: manufacturer_verified, source: s1}, range_min: {value: 5, unit: cm, status: manufacturer_verified,
-          source: s1}, range_max: {value: 200, unit: cm, status: manufacturer_verified, source: s1}, supply_current: {value: 40, unit: mA,
-          status: manufacturer_verified, source: s1}}, interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm,
-              status: manufacturer_verified, source: s1}}, count: 2, hole: M3 clearance}], prices: [{value: 31.5, currency: USD, source: s1,
-          retrieved: 2026-12-25}], unknown: [mass], notes: 2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09).
-        I2C.}, {id: playingwithfusion.tof-sen-36005, category: sensor, name: CAN time-of-flight distance sensor SEN-36005, manufacturer: Playing
-        With Fusion, part_number: SEN-36005, datasheet_url: 'https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5602/SEN-36005.pdf',
-      sources: {s1: {url: 'https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5602/SEN-36005.pdf', kind: datasheet, retrieved: 2026-12-25}},
-      values: {length: {value: 55.54, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 15.89, unit: mm, status: manufacturer_verified,
-          source: s1}, height: {value: 9.91, unit: mm, status: manufacturer_verified, source: s1}, ear_thickness: {value: 6.35, unit: mm,
-          status: manufacturer_verified, source: s1}, range_max: {value: 4, unit: m, status: manufacturer_verified, source: s1}, sample_rate: {
-          value: 50, unit: Hz, status: manufacturer_verified, source: s1}, field_of_view_min: {value: 15, unit: deg, status: manufacturer_verified,
-          source: s1}, field_of_view_max: {value: 27, unit: deg, status: manufacturer_verified, source: s1}, supply_voltage_min: {value: 6,
-          unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 16, unit: V, status: manufacturer_verified,
-          source: s1}}, interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 49.19, unit: mm, status: manufacturer_verified,
-              source: s1}}, count: 2, hole: diameter not printed}], unknown: [mounting_hole_diameter, mass, price, systemcore_library_support],
-      notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). '}, {id: grapple.lasercan, category: sensor,
-      name: LaserCAN distance sensor (bare board), manufacturer: Grapple Robotics, product_url: 'https://github.com/GrappleRobotics/LaserCAN',
-      cad_url: 'https://raw.githubusercontent.com/GrappleRobotics/LaserCAN/HEAD/LaserCAN-Board/LaserCAN-Rev4-Board.step', sources: {
-        s1: {url: 'https://github.com/GrappleRobotics/LaserCAN', kind: drawing, retrieved: 2026-12-25}, s2: {url: 'https://raw.githubusercontent.com/GrappleRobotics/LaserCAN/HEAD/LaserCAN-Board/LaserCAN-Rev4-Board.step',
+            hole_diameter: {value: 3.6, unit: mm, status: measured_from_cad, source: s3}, screw_seat_height: {value: 3.0, unit: mm,
+              status: measured_from_cad, source: s3, note: 'top of the ear at every hole, above the mounting face'}, screw_seat_diameter: {
+              value: 9.2, unit: mm, status: measured_from_cad, source: s3, note: smallest clear circle round any of the holes}}, count: 2,
+          hole: M3 clearance}], prices: [{value: 20.75, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027
+        legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). I2C. Systemcore has two I2C ports with a pin
+        order different from the roboRIO., cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', bytes: 1657742,
+          sha256: d618efeb64ecddcb4cb09ac8e00946dead395f359a339daeab5a12ec73e4f80a, name: REV-31-1557.STEP}]}, {id: rev.distance-sensor-2m,
+      category: sensor, name: 2 m Distance Sensor, manufacturer: REV Robotics, part_number: REV-31-1505, product_url: 'https://www.revrobotics.com/rev-31-1505/',
+      cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1505.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1505/',
+          kind: product_page, retrieved: 2026-12-25}}, values: {length: {value: 39.4, unit: mm, status: manufacturer_verified, source: s1},
+        width: {value: 16.5, unit: mm, status: manufacturer_verified, source: s1}, height: {value: 15.0, unit: mm, status: manufacturer_verified,
+          source: s1}, range_min: {value: 5, unit: cm, status: manufacturer_verified, source: s1}, range_max: {value: 200, unit: cm,
+          status: manufacturer_verified, source: s1}, supply_current: {value: 40, unit: mA, status: manufacturer_verified, source: s1}},
+      interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: manufacturer_verified, source: s1}},
+          count: 2, hole: M3 clearance}], prices: [{value: 31.5, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass],
+      notes: 2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). I2C.}, {id: playingwithfusion.tof-sen-36005,
+      category: sensor, name: CAN time-of-flight distance sensor SEN-36005, manufacturer: Playing With Fusion, part_number: SEN-36005,
+      datasheet_url: 'https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5602/SEN-36005.pdf', sources: {s1: {url: 'https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5602/SEN-36005.pdf',
+          kind: datasheet, retrieved: 2026-12-25}}, values: {length: {value: 55.54, unit: mm, status: manufacturer_verified, source: s1},
+        width: {value: 15.89, unit: mm, status: manufacturer_verified, source: s1}, height: {value: 9.91, unit: mm, status: manufacturer_verified,
+          source: s1}, range_max: {value: 4, unit: m, status: manufacturer_verified, source: s1}, sample_rate: {value: 50, unit: Hz,
+          status: manufacturer_verified, source: s1}, field_of_view_min: {value: 15, unit: deg, status: manufacturer_verified, source: s1},
+        field_of_view_max: {value: 27, unit: deg, status: manufacturer_verified, source: s1}, supply_voltage_min: {value: 6, unit: V,
+          status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 16, unit: V, status: manufacturer_verified, source: s1}},
+      interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 49.19, unit: mm, status: manufacturer_verified, source: s1},
+            screw_seat_height: {value: 6.35, unit: mm, status: manufacturer_verified, source: s1}}, count: 2, hole: diameter not printed}],
+      unknown: [mounting_hole_diameter, mass, price, systemcore_library_support], notes: '2027 legality PROVISIONAL until the game manual
+        is published at Kickoff (2027-01-09). '}, {id: grapple.lasercan, category: sensor, name: LaserCAN distance sensor (bare board),
+      manufacturer: Grapple Robotics, product_url: 'https://github.com/GrappleRobotics/LaserCAN', cad_url: 'https://raw.githubusercontent.com/GrappleRobotics/LaserCAN/HEAD/LaserCAN-Board/LaserCAN-Rev4-Board.step',
+      sources: {s1: {url: 'https://github.com/GrappleRobotics/LaserCAN', kind: drawing, retrieved: 2026-12-25}, s2: {url: 'https://raw.githubusercontent.com/GrappleRobotics/LaserCAN/HEAD/LaserCAN-Board/LaserCAN-Rev4-Board.step',
           kind: cad, retrieved: 2026-12-25}, can: {url: 'https://docs.thethriftybot.com/lasercan/getting-started', kind: manual, retrieved: 2026-12-25},
         ttb: {url: 'https://docs.thethriftybot.com/lasercan/mechanical-interface', kind: manual, retrieved: 2026-12-25, note: drawing
             TTB-0112/113}}, values: {length: {value: 25.0, unit: mm, status: measured_from_cad, source: s2, note: Rev3 drawing agrees},
@@ -660,7 +679,9 @@
           unit: V, status: manufacturer_verified, source: s1}, power_max: {value: 12, unit: W, status: manufacturer_verified, source: s1}},
       interfaces: [{name: mount, kind: rectangular_hole_pattern, values: {spacing_x: {value: 72.0, unit: mm, status: measured_from_cad,
               source: s2}, spacing_y: {value: 40.0, unit: mm, status: measured_from_cad, source: s2}, hole_diameter: {value: 5.11, unit: mm,
-              status: measured_from_cad, source: s2}}, count: 4, hole: '#10 clearance, through'}], unknown: [price, center_of_mass],
+              status: measured_from_cad, source: s2}, screw_seat_height: {value: 26.0, unit: mm, status: measured_from_cad, source: s2,
+              note: the holes run through the whole case}, screw_seat_diameter: {value: 12.3, unit: mm, status: measured_from_cad, source: s2,
+              note: smallest clear circle round any of the holes}}, count: 4, hole: '#10 clearance, through'}], unknown: [price, center_of_mass],
       notes: 2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Ethernet and USB-C. No longer accepts
         PoE (WCP documentation). Holes are not on the 1/2 in grid.}, {id: limelight.3g, category: sensor, name: Limelight 3G vision
         camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
@@ -672,19 +693,24 @@
           status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 16, unit: V, status: manufacturer_verified, source: s1},
         power_max: {value: 4, unit: W, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount, kind: rectangular_hole_pattern,
           values: {spacing_x: {value: 72.0, unit: mm, status: measured_from_cad, source: s2}, spacing_y: {value: 40.0, unit: mm, status: measured_from_cad,
-              source: s2}, hole_diameter: {value: 5.11, unit: mm, status: measured_from_cad, source: s2}}, count: 4, hole: '#10 clearance,
-            through'}], unknown: [price, center_of_mass], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
-        (2027-01-09). '}, {id: limelight.3, category: sensor, name: Limelight 3 vision camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
-      cad_url: 'https://downloads.limelightvision.io/cad/LIMELIGHT3CAD_STEP.stp', sources: {s1: {url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
-          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://downloads.limelightvision.io/cad/LIMELIGHT3CAD_STEP.stp', kind: cad,
-          retrieved: 2026-12-25}}, values: {length: {value: 80.61, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 49.01,
-          unit: mm, status: manufacturer_verified, source: s1}, height: {value: 29.46, unit: mm, status: manufacturer_verified, source: s1,
-          note: CAD 81.01 x 49.31 plan size}, mass: {value: 0.17, unit: lb, status: manufacturer_verified, source: s1}, power_max: {
-          value: 7, unit: W, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount, kind: rectangular_hole_pattern,
-          values: {spacing_x: {value: 72.0, unit: mm, status: measured_from_cad, source: s2}, spacing_y: {value: 40.0, unit: mm, status: measured_from_cad,
-              source: s2}, hole_diameter: {value: 5.11, unit: mm, status: measured_from_cad, source: s2}}, count: 4, hole: '#10 clearance,
-            through'}], unknown: [price, center_of_mass], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
-        (2027-01-09). '}, {id: limelight.3a, category: sensor, name: Limelight 3A vision camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
+              source: s2}, hole_diameter: {value: 5.11, unit: mm, status: measured_from_cad, source: s2}, screw_seat_height: {value: 26.0,
+              unit: mm, status: measured_from_cad, source: s2, note: the holes run through the whole case}, screw_seat_diameter: {value: 15.9,
+              unit: mm, status: measured_from_cad, source: s2, note: smallest clear circle round any of the holes}}, count: 4, hole: '#10
+            clearance, through'}], unknown: [price, center_of_mass], notes: '2027 legality PROVISIONAL until the game manual is published
+        at Kickoff (2027-01-09). '}, {id: limelight.3, category: sensor, name: Limelight 3 vision camera, manufacturer: Limelight Vision,
+      product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison', cad_url: 'https://downloads.limelightvision.io/cad/LIMELIGHT3CAD_STEP.stp',
+      sources: {s1: {url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison', kind: product_page,
+          retrieved: 2026-12-25}, s2: {url: 'https://downloads.limelightvision.io/cad/LIMELIGHT3CAD_STEP.stp', kind: cad, retrieved: 2026-12-25}},
+      values: {length: {value: 80.61, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 49.01, unit: mm, status: manufacturer_verified,
+          source: s1}, height: {value: 29.46, unit: mm, status: manufacturer_verified, source: s1, note: CAD 81.01 x 49.31 plan size},
+        mass: {value: 0.17, unit: lb, status: manufacturer_verified, source: s1}, power_max: {value: 7, unit: W, status: manufacturer_verified,
+          source: s1}}, interfaces: [{name: mount, kind: rectangular_hole_pattern, values: {spacing_x: {value: 72.0, unit: mm, status: measured_from_cad,
+              source: s2}, spacing_y: {value: 40.0, unit: mm, status: measured_from_cad, source: s2}, hole_diameter: {value: 5.11, unit: mm,
+              status: measured_from_cad, source: s2}, screw_seat_height: {value: 26.0, unit: mm, status: measured_from_cad, source: s2,
+              note: the holes run through the whole case}, screw_seat_diameter: {value: 11.3, unit: mm, status: measured_from_cad, source: s2,
+              note: smallest clear circle round any of the holes}}, count: 4, hole: '#10 clearance, through'}], unknown: [price, center_of_mass],
+      notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). '}, {id: limelight.3a, category: sensor,
+      name: Limelight 3A vision camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
       cad_url: 'https://downloads.limelightvision.io/cad/LIMELIGHT3ACAD_STEP.stp', sources: {s1: {url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://downloads.limelightvision.io/cad/LIMELIGHT3ACAD_STEP.stp',
           kind: cad, retrieved: 2026-12-25}}, values: {length: {value: 72.11, unit: mm, status: manufacturer_verified, source: s1},
@@ -693,10 +719,12 @@
           status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 5.75, unit: V, status: manufacturer_verified, source: s1},
         power_max: {value: 4, unit: W, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount, kind: rectangular_hole_pattern,
           values: {spacing_x: {value: 64.0, unit: mm, status: measured_from_cad, source: s2}, spacing_y: {value: 40.0, unit: mm, status: measured_from_cad,
-              source: s2}, hole_diameter: {value: 5.11, unit: mm, status: measured_from_cad, source: s2}}, count: 4, hole: '#10 clearance,
-            through'}], unknown: [price, center_of_mass], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
-        (2027-01-09). USB-C at 5 V only: never connect to battery voltage. Extra M3 and M4 rows 64 mm apart at 8 mm pitch.'}, {id: limelight.2,
-      category: sensor, name: Limelight 2 and 2+ vision camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
+              source: s2}, hole_diameter: {value: 5.11, unit: mm, status: measured_from_cad, source: s2}, screw_seat_height: {value: 14.8,
+              unit: mm, status: measured_from_cad, source: s2, note: the holes run through the whole case}, screw_seat_diameter: {value: 15.3,
+              unit: mm, status: measured_from_cad, source: s2, note: smallest clear circle round any of the holes}}, count: 4, hole: '#10
+            clearance, through'}], unknown: [price, center_of_mass], notes: '2027 legality PROVISIONAL until the game manual is published
+        at Kickoff (2027-01-09). USB-C at 5 V only: never connect to battery voltage. Extra M3 and M4 rows 64 mm apart at 8 mm pitch.'},
+    {id: limelight.2, category: sensor, name: Limelight 2 and 2+ vision camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
       cad_url: 'https://downloads.limelightvision.io/cad/LimelightCAD2STEPSimp.stp', sources: {s1: {url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://downloads.limelightvision.io/cad/LimelightCAD2STEPSimp.stp',
           kind: cad, retrieved: 2026-12-25}}, values: {length: {value: 97.87, unit: mm, status: manufacturer_verified, source: s1},
@@ -704,9 +732,11 @@
           source: s1, note: CAD 25.76}, mass: {value: 0.17, unit: lb, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount,
           kind: rectangular_hole_pattern, values: {spacing_x: {value: 88.9, unit: mm, status: measured_from_cad, source: s2}, spacing_y: {
               value: 47.63, unit: mm, status: measured_from_cad, source: s2}, hole_diameter: {value: 5.11, unit: mm, status: measured_from_cad,
-              source: s2}}, count: 4, hole: '#10 clearance, through'}], unknown: [price, center_of_mass], notes: '2027 legality PROVISIONAL
-        until the game manual is published at Kickoff (2027-01-09). '}, {id: orangepi.5, category: electrical, name: Orange Pi 5 coprocessor,
-      manufacturer: Xunlong / Orange Pi, product_url: 'http://www.orangepi.org/html/hardWare/computerAndMicrocontrollers/details/Orange-Pi-5.html',
+              source: s2}, screw_seat_height: {value: 25.0, unit: mm, status: measured_from_cad, source: s2, note: the holes run through
+                the whole case}, screw_seat_diameter: {value: 10.1, unit: mm, status: measured_from_cad, source: s2, note: smallest
+                clear circle round any of the holes}}, count: 4, hole: '#10 clearance, through'}], unknown: [price, center_of_mass],
+      notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). '}, {id: orangepi.5, category: electrical,
+      name: Orange Pi 5 coprocessor, manufacturer: Xunlong / Orange Pi, product_url: 'http://www.orangepi.org/html/hardWare/computerAndMicrocontrollers/details/Orange-Pi-5.html',
       sources: {s1: {url: 'http://www.orangepi.org/html/hardWare/computerAndMicrocontrollers/details/Orange-Pi-5.html', kind: product_page,
           retrieved: 2026-12-25}}, values: {length: {value: 100, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 62,
           unit: mm, status: manufacturer_verified, source: s1}, mass: {value: 46, unit: g, status: manufacturer_verified, source: s1},
