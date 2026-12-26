@@ -70,7 +70,7 @@ Point = tuple[float, float]
 Which = Literal["crank", "coupler", "rocker"]
 
 BAR_GAP = 10.0  # mm between neighbouring members: a 10-32 head on a washer is about 6 mm high
-# Degrees: the least angle between coupler and rocker for a linkage that has to push. It is a rule of thumb: the
+# Degrees: the least angle between coupler and rocker for a linkage that has to push. A rule of thumb: the
 # University of Arkansas text "Mechanical Design" gives 45, and others 40 to 50.
 TRANSMISSION = 45.0
 SAME = 0.05  # mm: joins in CAD are exact, so anything above rounding error is a mistake
@@ -478,8 +478,8 @@ def expose_corners(unit: Assembly, start: Ref, end: Ref, far: Point) -> None:
 def room(width: float, *, driven: bool = False) -> float:
     """How wide an outer member must be inside, round an inner one ``width`` mm wide.
 
-    Use it with ``driven=True`` between the frame and the bars, and without it between the bars and the
-    coupler.
+    ``driven`` leaves room for a sprocket and chain on the end side. Use it where the crank meets the frame:
+    for the frame round the bars, or for bars that go round the frame.
     """
     return BAR_GAP + width + (SPROCKET_GAP + CHAIN_ROOM if driven else BAR_GAP)
 
@@ -895,6 +895,12 @@ def drive_linkage(
 
     A plate takes all six of the sprocket's screws. A tube takes the four that stay clear of its edges.
     """
+    gap, need = made.crank.span - made.crank.arm_to, SPROCKET_GAP + CHAIN_ROOM
+    if gap < need - SAME:
+        raise ValueError(
+            f"there are {gap:.1f} mm between the crank and the frame on the end side, and the sprocket and "
+            f"chain need {need:.1f} mm: see room(..., driven=True)"
+        )
     crank, driven = made.crank.arm.item, drive.link.driven.part()
     assert isinstance(crank, Assembly)
     sprocket = crank.add(driven, f"{name}_sprocket")

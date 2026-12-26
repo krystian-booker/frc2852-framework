@@ -153,7 +153,7 @@ def _stand(robot: Assembly, apart: float) -> tuple[Node, Node]:
 
     foot = RAIL - inch(1) - PIVOT[1]
     outline = (
-        (-150, foot), (110, foot), (75, -250), (75, 150), (108, 215), (108, 264), (20, 264), (-110, 200),
+        (-150, foot), (110, foot), (75, -250), (75, 150), (108, 215), (108, 261), (20, 261), (-110, 200),
         (-150, 100),
     )  # fmt: skip
 
