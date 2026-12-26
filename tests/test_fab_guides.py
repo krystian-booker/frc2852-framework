@@ -485,11 +485,13 @@ def test_a_group_far_from_every_edge_gets_a_guide_that_is_turned_to_a_line(turne
     d = datum(p, "top")
     away = (guide.corner[0] - d.x0) * d.way if guide.line == 0 else (guide.corner[1] - d.y0) * d.side
     assert away / inch(1 / 8) == pytest.approx(round(away / inch(1 / 8)), abs=1e-4)
-    # The LINE side is flat plastic that reaches down to the plate, where the line is.
-    low, _ = guide.bounds()
-    side = [f for f in guide.without_text().shape().faces() if abs(f.bounding_box().min.Z) < 1e-6]
-    x_or_y = [(f.bounding_box().min.X, f.bounding_box().min.Y)[guide.line] for f in side]
-    assert min(x_or_y) == pytest.approx(low[guide.line]) == pytest.approx(guide.corner[guide.line])
+    # The LINE side is one flat face, all the way down to the plate, where the line is.
+    corner, sides = guide.corner[guide.line], []
+    for f in guide.without_text().shape().faces():
+        low, high = f.bounding_box().min, f.bounding_box().max
+        if max(abs((v.X, v.Y)[guide.line] - corner) for v in (low, high)) < 1e-6:
+            sides.append((low.Z, high.Z))
+    assert sides == [pytest.approx((0, guide.top), abs=1e-6)]
 
 
 def test_a_group_guide_drills_the_hole_in_its_middle_too_and_leaves_out_what_it_must() -> None:
