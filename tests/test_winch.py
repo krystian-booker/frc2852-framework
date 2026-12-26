@@ -188,7 +188,7 @@ def test_a_load_too_heavy_for_the_rope_is_refused() -> None:
 def test_a_motor_that_could_break_the_rope_is_refused(monkeypatch) -> None:
     thin = Rope("thin cord", 3.0, Sourced(2000.0, Status.ESTIMATED))  # 800 N with a knot in it
     monkeypatch.setattr(Rope, "of", lambda *_: thin)
-    job = {"mass_kg": 25, "travel": 500, "seconds": 8, "motors": ["rev.neo-vortex"]}
+    job = {"mass_kg": 45, "travel": 500, "seconds": 5, "motors": ["rev.neo-v1-1"], "safety_factor": 1.5}
     with pytest.raises(ValueError, match=r"break the rope at 800 N: give current_limit_a=\d+") as caught:
         plan_winch(**job)
     limit = int(str(caught.value).split("current_limit_a=")[1].split()[0])
