@@ -21,14 +21,14 @@ from frccad.checks.suite import ranked
 from frccad.core.assembly import Assembly, Joint
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Interface, Profile, Shaft, Zone
-from frccad.core.part import LOD, MassProperties, Part
+from frccad.core.part import LOD, MassProperties, Mirrored, Part
 from frccad.parts.stock import Plate, RectTube
 from frccad.team.profile import load_profile
 from frccad.units import inch
 from frccad.values import MissingDataError, Sourced, Status
 
 OURS = ("geometry", "structure", "motion", "robot")
-CLEAR = Hole(5.0, for_fastener="10-32")
+CLEAR, QUARTER = Hole(5.0, for_fastener="10-32"), Hole(6.6, for_fastener="1/4-20")
 
 
 # Parts ------------------------------------------------------------------------------------------------------
@@ -95,6 +95,7 @@ class Bearing(Weighed):
 
     def interfaces(self) -> Mapping[str, Interface]:
         return {
+            "seat": Interface("seat", Frame.looking((0, 0, 0), "-Z"), Shaft(Profile.ROUND, 28.5, 8)),
             "mount": Interface("mount", Frame.looking((0, 0, 0), "-Z"), Face(31, 31)),
             "bore": Interface("bore", Frame.looking((0, 0, 1.6), "-Z"), Bore(Profile.ROUND, self.bore, 9.6)),
         }
@@ -231,6 +232,8 @@ def bolted_plate(
     lift: float = 0.0,
     sunk: float = 0.0,
     reason: str = "",
+    hole: Hole | None = None,
+    mirrored: bool = False,
 ) -> Assembly:
     """A plate on a tube, held by two screws."""
     a = Assembly("bolted plate")
@@ -238,9 +241,9 @@ def bolted_plate(
     for x in (60, 120):
         tube.drill("top", x, 0, CLEAR, through="wall")
     for x in plate_holes:
-        plate.drill("top", x, 0, CLEAR, reason=reason)
+        plate.drill("top", x, 0, hole or CLEAR, reason=reason)
     base = a.add(tube, "tube", at=Frame.identity())
-    top = a.add(plate, "plate")
+    top = a.add(Mirrored(base=plate) if mirrored else plate, "plate")
     a.mount(top["bottom"], base["top"].shifted(x=90), gap=lift)
     for n, x in enumerate(screws):
         a.mount(a.add(Screw(length=screw_length, sunk=sunk), f"screw{n}")["head"], top["top"].shifted(x=x))
@@ -254,6 +257,7 @@ def bolted_plate(
 def arm_rig(
     *,
     left_hole: float = 150.0,
+    seat: float = 28.6,
     bore: float = 12.75,
     low_stop: bool = True,
     upper: float = 90.0,
@@ -267,7 +271,7 @@ def arm_rig(
     a = Assembly("arm rig")
     a.add(Block(size=(400, 200, 10), kg=5), "base", at=Frame.at(z=100))
     left, right = RectTube(length=200), RectTube(length=200)
-    left.drill("right", left_hole, 0, 28.6, through="wall")
+    left.drill("right", left_hole, 0, seat, through="wall")
     right.drill("left", 150, 0, 28.6, through="wall")
     # Each upright stands on its start end. Its 2 in wide "left" face still faces +Y.
     up_l = a.add(left, "left_upright", at=Frame.looking((-100, 50, 110), "-X", "+Z"))
@@ -412,6 +416,15 @@ FAULTS = [
           "geometry.solids", ERROR, ("odd",), "2 separate pieces", alone=False),
     Fault("part with unknown dimensions", lambda: with_part(NoDrawing()),
           "geometry.solids", UNRESOLVED, ("odd",), "length is not published", alone=False),
+    Fault("other hand of a plate, drilled 1 mm off",
+          lambda: bolted_plate(plate_holes=(-30, 31), screws=(-30,), mirrored=True),
+          "structure.hole-alignment", ERROR, ("tube", "plate"), "1.00 mm out of line", alone=False),
+    Fault("screw left out of the other hand of a plate", lambda: bolted_plate(screws=(-30,), mirrored=True),
+          "structure.empty-holes", WARNING, ("plate", "tube"), "1 hole through plate and tube has"),
+    Fault("plate drilled for a larger screw than its tube", lambda: bolted_plate(hole=QUARTER),
+          "structure.hole-alignment", ERROR, ("tube", "plate"), "different fasteners, 1/4-20 and 10-32"),
+    Fault("bearing in the hole of a larger one", lambda: arm_rig(seat=30.0),
+          "structure.bearing-holes", ERROR, ("left_bearing", "left_upright"), "1.50 mm of play"),
     Fault("no stop at the bottom of travel", lambda: arm_rig(low_stop=False),
           "motion.hard-stops", ERROR, (), "nothing stops pivot at its lower limit"),
     Fault("obstacle halfway through travel", lambda: arm_rig(obstacle=True),

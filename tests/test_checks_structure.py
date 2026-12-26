@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
 
 import pytest
 from test_planted_faults import CLEAR, Block, Rod, bolted_plate, check, robot
@@ -12,10 +15,12 @@ from frccad.checks.findings import Severity
 from frccad.checks.geometry import model_of
 from frccad.checks.structure import _all_holes, clusters
 from frccad.checks.whole_robot import masses_of, stance_of
-from frccad.core.assembly import Assembly, Joint
+from frccad.core.assembly import Assembly, Contact, Joint
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Hole
-from frccad.parts.stock import Plate, RectTube
+from frccad.core.interfaces import Bore, Hole, HolePattern, Interface, Profile
+from frccad.core.part import LOD, Mirrored
+from frccad.parts.bearings import half_hex_bearing
+from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.units import inch
 
 ERROR, WARNING, INFO, UNRESOLVED = Severity.ERROR, Severity.WARNING, Severity.INFO, Severity.UNRESOLVED
@@ -140,3 +145,243 @@ def test_hole_without_a_screw_name_is_not_trusted() -> None:
     a.mount(top["bottom"], base["top"].shifted(x=60))
     [found] = check(a, "structure.hole-alignment").findings(ERROR)
     assert "neither hole says which screw it is for" in found.message
+
+
+# Holes that do not suit each other --------------------------------------------------------------------------
+
+TAPPED = Hole(4.1, thread="10-32")
+
+
+@dataclass(eq=False, kw_only=True)
+class Patterned(Plate):
+    """A plate that offers its first two holes as a pattern, on both faces."""
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        spec = HolePattern(tuple((h.x, h.y) for h in self.holes[:2]), self.holes[0].hole)
+        faces = super().interfaces()
+        return {**faces, **{f"{n}_holes": Interface(n, faces[n].frame, spec) for n in ("top", "bottom")}}
+
+
+def patterned(hole: Hole, *extra: float) -> Patterned:
+    plate = Patterned(thickness=6.35, size=(200, 50))
+    for x in (-30, 30, *extra):
+        plate.drill("top", x, 0, hole)
+    return plate
+
+
+@dataclass(eq=False, kw_only=True)
+class Pipe(Rod):
+    """A round tube, 40 mm outside."""
+
+    inside: float
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        return {"bore": Interface("bore", Frame.identity(), Bore(Profile.ROUND, self.inside, self.length))}
+
+    def build(self, lod: LOD) -> Any:
+        from build123d import Cylinder, Pos
+
+        return Pos(0, 0, self.length / 2) * (
+            Cylinder(20, self.length) - Cylinder(self.inside / 2, self.length)
+        )
+
+
+def two_plates(low: Hole, high: Hole, *, mirrored: bool = False) -> Assembly:
+    """A plate on a plate, each drilled in the same two places."""
+    a = Assembly("stack")
+    base, top = Plate(thickness=6.35, size=(200, 50)), Plate(thickness=6.35, size=(80, 50))
+    for x in (-30, 30):
+        base.drill("top", x, 0, low)
+        top.drill("top", x, 0, high)
+    under = a.add(base, "base", at=Frame.at(z=100))
+    a.mount(a.add(Mirrored(base=top) if mirrored else top, "plate")["bottom"], under["top"])
+    return a
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+@pytest.mark.parametrize(
+    ("low", "high", "says"),
+    [
+        (TAPPED, Hole(6.6, for_fastener="1/4-20"), "different fasteners, 1/4-20 and 10-32"),
+        (TAPPED, TAPPED, "both are threaded"),
+        (Hole(5.0, for_fastener="10-32"), Hole(5.3, for_fastener="M5"), "different fasteners, 10-32 and M5"),
+        (Hole(3.3, for_fastener="0.125 in rivet"), Hole(5.0, for_fastener="10-32"), "different fasteners"),
+        (TAPPED, Hole(3.0, for_fastener="10-32"), "a 10-32 screw is 4.83 mm wide"),
+    ],
+)
+def test_holes_in_line_must_be_for_the_same_screw(low: Hole, high: Hole, says: str, mirrored: bool) -> None:
+    found = check(two_plates(low, high, mirrored=mirrored), "structure.hole-alignment").findings(ERROR)
+    assert [says in f.message for f in found] == [True]
+    assert "plate" in found[0].parts
+
+
+@pytest.mark.parametrize(
+    ("low", "high"),
+    [
+        (TAPPED, Hole(5.0, for_fastener="10-32")),
+        (Hole(5.0, for_fastener="10-32"), Hole(5.4, for_fastener="10-32")),
+        (Hole(4.9, for_fastener="0.1875 in rivet"), Hole(5.0, for_fastener="10-32")),  # a gusset is riveted
+        (TAPPED, Hole(12.0)),  # room for a screw head
+    ],
+)
+def test_holes_that_suit_each_other_are_quiet(low: Hole, high: Hole) -> None:
+    assert not check(two_plates(low, high), "structure.hole-alignment").findings(ERROR, WARNING)
+
+
+def test_joined_patterns_are_compared_the_same_way() -> None:
+    a = Assembly("stack")
+    low = a.add(patterned(TAPPED), "low", at=Frame.at(z=9))
+    a.mount(a.add(patterned(TAPPED), "high")["bottom_holes"], low["top_holes"])
+    [found] = check(a, "structure.hole-alignment").findings(ERROR)
+    assert "both are threaded" in found.message
+
+
+def test_a_joined_pattern_does_not_hide_the_other_holes() -> None:
+    """Two plates are joined by a pattern. One more hole in each, outside the pattern, is 1 mm out."""
+    a = Assembly("stack")
+    low = a.add(patterned(CLEAR, 60.0), "low", at=Frame.at(z=9))
+    a.mount(a.add(patterned(CLEAR, 61.0), "high")["bottom_holes"], low["top_holes"])
+    [found] = check(a, "structure.hole-alignment").findings(ERROR)
+    assert found.measured == pytest.approx(1.0, abs=0.01)
+
+
+# Mirrored parts ---------------------------------------------------------------------------------------------
+
+
+def side_plate(*, mirrored: bool) -> Assembly:
+    """A plate on a tube. Its holes are at -30 and 31 mm, where the tube has them 30 mm either side."""
+    a, tube = Assembly("side plate"), RectTube(length=200)
+    for x in (60, 120):
+        tube.drill("top", x, 0, CLEAR, through="wall")
+    plate = Plate(thickness=3.175, size=(80, 25))
+    for x in (-30, 31):
+        plate.drill("top", x, 0, CLEAR)
+    base = a.add(tube, "tube", at=Frame.identity())
+    a.mount(a.add(Mirrored(base=plate) if mirrored else plate, "plate")["bottom"], base["top"].shifted(x=90))
+    return a
+
+
+def test_a_mirrored_plate_is_checked_like_the_plain_one() -> None:
+    """The holes are on the mirror line, so both hands have exactly the same two faults."""
+    names = ("structure.hole-alignment", "structure.empty-holes")
+    plain, other = (check(side_plate(mirrored=m), *names).findings(ERROR, WARNING) for m in (False, True))
+    assert [(f.check, f.severity, f.measured) for f in other] == [
+        (f.check, f.severity, f.measured) for f in plain
+    ]
+    assert {f.check for f in plain} == set(names)
+
+
+def test_holes_of_a_mirrored_plate_are_on_the_other_side() -> None:
+    """Mirrored across its XZ plane, a hole at y = 8 is at y = -8, and still goes in from the top."""
+    plate = Plate(thickness=3.0, size=(80, 25))
+    plate.drill("top", 10, 8, CLEAR)
+    a = Assembly("plate")
+    a.add(Mirrored(base=plate), "plate", at=Frame.identity())
+    [(_, [hole])] = _all_holes(Context(a))
+    assert hole.mouth == pytest.approx((10, -8, 3))
+    assert hole.length == pytest.approx(3.0, abs=0.01)
+
+
+@dataclass(eq=False, kw_only=True)
+class Notched(Plate):
+    """A plate with a notch on its left, which nothing in the class says how to put on the right."""
+
+    def build(self, lod: LOD) -> Any:
+        from build123d import Box, Pos
+
+        return super().build(lod) - Pos(0, self.size[1] / 2, 0) * Box(10, 10, 20)
+
+
+def test_a_mirrored_part_whose_holes_cannot_be_told_is_not_passed_over() -> None:
+    plate = Notched(thickness=3.0, size=(80, 25))
+    plate.drill("top", 30, 0, CLEAR)
+    for part in (Mirrored(base=plate), Mirrored(base=Mirrored(base=plate))):
+        a = Assembly("plate")
+        a.add(part, "plate", at=Frame.identity())
+        found = check(a, "structure.empty-holes").findings(WARNING, UNRESOLVED)
+        assert found
+        assert "plate" in found[0].parts
+
+
+# Bearings in their holes ------------------------------------------------------------------------------------
+
+
+def bearing_plate(
+    hole: float, contact: Contact = "touch", *, x: float = 0.0, mirrored: bool = False
+) -> Assembly:
+    """A 1.125 in (28.575 mm) flanged bearing in a drilled plate."""
+    a, plate = Assembly("bearing plate"), Plate(thickness=6.35, size=(80, 80))
+    if hole:
+        plate.drill("top", x, 0, Hole(hole), reason="bearing")
+    held = a.add(Mirrored(base=plate) if mirrored else plate, "plate", at=Frame.at(z=100))
+    a.mount(a.add(half_hex_bearing(), "bearing")["mount"], held["top"], contact=contact)
+    return a
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+@pytest.mark.parametrize(
+    ("hole", "contact", "severity"),
+    [
+        (28.575, "touch", None),
+        (28.50, "press", None),
+        (31.0, "touch", ERROR),
+        (31.0, "press", ERROR),
+        (28.15, "press", ERROR),
+        (28.15, "touch", ERROR),
+        (28.875, "touch", WARNING),  # it slides in with 0.3 mm of play
+        (28.875, "press", ERROR),
+        (22.225, "touch", ERROR),  # the hole for a 7/8 in bearing
+        (34.925, "touch", ERROR),  # the hole for a 1-3/8 in bearing
+    ],
+)
+def test_a_bearing_is_compared_with_its_hole(
+    hole: float, contact: Contact, severity: Severity | None, mirrored: bool
+) -> None:
+    found = check(bearing_plate(hole, contact, mirrored=mirrored), "structure.bearing-holes").findings()
+    assert [f.severity for f in found] == ([] if severity is None else [severity])
+    if found:
+        assert found[0].measured == pytest.approx(hole - inch(1.125), abs=0.001)
+        assert set(found[0].parts) == {"bearing", "plate"}
+
+
+def test_a_bearing_beside_its_hole() -> None:
+    [found] = check(bearing_plate(28.575, x=0.4), "structure.bearing-holes").findings(ERROR)
+    assert found.measured == pytest.approx(0.4, abs=0.001)
+
+
+def test_a_bearing_with_no_hole_is_not_checked() -> None:
+    [found] = check(bearing_plate(0), "structure.bearing-holes").findings()
+    assert found.severity is UNRESOLVED
+
+
+@pytest.mark.parametrize(("size", "bad"), [(28.6, False), (31.0, True)])
+def test_a_bore_interface_counts_as_the_hole(size: float, bad: bool) -> None:
+    """A bearing in the end of a round tube, joined to the tube's bore."""
+    a = Assembly("roller")
+    tube = a.add(Pipe(inside=size), "tube", at=Frame.identity())
+    a.on_shaft(a.add(half_hex_bearing(), "bearing")["seat"], tube["bore"], at=0)
+    report = check(a, "structure.bearing-holes", "structure.fits")
+    assert [f.check for f in report.findings(ERROR, WARNING)] == ["structure.bearing-holes"] * bad
+
+
+def test_a_bearing_that_runs_free_on_a_shaft_is_named() -> None:
+    a = Assembly("idler")
+    shaft = a.add(HexShaft(length=100), "shaft", at=Frame.identity())
+    a.on_shaft(a.add(half_hex_bearing(), "idler")["bore"], shaft["axis"], at=40)
+    [found] = check(a, "structure.bearing-holes").findings()
+    assert found.severity is INFO
+    assert "idler" in found.message
+
+
+# Balance between the ends of travel -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("span", [(-90.0, 90.0), (-180.0, 180.0)])
+def test_the_worst_balance_can_be_in_the_middle_of_travel(span: tuple[float, float]) -> None:
+    """A 10 kg block 700 mm from a pivot at x = 0. Straight ahead it carries the balance 117 mm forward."""
+    a = robot(height=80)
+    swing = Joint("swing", "revolute", *span, home=span[0])
+    a.mount(a.add(Block(size=(20, 20, 10), kg=0), "hub")["bottom"], a.nodes["frame"]["top"], joint=swing)
+    a.mount(a.add(Block(size=(20, 20, 20), kg=10), "weight")["bottom"], a.nodes["hub"]["top"].shifted(x=700))
+    [found] = check(a, "robot.centre-of-gravity").findings(INFO)
+    assert found.data["by_pose_mm"]["home with swing=0"][0] == pytest.approx(10 * 700 / 60, abs=0.5)

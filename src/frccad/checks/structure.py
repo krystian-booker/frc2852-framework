@@ -11,46 +11,48 @@ at every named pose. A hole that nothing passes through, or a part that touches 
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from functools import cache
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-from frccad.catalog.registry import catalog
 from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
-from frccad.checks.geometry import TOUCH, End, Model, counted, end_of, listed, model_of, parts_at
+from frccad.checks.geometry import (
+    TOUCH,
+    End,
+    Model,
+    counted,
+    end_of,
+    engagement,
+    is_bearing,
+    listed,
+    model_of,
+    parts_at,
+)
 from frccad.checks.interference import near_pairs
 from frccad.core.assembly import Assembly, Join, Placed
-from frccad.core.features import MadePart
+from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Profile, Shaft
-from frccad.core.part import LOD, Origin, Representation
+from frccad.core.part import LOD, Mirrored, Origin, Part, Representation
+from frccad.parts.fasteners import Thread, thread
 from frccad.units import inch
+from frccad.values import MissingDataError
 
 SAME_PLACE = 0.05  # mm: joins in CAD are exact, so anything above rounding error is a mistake
 SAME_ANGLE = 0.1  # degrees
 LOOSE = 0.5  # mm of diametral play before a shaft is not located. Estimated: printed slip fits use 0.3 mm
 PRESS_RANGE = (-0.15, 0.1)  # mm of diametral clearance that still counts as a press fit. Estimated.
 UNKNOWN_SCREW_PLAY = 0.25  # mm: used only when neither hole says which screw it is for
+SAME_SIZE = 0.1  # mm between the diameters of a rivet and a screw that suit the same hole. Estimated.
 HIDDEN_BEARING = 1.5  # mm: a bought part drawn without its inner bearing may be this far from its shaft
+WIDER = 1.6  # times a bearing's diameter: a wider hole is not there to hold it
 OPEN = "open"  # a drilled hole whose reason starts with this word is meant to stay empty
-
-
-@cache
-def screw_diameter(thread: str) -> float | None:
-    """The outside diameter of a thread such as ``"10-32"`` or ``"M4"``, from the catalog's thread tables."""
-    for c in catalog().values():
-        for row in c.record.options:
-            if row.get("thread") == thread and "major_dia_in" in row:
-                return inch(row["major_dia_in"])
-            if row.get("thread") == thread and "major_dia_mm" in row:
-                return float(row["major_dia_mm"])
-    return None
 
 
 def joins_of(assembly: Assembly) -> list[tuple[str, Join, End, End]]:
@@ -258,8 +260,12 @@ def fits(ctx: Context) -> Iterator[Finding]:
         shaft = next(s for s in specs if isinstance(s, Shaft))
         bore = next(s for s in specs if isinstance(s, Bore))
         gap = fit.clearance
+        round_bore = bore.profile is Profile.ROUND  # structure.bearing-holes judges bearings in these
+        seated = round_bore and any(_is_seat(e) for e in (moving, fixed))
         pressed = join.contact == "press" and gap is not None and shaft.profile is bore.profile
-        if pressed and gap is not None and not PRESS_RANGE[0] <= gap <= PRESS_RANGE[1]:
+        if seated:
+            pass  # only its place along the shaft is judged here
+        elif pressed and gap is not None and not PRESS_RANGE[0] <= gap <= PRESS_RANGE[1]:
             kind = "is loose" if gap > 0 else "is too tight to press"
             yield error(
                 f"{label}: declared a press fit, but it {kind}: {fit.reason}",
@@ -302,16 +308,13 @@ def fits(ctx: Context) -> Iterator[Finding]:
 
 def _engagement(ctx: Context, first: End, second: End) -> float:
     """Length of shaft inside the bore, at home."""
-    model_frames = _home_frames(ctx)
-    ends = {type(e.interface.spec): (e, model_frames[e.path] @ e.frame) for e in (first, second)}
-    (shaft_end, shaft_at), (bore_end, bore_at) = ends[Shaft], ends[Bore]
-    shaft, bore = shaft_end.interface.spec, bore_end.interface.spec
+    frames = _home_frames(ctx)
+    at = {type(e.interface.spec): frames[e.path] @ e.frame for e in (first, second)}
+    specs = {type(e.interface.spec): e.interface.spec for e in (first, second)}
+    shaft, bore = specs[Shaft], specs[Bore]
     assert isinstance(shaft, Shaft)
     assert isinstance(bore, Bore)
-    local = shaft_at.inverse() @ bore_at
-    start = local.origin[2]
-    low, high = sorted((start, start + math.copysign(bore.length, local.z_axis[2])))
-    return max(0.0, min(shaft.length, high) - max(0.0, low))
+    return engagement(at[Shaft], shaft, at[Bore], bore)
 
 
 def _home_frames(ctx: Context) -> dict[str, Frame]:
@@ -344,9 +347,36 @@ class WorldHole:
         x, y, z = (m + d * self.length for m, d in zip(self.mouth, self.into, strict=True))
         return x, y, z
 
-    @property
-    def screw(self) -> str | None:
-        return self.hole.thread or self.hole.for_fastener
+
+def _plain(part: Part) -> Part:
+    """The part itself, or what a mirrored part is the mirror image of."""
+    while isinstance(part, Mirrored):
+        part = part.base
+    return part
+
+
+def _drilled(part: Part) -> MadePart | None:
+    """The part with its list of drilled holes, on the right side when it is mirrored. None for bought parts.
+
+    Raises ``MissingDataError`` when the holes of a mirrored part cannot be told.
+    """
+    found = made(part)
+    if found is None and isinstance(_plain(part), MadePart):
+        raise MissingDataError("the holes (it is mirrored twice; use the part itself)", part.description)
+    return found
+
+
+def _hidden_holes(ctx: Context) -> Iterator[Finding]:
+    """Parts whose holes cannot be read, and were therefore not looked at."""
+    for p in model_of(ctx).at("home"):
+        try:
+            _drilled(p.part)
+        except MissingDataError as problem:
+            yield unresolved(
+                f"the holes of {p.path} were not checked: {problem}",
+                p.path,
+                fix="give its class an other_hand() method, or write the other hand as a part of its own",
+            )
 
 
 def _depth(model: Model, placed: Placed, face: Frame, hole: Hole, through_all: bool) -> float:
@@ -380,9 +410,13 @@ def _holes_of(model: Model, placed: Placed, patterns: set[str]) -> list[WorldHol
         x, y, z = world.z_axis
         out.append(WorldHole(placed.path, label, world.origin, (-x, -y, -z), length, hole, reason, drilled))
 
-    if isinstance(placed.part, MadePart):
-        faces = placed.part.faces()
-        for h in placed.part.holes:
+    try:
+        part = _drilled(placed.part)
+    except MissingDataError:
+        part = None  # _hidden_holes reports it
+    if part is not None:
+        faces = part.faces()
+        for h in part.holes:
             label = f"{h.face} x={h.x:.1f} y={h.y:.1f}"
             add(faces[h.face].shifted(h.x, h.y), h.hole, label, h.through == "all", h.reason, True)
     for name, interface in placed.part.interfaces().items():
@@ -416,14 +450,54 @@ def _all_holes(ctx: Context) -> list[tuple[Placed, list[WorldHole]]]:
     return out
 
 
+def _screw(hole: Hole) -> Thread | None:
+    """The screw a hole is for. None when it names none, or something else, such as a rivet."""
+    try:
+        return thread(hole.thread or hole.for_fastener or "")
+    except MissingDataError:
+        return None
+
+
+def _centres(hole: Hole) -> bool:
+    """Whether the hole puts the screw in its own middle: a thread, or a threaded insert."""
+    return bool(hole.thread) or "insert" in (hole.for_fastener or "")
+
+
 def _play(a: Hole, b: Hole) -> tuple[float, str]:
     """How far apart two hole centres may be with the screw still going through, and why."""
-    name = a.thread or b.thread or a.for_fastener or b.for_fastener
-    screw = screw_diameter(name) if name else None
+    screw = _screw(a) or _screw(b)
     if screw is None:
+        named = [n for h in (a, b) if (n := h.thread or h.for_fastener)]
+        if named:
+            return UNKNOWN_SCREW_PLAY, f"{named[0]} is not a screw in the thread table"
         return UNKNOWN_SCREW_PLAY, "neither hole says which screw it is for"
-    play = sum(0.0 if h.thread else max(h.diameter - screw, 0.0) / 2 for h in (a, b))
-    return play, f"a {name} screw has {play:.2f} mm of play here"
+    play = sum(0.0 if _centres(h) else max(h.diameter - screw.major, 0.0) / 2 for h in (a, b))
+    return play, f"a {screw.name} screw has {play:.2f} mm of play here"
+
+
+def _fastener(hole: Hole) -> tuple[str, float] | None:
+    """The name and diameter of the screw or rivet a hole is for, or None when it names neither."""
+    if screw := _screw(hole):
+        return screw.name, screw.major
+    if size := re.fullmatch(r"([\d.]+) in rivet", hole.for_fastener or ""):
+        return size[0], inch(float(size[1]))
+    return None
+
+
+def _mismatch(a: Hole, b: Hole) -> tuple[str, str] | None:
+    """Why one fastener cannot join two holes that line up, and what to do. None when it can."""
+    one, two = _fastener(a), _fastener(b)
+    if one and two and one[0] != two[0]:
+        rivet = one[0].endswith("rivet") != two[0].endswith("rivet")
+        if not (rivet and abs(one[1] - two[1]) < SAME_SIZE):  # a 3/16 in rivet goes in a hole for a 10-32
+            names = " and ".join(sorted((one[0], two[0])))
+            return f"they are for different fasteners, {names}", "use one size for both"
+    if _centres(a) and _centres(b):
+        return (
+            "both are threaded, so the screw holds the parts apart instead of pulling them together",
+            "drill a clearance hole in the part under the screw's head, and tap only the other one",
+        )
+    return None
 
 
 def _match(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
@@ -449,7 +523,8 @@ def _match(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
     ],
 )
 def hole_alignment(ctx: Context) -> Iterator[Finding]:
-    reported: set[frozenset[str]] = set()
+    yield from _undersized(ctx)
+    reported: dict[frozenset[str], list[Vec3]] = defaultdict(list)
     frames = _home_frames(ctx)
     for label, join, moving, fixed in joins_of(ctx.assembly):
         a, b = moving.interface.spec, fixed.interface.spec
@@ -457,8 +532,10 @@ def hole_alignment(ctx: Context) -> Iterator[Finding]:
             continue
         for _ in ctx.examine([join]):
             pass
-        reported.add(frozenset((moving.path, fixed.path)))
         at, to = frames[moving.path] @ moving.frame, frames[fixed.path] @ fixed.frame
+        reported[frozenset((moving.path, fixed.path))] += [
+            f.point((x, y, 0)) for f, spec in ((at, a), (to, b)) for x, y in spec.points
+        ]
         yield from _pattern_problems(label, (moving, a, at), (fixed, b, to))
     yield from _neighbour_problems(ctx, reported)
 
@@ -469,13 +546,8 @@ def _pattern_problems(
     small, large = (first, second) if len(first[1].points) <= len(second[1].points) else (second, first)
     (end, a, at), (other, b, to) = small, large
     paths = (end.path, other.path)
-    names = {n for n in (a.hole.thread, b.hole.thread, a.hole.for_fastener, b.hole.for_fastener) if n}
-    if len(names) > 1:
-        yield error(
-            f"{label}: the holes are for different screws, {' and '.join(sorted(names))}",
-            *paths,
-            fix="use one screw size for both patterns",
-        )
+    if wrong := _mismatch(a.hole, b.hole):
+        yield error(f"{label}: the holes meet, but {wrong[0]}", *paths, fix=wrong[1])
         return
     local = to.inverse() @ at
     mine = np.array([local.point((x, y, 0))[:2] for x, y in a.points])
@@ -508,8 +580,33 @@ def _pattern_problems(
     yield error(message, *paths, fix=fix, **common)
 
 
-def _neighbour_problems(ctx: Context, done: set[frozenset[str]]) -> Iterator[Finding]:
-    """Holes in two touching parts that overlap without lining up, whether or not a join mentions them."""
+def _undersized(ctx: Context) -> Iterator[Finding]:
+    """Clearance holes that the screw they are drilled for does not go through."""
+    small: dict[tuple[str, str], list[WorldHole]] = defaultdict(list)
+    for _, found in _all_holes(ctx):
+        for h in found:
+            screw = _screw(h.hole)
+            if screw and not _centres(h.hole) and h.hole.diameter < screw.major - SAME_PLACE:
+                small[h.owner, screw.name].append(h)
+    for (owner, name), found in small.items():
+        first, size = found[0], thread(name).major
+        yield error(
+            f"a {name} screw is {size:.2f} mm wide, but the holes for it in {owner} are only "
+            f"{first.hole.diameter:.2f} mm: {listed([h.label for h in found])}",
+            owner,
+            fix=f'drill thread("{name}").hole("close"), or use hole("tapped") if the screw threads into it',
+            measured=first.hole.diameter,
+            limit=size,
+            unit="mm",
+            at=first.mouth,
+        )
+
+
+def _neighbour_problems(ctx: Context, done: dict[frozenset[str], list[Vec3]]) -> Iterator[Finding]:
+    """Holes in two touching parts that overlap but do not suit each other, whether or not a join says so.
+
+    ``done`` has the points of hole patterns that are joined, and so already compared, for each two parts.
+    """
     from scipy.spatial import KDTree
 
     holes = [h for _, found in _all_holes(ctx) for h in found if h.length > 0]
@@ -520,22 +617,41 @@ def _neighbour_problems(ctx: Context, done: set[frozenset[str]]) -> Iterator[Fin
     ends = np.array([p for h in holes for p in (h.mouth, h.exit)])
     reach = max(h.hole.diameter for h in holes)
     problems: dict[frozenset[str], list[tuple[float, float, str, WorldHole, WorldHole]]] = defaultdict(list)
+    clashing: dict[tuple[frozenset[str], str], list[tuple[str, WorldHole, WorldHole]]] = defaultdict(list)
     seen: set[tuple[int, int]] = set()
     for i, j in KDTree(ends).query_pairs(reach):
         a, b = holes[i // 2], holes[j // 2]
-        if a.owner == b.owner or (i // 2, j // 2) in seen or frozenset((a.owner, b.owner)) in done:
+        both = frozenset((a.owner, b.owner))
+        if a.owner == b.owner or (i // 2, j // 2) in seen:
+            continue
+        if any(math.dist(point, ends[k]) < 0.1 for point in done.get(both, ()) for k in (i, j)):
             continue
         d, axis = np.array(ends[j]) - ends[i], np.array(a.into)
         along = float(d @ axis)
         miss = float(np.linalg.norm(d - along * axis))
-        alike = max(a.hole.diameter, b.hole.diameter) < 1.4 * min(a.hole.diameter, b.hole.diameter)
+        small, large = sorted((a.hole.diameter, b.hole.diameter))
+        named = _fastener(a.hole) and _fastener(b.hole)
+        meet = miss < (small + large) / 2 if large < 1.4 * small else named and miss < large / 2
         parallel = abs(float(axis @ np.array(b.into))) > 0.9999
-        if not (parallel and alike and abs(along) <= 0.3 and miss < (a.hole.diameter + b.hole.diameter) / 2):
+        if not (parallel and meet and abs(along) <= 0.3):
             continue
         seen.add((i // 2, j // 2))
+        if wrong := _mismatch(a.hole, b.hole):
+            clashing[both, wrong[0]].append((wrong[1], a, b))
+            continue
         play, why = _play(a.hole, b.hole)
         if miss > SAME_PLACE and (miss > play or play - miss < play / 2):
-            problems[frozenset((a.owner, b.owner))].append((miss, play, why, a, b))
+            problems[both].append((miss, play, why, a, b))
+    for (_, wrong), pairs in clashing.items():
+        fix, a, b = pairs[0]
+        more = f" ({len(pairs)} hole pairs in these two parts)" if len(pairs) > 1 else ""
+        yield error(
+            f"a hole in {a.owner} ({a.label}) and one in {b.owner} ({b.label}) meet, but {wrong}{more}",
+            a.owner,
+            b.owner,
+            fix=fix,
+            at=a.mouth,
+        )
     for found in problems.values():
         miss, play, why, a, b = max(found, key=lambda f: f[0] - f[1])
         report = error if miss > play else warning
@@ -550,6 +666,167 @@ def _neighbour_problems(ctx: Context, done: set[frozenset[str]]) -> Iterator[Fin
             limit=play,
             unit="mm",
             at=a.mouth,
+        )
+
+
+# Bearings in their holes ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _Round:
+    """A round hole that something sits in, and how far its centre is from that thing's centre."""
+
+    owner: str
+    diameter: float
+    off: float
+
+
+def _is_seat(end: End) -> bool:
+    """The outside of a bearing, which goes in a hole."""
+    return end.interface.name == "seat" and is_bearing(end.part)
+
+
+@check(
+    "structure.bearing-holes",
+    "Every bearing suits the hole it sits in",
+    Method.EXACT,
+    assumes=[
+        "a bearing is a part with a seat and a bore interface",
+        f"a hole from {-PRESS_RANGE[0]:g} mm too small to {PRESS_RANGE[1]:g} mm too large holds the bearing "
+        "(estimated)",
+        f"with more than {LOOSE:g} mm of play the hole does not locate the bearing (estimated)",
+    ],
+    limits=[
+        "uses nominal sizes; how tight a real hole comes out must be tried on scrap",
+        "sees holes made with drill(), hole patterns and Bore interfaces, but not holes cut in build()",
+    ],
+)
+def bearing_holes(ctx: Context) -> Iterator[Finding]:
+    joins = joins_of(ctx.assembly)
+    seats, bores = _seats_and_bores(ctx, joins)
+    if not seats:
+        return
+    sides = [(j, a, b) for _, j, moving, fixed in joins for a, b in ((moving, fixed), (fixed, moving))]
+    pressed = {a.path for j, a, _ in sides if j.contact == "press" and a.interface.name != "bore"}
+    housed = {a.path for j, a, b in sides if j.contact not in ("mesh", "clear") and _in_housing(a, b)}
+    drilled = [h for _, found in _all_holes(ctx) for h in found]
+    free = []
+    for seat in ctx.examine(seats):
+        around = _holes_around(seat, drilled, bores)
+        if around:
+            hole = min(around, key=lambda h: h.diameter)
+            yield from _seat_problems(seat, hole, seat.path in pressed)
+        elif seat.path in housed or not seat.inside:
+            yield unresolved(
+                f"no hole for {seat.path} ({seat.size:.3f} mm across) was found, so its fit was not checked",
+                seat.path,
+                fix="drill the part that holds it with drill() and the bearing's housing_hole(), or give "
+                "that part a Bore interface where its hole is",
+                at=seat.frame.origin,
+            )
+        else:
+            free.append(seat.path)
+    if free:
+        yield info(f"taken as free rollers, because no hole is around them: {listed(free, 8)}")
+
+
+@dataclass(frozen=True, slots=True)
+class _Seat:
+    """The round outside of a bearing, or of another part that is pressed into a hole."""
+
+    path: str
+    frame: Frame
+    size: float
+    length: float
+    inside: float  # the size of a bearing's own bore; 0 for other parts
+
+
+def _seats_and_bores(
+    ctx: Context, joins: list[tuple[str, Join, End, End]]
+) -> tuple[list[_Seat], list[tuple[str, Frame, Bore]]]:
+    """Everything round that goes in a hole, and every round bore of a part that is not a bearing."""
+    # a join of two faces says nothing about the sizes of a press fit, so those are looked at here
+    faces = {m.path for _, j, m, _ in joins if j.style == "face" and j.contact == "press"}
+    seats, bores = [], []
+    for p in ctx.parts:
+        if p.part.origin is Origin.REFERENCE:
+            continue
+        try:
+            interfaces = p.part.interfaces()
+        except MissingDataError:
+            continue  # the power checks report a part whose bore is not known
+        bore = interfaces.get("bore")
+        inside = bore.spec.size if is_bearing(p.part) and bore and isinstance(bore.spec, Bore) else 0.0
+        for i in interfaces.values():
+            spec, at = i.spec, p.frame @ i.frame
+            goes_in = i.name == "seat" if inside else p.path in faces
+            if isinstance(spec, Bore) and spec.profile is Profile.ROUND and not inside:
+                bores.append((p.path, at, spec))
+            elif isinstance(spec, Shaft) and spec.profile is Profile.ROUND and goes_in:
+                seats.append(_Seat(p.path, at, spec.size, spec.length, inside))
+    return seats, bores
+
+
+def _in_housing(end: End, other: End) -> bool:
+    """Whether a join puts a bearing in a housing, and not beside something on the same shaft."""
+    if end.interface.name in ("mount", "seat"):
+        return True
+    return end.interface.name != "bore" and not any(
+        isinstance(i.spec, (Bore, Shaft)) for i in other.part.interfaces().values()
+    )
+
+
+def _holes_around(
+    seat: _Seat, drilled: list[WorldHole], bores: list[tuple[str, Frame, Bore]]
+) -> list[_Round]:
+    """The round holes a seat is in: the widest of each part, because a stepped hole holds by its wide end."""
+    found: dict[str, _Round] = {}
+    shaft = Shaft(Profile.ROUND, seat.size, seat.length)
+    holes = [
+        (h.owner, Frame.looking(h.mouth, h.into), h.hole.diameter, h.length or seat.length) for h in drilled
+    ]
+    holes += [(path, frame, bore.size, bore.length) for path, frame, bore in bores]
+    for path, frame, diameter, length in holes:
+        off, tilt = seat.frame.axis_offset(frame)
+        if path == seat.path or tilt > 1 or off > diameter / 2:
+            continue
+        # a smaller hole is in the shaft, and a much wider one is not there to hold this
+        if not seat.inside < diameter < WIDER * seat.size or diameter <= getattr(
+            found.get(path), "diameter", 0
+        ):
+            continue
+        if engagement(seat.frame, shaft, frame, Bore(Profile.ROUND, diameter, length)) > SAME_PLACE:
+            found[path] = _Round(path, diameter, off)
+    return list(found.values())
+
+
+def _seat_problems(seat: _Seat, hole: _Round, pressed: bool) -> Iterator[Finding]:
+    gap, paths, at = hole.diameter - seat.size, (seat.path, hole.owner), seat.frame.origin
+    sizes = f"{seat.path} is {seat.size:.3f} mm across and its hole in {hole.owner} is {hole.diameter:.3f} mm"
+    tight, close = PRESS_RANGE
+    fix = f"make the hole {seat.size:.3f} mm, or choose a bearing for this hole"
+    if gap < tight - 1e-6:
+        text = f"{sizes}, so it is {-gap:.2f} mm too tight to press in"
+        yield error(text, *paths, fix=fix, measured=gap, limit=tight, unit="mm", at=at)
+    elif gap > LOOSE or (pressed and gap > close + 1e-6):
+        text = f"{sizes}, so it has {gap:.2f} mm of play"
+        if pressed:
+            text += ", but the join says it is pressed in"
+        yield error(text, *paths, fix=fix, measured=gap, limit=close if pressed else LOOSE, unit="mm", at=at)
+    elif gap > close + 1e-6:
+        text = f"{sizes}. It slides in with {gap:.2f} mm of play, so the hole does not hold it"
+        fix = f"{fix}, or hold its flange with a plate or screws"
+        yield warning(text, *paths, fix=fix, measured=gap, limit=close, unit="mm", at=at)
+    allowed = max(gap, 0.0) / 2 + SAME_PLACE
+    if hole.off > allowed:
+        yield error(
+            f"the centre of {seat.path} is {hole.off:.2f} mm from the centre of its hole in {hole.owner}",
+            *paths,
+            fix="move the bearing onto the hole, or drill the hole where the bearing is",
+            measured=hole.off,
+            limit=allowed,
+            unit="mm",
+            at=at,
         )
 
 
@@ -605,7 +882,7 @@ def empty_holes(ctx: Context) -> Iterator[Finding]:
     in_use: set[tuple[str, str]] = set()  # patterns of bought parts that hold at least one screw
     for placed, found in _all_holes(ctx):
         holes = []
-        if getattr(placed.part, "included_in", ""):
+        if getattr(_plain(placed.part), "included_in", ""):
             continue  # it comes ready fitted to a bought assembly, screws and all
         for h in ctx.examine(found):
             if h.reason.lower().startswith(OPEN):
@@ -620,6 +897,7 @@ def empty_holes(ctx: Context) -> Iterator[Finding]:
                 full |= _filled(model, holes, other)
         empty += [h for h, is_full in zip(holes, full, strict=True) if not is_full]
         in_use |= {(h.owner, h.pattern) for h, is_full in zip(holes, full, strict=True) if is_full}
+    yield from _hidden_holes(ctx)
     yield from _empty_findings(empty, in_use)
     if unmeasured:
         yield unresolved(

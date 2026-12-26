@@ -23,8 +23,9 @@ from numpy.typing import NDArray
 from frccad.catalog.registry import catalog
 from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
-from frccad.checks.geometry import Model, counted, listed, model_of, parts_at
+from frccad.checks.geometry import Model, counted, listed, model_of
 from frccad.checks.interference import CONTACT_DEPTH, MESH_TOLERANCE
+from frccad.checks.motion import Kinematics
 from frccad.checks.structure import joins_of
 from frccad.core.assembly import Assembly, Placed
 from frccad.core.frames import Vec3
@@ -38,6 +39,8 @@ ON_FLOOR = 1.0  # mm: a part whose lowest point is this close to z = 0 stands on
 # Peak traction as a fraction of weight. Team 971 gives 1.1 to 1.3 (docs/research/07, section 11); the upper
 # end is used because more grip makes tipping easier. Status: provisional.
 GRIP = 1.3
+TURN_STEP = 45  # degrees between the angles tried: at worst 8 % of the reach is missed, 1 - cos(22.5)
+SAME_CENTRE = 1.0  # mm: a pose that moves the centre of gravity less than this is not worth a line
 REMOVABLE = "removable"  # tag for a part that comes off without tools, such as a battery strap
 
 
@@ -150,17 +153,20 @@ def mass(ctx: Context) -> Iterator[Finding]:
 
 
 def _poses_to_try(ctx: Context) -> dict[str, Mapping[str, float]]:
-    """The named poses, and from each of them every joint at both ends of its travel."""
+    """The named poses, and from each of them every joint at both ends of its travel and at angles between."""
     joints = ctx.assembly.joints()
     out: dict[str, Mapping[str, float]] = dict(ctx.poses)
     for name, pose in ctx.poses.items():
         free = {k: v for k, v in pose.items() if joints[k].follows is None}
         for k in free:
             j = joints[k]
-            full_turn = j.kind == "revolute" and j.upper - j.lower >= 360
-            for end in (j.lower, j.upper):
-                if math.isfinite(end) and not full_turn:
-                    out[f"{name} with {k}={end:g}"] = ctx.assembly.pose({**free, k: end})
+            values = [v for v in (j.lower, j.upper) if math.isfinite(v)]
+            if j.kind == "revolute":
+                start = j.lower if math.isfinite(j.lower) else -180.0
+                span = min(j.upper - start, 360.0)
+                values += [start + TURN_STEP * n for n in range(math.ceil(span / TURN_STEP))]
+            for value in dict.fromkeys(values):
+                out[f"{name} with {k}={value:g}"] = ctx.assembly.pose({**free, k: value})
     return out
 
 
@@ -223,7 +229,10 @@ def _lowest(model: Model, p: Placed) -> float:
     "Where the centre of gravity is, and how far it moves",
     Method.CALCULATION,
     assumes=["game pieces are not carried"],
-    limits=["parts with no known mass are left out, which moves the result by an unknown amount"],
+    limits=[
+        "parts with no known mass are left out, which moves the result by an unknown amount",
+        f"moves one joint at a time from each named pose, to both ends and every {TURN_STEP} degrees",
+    ],
 )
 def centre_of_gravity(ctx: Context) -> Iterator[Finding]:
     masses = masses_of(ctx)
@@ -255,10 +264,12 @@ def centre_of_gravity(ctx: Context) -> Iterator[Finding]:
 
 
 def _centres(ctx: Context, masses: Masses) -> dict[str, Vec3]:
-    out = {}
+    out, moves = {}, Kinematics(model_of(ctx))
     for name, pose in _poses_to_try(ctx).items():
-        frames = {p.path: p.frame for p in parts_at(ctx.assembly, pose)}
-        out[name] = masses.centre(frames)
+        moved = {chain: moves.carry(chain, pose) for chain in {p.moves_with for p, _, _ in masses.known}}
+        centre = masses.centre({p.path: moved[p.moves_with] @ p.frame for p, _, _ in masses.known})
+        if name in ctx.poses or math.dist(centre, out["home"]) > SAME_CENTRE:
+            out[name] = centre
     return out
 
 
@@ -273,6 +284,7 @@ def _centres(ctx: Context, masses: Masses) -> dict[str, Vec3]:
     ],
     limits=[
         "contact with other robots, ramps, bumps and moving a mechanism quickly are not included",
+        f"moves one joint at a time from each named pose, to both ends and every {TURN_STEP} degrees",
         "needs every mass; missing ones are reported by robot.centre-of-gravity",
         "wheel contact points are read from the mesh, to within about 3 mm",
     ],
