@@ -182,10 +182,11 @@ class HoodPath:
     def clear_beyond(self, diameter: float) -> float:
         """How far from the ball's middle, along the shaft, a disc this big is out of its reach.
 
-        A flywheel nearly as big as the wheels must sit beside the ball and not under it. This is for a round
-        ball: a squeezed one bulges, so leave some room.
+        A flywheel nearly as big as the wheels must sit beside the ball and not under it. This takes the
+        worst case, a hood so stiff that only the wheels dent the ball. The ball also bulges beside them by an
+        amount that nobody publishes, so leave some room.
         """
-        room = self.piece_radius - diameter / 2
+        room = self.radius - self.piece_diameter / 2 - diameter / 2
         return math.sqrt(max((self.piece_diameter / 2) ** 2 - room**2, 0.0))
 
 
@@ -199,7 +200,7 @@ class CurvedSheet(MadePart):
     The curve's axis is Z. It starts on the X axis and turns towards Y. A flat ``lead_in`` runs up to it, with
     the first row of screws near its end. The other rows divide the curve into ``bays``, and the last one is
     where it ends. The sheet lies flat under each row, between the washers and the tube behind, so it is
-    curved a little tighter in between.
+    curved a little tighter in between, and stands a millimetre or two further out there.
 
     Each row has two faces, ``inside1`` and ``outside1`` for the first. On them X is the distance along the
     flat sheet and Y the distance from its middle, as measured before it is curved: see :meth:`flat`.
@@ -803,8 +804,8 @@ class Forecast:
         if whirl is not None and (self.wheel_rpm > WHIRL_MARGIN * whirl or self.top_rpm > whirl):
             out.append(
                 f"the shaft would start to whirl near {whirl:.0f} rpm. This shot needs {self.wheel_rpm:.0f} "
-                f"and the drive can reach {self.top_rpm:.0f}: put the bearings closer together, carry less in "
-                "the middle, or use a larger ratio"
+                f"and the drive can reach {self.top_rpm:.0f}: put the bearings closer together, carry less "
+                "in the middle, or use a larger ratio"
             )
         if self.wheel_rpm > 0.9 * self.top_rpm:
             out.append(

@@ -39,6 +39,7 @@ MOTOR = (
 )  # from the axis, forward and down: over the ball that comes in, clear of the hood's chain
 HOOD_MOTOR = (160.0, -105.0)
 STOPS = 120.0
+BULGE = 5.0  # mm between the ball and the brass, for the bulge of a squeezed ball. Estimated
 # Upright, from the axis, forward and down. The hood sticks out behind it.
 UPRIGHT = ((-105, -145), (255, -175), (255, 295), (-60, 295), (-60, 45), (-105, -60))
 
@@ -62,11 +63,11 @@ def design(
     room, middle = hood_room(lane), lane_middle(lane)
 
     robot = Assembly("shooter demo")
-    right, left = _stand(robot, room)
+    right, left = _stand(robot, room, -middle)
     drive = plan_belt(
         speed_rpm=3500, ratio=1.5, motor_at=MOTOR, motors=["rev.neo-vortex"], availability=availability
     )
-    beside = wheel.length + brass.length / 2  # the ball is round, so it does not reach the brass
+    beside = path.clear_beyond(brass.diameter) + BULGE + brass.length / 2  # the ball stays off the brass
     carries = [brass, wheel, wheel, brass] if flywheels else [wheel, wheel]
     at = (
         [-beside, -wheel.length / 2, wheel.length / 2, beside]
@@ -106,14 +107,18 @@ def design(
     return Design(robot, circuits=wiring)
 
 
-def _stand(robot: Assembly, room: float) -> tuple[Node, Node]:
-    """Two uprights on a small tube frame. Their x is forward and their y down, from the wheels' axis."""
+def _stand(robot: Assembly, room: float, right: float) -> tuple[Node, Node]:
+    """Two uprights on a small tube frame. Their x is forward and their y down, from the wheels' axis.
+
+    ``right`` is the y of the right one's inside face. The ball's lane is in the middle of the robot, and the
+    uprights are not, because the hood's chain needs room on the left.
+    """
     rail = RectTube(length=390, name="Rail", part_id="DMD-003")
     cross = RectTube(length=room - 2 * inch(1), name="Crossmember", part_id="DMD-004")
     rear, half = -130.0, inch(0.5)
-    right_rail = robot.add(rail, "right_rail", at=Frame.at(rear, -room / 2 + half, RAIL))
+    right_rail = robot.add(rail, "right_rail", at=Frame.at(rear, right + half, RAIL))
     left_rail = robot.add(
-        rail, "left_rail", at=Frame.at(rear + rail.length, room / 2 - half, RAIL).turned(180)
+        rail, "left_rail", at=Frame.at(rear + rail.length, right + room - half, RAIL).turned(180)
     )
     for name, at in (("rear_cross", half), ("front_cross", rail.length - half)):
         tube = robot.add(cross, name)
@@ -123,8 +128,8 @@ def _stand(robot: Assembly, room: float) -> tuple[Node, Node]:
     lie = Frame.looking((0, 0, AXIS), "+Y", "+X")
     out = []
     for side, number, y, tube, face, sign in (
-        ("right", "DMD-001", -room / 2 - THICK, right_rail, "bottom", -1),
-        ("left", "DMD-002", room / 2, left_rail, "top", 1),
+        ("right", "DMD-001", right - THICK, right_rail, "bottom", -1),
+        ("left", "DMD-002", right + room, left_rail, "top", 1),
     ):
         plate = Plate(
             thickness=THICK, outline=UPRIGHT, material="polycarbonate", name=f"Upright {side}", part_id=number
