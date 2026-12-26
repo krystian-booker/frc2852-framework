@@ -352,10 +352,11 @@
         rule_width: {value: 3.0, unit: in, status: manufacturer_verified, source: s2, note: tolerance 0.1}, rule_height: {value: 6.6,
           unit: in, status: manufacturer_verified, source: s2, note: tolerance 0.1}, rule_mass_min: {value: 11.0, unit: lb, status: manufacturer_verified,
           source: s2}, rule_mass_max: {value: 14.5, unit: lb, status: manufacturer_verified, source: s2}}, interfaces: [{name: terminals,
-          kind: tab_bolt, values: {}, count: 2, hole: 'tab for a #10 or M5 bolt (WPILib battery page, s3)'}], unknown: [center_of_mass,
-        terminal_position_drawing_not_read], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09).
-        Design the holder for 7.2 x 3.1 x 6.7 in (2026 rule maximum) plus lugs. Any orientation was allowed in 2026 (R606); terminals
-        must be insulated (R607). WPILib: leads at least 6 AWG and at most 12 in long (s3).'}, {id: vivid.vh-109, category: electrical,
+          kind: tab_bolt, values: {}, count: 2, hole: 'tab for a #10 or M5 bolt (WPILib battery page, s3)', position: 'one at each end
+            of a long side, plus on the right when that side faces you: layout 2 on page 3 of s1, without dimensions'}], unknown: [
+        center_of_mass, terminal_position_dimensions], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
+        (2027-01-09). Design the holder for 7.2 x 3.1 x 6.7 in (2026 rule maximum) plus lugs. Any orientation was allowed in 2026 (R606);
+        terminals must be insulated (R607). WPILib: leads at least 6 AWG and at most 12 in long (s3).'}, {id: vivid.vh-109, category: electrical,
       name: VH-109 robot radio (V1 and V1.5), manufacturer: Vivid-Hosting (now Vivid Technologies), part_number: VH-109, product_url: 'https://frc-radio.vivid-hosting.net/',
       cad_url: 'https://4239402461-files.gitbook.io/~/files/v0/b/gitbook-x-prod.appspot.com/o/spaces%2FzaDthb1gXvbj84qIfOUE%2Fuploads%2F7SwC2htYS7YBcCqqIZgD%2FVH-109_01012024.STEP?alt=media',
       sources: {s1: {url: 'https://frc-radio.vivid-hosting.net/tech-specs/cad-files-and-drawings', kind: drawing, retrieved: 2026-12-25},

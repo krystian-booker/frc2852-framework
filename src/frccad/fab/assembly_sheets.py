@@ -139,6 +139,7 @@ class _Pages:
         self._picture(picture, (MARGIN, y - tall), (wide, tall), labels, most=1)
         s.text(MARGIN, y - tall - 3, f"Finished. {_seen_from(EYES[0])}.", size=8, color=GREY)
         words = (
+            "Start all the screws of a step before you tighten any. "
             "The software found this order, and nobody has tried it. If yours is better, tell the designer."
         )
         s.text(MARGIN, MARGIN + 0.5, words, size=8, color=GREY)

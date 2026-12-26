@@ -327,6 +327,7 @@ The shop can place holes as accurately as they need. *Calculation.*
 
 - Takes for granted: A clearance hole may be off by the hole size minus the screw size.
 - Takes for granted: The mating hole is exactly in place. If it is drilled by hand too, this is optimistic.
+- Takes for granted: The screw goes into a nut. Into a thread it forgives only half: the job cards count that.
 - Does not see: Only holes that name their screw say what they need; the others are counted, not judged.
 - Does not see: Uses the accuracy in the team profile, which is an assumption until the team measures it.
 

@@ -1036,7 +1036,8 @@ def _threads_in(
 @check(
     "manufacturing.hole-accuracy", "The shop can place holes as accurately as they need", Method.CALCULATION,
     assumes=["A clearance hole may be off by the hole size minus the screw size.",
-             "The mating hole is exactly in place. If it is drilled by hand too, this is optimistic."],
+             "The mating hole is exactly in place. If it is drilled by hand too, this is optimistic.",
+             "The screw goes into a nut. Into a thread it forgives only half: the job cards count that."],
     limits=["Only holes that name their screw say what they need; the others are counted, not judged.",
             "Uses the accuracy in the team profile, which is an assumption until the team measures it."],
 )  # fmt: skip

@@ -560,7 +560,8 @@ def test_drawing_names_every_hole_that_a_guide_cannot_place_well_enough(tmp_path
     plate.drill("top", 50, 0, Hole(inch(0.196), for_fastener="8-32"))  # may be 0.81 mm out
     text = words(drawing(plate, tmp_path / "d.pdf"))
     assert "up to 0.006 in (0.15 mm) out of place (A1)" in text
-    assert "drill A1, A2 with the mating part clamped on" in text
+    assert "half of that where a screw goes into a thread" in text
+    assert "drill A1, A2 through the mating part, if that has plain holes and no threads" in text
 
 
 def test_pins_go_in_after_their_holes_are_drilled() -> None:

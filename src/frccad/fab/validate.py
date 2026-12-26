@@ -712,9 +712,8 @@ def check_accuracy(ctx: Context) -> Iterator[Finding]:
                 fix="drill these holes through the mating part, or use a larger clearance hole",
             )  # fmt: skip
         elif len(stack) > 1:
-            yield info(
-                f"holes are within about {total:.2f} mm of their place from the start end ({words})", j.path
-            )
+            start = "the hole it starts from" if j.guide.setups[j.setup].locate == "hole" else "the start end"
+            yield info(f"holes are within about {total:.2f} mm of their place from {start} ({words})", j.path)
 
 
 __all__ = ["DrillPath", "check_guides", "error_stack", "far_wall_error", "hollows", "put_on"]

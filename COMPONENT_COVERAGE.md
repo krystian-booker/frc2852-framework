@@ -50,7 +50,7 @@ Numbers that a maker does not publish, or that nobody has found yet.
 
 ### Battery
 
-- `enersys.np18-12`: center of mass, terminal position drawing not read
+- `enersys.np18-12`: center of mass, terminal position dimensions
 
 ### Bearing
 

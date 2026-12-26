@@ -73,6 +73,9 @@ has looked at those results yet.
   for long. They know only a drive on one side.
 - There is no generator for a gripper. `tests/test_carry.py` and `docs/guides/mechanisms.md` show how to test one.
 - In the drivetrain the screws of the battery tray are the lowest thing on the robot.
+- **The battery's terminals are drawn in the wrong place.** The standard power panel has both at one end of the battery.
+  EnerSys shows one at each end of a long side, without a dimension. Then one lead is about 13 in long, and WPILib allows
+  12 in. Lay the plug and both leads out on a real battery before you rivet the panel down.
 
 ## Simulation
 
