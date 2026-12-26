@@ -19,6 +19,7 @@ from frccad.checks.fastening import _study
 from frccad.core.assembly import Assembly, Placed
 from frccad.core.features import MadePart
 from frccad.core.part import Origin, Part
+from frccad.export.bom import SET_LIMITS, current_limits, limit_lines
 from frccad.export.step import shop_number
 from frccad.fab.assembly_sheets import ASSEMBLY, EYES
 from frccad.fab.fits import PartUse
@@ -101,7 +102,7 @@ def read_first(
     ``without`` are the parts that have no job card, each with the reason. None when there is nothing to say.
     """
     path, notes = folder / READ_FIRST, assembly.all_notes()
-    if not (notes or entries or without):
+    if not (notes or entries or without or any(current_limits(assembly))):
         path.unlink(missing_ok=True)
         return None
     s = Sheet(path, f"{assembly.name}: read this first", foot=f"Built with {settings}" if settings else "")
@@ -119,6 +120,7 @@ def read_first(
         y = _parts(s, y, entries)
     if without:
         y = _without(s, y, without)
+    y = _limits(s, y, assembly)
     if notes:
         y = _heading(s, y - 4, f"What the design of {assembly.name} says")
         y = s.paragraph(MARGIN, y, "Tick what is done or clear.", wide, size=10) - 2
@@ -130,6 +132,24 @@ def read_first(
         y = s.paragraph(MARGIN + 7, y, note, wide - 7, size=10) - 2
     s.save()
     return path
+
+
+def _limits(s: Sheet, y: float, assembly: Assembly) -> float:
+    """The current limit of every motor, for whoever writes the robot code."""
+    given, none = current_limits(assembly)
+    if not (given or none):
+        return y
+    lines = limit_lines(given, none)
+    y = _heading(s, y - 4, SET_LIMITS)
+    words = "The design counts on these. Set them in each motor controller before the first run."
+    y = s.paragraph(MARGIN, y, words, s.right - MARGIN, size=10) - 2
+    for line in lines:
+        if y - line_step(10) * len(wrap(line, s.right - MARGIN - 7, 10)) < MARGIN + 3:
+            s.next_page()
+            y = s.top - 14
+        s.box(MARGIN, y - 0.5, 3, 3)
+        y = s.paragraph(MARGIN + 7, y, line, s.right - MARGIN - 7, size=10) - 2
+    return y
 
 
 def _heading(s: Sheet, y: float, words: str) -> float:

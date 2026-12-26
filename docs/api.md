@@ -102,6 +102,7 @@ Parts the team makes, described by the operations that make them.
   - `.faces()`: Named machinable faces.
   - `.stock()`: What to take from the rack: at least `form` and `length`.
   - `.processes()`: Every process needed to make this part.
+  - `.shop_notes()`: Lines for this part's own job card, such as "Turn the outside only after both hubs are in".
   - `.drill(face, x, y=, hole=, *, through=, reason=, process=)`: Add a hole.
   - `.as_cut()`: The part as it lies on the bench: what the shop cuts, measures and drills.
   - `.mirror_image()`: The other hand of this part, reflected in its own XZ plane, as a part of the same kind.
@@ -148,6 +149,7 @@ Bumpers for a rectangular frame: two U-shaped halves of plywood and foam that bo
   - `.from_season(season, *, allow_estimates=)`: Read the limits from a season package.
 - `BumperFoam(component_id=, length)`: A length of bumper foam lying along X, with its inner face at z=0 and its height along Y.
 - `GapPad(thickness, hole, size=)`: A printed pad that fills the gap between the frame and the board at a bolt.
+- `BumperBoard(estimate=)`: A board of a bumper.
 - `bumpers(*, length, width, rules, front_bolts, side_bolts, bolt_height, foam=, backing=, gap=, split=, backing_material=)`: Two equal halves, front and back, round a `length` x `width` frame (outside sizes, X and Y).
 
 ### `frccad.generators.cams`
@@ -468,9 +470,9 @@ A winch: rope on a drum between two plates, turned by a MAXPlanetary.
   - `.run`: From the drum to the load, in x and y.
 - `DrumFlange(bore=, printed=, material=, rope=)`: A printed disc that keeps the rope on the drum, with a collar over the end of the drum's tube.
 - `DrumHub()`: The hub in the end of a winch's drum.
-  - `.screws`: Which screws hold it in the drum: those of its kit, or shorter ones when those reach the shaft.
+  - `.screws`: Which screws hold it in the drum.
   - `.longest_screw`: Under the head, for a screw through the drum's tube that must not reach the shaft.
-- `WinchPlan(rope, rope_id, drum, gearbox, mass_kg, travel, layers, spare_turns, safety_factor, eased_a=)`: A winch that does a job.
+- `WinchPlan(rope, rope_id, drum, gearbox, mass_kg, travel, layers, spare_turns, safety_factor, eased_a=, eased_is_tight=)`: A winch that does a job.
   - `.load_n`: The weight on the rope, standing still.
   - `.pull_at_limit_n`: The hardest that the winch pulls: the motor stalled at its current limit, on the first layer.
   - `.breaks_at_n`: Where the rope breaks with a good knot in it, on this drum.
@@ -1359,13 +1361,28 @@ The robot as a 3D model for AdvantageScope, with one moving piece for each joint
 
 How many pieces came out of a run, how fast, and what held up the others.
 
-- `Stop(start_s, end_s, piece, stood_s, moved_mm, at, touching, moving=, stalled=)`: A time in which nothing came out, because the next piece got nowhere.
-- `Count(fed, passed, per_second, measured_by, seconds, verdict=, longest_wait_s=, wait_from_s=, every_s=, stopped_s=, waiting=, lost=, stops=, stuck=, arch=, arch_n=, next_m_s=, feeder_set_pace=, notes=)`: Pieces that came out, and what became of the others.
+- `Stop(start_s, end_s, piece, moved_mm, at, touching, moving=, stalled=)`: A time in which a piece got nowhere, although no other piece was right before it.
+- `Wait(start_s, end_s, piece, stood_s, step_s, late_s=)`: A time in which nothing came out, and which the next piece does not explain by itself.
+  - `.rest_s`: The part of it that has no reason.
+- `Count(fed, passed, per_second, measured_by, seconds, verdict=, longest_wait_s=, wait_from_s=, stopped_s=, waiting=, lost=, stops=, caught_up=, brief_s=, stuck=, arch=, arch_n=, slow=, step_s=, open_m_s=, unexplained=, feeder_set_pace=, notes=)`: Pieces that came out, and what became of the others.
   - `.left`: Pieces that were still inside, or waiting to come in, when the run ended.
-  - `.jammed`: The run ended with pieces left and the next one getting nowhere, and it had not cleared before.
-  - `.look_at_s`: The best moment for a picture: the end of the run or, when it went on, of the longest stop.
+  - `.jammed`: The run ended with pieces left, none got on, and no stand as long had cleared there before.
+  - `.look_at_s`: The best moment for a picture: the end, the longest stop, or a wait that nothing explains.
   - `.report(look=)`: The result in words.
 - `count(run)`: How many pieces went out through the scene's `exit`, how fast they came, and what held them up.
+
+### `frccad.sim.journey`
+
+What each piece did on its way through: where it stood still, and whether its way was free.
+
+- `Journey(piece, size, times, where, waits, still, open, open_m_s)`: One piece, at every :data:`TICK` while it was inside.
+  - `.stood_s`: How long it has stood still in all since it last waited behind another piece.
+  - `.moved_s`: How long it has got on since then.
+  - `.step_s`: The time that it needed to get on by its own size.
+  - `.still_since`: The first row of the time at the end in which it stood still.
+  - `.stands(first, last)`: From which row to which it stood still with its way free, between two rows.
+  - `.caught_up`: The longest stand of each time that its way was free, before it waited behind another one again.
+- `journeys(run)`: What every piece did that was let go: first those that came out, in that order, then the others.
 - `across(part)`: The largest distance across a piece, in mm: the diameter of a ball.
 
 ### `frccad.sim.lane`
@@ -1660,13 +1677,15 @@ Lists of what a design is made of: bill of materials, cut list, print list, hard
   - `.of(lines)`: Add up (mass of one, paths of every instance).
 - `BomLine(key, origin, name, quantity, used_in, shop_numbers, component_id, order_number, variant, manufacturer, material, unit_mass, price, geometry, notes, part=)`: One part number and every place it is used.
   - `.comes_with_another_part`: A moving piece of a bought unit, drawn by itself so that it can move, such as a swerve wheel.
-- `Bom(assembly, lines, settings=)`: The bill of materials.
+- `Bom(assembly, lines, settings=, current_limits=, no_limit=)`: The bill of materials.
   - `.reference`: Things that are drawn but are not part of the robot.
   - `.mass()`: Everything on the robot, without reference parts.
   - `.mass_by_subsystem(depth=)`: Mass of each top-level subassembly.
   - `.cost()`: What it costs to buy every bought part new, in whole packs.
   - `.save(path)`: Write `.csv` (one row for each line) or `.json` (totals as well).
 - `build_bom(assembly, *, currency=, settings=)`: Count every part in the assembly.
+- `current_limits(assembly)`: The current limit in A of each motor, by its path, and the motors for which the design gives none.
+- `limit_lines(limits, none)`: One line for each motor, for a list under :data:`SET_LIMITS`.
 - `is_estimate(part)`: Whether the design says that nobody may cut this part yet, because its size is only an estimate.
 - `saw_length(part)`: How long to saw a part: longer than the finished one when the lathe faces its ends afterwards.
 - `unit_mass(part)`: The mass of one part in kg, or unknown.
@@ -1678,6 +1697,8 @@ Lists of what a design is made of: bill of materials, cut list, print list, hard
 - `subsystem(path, depth=)`: The subassembly a part belongs to: `"intake/roller/shaft"` is in `"intake"`.
 - `HardwareLine(kind, thread, diameter_mm, length_mm, style, order_number, quantity, by_subsystem, robots=)`: One size of screw, nut, washer, insert or spacer, counted over the whole assembly.
 - `hardware_list(design, *, robots=)`: Every fastener to buy, sorted by diameter, thread, length and type, for one order and one parts tray.
+- `HubScrews(words, thread, length, buy=)`: The two screws that hold one roller hub in its tube.
+- `hub_screws(hub)`: What holds a hub in its tube, from what its maker says about the kit.
 - `Piece(label, length, width, quantity, ends, used_in, finished, estimate=)`: One part to cut.
 - `Bar(pieces, offcut)`: One bar from the rack, in the order to cut it.
 - `StockCuts(stock_id, label, bar_length, pieces, bars, too_long, notes, size=)`: Everything cut from one kind of stock.
@@ -1751,6 +1772,19 @@ ASSEMBLY.pdf: how the parts go together, step by step, with pictures.
 
 - `assembly_sheets(ctx, folder, *, settings=)`: Write the sheets of a design, or keep them when nothing has changed.
 
+### `frccad.fab.assembly_words`
+
+What the assembly sheets say: the steps, and each sentence of a step.
+
+- `Book`: The orders of a design, and the names that its sheets use.
+  - `.label(piece)`: What is written beside a piece in a picture: its shop number, or a short name.
+  - `.name(piece)`: The whole name, without the number.
+  - `.full(piece)`: The number and the name, or only the name.
+- `is_block(m)`: Whether a piece is a subassembly.
+- `side(way)`: The side of the robot that a direction points to, in the words that stand under a picture.
+- `Chapter`: The steps in which one subassembly goes together, and what the sheet says in each.
+  - `.hubs()`: Each tube that hubs carry, with its hubs, and with what else the screws of those hubs hold.
+
 ### `frccad.fab.drawings`
 
 Dimensioned shop drawings, one PDF per made part.
@@ -1767,13 +1801,14 @@ Dimensioned shop drawings, one PDF per made part.
 What each made part is for on the robot: where it goes, and what goes into each of its holes.
 
 - `HoleUse(words, within=)`: One hole of a part.
-- `Through(how, other, groups, then=)`: Holes that are drilled through another part, or tried on it, as indexes into `part.holes`.
+- `Through(how, other, groups, then=, hole=)`: Holes that are drilled through another part, or tried on it, as indexes into `part.holes`.
 - `Marked(words, hole)`: Holes that the drawing does not have, because only the part that goes in there shows where they are.
 - `tags_of(part, rows, holes)`: The labels in the hole table of `part`, for indexes into its holes, in the order of the table.
 - `part_key(part)`: Equal for parts that are one package.
 - `called(part)`: The number and name of a made part, or what a bought part is called, with its part number.
 - `find_uses(ctx)`: By :func:`part_key`, for every part that the shop makes.
 - `whole(part)`: The part that the shop makes: a mirrored one has a number of its own.
+- `keeps_drills_away(part)`: Whether a bought part has electronics, a motor or gears inside.
 
 ### `frccad.fab.fixtures`
 
@@ -1838,11 +1873,15 @@ READ-FIRST.pdf: everything there is to make, with a picture of each part, and wh
 
 In which order an assembly goes together, found by taking it apart.
 
-- `Move(name, parts, group, way=, fasteners=, covered_by=, shut_in_by=)`: One piece that goes on, with what fastens it to the pieces that are already there.
+- `Move(name, parts, group, way=, fasteners=, covered_by=, shut_in_by=, first=)`: One piece that goes on, with what fastens it to the pieces that are already there.
+  - `.screws`: Its fasteners, with those of what went into it first.
 - `build_orders(ctx)`: The order in which each subassembly goes together, and at the end the whole.
 - `group_of(root, path)`: The name that a piece shares with its neighbours: `drive` for `drive_belt` and `drive_plate`.
 - `on_shaft(p)`: The path of the part along whose axis a part was put.
 - `put_on(p)`: The path of the part that a part was put on.
+- `gripped(f)`: The parts that a fastener really goes through or into, from its head to its tip.
+- `between(f)`: The washers that lie between two parts.
+- `wheels_of(study, loop)`: The pulleys of a belt or the sprockets of a chain, from where its loop bends.
 
 ### `frccad.fab.packages`
 
@@ -1969,6 +2008,7 @@ The words of a job card: what to fetch, what to do in which order, and what to c
 
 - `Step(title, words, picture=)`: One thing to do.
 - `plan_work(part, guides, team, use=)`: `guides` are (file name, guide) pairs, in the order they are used.
+- `shop_notes(part)`: The lines that a part has for its own job card.
 - `DrilledThrough(rule, places)`: Holes that get their place from another part, because no guide is good enough for their screws.
   - `.later`: The labels of the holes that no guide drills.
 - `drilled_through(part, use, team)`: The holes to drill through a part that is made first.

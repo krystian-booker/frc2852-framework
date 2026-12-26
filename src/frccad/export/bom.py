@@ -40,6 +40,8 @@ from frccad.export.step import shop_number
 from frccad.inventory.model import plain_number
 from frccad.inventory.sizes import RAW_STOCK
 from frccad.parts.bought import BoughtPart
+from frccad.parts.fasteners import Screw
+from frccad.parts.rollers import RollerHub
 from frccad.team.profile import TeamProfile, load_profile
 from frccad.units import inch, to_inch
 from frccad.values import MissingDataError, Sourced, weakest
@@ -57,7 +59,7 @@ UNKNOWN = "unknown"
 ASSUMED_KERF_MM = 3.2  # a common mitre saw blade; every cut list that uses it says so
 BAR_RESERVE_MM = 25.4  # kept on each bar that several pieces share, for one bad cut end. Our own choice
 FACING_MM = inch(1 / 16)  # sawn longer for the lathe, which takes it off again when it faces the ends
-DO_NOT_CUT = "DO NOT CUT"  # in the name of a part whose size is only an estimate
+DO_NOT_CUT = "DO NOT CUT"  # in the name of a part whose size is only an estimate. See ``is_estimate``
 
 
 # Prices ---------------------------------------------------------------------------------------------
@@ -316,6 +318,8 @@ class Bom:
     assembly: str
     lines: tuple[BomLine, ...]
     settings: str = ""  # the settings of the design that somebody changed, for every list
+    current_limits: tuple[tuple[str, float], ...] = ()  # path of each motor, and the A that the code must set
+    no_limit: tuple[str, ...] = ()  # motors for which the design gives none
 
     def section(self, *origins: Origin) -> tuple[BomLine, ...]:
         return tuple(line for line in self.lines if line.origin in origins)
@@ -373,6 +377,8 @@ class Bom:
             "built_with": self.settings,
             "quantities_are_for": robots_text(1),
             "units": {"mass": "kg", "length": "mm"},
+            "current_limits_a": dict(self.current_limits),
+            "current_limit_unknown": list(self.no_limit),
             "mass": self.mass().to_dict(),
             "mass_by_subsystem": {name: m.to_dict() for name, m in self.mass_by_subsystem().items()},
             "cost_to_buy_everything": self.cost().to_dict(),
@@ -401,10 +407,32 @@ def build_bom(assembly: Assembly, *, currency: str = "CAD", settings: str = "") 
     """
     groups: dict[tuple[Origin, str], list[Placed]] = {}
     for placed in assembly.parts():
-        groups.setdefault((placed.part.origin, placed.part.key), []).append(placed)
+        groups.setdefault((placed.part.origin, _line_key(placed.part)), []).append(placed)
     lines = [_line(group, currency) for group in groups.values()]
     lines.sort(key=lambda b: (SECTIONS.index(b.origin), b.name, b.order_number or "", b.variant, b.key))
-    return Bom(assembly.name, tuple(lines), settings)
+    return Bom(assembly.name, tuple(lines), settings, *current_limits(assembly))
+
+
+def _line_key(part: Part) -> str:
+    """Equal for parts on one line. An estimate never shares the line of a real part of the same shape."""
+    return f"{part.key}-estimate" if is_estimate(part) else part.key
+
+
+def current_limits(assembly: Assembly) -> tuple[tuple[tuple[str, float], ...], tuple[str, ...]]:
+    """The current limit in A of each motor, by its path, and the motors for which the design gives none."""
+    found = {p.path: p.part for p in assembly.parts() if hasattr(p.part, "current_limit_a")}
+    limits = {path: getattr(motor, "current_limit_a", None) for path, motor in found.items()}
+    given = tuple((path, float(amps)) for path, amps in limits.items() if amps is not None)
+    return given, tuple(path for path, amps in limits.items() if amps is None)
+
+
+SET_LIMITS = "Set these current limits in the robot code"
+
+
+def limit_lines(limits: Sequence[tuple[str, float]], none: Sequence[str]) -> list[str]:
+    """One line for each motor, for a list under :data:`SET_LIMITS`."""
+    out = [f"{path}: {amps:g} A" for path, amps in limits]
+    return [*out, *(f"{path}: the design gives no limit. Ask a mentor before it runs" for path in none)]
 
 
 def _line(group: list[Placed], currency: str) -> BomLine:
@@ -444,8 +472,10 @@ def _line(group: list[Placed], currency: str) -> BomLine:
     mass = unit_mass(part)
     if not mass.value:
         notes.append(f"mass: {mass.note or 'not known'}")
+    limits = {p.path: amps for p in group if (amps := getattr(p.part, "current_limit_a", None)) is not None}
+    notes += [f"current limit to set in the robot code: {amps:g} A, {path}" for path, amps in limits.items()]
     return BomLine(
-        key=part.key,
+        key=_line_key(part),
         origin=part.origin,
         name=names[0],
         quantity=len(group),
@@ -474,8 +504,12 @@ def _name(part: Part) -> str:
 
 
 def is_estimate(part: Part) -> bool:
-    """Whether the design says that nobody may cut this part yet, because its size is only an estimate."""
-    return DO_NOT_CUT in part.name.upper()
+    """Whether the design says that nobody may cut this part yet, because its size is only an estimate.
+
+    It says so with a field ``estimate`` on the part, or in its name.
+    """
+    base = part.base if isinstance(part, Mirrored) else part
+    return any(getattr(p, "estimate", False) or DO_NOT_CUT in p.name.upper() for p in (part, base))
 
 
 def saw_length(part: MadePart) -> float:
@@ -663,31 +697,63 @@ def hardware_list(design: Assembly | Bom, *, robots: int = 1) -> HardwareList:
 
 def _hub_screws(bom: Bom, robots: int) -> list[HardwareLine]:
     """The two screws that hold each roller hub in its tube, from what its maker says about the kit."""
-    from frccad.generators.winch import DrumHub
-    from frccad.parts.rollers import RollerHub
-
     out = []
-    for line in bom.bought:
-        hub = line.part.base if isinstance(line.part, Mirrored) else line.part
-        if not isinstance(hub, RollerHub):
-            continue
-        words = hub.component.text("tube_screws") or ""
-        said = re.match(r"two (\S+) x (\S+) in (.+? screws) from its kit", words)
-        thread, size, style = said.groups() if said else ("", "", words)
-        if isinstance(hub, DrumHub):
-            length = math.floor(to_inch(hub.longest_screw) * 16) / 16
-            style += " for the hub of the drum. Those in its kit are too long, so get these"
-        else:
-            length, style = float(Fraction(size)) if size else None, f"{style}, from the kit of the hub"
+    for hub, line in hubs_of(bom):
+        screws = hub_screws(hub)
+        style = "button head screws, from the kit of the hub"
+        if screws.buy:
+            style = "button head screws for the hub of the drum. Those in its kit are too long, so get these"
         places = Counter(subsystem(path) for path in line.used_in)
         out.append(
             HardwareLine(
-                "fastener", thread, _major_diameter(thread), inch(length) if length else None, style, None,
+                "fastener", screws.thread, _major_diameter(screws.thread), screws.length, style, None,
                 2 * line.quantity * robots,
                 tuple((name, 2 * n * robots) for name, n in sorted(places.items())), robots,
             )
         )  # fmt: skip
     return out
+
+
+@dataclass(frozen=True, slots=True)
+class HubScrews:
+    """The two screws that hold one roller hub in its tube. Every paper takes its words from here."""
+
+    words: str  # "two 10-32 x 3/8 in button head screws from its kit, through 13/64 in holes in the tube"
+    thread: str  # "" when the maker does not say it in a way that can be read here
+    length: float | None  # mm
+    buy: Screw | None = None  # None when those in the kit of the hub fit
+
+
+def hub_screws(hub: RollerHub) -> HubScrews:
+    """What holds a hub in its tube, from what its maker says about the kit.
+
+    In the drum of a winch the screws of the kit would reach the shaft. The longest one that a maker lists and
+    that does not reach it takes their place.
+    """
+    from frccad.generators.winch import DrumHub
+
+    words = hub.component.text("tube_screws") or "the screws of its kit"
+    said = re.match(r"two (\S+) x (\S+) in button head screws from its kit, (through .+)$", words)
+    if said is None:
+        return HubScrews(words, "", None)
+    thread, size, where = said.groups()
+    if not isinstance(hub, DrumHub):
+        return HubScrews(words, thread, inch(float(Fraction(size))))
+    most = math.floor(to_inch(hub.longest_screw) * 16)
+    fits = [n for n in Screw.lengths(thread, "button") if n <= inch(most / 16) + 0.01]
+    if not fits:
+        raise MissingDataError(f"a {thread} button head screw no longer than {most}/16 in", "catalog")
+    screw = Screw(thread=thread, length=fits[-1], head="button")
+    words = (
+        f"two {screw.description}s, {where}. Do not use the {size} in screws from its kit: longer than "
+        f"{Fraction(most, 16)} in, they reach the shaft"
+    )
+    return HubScrews(words, thread, screw.length, screw)
+
+
+def hubs_of(bom: Bom) -> list[tuple[RollerHub, BomLine]]:
+    found = [(line.part.base if isinstance(line.part, Mirrored) else line.part, line) for line in bom.bought]
+    return [(hub, line) for hub, line in found if isinstance(hub, RollerHub)]
 
 
 def _thread_and_length(line: BomLine) -> tuple[str, float | None]:
@@ -1007,7 +1073,7 @@ def _nest(
         pieces.append(
             Piece(
                 label, saw_length(base), width, line.quantity * robots, _ends(line.part), line.used_in,
-                float(stock["length"]), is_estimate(line.part) or is_estimate(base),
+                float(stock["length"]), is_estimate(line.part),
             )
         )  # fmt: skip
     pieces.sort(key=lambda p: (-p.length, p.label))
@@ -1023,7 +1089,8 @@ def _nest(
             too_long.append(p.label)
             continue
         for _ in range(p.quantity):
-            room = [i for i, end in enumerate(ends_at) if end + p.length + BAR_RESERVE_MM <= bar + 1e-6]
+            most = bar - p.length - kerf - BAR_RESERVE_MM + 1e-6  # the cut after this piece takes its share
+            room = [i for i, end in enumerate(ends_at) if end <= most]
             if room:
                 i = max(room, key=lambda i: (ends_at[i], -i))
             else:

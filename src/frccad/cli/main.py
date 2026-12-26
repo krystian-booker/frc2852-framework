@@ -470,7 +470,7 @@ def bom(
     """Parts, cut, print and hardware lists, and what to buy after looking at the inventory."""
 
     def work() -> Answer:
-        from frccad.export.bom import build_bom
+        from frccad.export.bom import SET_LIMITS, build_bom, limit_lines
         from frccad.export.reports import procurement_report, write_reports
         from frccad.fab import guide_tools
 
@@ -480,8 +480,12 @@ def bom(
         folder = _folder(out, target) / "lists"
         files = write_reports(d.assembly, folder, robots=robots, settings=d.changed, tools=tools)
         parts = build_bom(d.assembly, settings=d.changed)
-        data = {**_about(d), "bom": parts.to_dict(), "procurement": report.to_dict()}
-        return Answer(data, report.to_text(), files=files)
+        data = {**_about(d), "bom": parts.to_dict(), "procurement": report.to_dict(),
+                "notes": note_data(d.assembly)}  # fmt: skip
+        lines = [report.to_text()]
+        if limits := limit_lines(parts.current_limits, parts.no_limit):
+            lines += [f"{SET_LIMITS}:", *(f"  {line}" for line in limits), ""]
+        return Answer(data, "\n".join([*lines, *note_lines(d.assembly)]), files=files)
 
     respond(as_json, work)
 

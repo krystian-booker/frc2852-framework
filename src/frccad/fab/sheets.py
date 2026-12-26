@@ -180,8 +180,13 @@ class Sheet:
 
     def image(self, path: Path, x: float, y: float, w: float, h: float) -> None:
         """Fit a picture into a box, centred, without stretching it."""
+        from PIL import Image
+        from reportlab.lib.utils import ImageReader
+
+        with Image.open(path) as picture:  # given a path, the library would write its name into the file
+            found = ImageReader(picture.convert("RGB"))
         self.pdf.drawImage(
-            str(path), x * MM, y * MM, w * MM, h * MM, preserveAspectRatio=True, anchor="c", mask=None
+            found, x * MM, y * MM, w * MM, h * MM, preserveAspectRatio=True, anchor="c", mask=None
         )
 
     def pixels(self, pixels: Any, x: float, y: float, w: float, h: float) -> None:
@@ -241,6 +246,9 @@ class Sheet:
             return [wrap(t, w - 2 * pad - 0.6, size, bold=bold) for t, w in zip(items, widths, strict=True)]
 
         head = cells(heads, bold=True)
+        if rows and y - height(head) - height(cells(rows[0], bold=False)) < floor:
+            self.next_page()  # no heads alone at the foot of a page
+            y = self.top - 12
         y = row(y, head, bold=True)
         for items in rows:
             body = cells(items, bold=False)

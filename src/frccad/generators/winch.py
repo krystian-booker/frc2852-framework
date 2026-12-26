@@ -22,10 +22,8 @@ alone is far weaker than the rope. By default the winch has a brake that holds t
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Literal
 
 from frccad.calc.beams import Strength, hex_bar
@@ -234,24 +232,19 @@ class DrumHub(RollerHub):
 
     @property
     def screws(self) -> str:
-        """Which screws hold it in the drum: those of its kit, or shorter ones when those reach the shaft."""
-        kit = self.component.text("tube_screws") or ""
-        said = re.search(r"x (\S+) in ", kit)
-        if said is None or inch(float(Fraction(said[1]))) <= self.longest_screw:
-            return kit
-        fits = Fraction(math.floor(to_inch(self.longest_screw) * 16), 16)
-        return kit.replace(said[0], f"x {fits} in ").replace(" from its kit", "")
+        """Which screws hold it in the drum. Those of its kit would reach the shaft."""
+        from frccad.export.bom import hub_screws
+
+        return hub_screws(self).words
 
     @property
     def held_by(self) -> str:
-        return f"{self.screws}, in each hub"
+        return f"{self.screws.partition('. ')[0]}, in each hub"
 
     @property
     def fitting(self) -> str:
-        kit = self.component.text("tube_screws")
-        short = "" if self.screws == kit else ". Those in its kit are longer and reach the shaft: buy these"
         return (
-            f"{self.component.text('tube_hole_marking')}. Hold each hub with {self.screws}{short}. The maker "
+            f"{self.component.text('tube_hole_marking')}. Hold each hub with {self.screws}. The maker "
             "does not say how far the holes are from the flange, so mark them from the hub"
         )
 
@@ -277,6 +270,7 @@ class WinchPlan:
     spare_turns: float
     safety_factor: float
     eased_a: float | None = None  # a lower current limit at which some gearbox lifts it without that squeeze
+    eased_is_tight: bool = False  # and then it has little to spare
 
     # The rope
 
@@ -358,6 +352,7 @@ class WinchPlan:
                 f"{holds:.0f}, so the tube may settle on its core: "
                 + (
                     f"try current_limit_a={self.eased_a:g}"
+                    + (", but the winch then has little to spare" if self.eased_is_tight else "")
                     if self.eased_a
                     else "no lower current limit helps"
                 )
@@ -627,29 +622,30 @@ def plan_winch(
         )
     move = Move.lift(mass_kg=mass_kg, drum_diameter=drum.diameter_at(layers), travel=travel, seconds=seconds)
     breaks = cord.working_load_n(end="knot", bend_diameter=drum.barrel, safety_factor=1)
-    best = select_gearbox(
-        move=move,
-        use="climber",
-        motors=motors,
-        current_limit_a=current_limit_a,
-        hold_unpowered=hold_unpowered,
-        max_output_nm=breaks.require("breaking load", rope[0]) * drum.diameter_at(1) / 2000,
-    ).best
+    most_nm = breaks.require("breaking load", rope[0]) * drum.diameter_at(1) / 2000
+
+    def choose(limit: float | None) -> GearboxOption:
+        return select_gearbox(
+            move=move, use="climber", motors=motors, current_limit_a=limit, hold_unpowered=hold_unpowered,
+            max_output_nm=most_nm,
+        ).best  # fmt: skip
+
     plan = WinchPlan(
-        rope=cord, rope_id=rope, drum=drum, gearbox=best, mass_kg=mass_kg, travel=travel, layers=layers,
-        spare_turns=spare_turns, safety_factor=safety_factor,
+        rope=cord, rope_id=rope, drum=drum, gearbox=choose(current_limit_a), mass_kg=mass_kg, travel=travel,
+        layers=layers, spare_turns=spare_turns, safety_factor=safety_factor,
     )  # fmt: skip
-    if (limit := plan._gentler_a) is None:
-        return plan
-    try:  # another gearbox may be the best one at that limit, and squeeze harder, so plan it
-        eased = plan_winch(
-            mass_kg=mass_kg, travel=travel, seconds=seconds, rope=rope, layers=layers,
-            spare_turns=spare_turns, safety_factor=safety_factor, hold_unpowered=hold_unpowered,
-            motors=motors, current_limit_a=limit,
-        )  # fmt: skip
-    except NoGearboxError:
-        return plan
-    return replace(plan, eased_a=eased.eased_a if eased._gentler_a else limit)
+    tight = None
+    # Another gearbox may be the best one at each lower limit.
+    for limit in range(int(plan._gentler_a or 0), 0, -1):
+        try:
+            eased = replace(plan, gearbox=choose(limit))
+        except NoGearboxError:
+            break
+        if eased._gentler_a is None:
+            if not any(w.startswith("tight") for w in eased.gearbox.warnings):
+                return replace(plan, eased_a=limit)
+            tight = tight or limit
+    return replace(plan, eased_a=tight, eased_is_tight=tight is not None)
 
 
 def _size_drum(rope: float, travel: float, layers: int, spare_turns: float) -> Drum:

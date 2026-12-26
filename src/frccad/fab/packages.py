@@ -80,7 +80,7 @@ from frccad.fab.shop import (
     stamp,
     tag_list,
 )
-from frccad.fab.steps import Step, WorkPlan, drilled_through, plan_work
+from frccad.fab.steps import Step, WorkPlan, drilled_through, plan_work, shop_notes
 from frccad.fab.templates import has_template, paper_template
 from frccad.fab.validate import NOT_DRILLED, check_guides
 from frccad.parts.bought import BoughtPart
@@ -442,7 +442,7 @@ def _slug(text: str) -> str:
 
 def _digest(part: MadePart, *settings: Any) -> str:
     shape = geometry.cache_name(part, LOD.MECHANICAL)  # changes with the file that the part's class is in
-    words = [part.key, part.part_id, code_version(), shape]
+    words = [part.key, part.part_id, code_version(), shape, *shop_notes(part)]
     for s in settings:
         if isinstance(s, OnRobot):
             words += [repr(s.use), s.settings, hashlib.sha256(s.where.tobytes()).hexdigest()]
@@ -829,6 +829,11 @@ class _JobCard:
         right = self._list(s, MARGIN + half + 6, y, half, "Drills and taps", [*p.drills, *p.taps] or ["none"])
         right = self._list(s, MARGIN + half + 6, right - 2, half, "In this folder", files)
         y = min(left, right) - 2
+        if p.said:
+            y = (
+                self._list(s, MARGIN, y, s.right - MARGIN, "What the designer says about this part", p.said)
+                - 2
+            )
         if p.printed:
             names = [f"{j.stem}-{t}" for t in p.printed]
             y = self._list(s, MARGIN, y, s.right - MARGIN, "Print these guides first", names) - 2

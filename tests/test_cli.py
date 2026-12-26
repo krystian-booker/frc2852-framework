@@ -253,6 +253,12 @@ def test_lists_and_packages_name_the_settings_and_package_says_how_far_it_is(pro
     assert "Built with gap=12.5" in bought
 
 
+def test_bom_prints_the_current_limits_and_what_the_design_says() -> None:
+    said = run("bom", "demo_roller").stdout
+    assert "Set these current limits in the robot code:\n  drive_gearbox/motor/motor: 80 A" in said
+    assert "note: drive_gearbox: set the current limit in the motor controller to 80 A" in said
+
+
 def test_printing_in_a_design_does_not_spoil_the_json(project) -> None:
     """In a real process, where the kernel can write to the terminal without asking Python."""
     done = subprocess.run(

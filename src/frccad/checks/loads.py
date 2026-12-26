@@ -472,7 +472,9 @@ def _judge(item: Lifted, loads: Loads) -> Iterator[Finding]:
                 f". The gearbox was chosen for {told:.1f} N-m on its output, and what is drawn puts "
                 f"{on_box[0]:.1f} there"
             )
-    if worst.least > 1:
+    if not load:
+        yield info(f"{item.name}{carried} carries nothing, so its motor has nothing to lift", *names, **more)
+    elif worst.least > 1:
         also = f", without {counted(len(worst.each), 'part')} that nobody weighed" if worst.each else ""
         yield error(
             f"the motor cannot lift this: {needs}{also}, and {has}{planned}", *names,

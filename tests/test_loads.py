@@ -173,6 +173,12 @@ def test_a_load_at_the_end_of_a_rope_is_on_what_the_rope_pulls() -> None:
         assert not [f for f in look(climber(*said)) if f.severity is UNRESOLVED]
 
 
+def test_a_winch_that_carries_nothing_does_not_stop_the_check() -> None:
+    a = load_design("demo_linkage:winch", {}).assembly
+    declare(a, Carries(a.nodes["winch_rope"]["load"], mass_kg=0, what="nothing"))
+    assert "carries nothing" in one(look(a), INFO).message
+
+
 def test_a_load_on_a_hook_that_cannot_move_hangs_on_the_rope() -> None:
     """The bar that a robot climbs stands still in the drawing. Then the winch lifts what is said."""
     found = one(look(climber(("rope", 200), joint=False)), ERROR)

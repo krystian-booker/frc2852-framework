@@ -13,12 +13,10 @@ always the one that is easier to drill well: a bought part that has its holes, t
 
 from __future__ import annotations
 
-import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from fractions import Fraction
 from typing import Any, Literal
 
 from frccad.checks.context import Context
@@ -28,17 +26,22 @@ from frccad.core.assembly import Placed
 from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame
 from frccad.core.part import Mirrored, Origin, Part
+from frccad.export.bom import hub_screws
 from frccad.export.step import shop_number
-from frccad.fab.order import PRESSED_IN, on_shaft, put_on
+from frccad.fab.order import PRESSED_IN, gripped, on_shaft, put_on
 from frccad.fab.shop import HoleRow
-from frccad.generators.winch import DrumHub
 from frccad.parts.bearings import Bearing
+from frccad.parts.bought import BoughtPart
 from frccad.parts.fasteners import HARDWARE, BlindRivet
 from frccad.parts.rollers import RollerHub, RollerTube
-from frccad.units import to_inch
 from frccad.values import MissingDataError
 
 FIRST = {"sheet": 1, "rectangular tube": 2, "round tube": 3}  # bought parts are before all of these
+# Catalog categories that never lie under a drill: it cuts their holes larger, and chips get inside.
+NO_DRILL_NEAR = frozenset({
+    "battery", "electrical", "encoder", "gear_stage", "gearbox", "motor", "motor_controller", "sensor",
+    "swerve_module",
+})  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +59,10 @@ class Through:
     how: str  # "through": the other part is drilled first. "first": this one is. "try": the other has threads
     other: str  # its number and name
     groups: tuple[tuple[int, ...], ...]  # one for each time that the other part goes on this one
-    then: Literal["", "open", "mark"] = ""  # its holes are smaller; or larger, so they only show the centers
+    # "open": its holes are smaller. "mark": they are larger, so they only show the centers. "pen": no drill
+    # may come near it, so its holes are marked with a pen and it is taken away.
+    then: Literal["", "open", "mark", "pen"] = ""
+    hole: float = 0.0  # mm: the size of its holes. 0 when nobody said
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,7 +119,7 @@ def find_uses(ctx: Context) -> dict[tuple[str, str], PartUse]:
     study = _study(ctx)
     at_hole: dict[tuple[str, int], list[_Fastener]] = defaultdict(list)
     for f in study.fasteners:
-        for n in f.layers:
+        for n in gripped(f):
             base = _made(n.placed.part)
             if n.hole is not None and base is not None:
                 for i, h in enumerate(base.holes):
@@ -150,11 +156,8 @@ def _marked(tube: Placed, parts: Sequence[Placed]) -> Iterator[Marked]:
         hub = p.part
         if isinstance(hub, RollerHub) and (put_on(p) == tube.path or put_on(tube) == p.path):
             words = f"{hub.fitting}."
-            if isinstance(hub, DrumHub):
-                size = Fraction(math.floor(to_inch(hub.longest_screw) * 16), 16)
-                words += (
-                    f" On this drum the screws must be no longer than {size} in, or they reach the shaft."
-                )
+            if kit := hub.component.text("tube_screws"):
+                words = words.replace(kit, hub_screws(hub).words)
             yield Marked(words[:1].upper() + words[1:], hub.dim("tube_hole"))
 
 
@@ -205,14 +208,18 @@ def _hole_use(
     for p in placed:
         pressed = next((q for q in inside if _is_in(p, base, i, q)), None)
         fasteners = at_hole.get((p.path, i), [])
-        first = f"{names[pressed.path]}, for " if pressed and fasteners else ""
+        what = names[pressed.path] if pressed else ""
+        if pressed and isinstance(pressed.part, Bearing) and (shaft := on_shaft(pressed)) in names:
+            what += f", on {names[shaft]}"
+        first = f"{what}, for " if pressed and fasteners else ""
         for f in fasteners:
-            others = [names[m.placed.path] for m in _mates(f) if m.placed.path != p.path]
+            held = Counter(names[m.placed.path] for m in _mates(f) if m.placed.path != p.path)
+            others = [f"{n} x {name}" if n > 1 else name for name, n in held.items()]
             size = "rivet" if isinstance(f.item, BlindRivet) else f.item.description
             words.append(f"{first}{size}, holds {' and '.join(others)}" if others else f"{first}{size}")
             within += _needs(f)
         if not fasteners:
-            words.append(names[pressed.path] if pressed else "")
+            words.append(what)
     said = list(dict.fromkeys(w for w in words if w))
     if not said:
         return HoleUse(hole.reason or ("empty here" if hole.hole.for_fastener or hole.hole.thread else "-"))
@@ -238,9 +245,11 @@ def _mates(f: _Fastener) -> list[_Mate]:
     """The parts that a fastener holds together, without its own hardware and the spacers on it."""
     tapped = {h.path for h in f.holders}
     out = []
-    for n in f.layers:
+    for n in gripped(f):
         p = n.placed
-        if isinstance(p.part, HARDWARE) or on_shaft(p) == f.path or not (n.walls or n.hole):
+        if isinstance(p.part, HARDWARE) or on_shaft(p) == f.path:
+            continue
+        if f.falls_through(n):  # a hole for the screw to slide in guides no drill
             continue
         real = whole(p.part)
         rank: tuple[Any, ...] = (0, 0, shop_number(real), p.path)  # it comes with its holes
@@ -270,28 +279,40 @@ def _plan(
     base = _made(placed[0].part)
     assert base is not None
     found: dict[tuple[str, str], list[tuple[int, ...]]] = {}
-    sizes: dict[tuple[str, str], float] = {}  # how much larger the holes of the other part are
+    sizes: dict[tuple[str, str], tuple[float, float]] = {}  # of the other part's holes, and of these
+    away: set[str] = set()  # the parts that no drill may come near
     for p in placed:
         groups: dict[tuple[str, str], set[int]] = defaultdict(set)
         for i in range(len(base.holes)):
             for f in at_hole.get((p.path, i), []):
                 for how, m in _who_leads(p.path, _mates(f)):
                     groups[how, m.placed.path].add(i)
-                    sizes[how, names[m.placed.path]] = m.diameter - base.holes[i].hole.diameter
+                    sizes[how, names[m.placed.path]] = m.diameter, base.holes[i].hole.diameter
+                    away |= {names[m.placed.path]} if keeps_drills_away(m.placed.part) else set()
         for (how, path), holes in groups.items():
             known = found.setdefault((how, names[path]), [])
             if len(holes) > 1 and tuple(sorted(holes)) not in known:
                 known.append(tuple(sorted(holes)))
-    return tuple(
-        Through(how, other, tuple(groups), _then(how, sizes[how, other]))
-        for (how, other), groups in sorted(found.items()) if groups
-    )  # fmt: skip
+    out = []
+    for (how, other), times in sorted(found.items()):
+        theirs, ours = sizes[how, other]
+        if times:
+            out.append(Through(how, other, tuple(times), _then(how, theirs, ours, other in away), theirs))
+    return tuple(out)
 
 
-def _then(how: str, larger: float) -> Literal["", "open", "mark"]:
-    if how != "through" or abs(larger) < 0.15:
+def keeps_drills_away(part: Part) -> bool:
+    """Whether a bought part has electronics, a motor or gears inside."""
+    base = part.base if isinstance(part, Mirrored) else part
+    return isinstance(base, BoughtPart) and base.component.category in NO_DRILL_NEAR
+
+
+def _then(how: str, theirs: float, ours: float, away: bool) -> Literal["", "open", "mark", "pen"]:
+    if how == "through" and away:
+        return "pen"
+    if how != "through" or abs(theirs - ours) < 0.15:
         return ""
-    return "mark" if larger > 0 else "open"
+    return "mark" if theirs > ours else "open"
 
 
 def _who_leads(path: str, mates: list[_Mate]) -> list[tuple[str, _Mate]]:

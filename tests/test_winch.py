@@ -185,18 +185,18 @@ def test_the_screws_of_the_hubs_are_asked_for_and_not_called_checked(climb: Winc
     assert "does not say how far the holes are from the flange, so mark them from the hub" in notes
     # 1/16 in of tube, and 0.27 in from the 1.123 in plug to the corners of a 0.504 in hex: 0.333 in.
     # The kit's screws are 3/8 in, so nobody may be told to use those.
-    assert "two 10-32 x 5/16 in button head screws, through" in notes
-    assert "Those in its kit are longer and reach the shaft: buy these" in notes
-    assert "3/8" not in notes
+    assert "two 10-32 x 1/4 in button head screws, through" in notes
+    assert "Do not use the 3/8 in screws from its kit" in notes
+    assert notes.count("3/8") == notes.count("Do not use the 3/8 in screws")
     found = validate(robot, only=["robot.representation", "fastening.held"]).findings()
     unknown = " ".join(f.message for f in found if f.severity.value == "unresolved")
     assert "threaded holes: not drawn; mark them from the hub itself" in unknown
     # The job card of the tube shows no hole. It has the part's name on top of every page.
     assert robot.nodes["winch_drum"].item.name == "Winch drum (drill it from its hubs)"
     held = " ".join(f.message for f in found if f.check == "fastening.held")
-    assert "winch_drum, winch_near_flange, winch_far_flange (two 10-32 x 5/16 in button head screws" in held
+    assert "winch_drum, winch_near_flange, winch_far_flange (two 10-32 x 1/4 in button head screws" in held
     (screws,) = [h for h in hardware_list(robot).lines if "hub of the drum" in h.style]
-    assert (screws.thread, screws.length_mm, screws.quantity) == ("10-32", pytest.approx(inch(5 / 16)), 4)
+    assert (screws.thread, screws.length_mm, screws.quantity) == ("10-32", pytest.approx(inch(1 / 4)), 4)
 
 
 def test_the_rope_starts_through_the_near_flange_and_its_knot_has_a_place(climb: WinchPlan) -> None:
@@ -356,6 +356,19 @@ def test_a_drum_that_the_rope_would_crush_is_named(climb: WinchPlan) -> None:
     said = next(p for p in plan_winch(**job).problems if "squeezes the drum's wall" in p)
     limit = int(said.split("current_limit_a=")[1])
     assert plan_winch(**job, current_limit_a=limit).problems == []
+
+
+@pytest.mark.parametrize(("kg", "tight"), [(61, False), (64, True)])
+def test_an_advised_limit_does_not_crush_the_drum_and_says_when_little_is_left(
+    kg: float, tight: bool
+) -> None:
+    """It once said that no limit helps when one did, and skipped the better of two."""
+    job = {"mass_kg": kg, "travel": 500, "seconds": 5}
+    plan = plan_winch(**job)
+    advised = plan_winch(**job, current_limit_a=plan.eased_a).problems
+    assert not [p for p in advised if "squeezes" in p]
+    assert bool([p for p in advised if p.startswith("tight")]) is tight
+    assert ("has little to spare" in " ".join(plan.problems)) is tight
 
 
 def test_plates_too_close_together_are_refused(climb: WinchPlan) -> None:

@@ -31,7 +31,7 @@ def plate(name: str, size: tuple[float, float]) -> Plate:
     return Plate(thickness=THICK, size=size, name=name, material="polycarbonate")
 
 
-def an_arm(long: float) -> Assembly:
+def an_arm(long: float, wrist: float = 0.0) -> Assembly:
     arm = Assembly("arm")
     ends = []
     for side, y in (("right", 0.0), ("left", WIDE - THICK)):
@@ -41,7 +41,8 @@ def an_arm(long: float) -> Assembly:
         brace(arm, ends[0]["top"].shifted(x=x), ends[1]["bottom"], name=f"tie{i}")
     for side, end, face in (("right", ends[0], "bottom"), ("left", ends[1], "top")):
         arm.expose(f"pivot_{side}", end[face].shifted(x=-long / 2))
-        arm.expose(f"wrist_{side}", end[face].shifted(x=long / 2))
+        turn = wrist if side == "right" else -wrist
+        arm.expose(f"wrist_{side}", end[face].shifted(x=long / 2).turned(turn))
     return arm
 
 
@@ -58,14 +59,13 @@ def a_claw(apart: float) -> Assembly:
 
 
 def hung(
-    long: float = LONG, gap: float = level_gap(), swing: Joint | None = None, leans: float = 0.0
+    long: float = LONG, gap: float = level_gap(), swing: Joint | None = None, wrist: float = 0.0
 ) -> tuple[Assembly, Pivot, Node]:
     robot = Assembly("level arm")
     apart = uprights_apart(WIDE, gap)
-    stands = LIE.shifted(y=-400, z=-THICK).turned(leans)
-    right = robot.add(plate("Upright right", (300, 400)), "right", at=stands)
+    right = robot.add(plate("Upright right", (300, 400)), "right", at=LIE.shifted(y=-400, z=-THICK))
     left = robot.add(plate("Upright left", (300, 400)), "left", at=LIE.shifted(y=-400, z=apart))
-    arm = robot.add(an_arm(long), "arm")
+    arm = robot.add(an_arm(long, wrist), "arm")
     turning = pivot(
         robot, arm, start=right["top"], end=left["bottom"], arm_start="pivot_right",
         arm_end="pivot_left", joint=swing or Joint("swing", "revolute", -UP, DOWN), start_gap=gap,
@@ -187,15 +187,17 @@ def test_the_uprights_can_be_the_other_way_round() -> None:
 
 
 @pytest.mark.parametrize("teeth", [48, 64])
-@pytest.mark.parametrize("leans", [0.0, 2.0, 25.0, -100.0])
+@pytest.mark.parametrize("wrist", [0.0, 2.0, 25.0, 90.0, -100.0])
 @pytest.mark.parametrize("reach", [120, -120])
-def test_whole_links_go_from_the_teeth_of_one_sprocket_to_the_teeth_of_the_other(teeth, leans, reach) -> None:
+def test_whole_links_go_from_teeth_to_teeth(teeth, wrist, reach) -> None:
     """REV's CAD has a roller's place in line with a screw hole of each plate: at 0, and then every tooth.
 
     So the holes of the two may be turned against each other by whole teeth only, and the run between them has
-    to be whole links. The upright may lean: then the holes in it have to make up for that.
+    to be whole links. The claw may stand at an angle to the arm: then the holes in the upright make up for
+    that. With 64 teeth only two of the six ways to bolt a sprocket on are right, and the note says to
+    keep a line across the two parallel.
     """
-    robot, *_ = leveled(reach, teeth=teeth, leans=leans)
+    robot, *_ = leveled(reach, teeth=teeth, wrist=wrist)
     fixed, claw = (at(robot, path, 0) for path in ("level_fixed_sprocket", "claw/level_sprocket"))
     x, y, _ = fixed.inverse().direction(claw.x_axis)
     turned = math.degrees(math.atan2(y, x)) / (360 / teeth)
@@ -203,9 +205,9 @@ def test_whole_links_go_from_the_teeth_of_one_sprocket_to_the_teeth_of_the_other
     x, y, _ = fixed.inverse().point(claw.origin)
     assert math.hypot(x, y) / inch(0.25) == pytest.approx(80, abs=1e-6)
     assert validate(robot, only=["power.chain-teeth"]).results[0].outcome == "pass"
-    leaning = at(robot, "right", 0)
-    off = leaning.angle_to(fixed) % 180  # the least turn that does it, so the holes stay nearly square
-    assert min(off, 180 - off) <= 180 / teeth + 1e-6
+    if teeth == 64:
+        assert "keep the two lines parallel" in " ".join(robot.notes)
+        assert turned / 32 == pytest.approx(round(turned / 32), abs=1e-6)
 
 
 def test_a_sprocket_that_is_drilled_half_a_tooth_out_is_found(monkeypatch: pytest.MonkeyPatch) -> None:

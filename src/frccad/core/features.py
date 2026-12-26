@@ -106,6 +106,10 @@ class MadePart(Part):
             out.add(Process.TAP)
         return out
 
+    def shop_notes(self) -> list[str]:
+        """Lines for this part's own job card, such as "Turn the outside only after both hubs are in"."""
+        return []
+
     def drill(
         self,
         face: str,

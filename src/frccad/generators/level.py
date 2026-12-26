@@ -15,7 +15,7 @@ claw. The chain between them goes round with the arm, so the claw turns back exa
 
 **Teeth.** Neither sprocket can turn to let the chain fit, so whole links have to go from the teeth of the one
 to the teeth of the other. That is why only some lengths of arm work, and why the holes of the fixed sprocket
-are turned a little when the upright's X axis is not in line with the claw's. ``power.chain-teeth`` checks it.
+are turned a little when the claw's X axis is not in line with the arm's. ``power.chain-teeth`` checks it.
 
 **From the start upright inwards:** the chain with its two sprockets, the claw's start ear, the arm. The drive
 of :func:`~frccad.generators.pivots.plan_pivot_drive` is on the other side of the arm. The chain sweeps the
@@ -148,7 +148,9 @@ def keep_level(
     turned = item.add(sprocket, f"{name}_sprocket")
     forward = (assembly.locate(claw) @ _place(item, inside[0])).x_axis
     # Both sprockets have the same teeth over the same holes, so whole links fit when they stand the same way.
-    twist = _twist(_place(assembly, turning.start), forward, 360 / teeth)
+    # Where only some of the six ways to bolt one on are right, the note says to keep them parallel.
+    right = math.gcd(teeth, 6)
+    twist = _twist(_place(assembly, turning.start), forward, 360 / (teeth if right == 6 else right))
     for owner, node, face, gap, turn in (
         (assembly, fixed, turning.start, off, twist),
         (item, turned, other_side(item, inside[0]), SPROCKET_GAP, 0.0),
@@ -174,7 +176,7 @@ def keep_level(
     _adjuster(assembly, turning, chain, tuple(long), tips, name)
     share = pull / component(CHAIN).get("rated_working_load")
     ways = "Each of the six ways that a sprocket fits its holes will do"
-    if (right := math.gcd(teeth, 6)) < 6:
+    if right < 6:
         ways = (
             f"Only {right} of the six ways that a sprocket fits its holes are right: lay one on the other "
             "with teeth and holes in line, draw a line across both, and keep the two lines parallel"
@@ -200,11 +202,11 @@ def _place(owner: Assembly, ref: Ref) -> Frame:
     return owner.locate(ref.node) @ ref.frame
 
 
-def _twist(face: Frame, forward: Vec3, tooth: float) -> float:
-    """The least turn on ``face`` that puts teeth where a sprocket whose X axis is ``forward`` has them."""
+def _twist(face: Frame, forward: Vec3, step: float) -> float:
+    """The least turn on ``face`` that differs from the direction ``forward`` by whole steps."""
     x, y, _ = face.inverse().direction(forward)
     turn = math.degrees(math.atan2(y, x))
-    return turn - round(turn / tooth) * tooth
+    return turn - round(turn / step) * step
 
 
 def _check_length(long: float) -> None:

@@ -25,6 +25,8 @@ from frccad.export.bom import (
     cut_list,
     hardware_list,
     identity,
+    is_estimate,
+    limit_lines,
     pack_size,
     price_of,
     print_list,
@@ -33,8 +35,10 @@ from frccad.export.bom import (
 )
 from frccad.export.reports import procurement_report
 from frccad.fab.steps import plan_work
+from frccad.generators.bumpers import BumperBoard
 from frccad.generators.winch import DrumHub
 from frccad.parts.bought import BoughtPart
+from frccad.parts.motors import motor
 from frccad.parts.planetary import OUTPUT_SHAFT, PlanetaryShaft
 from frccad.parts.rollers import RollerHub, RollerTube, find_tubes
 from frccad.parts.spacers import TurnedSpacer
@@ -501,6 +505,40 @@ def test_what_is_only_an_estimate_is_on_no_bar_and_has_no_size(team, tmp_path):
     assert "for 0 pieces, and 1 more whose size is only an estimate, so do not order" in stock.why
 
 
+def test_an_estimate_never_shares_a_line_with_a_real_part_of_the_same_shape(team, tmp_path):
+    real = tube(508, name="Side rail", part_id="R-1")
+    guess = tube(508, name="Bumper rail (ESTIMATE, DO NOT CUT)", part_id="R-2")
+    for robot in (assembly("robot", a=real, b=guess), assembly("robot", a=guess, b=real)):
+        rows = list(csv.DictReader(cut_list(robot, team=team).save(tmp_path / "cuts.csv").open()))
+        found = [(row["bar"], row["part"][:3], row["quantity"], row["length_in"]) for row in rows]
+        assert found == [("1", "R-1", "1", "20.0"), ("do not cut yet", "R-2", "1", "")]
+
+
+def test_a_bumper_board_says_with_a_field_that_its_size_is_only_planned(team):
+    """Before, only two words in its name said so, and another name would have sent it to the saw."""
+    kind = {"thickness": inch(0.75), "size": (600, 100), "material": "plywood", "name": "front board"}
+    guess, real = BumperBoard(**kind, estimate=True), BumperBoard(**kind)
+    assert is_estimate(guess)
+    assert not is_estimate(real)
+    [plywood] = cut_list(assembly("robot", a=guess, b=real), team=team).stock
+    assert sorted(p.estimate for p in plywood.pieces) == [False, True]
+
+
+def test_the_parts_list_has_the_current_limit_of_every_motor():
+    robot = assembly(
+        "robot", arm=motor("rev.neo-vortex", current_limit_a=25), spare=motor("rev.neo-vortex"),
+        roller=motor("rev.neo-vortex", current_limit_a=60),
+    )  # fmt: skip
+    bom = build_bom(robot)
+    data = bom.to_dict()
+    limits = {path.partition("/")[0]: amps for path, amps in data["current_limits_a"].items()}
+    assert limits == {"arm": 25, "roller": 60}  # equal motors are one line, and still have their own limits
+    assert [path.partition("/")[0] for path in data["current_limit_unknown"]] == ["spare"]
+    [line] = [line for line in bom.bought if any("current limit" in n for n in line.notes)]
+    assert "current limit to set in the robot code: 25 A, arm" in "; ".join(line.notes)
+    assert limit_lines(bom.current_limits, bom.no_limit)[-1].endswith("Ask a mentor before it runs")
+
+
 def test_the_lists_say_which_settings_were_changed(team, tmp_path):
     robot = assembly("robot", a=tube(500))
     bom = build_bom(robot, settings="length=12in")
@@ -521,8 +559,27 @@ def test_the_screws_of_a_roller_hub_are_in_the_hardware_list():
     short, kit = sorted(hardware_list(robot, robots=2).lines, key=lambda line: line.length_mm)
     assert (kit.thread, kit.quantity, kit.length_mm) == ("10-32", 8, pytest.approx(inch(0.375)))
     assert "button head screws, from the kit of the hub" in kit.style
-    assert (short.quantity, short.length_mm) == (4, pytest.approx(inch(0.3125)))
+    # Longer than 5/16 in reaches the shaft. The catalog lists none of 5/16 in, and the next is 1/4 in.
+    assert (short.quantity, short.length_mm) == (4, pytest.approx(inch(0.25)))
+    assert short.length_mm <= DrumHub().longest_screw
     assert "Those in its kit are too long" in short.style
+
+
+def test_the_short_screws_of_a_winch_drum_are_on_the_buying_list(team):
+    report = procurement_report(assembly("robot", a=RollerHub(), c=DrumHub()), team=team, robots=2)
+    [screw] = [line for line in report.lines if "button head" in line.name]
+    assert (screw.name, screw.needed) == ("10-32 x 1/4 in button head screw", 4)
+    assert "Those in the kit of the hub are too long" in screw.why
+
+
+@pytest.mark.parametrize(("each", "bars"), [(35.25, 1), (35.31, 1), (35.32, 2), (35.37, 2)])
+def test_the_reserve_is_what_is_left_after_the_last_saw_cut(team, each, bars):
+    """72 in less 1 in of reserve and three cuts of 0.126 in leaves 70.622 in for two pieces."""
+    [stock] = cut_list(
+        assembly("robot", a=tube(inch(each)), b=tube(inch(each))), team=team, kerf_mm=3.2
+    ).stock
+    assert len(stock.bars) == bars
+    assert all(bar.offcut >= inch(1) - 1e-6 for bar in stock.bars)
 
 
 def test_kerf_can_need_another_bar(team):

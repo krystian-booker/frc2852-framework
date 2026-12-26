@@ -39,6 +39,8 @@ from frccad.export.bom import (
     chosen_row,
     cut_list,
     hardware_list,
+    hub_screws,
+    hubs_of,
     identity,
     is_estimate,
     pack_size,
@@ -331,12 +333,17 @@ def procurement_report(
     assumptions = [f"inventory: {p}" for p in inventory.problems()]
     wanted = _bought_parts(bom, inventory, robots, assumptions)
     for tool in tools:
-        lent = Assembly("tools")
-        for n in range(tool.quantity):
-            lent.add(tool.part, f"{n}", at=Frame.identity())
-        [one] = _bought_parts(build_bom(lent, currency=currency), inventory, 1, assumptions)
+        [one] = _bought_parts(_several(tool.part, tool.quantity, currency), inventory, 1, assumptions)
         one["notes"].insert(0, tool.note)
         wanted.append(one | {"used_by": {"making the parts": tool.quantity}})
+    for hub, line in hubs_of(bom):
+        if screw := hub_screws(hub).buy:  # they are not drawn, so no line of the parts list has them
+            [one] = _bought_parts(
+                _several(screw, 2 * line.quantity, currency), inventory, robots, assumptions
+            )
+            one["notes"].insert(0, "for the hubs of a winch drum. Those in the kit of the hub are too long")
+            places = Counter(subsystem(path) for path in line.used_in)
+            wanted.append(one | {"used_by": {place: 2 * n * robots for place, n in places.items()}})
     wanted += _raw_stock(bom, team, inventory, robots, currency, assumptions)
     used: Counter[int] = Counter()  # pieces that other lines have taken, by inventory row
     out = []
@@ -351,6 +358,14 @@ def procurement_report(
     order = list(Need)
     out.sort(key=lambda p: (order.index(p.need), p.name, p.order_number or "", p.variant))
     return ProcurementReport(bom.assembly, robots, tuple(out), tuple(assumptions), bom.settings)
+
+
+def _several(part: BoughtPart, count: int, currency: str) -> Bom:
+    """A parts list of something that is not in the design."""
+    lot = Assembly("extra")
+    for n in range(count):
+        lot.add(part, f"{n}", at=Frame.identity())
+    return build_bom(lot, currency=currency)
 
 
 def _bought_parts(
