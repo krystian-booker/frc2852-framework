@@ -108,6 +108,23 @@ def test_the_real_inventory_can_be_plugged_in():
     assert choose(availability=availability, limit=3).options
 
 
+def test_a_wheel_that_may_not_be_used_never_hides_one_that_may():
+    """The team has only wheels that need an adapter. Without a filter those are the ones on offer."""
+
+    def stock(part: str, number: str | None) -> float:
+        needs_adapter = number in {"REV-21-2015", "REV-21-2019"} or part == "rev.maxhubs"
+        return 0.0 if needs_adapter else 3.0
+
+    adapted = choose(kinds=["chain"], availability=stock)
+    assert {o.driver.teeth for o in adapted.options if o.driver.adapter} >= {24, 32}
+    plain = choose(kinds=["chain"], availability=stock, driver_ok=lambda w: w.adapter is None)
+    assert {o.driver.teeth for o in plain.options} >= {24, 32}
+    assert not any(o.driver.adapter for o in plain.options)
+    none = choose(kinds=["chain"], driven_ok=lambda w: False)
+    assert none.options == ()
+    assert "the wheel is not one that may be used here" in none.why()
+
+
 def test_provisional_rows_are_offered_and_marked(monkeypatch):
     base = catalog()["wcp.htd-5m-belt-15mm"]
     rows = [{**r, "status": "provisional"} for r in base.record.options]

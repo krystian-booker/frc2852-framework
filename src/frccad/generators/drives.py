@@ -29,6 +29,7 @@ from frccad.parts.rollers import TubeSpacer
 from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import Plate
 from frccad.select.gearbox import (
+    AFTER,
     GearboxOption,
     NoGearboxError,
     Rejected,
@@ -224,10 +225,16 @@ class GearedDrive:
         share = torque_nm / (turns * efficiency(self.gearbox))
         return curve.speed_at(share, current_limit_a=self.gearbox.current_limit_a) / turns
 
+    @property
+    def limit_note(self) -> str:
+        """What to set in the motor controller, and why."""
+        return self.gearbox.limit_note.replace(AFTER, f"{self.link.kind} after the gearbox")
+
     def text(self) -> str:
         x, y = self.motor_at
         lines = [
             f"{self.gearbox.gearbox.title}, limit {self.gearbox.current_limit_a:g} A",
+            self.limit_note,
             *self.gearbox.reasons,
             str(self.link),
             f"a jam puts {self.peak_torque_nm:.1f} N-m on the gearbox's shaft, if friction takes none of it",
@@ -258,9 +265,9 @@ class GearedDrive:
             if outer < least - 1e-6:
                 raise ValueError(f"{far_plate} must be at least {least:.1f} mm from {plate}, not {outer:.1f}")
 
-        box = assembly.add(
-            _with_shaft(self.gearbox, outer - flange + bearing.width).assembly(), f"{name}_gearbox"
-        )
+        unit = _with_shaft(self.gearbox, outer - flange + bearing.width).assembly()
+        unit.notes.insert(0, self.limit_note)
+        box = assembly.add(unit, f"{name}_gearbox")
         x, y, _ = spot.local.origin
         part.drill(plate.name, x, y, SHAFT_HOLE, through="all", reason=f"{name} shaft")
         mount_and_fasten(assembly, box["mount"], spot, turn=turn, reason=f"{name} gearbox")

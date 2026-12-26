@@ -59,7 +59,7 @@ from frccad.parts.planetary import OUTPUT_SHAFT
 from frccad.parts.rollers import RollerHub
 from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import Plate
-from frccad.select.gearbox import SHAFT_MATERIAL, GearboxOption, Move, select_gearbox
+from frccad.select.gearbox import AFTER, SHAFT_MATERIAL, GearboxOption, Move, select_gearbox
 from frccad.units import STANDARD_GRAVITY, inch, to_inch
 from frccad.values import Sourced
 
@@ -347,6 +347,7 @@ class WinchPlan:
         assert breaks.value is not None
         lines = [
             f"{self.gearbox.gearbox.title}, limit {self.gearbox.current_limit_a:g} A",
+            self.limit_note,
             f"load {self.load_n:.0f} N; at the current limit the winch pulls {self.pull_at_limit_n:.0f} N",
             f"{self.rope.name}, {self.rope.diameter:g} mm: with a good knot it breaks at about "
             f"{breaks.value:.0f} N, {breaks.value / self.load_n:.1f} times the load ({breaks.status.value})",
@@ -361,6 +362,11 @@ class WinchPlan:
         return "\n".join([*lines, *self.problems])
 
     # Building
+
+    @property
+    def limit_note(self) -> str:
+        """What to set in the motor controller, and why."""
+        return self.gearbox.limit_note.replace(AFTER, "rope")
 
     def install(
         self,
@@ -407,8 +413,9 @@ class WinchPlan:
         first = thick + HEAD_ROOM + (gap - self.gap) / 2  # where the drum starts, with its near hub
 
         drillable(near).drill(near.name, axis_at[0], axis_at[1], SHAFT_HOLE, reason=f"{name} shaft")
-        option = _with_shaft(self.gearbox, end - flange + bearing.width)
-        box = assembly.add(option.assembly(), f"{name}_gearbox")
+        unit = _with_shaft(self.gearbox, end - flange + bearing.width).assembly()
+        unit.notes.insert(0, self.limit_note)
+        box = assembly.add(unit, f"{name}_gearbox")
         mount_and_fasten(assembly, box["mount"], near, turn=turn, reason=f"{name} gearbox")
 
         def put(part: Part, label: str, z: float, *, flip: bool = False) -> Node:

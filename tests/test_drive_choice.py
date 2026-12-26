@@ -263,6 +263,85 @@ def test_a_motor_near_the_axis_gets_a_smaller_sprocket() -> None:
     assert plan_pivot_drive(**near).link.driven.teeth == 48
 
 
+# The inventory ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("counted", ["REV-21-2012", "every other sprocket"])
+def test_another_sprocket_on_the_shelf_never_makes_a_lift_or_an_arm_impossible(counted: str) -> None:
+    """REV-21-2012 also has 16 teeth, but two rows of them. The lift is laid out for REV-21-2016."""
+    needed = {"REV-21-2016", "REV-21-1964", "REV-21-1972"}
+
+    def stock(part: str, number: str | None) -> float:
+        if counted.startswith("REV"):
+            return 0.0 if number == counted else 3.0
+        return 3.0 if number in needed else 0.0
+
+    def lift(availability) -> Lift:
+        return elevator(
+            Assembly("x"), width=508, travel=1000, carried_kg=5, seconds=1.6, availability=availability
+        )
+
+    def bought(drive) -> list[tuple[str, str | None]]:
+        return [(i.component_id, i.part_number) for i in (*drive.link.driver.items, *drive.link.driven.items)]
+
+    assert bought(lift(stock).drive) == bought(lift(None).drive) == [("rev.25-sprocket", "REV-21-2016")] * 2
+    arm = plan_pivot_drive(**SIX_KG, availability=stock).link
+    assert arm.driver.adapter is None
+    assert "mount" in arm.driven.part().interfaces()
+
+
+# The current limit ------------------------------------------------------------------------------------------
+
+
+def test_everybody_reads_which_current_limit_to_set_and_why() -> None:
+    """``frc-cad validate`` and ``package`` print these notes."""
+    drive = plan_pivot_drive(**SIX_KG)
+    amps, curve = drive.gearbox.current_limit_a, MotorCurve.from_catalog(drive.gearbox.gearbox.motor)
+    chain = component("ansi.25-chain").get("rated_working_load")
+    push = chain * across(drive.link.driver.teeth) / 2000 / drive.gearbox.gearbox.ratio
+    most = math.floor(curve.free_current_a + push / curve.torque_per_amp)  # worked out here once more
+    assert amps <= most < 80
+    says = f"to {amps:g} A, and not to the 80 A that REV suggests: above {most} A a jam overloads the chain"
+    assert says in drive.limit_note
+    assert says in drive.text()
+
+    lift = Assembly("robot")
+    made = elevator(lift, width=508, travel=1000, carried_kg=5, seconds=1.6)
+    notes = {n.said_by: n.text for n in lift.all_notes() if "current limit in the motor controller" in n.text}
+    assert notes == {("elevator_fixed/drive_gearbox",): made.drive.limit_note}
+
+
+def test_a_limit_that_breaks_nothing_is_called_what_it_is() -> None:
+    """At REV's own suggestion, or at what the designer asked for."""
+    light = {**SIX_KG, "mass_kg": 1, "motors": [NEO]}
+    usual, high = suggested_current_limit(NEO)
+    asked = plan_pivot_drive(**light, current_limit_a=12).gearbox
+    assert replace(asked, strength_used=0.1).limit_note.endswith(
+        f"to 12 A, and not to the {usual:g} A that REV suggests: the design was sized for 12 A"
+    )
+    fine = select_gearbox(torque_nm=1, speed_rpm=300, motors=[NEO]).best
+    assert usual <= fine.current_limit_a <= high
+    assert fine.limit_note.endswith(f"to {fine.current_limit_a:g} A, as REV suggests")
+
+
+# Requests that make no sense --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("seconds", [0, -1, math.nan])
+def test_a_move_in_no_time_is_refused_in_words(seconds: float) -> None:
+    with pytest.raises(ValueError, match="needs seconds above zero"):
+        plan_pivot_drive(**{**SIX_KG, "seconds": seconds})
+    with pytest.raises(ValueError, match="needs seconds above zero"):
+        elevator(Assembly("x"), width=508, travel=1000, carried_kg=5, seconds=seconds)
+
+
+def test_a_limit_below_what_the_motor_takes_idling_is_not_blamed_on_the_chain() -> None:
+    text = said(partial(plan_pivot_drive, **SIX_KG, current_limit_a=1))
+    assert "1 A is less than the" in text
+    assert "takes with no load" in text
+    assert "chain" not in text
+
+
 # One assumption about a jam -------------------------------------------------------------------------------
 
 

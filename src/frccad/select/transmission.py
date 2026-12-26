@@ -60,6 +60,7 @@ from frccad.values import MissingDataError, Status
 
 Kind = Literal["belt", "chain", "gear"]
 Availability = Callable[[str, str | None], float]
+type Allowed = Callable[[WheelChoice], bool]
 
 FEW_TEETH, TOO_FEW_TEETH = 6, 3  # Gates derates a belt with fewer in mesh than 6, and rejects under 3
 CHAIN_WRAP = 120.0  # degrees: the usual rule for chain
@@ -250,6 +251,8 @@ class _Job:
     max_width: float
     service_factor: float | None
     availability: Availability | None
+    driver_ok: Allowed | None
+    driven_ok: Allowed | None
     rejected: Counter[str]
 
     @property
@@ -289,6 +292,8 @@ def select_drive(
     reverses: bool | None = None,
     service_factor: float | None = None,
     availability: Availability | None = None,
+    driver_ok: Allowed | None = None,
+    driven_ok: Allowed | None = None,
     limit: int = 10,
 ) -> DriveChoice:
     """Every way to connect two shafts with parts from the catalog, best first.
@@ -298,6 +303,8 @@ def select_drive(
     from the driver, in mm. The diameters and width are the room there is, with flanges and chain included.
     ``reverses`` keeps only drives that do, or do not, change direction. ``availability(component_id,
     part_number)`` returns a rank, lower for easier to get, such as :func:`frccad.inventory.availability`.
+    ``driver_ok`` and ``driven_ok`` say whether a :class:`WheelChoice` may be used on that shaft. Only one
+    wheel is offered for each number of teeth, the easiest to get, so filter with these and not afterwards.
 
     Order: options without problems first, then those whose load is known to be within a rating, then what
     is easiest to get, then confirmed parts before provisional ones, then the closest to the ratio and
@@ -317,7 +324,8 @@ def select_drive(
             raise
     job = _Job(
         driver, driven, ratio, abs(torque_nm), abs(speed_rpm), max_shift, ratio_tolerance,
-        max_driver_diameter, max_driven_diameter, max_width, service_factor, availability, Counter(),
+        max_driver_diameter, max_driven_diameter, max_width, service_factor, availability, driver_ok,
+        driven_ok, Counter(),
     )  # fmt: skip
     makers = {"belt": _belts, "chain": _chains, "gear": _gears}
     options: list[DriveOption] = []
@@ -424,8 +432,10 @@ def _sharp(shaft: str) -> str:
     return shaft.partition("(")[0].replace("rounded hex", "hex").strip()
 
 
-def _choices(job: _Job, group: _Group, rows: _Rows, make: Callable[..., ToothedWheel]) -> list[WheelChoice]:
-    """The rows of one group as wheels, easiest to get and best confirmed first."""
+def _choices(
+    job: _Job, group: _Group, rows: _Rows, make: Callable[..., ToothedWheel], allowed: Allowed | None
+) -> list[WheelChoice]:
+    """The rows of one group as wheels that the caller allows, easiest to get and best confirmed first."""
     out = []
     for owner, row, adapter in rows:
 
@@ -447,6 +457,8 @@ def _choices(job: _Job, group: _Group, rows: _Rows, make: Callable[..., ToothedW
                 "legacy" in notes or "do not auto-select" in notes,
             )
         )  # fmt: skip
+    if out and allowed is not None and not (out := [w for w in out if allowed(w)]):
+        job.rejected["the wheel is not one that may be used here"] += 1
     return sorted(out, key=lambda w: (w.old_stock, job.rank(w.items), w.provisional, w.adapter is not None,
                                       w.part_number is None, _length(w)))  # fmt: skip
 
@@ -563,7 +575,8 @@ def _belts(job: _Job, driver_bore: str, driven_bore: str) -> Iterator[DriveOptio
         if not lengths:
             job.rejected["no belt length is close enough; allow a larger max_shift"] += 1
             continue
-        first, second = _choices(job, g, a[g], make), _choices(job, h, b[h], make)
+        first = _choices(job, g, a[g], make, job.driver_ok)
+        second = _choices(job, h, b[h], make, job.driven_ok)
         if not first or not second:
             continue
         for teeth, c in lengths:
@@ -677,7 +690,8 @@ def _chains(job: _Job, driver_bore: str, driven_bore: str) -> Iterator[DriveOpti
         if not fits:
             job.rejected["no even number of links is close enough; allow a larger max_shift"] += 1
             continue
-        first, second = _choices(job, g, a[g], make), _choices(job, h, b[h], make)
+        first = _choices(job, g, a[g], make, job.driver_ok)
+        second = _choices(job, h, b[h], make, job.driven_ok)
         if not first or not second:
             continue
         for links, c in fits:
@@ -765,7 +779,8 @@ def _gears(job: _Job, driver_bore: str, driven_bore: str) -> Iterator[DriveOptio
         if abs(c - job.distance) > job.max_shift:
             job.rejected["the gears are the wrong size for the distance"] += 1
             continue
-        first, second = _choices(job, g, a[g], make), _choices(job, h, b[h], make)
+        first = _choices(job, g, a[g], make, job.driver_ok)
+        second = _choices(job, h, b[h], make, job.driven_ok)
         matched = [(x, y) for x in first for y in second if _same_angle(x, y)]
         if not matched:
             continue

@@ -78,7 +78,7 @@ from frccad.parts.spacers import CrushBlock
 from frccad.parts.sprockets import Sprocket
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd
 from frccad.select.gearbox import GearboxOption, Move, NoGearboxError
-from frccad.select.transmission import Availability, DriveChoice, DriveOption, select_drive
+from frccad.select.transmission import Availability, DriveChoice, DriveOption, WheelChoice, select_drive
 from frccad.units import inch
 
 WIDE, DEEP = inch(1), inch(2)  # of the tube, seen from above: across the robot, and fore and aft
@@ -700,18 +700,16 @@ def _drive(
     line = fixed.locate(axis.node) @ axis.frame
     x, y, _ = line.inverse().point((0, made.loop, made.legs + GEARBOX_AT))
 
+    def same(wheel: WheelChoice) -> bool:
+        return wheel.adapter is None and wheel.part().key == made.wheel.key
+
     def links(torque_nm: float) -> tuple[DriveChoice, list[DriveOption]]:
         found = select_drive(
             (x, y), (0.0, 0.0), ratio=1.0, torque_nm=torque_nm, speed_rpm=2 * turned / 6 / seconds,
             kinds=["chain"], driver_bore=HALF_HEX, driven_bore=HALF_HEX, availability=availability,
-            limit=2000,
+            driver_ok=same, driven_ok=same, limit=2000,
         )  # fmt: skip
-        wheels = made.wheel.key
-        same = [
-            o for o in found.options
-            if all(w.adapter is None and w.part().key == wheels for w in (o.driver, o.driven))
-        ]  # fmt: skip
-        return found, same
+        return found, list(found.options)
 
     def attempt(seconds: float, share: float, amps: float | None) -> tuple[GearboxOption, DriveOption]:
         """For this time, this share of the weight and this current limit."""

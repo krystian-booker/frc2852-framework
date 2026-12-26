@@ -51,7 +51,6 @@ from frccad.parts.chain import chain_around
 from frccad.parts.collars import HALF_HEX
 from frccad.parts.fasteners import thread
 from frccad.parts.spacers import CrushBlock
-from frccad.parts.sprockets import Sprocket
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd
 from frccad.select.gearbox import Move, NoGearboxError
 from frccad.select.transmission import Availability, DriveChoice, DriveOption, select_drive
@@ -307,16 +306,10 @@ class _Swing:
             self.motor_at, (0.0, 0.0), ratio=ratio, ratio_tolerance=within, torque_nm=torque_nm,
             speed_rpm=2 * self.arm.travel_deg / 6 / self.arm.seconds * ratio,  # at its fastest moment
             kinds=["chain"], driver_bore=HALF_HEX, driven_bore="MAXSpline", availability=self.availability,
+            driver_ok=lambda w: w.adapter is None, driven_ok=lambda w: "mount" in w.part().interfaces(),
             limit=2000,
         )  # fmt: skip
-        plates = [
-            o
-            for o in found.options
-            if o.driver.adapter is None
-            and isinstance(part := o.driven.part(), Sprocket)
-            and "mount" in part.interfaces()
-        ]
-        return found, plates
+        return found, list(found.options)
 
     def ratios(self, wanted: float, within: float) -> list[float]:
         """Those whose chain fits between the gearbox and the axis, nearest first."""
