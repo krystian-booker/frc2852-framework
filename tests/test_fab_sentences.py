@@ -7,6 +7,7 @@ before it gets past. A sentence that it does not know fails too: teach it here w
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -29,6 +30,7 @@ from frccad.fab.order import Move
 from frccad.fab.sheets import Sheet
 from frccad.generators.winch import DrumHub
 from frccad.parts.battery import BatteryStrap
+from frccad.parts.bearings import Bearing
 from frccad.parts.belts import Belt, LoopPart
 from frccad.parts.collars import ToothedWheel
 from frccad.parts.electrical import Wire
@@ -44,8 +46,9 @@ from frccad.parts.fasteners import (
     Washer,
 )
 from frccad.parts.gussets import TubePlug
-from frccad.parts.planetary import BoughtScrew
+from frccad.parts.planetary import BoughtScrew, PlanetaryShaft
 from frccad.parts.rollers import RollerHub, RollerTube
+from frccad.parts.stock import Plate
 
 SOFT = (LoopPart, Wire, BatteryStrap)  # these hold nothing up
 SCREWS = (Screw, ShoulderScrew, BlindRivet)
@@ -466,8 +469,13 @@ class Reader:
                 r"No screw or rivet holds (.+)\. Support it until it can no longer slide or fall off\.",
                 self.sits,
             ),
+            (
+                r"Before you tighten the screws through (.+), turn the shaft in its bearing by hand\. "
+                r"It must turn freely\.",
+                self.turns,
+            ),
         )  # fmt: skip
-        self.unheld = Counter[str]()
+        self.unheld, self.turned = Counter[str](), Counter[str]()
         self.joined += [{p.path for *_, p in self.on_it(f.placed)} for m in self.step.moves for f in m.screws]
         rest = []
         for line in lines:
@@ -480,9 +488,37 @@ class Reader:
                 rest.append(line)
         if not any(line.startswith("Not fastened") for line in lines) and (why := self.loose("", None)):
             self.fail(why)
+        if self.turned != (need := self.outer_plates()):
+            self.fail(f"the shaft must be turned before the screws of {dict(need)}, not {dict(self.turned)}")
         if self.unheld != (need := self.never_held(lines)):
             self.fail(f"no fastener ever holds these to the rest: {dict(need)}, and not {dict(self.unheld)}")
         return rest
+
+    def turns(self, name: str) -> str:
+        self.turned[name] += 1
+        return ""
+
+    def outer_plates(self) -> Counter[str]:
+        """The plates with a bearing round a gearbox's shaft, that screws of this step join to its plate."""
+        there, found = self.at_end[self.step.number], dict[str, Placed]()
+        shafts = [p for p in self.c.placed.values() if isinstance(p.part, PlanetaryShaft)]
+        paths = [{p.path for *_, p in self.on_it(f.placed)} for f in self.c.order.fasteners]
+        for f in (f for m in self.step.moves for f in m.fasteners):
+            held = {p.path: p for *_, p in self.on_it(f.placed)}
+            for plate in (p for p in held.values() if isinstance(p.part, Plate)):
+                for b in (p for p in self.c.placed.values() if isinstance(p.part, Bearing)):
+                    middle = self.box(b).mean(axis=0)
+                    around = [
+                        np.all((x[0] < middle) & (middle < x[1])) for x in map(self.box, (plate, *shafts))
+                    ]
+                    if not around[0] or self.gap(b, plate) > 0.3:
+                        continue
+                    for shaft in itertools.compress(shafts, around[1:]):
+                        box = shaft.path.rpartition("/")[0] + "/"
+                        carries = {x for on in paths if any(x.startswith(box) for x in on) for x in on}
+                        if shaft.path in there and carries & (held.keys() - {plate.path}):
+                            found[plate.path] = plate
+        return Counter(map(self.c._part_label, found.values()))
 
     def sits(self, names: str) -> str:
         self.unheld += Counter({name: n for n, name in self.parted(names)})
@@ -778,23 +814,29 @@ def faults(design: str, change: Callable[[list[str]], list[str]]) -> list[str]:
          "around 2 x 60T GT2 3M pulley"),
         ("between drive outer plate and DMB-002", "between drive outer plate and DMB-001"),
         ("one from the left and one from the right", "one from the left and one from the left"),
-        ("through drive outer plate, Turned spacer, DMB-002", "through drive outer plate, DMB-002"),
+        ("through drive outer plate, Turned spacer B, DMB-002", "through drive outer plate, DMB-002"),
         ("through washer, DMB-002 into MAX", "through DMB-002 into MAX"),
         ("4 x 10-32 x 3/4 in", "3 x 10-32 x 3/4 in"),
-        ("before step 3: 130T", "before step 4: 130T"),
+        ("before step 3: 150T", "before step 4: 150T"),
         ("Put 3 x Turned spacer", "Put 2 x Turned spacer"),
         ("against DMB-001", "against drive outer plate"),
         ("Not fastened to the rest: MAXPlanetary 3:1.", "Not fastened to the rest: DMB-001."),
         ("rest: roller, with what is on it.", "rest: roller."),
+        ("the screws through drive outer plate, turn", "the screws through DMB-002, turn"),
     ],
 )  # fmt: skip
 def test_the_reader_notices_a_wrong_sentence(true: str, wrong: str) -> None:
     assert faults("demo_roller", lambda lines: [line.replace(true, wrong) for line in lines])
 
 
+def test_the_reader_notices_that_nobody_is_told_to_turn_the_shaft_of_a_gearbox() -> None:
+    [found] = faults("demo_roller", lambda lines: [x for x in lines if not x.startswith("Before you")])
+    assert "the shaft must be turned before the screws of {'drive outer plate': 1}" in found
+
+
 def test_the_reader_notices_that_nothing_says_what_is_loose() -> None:
     found = faults("demo_roller", lambda lines: [x for x in lines if not x.startswith("Not fastened")])
-    assert len(found) == 3
+    assert len(found) == 4
     assert "it does not name {'MAXPlanetary 3:1': 1}" in found[0]
 
 

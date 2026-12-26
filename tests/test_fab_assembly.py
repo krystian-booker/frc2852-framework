@@ -164,7 +164,7 @@ def test_the_sheets_put_the_notes_with_the_thing_they_are_about(roller: Context,
     text = words(tmp_path / ASSEMBLY)
     about = text.index("About the MAXPlanetary 3:1")
     assert about < text.index("Fit the output shaft and its screw before stacking anything")
-    assert "Tighten these before step 3: 130T GT2 3M belt, 60T GT2 3M pulley and drive outer plate" in text
+    assert "Tighten these before step 3: 150T GT2 3M belt, 60T GT2 3M pulley and drive outer plate" in text
     assert (
         "Slide onto 0.5 in hex shaft from the right, in this order: 1/2 in hex bore flanged bearing" in text
     )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -362,8 +363,9 @@ def group_error(
     One guide in one place puts them all right or all wrong together. Otherwise each is off on its own.
     """
     places = [
-        (g, i, {tag for tag, _ in drilled_by(part, g, s)}) for g in guides for i, s in enumerate(g.setups)
-    ]
+        (g, i, {tag for tag, _ in drilled_by(part, g, s)} | set(s.tags[:1] if s.locate == "hole" else ()))
+        for g in guides for i, s in enumerate(g.setups)
+    ]  # fmt: skip
     for g, i, made in places:
         if made.issuperset(tags):
             by_hole = g.setups[i].locate == "hole" and g.setups[i].tags[0] in tags
@@ -381,29 +383,40 @@ def shafts_error(
     Both ends can be wrong in opposite ways, so it is twice the error in one guide. In different guides, or by
     hand, each shaft is as far off as its own holes are on the plate.
     """
-    off = dict.fromkeys([*first, *second], team.accuracy[Accuracy.HAND].value)
+    both = {*first, *second}
     for g in guides:
-        for i, s in enumerate(g.setups):
-            tags, alone = {tag for tag, _ in drilled_by(part, g, s)}, s.locate == "hole"
-            if tags >= off.keys():
-                return 2 * group_error(part, [g], off, team)
-            whole = (
-                turned_error(part, g, team)
-                if alone and isinstance(g, PlateGuide)
-                else place_error(g, i, team)
-            )
-            off |= dict.fromkeys(tags & off.keys(), whole)
+        for s in g.setups:
+            tags = {tag for tag, _ in drilled_by(part, g, s)} | set(s.tags[:1] if s.locate == "hole" else ())
+            if tags >= both:
+                return 2 * group_error(part, [g], both, team)
+    off = placed_errors(part, guides, team)
     return max(off[t] for t in first) + max(off[t] for t in second)
 
 
-def turned_error(part: MadePart, guide: PlateGuide, team: TeamProfile) -> float:
+def placed_errors(part: MadePart, guides: Sequence[DrillGuide], team: TeamProfile) -> defaultdict[str, float]:
+    """How far each hole may be from its place on the part, in mm, by its label. By hand without a guide."""
+    off = defaultdict[str, float](lambda: team.accuracy[Accuracy.HAND].value)
+    for g in guides:
+        for i, s in enumerate(g.setups):
+            if s.locate == "hole" and isinstance(g, PlateGuide):
+                whole = turned_error(part, g, team, off[s.tags[0]])
+            else:
+                whole = place_error(g, i, team)
+            off |= dict.fromkeys({tag for tag, _ in drilled_by(part, g, s)}, whole)
+    return off
+
+
+def turned_error(part: MadePart, guide: PlateGuide, team: TeamProfile, start: float | None = None) -> float:
     """How far the last hole of a guide with a LINE may be from its place, in mm: the first hole's error, and
-    what turns with a line whose ends are each as far off as a mark made by hand."""
+    what turns with a line whose ends are each as far off as a mark made by hand.
+
+    ``start`` is the first hole's error, when another guide has drilled it.
+    """
     assert guide.line is not None
     first, hand = guide.stations[0], team.accuracy[Accuracy.HAND].value
     long = face_limits(as_drilled(part), guide.setups[0].face)[1 - guide.line]
     far = max(math.hypot(s.x - first.x, s.y - first.y) for s in guide.stations)
-    return hand + far * 2 * hand / (long[1] - long[0])
+    return (hand if start is None else start) + far * 2 * hand / (long[1] - long[0])
 
 
 def far_wall_error(guide: DrillGuide, station: Station, depth: float) -> float:
@@ -1125,6 +1138,7 @@ def group_guides(
     part: MadePart,
     groups: Sequence[Sequence[str]],
     *,
+    pins: Sequence[str] = (),
     skip: Sequence[str] = (),
     team: TeamProfile | None = None,
     material: str = "PETG",
@@ -1135,12 +1149,19 @@ def group_guides(
     :class:`PlateGuide`. ``groups`` are labels of ``hole_table(part)``. Other holes between those of a group,
     such as the one for a gearbox's shaft, are drilled too, but for ``skip`` and those of another guide. A
     group that no such guide can hold is left out.
+
+    ``pins`` has one label for each group, or ``""``: a hole of a group before it. The guide then goes on that
+    hole, and needs none that is drilled by hand. So its holes are right beside that one as well.
     """
-    job, out = _group_job(part, team or load_profile(), skip, material), []
+    job, out = _group_job(part, team or load_profile(), skip, material), list[PlateGuide]()
     taken = {tag for tags in groups for tag in tags}
-    for tags in groups:
+    for tags, pin in zip(groups, pins or [""] * len(groups), strict=True):
         with suppress(FabError):
-            out.append(_line_guide(job, tags, taken))
+            made = (p for g in out for p in zip(g.setups[0].tags, g.stations, strict=True))
+            bore = next((s.part.bore for t, s in made if t == pin and s.use != "pin"), None)
+            if pin and bore is None:
+                raise FabError(f"no guide before this one drills {pin}")
+            out.append(_line_guide(job, tags, taken, (pin, bore) if pin and bore else None))
             taken.update(out[-1].setups[0].tags)
     return out
 
@@ -1177,19 +1198,24 @@ def why_no_guide(part: MadePart, tags: Sequence[str], team: TeamProfile) -> tupl
     return "", ""
 
 
-def _line_guide(job: _Job, tags: Sequence[str], taken: Collection[str] = ()) -> PlateGuide:
+def _line_guide(
+    job: _Job, tags: Sequence[str], taken: Collection[str] = (), pin: tuple[str, float] | None = None
+) -> PlateGuide:
     """The smallest guide for these holes, with either side along the line. FabError says why not.
 
-    It also takes the holes between them, except those that are ``taken``.
+    It also takes the holes between them, except those that are ``taken``. ``pin`` is a hole that is there
+    already, and the size of the drill that made it.
     """
     shots = {s.tag: s for s in job.shots()}
+    tags = [pin[0], *tags] if pin else tags
     if not set(tags) <= shots.keys() or len({shots[t].face for t in tags}) > 1:
         raise FabError("they are not all drilled from one face")
     d = datum(job.part, shots[tags[0]].face)
     corner = _Corner(shots[tags[0]].face, (d.x0, d.y0), (d.way, d.side), (d.end, d.edge))
     mine = [corner.measured(shots[t], 0) for t in tags]
     middle = [(min(v) + max(v)) / 2 for v in ([s.x for s in mine], [s.y for s in mine])]
-    first = min(mine, key=lambda s: math.dist((s.x, s.y), middle))  # it is near to all the others
+    near = min(mine, key=lambda s: math.dist((s.x, s.y), middle))  # it is near to all the others
+    first = mine[0] if pin else near
     mine = [first, *(s for s in mine if s is not first)]
     xs, ys = [s.x for s in mine], [s.y for s in mine]
     others = [
@@ -1202,7 +1228,7 @@ def _line_guide(job: _Job, tags: Sequence[str], taken: Collection[str] = ()) -> 
         found = []
         for along in (0, 1):
             try:
-                found.append(_one_line_guide(job, corner, along, items))
+                found.append(_one_line_guide(job, corner, along, items, pin[1] if pin else None))
             except FabError as why:
                 problem = why
         if found:
@@ -1210,10 +1236,13 @@ def _line_guide(job: _Job, tags: Sequence[str], taken: Collection[str] = ()) -> 
     raise problem
 
 
-def _one_line_guide(job: _Job, c: _Corner, along: int, items: Sequence[Shot]) -> PlateGuide:
+def _one_line_guide(
+    job: _Job, c: _Corner, along: int, items: Sequence[Shot], pin: float | None = None
+) -> PlateGuide:
     """A guide whose longer side, parallel to the plate's first or second datum edge, is marked LINE."""
     work = as_drilled(job.part)
     points = [Point("+Z", *c.point(s.x, s.y, 0), s.hole, s.tag) for s in items]
+    points[0] = replace(points[0], pin=pin)
     chosen = choose_bushings(points, job.printer.clearance_press_mm)
     radii = [b.body / 2 + EDGE + LAND for b, _ in chosen]
     plate = [high - low for low, high in face_limits(work, c.face)]
@@ -1282,6 +1311,6 @@ def _longer(
 __all__ = [
     "DRILL_CLEARANCE", "OPPOSITE", "Shot", "Window", "clamps_reach", "drill_guides", "drill_needed",
     "drilled_by", "error_stack", "far_wall_error", "goes_through_both", "group_error", "group_guides",
-    "not_drilled", "place_error", "shafts_error", "shots", "split", "tube_variation", "turned_error",
-    "why_no_guide", "work_depth",
+    "not_drilled", "place_error", "placed_errors", "shafts_error", "shots", "split", "tube_variation",
+    "turned_error",     "why_no_guide", "work_depth",
 ]  # fmt: skip

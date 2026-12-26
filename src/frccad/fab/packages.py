@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import math
 import pickle
 import re
 import shutil
@@ -62,7 +63,7 @@ from frccad.export.bom import is_estimate
 from frccad.export.reports import ToolPart
 from frccad.fab.assembly_sheets import ASSEMBLY, assembly_sheets
 from frccad.fab.drawings import drawing, hole_cells, stock_lines, view_frame
-from frccad.fab.fits import PartUse, find_uses, part_key, tags_of
+from frccad.fab.fits import Loop, PartUse, find_uses, part_key, tags_of
 from frccad.fab.fixtures import MiterGuide, miter_guide
 from frccad.fab.guides import DrillGuide, PlateGuide, Setup, ShaftGuide, Style, TubeGuide
 from frccad.fab.index import Entry, Pictures, read_first
@@ -416,44 +417,65 @@ def _plan_guides(
         else:
             near += tags
     groups = _together(part, use, guides, far, skip, team)
-    leave = set(near).difference(*groups)  # a guide with a LINE takes no hole out of a pattern that is fine
-    by_line = group_guides(part, groups, skip=[*skip, *leave], team=team)
+    # A guide with a LINE takes no hole out of a pattern that is fine.
+    leave = set(near).difference(*(g.tags for g in groups))
+    by_line = _by_line(part, groups, [*skip, *leave], team)
     if by_line:
         made = [t for g in by_line for s in g.setups for t, _ in drilled_by(part, g, s)]
         guides, notes = _edge_guides(part, [*skip, *made], team, style)
     return [*guides, *by_line], notes
 
 
+@dataclass(frozen=True, slots=True)
+class _Group:
+    """Holes that one guide with a LINE drills. ``pin`` is a hole of another group that it is put on."""
+
+    tags: frozenset[str]
+    pin: str = ""
+
+
+def _by_line(
+    part: MadePart, groups: Sequence[_Group], skip: Sequence[str], team: TeamProfile
+) -> list[PlateGuide]:  # fmt: skip
+    return group_guides(
+        part, [sorted(g.tags) for g in groups], pins=[g.pin for g in groups], skip=skip, team=team
+    )
+
+
 def _together(
     part: MadePart, use: PartUse, guides: Sequence[DrillGuide], far: Sequence[list[str]], skip: list[str],
     team: TeamProfile,
-) -> list[list[str]]:  # fmt: skip
+) -> list[_Group]:  # fmt: skip
     """What each guide with a LINE drills: the groups ``far`` from every edge, and what must fit beside them.
 
     That is the posts of a gearbox's outer plate, which has a bearing for the same shaft, and the other shaft
-    of a belt or a chain that nothing can adjust. Each joins a group where one guide can still be made.
+    of a belt or a chain. Each joins a group where one guide can still be made. A row of rollers that is
+    longer than one guide gets more of them, each put on the last hole of the one before it.
     """
-    rows, groups = hole_table(part), [set(tags) for tags in far]
+    rows, groups = hole_table(part), [_Group(frozenset(tags)) for tags in far]
     places = [{tag for tag, _ in drilled_by(part, g, s)} for g in guides for s in g.setups]
     placed = set[str]().union(*places)
     posts = {holes: held for t in use.plan for holes, (_, held) in zip(t.groups, t.outer, strict=False)}
 
-    def joined(more: Sequence[int]) -> tuple[set[str], list[PlateGuide]]:
-        whole = set(tags_of(part, rows, more))
-        whole = whole.union(*(g for g in groups if g & whole))
-        return whole, group_guides(part, [sorted(whole)], skip=skip, team=team)
+    def joined(more: Sequence[int]) -> tuple[_Group, list[PlateGuide]]:
+        whole = frozenset(tags_of(part, rows, more))
+        new = _Group(whole.union(*(g.tags for g in groups if g.tags & whole)))
+        return new, _by_line(part, [new], skip, team)
 
-    def keep(whole: set[str]) -> None:
-        groups[:] = [*(g for g in groups if not g & whole), whole]
+    def keep(new: _Group) -> None:
+        groups[:] = [*(g for g in groups if not g.tags & new.tags), new]
 
     for holes, held in posts.items():
-        if any(g & set(tags_of(part, rows, holes)) for g in groups):
+        if any(g.tags & set(tags_of(part, rows, holes)) for g in groups):
             whole, guide = joined([*holes, *held])
             if guide:
                 keep(whole)
-    for loop in (x for x in use.loops if len(x.shafts) == 2):
-        a, b = (set(tags_of(part, rows, s)) for s in loop.shafts)
-        if any(place >= a | b for place in [*places, *groups]):
+    apart = list[tuple[Loop, frozenset[str], frozenset[str]]]()
+    # The longest first: one guide holds only its two shafts, and a short one can start from either.
+    long = sorted((x for x in use.loops if x.needs and len(x.shafts) == 2), key=lambda x: -_length(part, x))
+    for loop in long:
+        a, b = (frozenset(tags_of(part, rows, s)) for s in loop.shafts)
+        if any(place >= a | b for place in [*places, *(g.tags for g in groups)]):
             continue
         both = [i for s in loop.shafts for i in s]
         for more in ([*both, *(i for s in loop.shafts for i in posts.get(s, ()))], both):
@@ -464,7 +486,54 @@ def _together(
             ):
                 keep(whole)
                 break
-    return [sorted(g) for g in groups]
+        else:
+            apart.append((loop, a, b))
+    for loop, a, b in apart:
+        planned = [*guides, *_by_line(part, groups, skip, team)]  # a hole in both is drilled with the second
+        if shafts_error(part, planned, a, b, team) > min(loop.low, loop.high):
+            groups = _pinned(part, groups, loop, (a, b), skip, team)
+    return groups
+
+
+def _length(part: MadePart, loop: Loop) -> float:
+    """Between the middles of the holes for its two shafts, in mm."""
+    spots = [[(part.holes[i].x, part.holes[i].y) for i in shaft] for shaft in loop.shafts]
+    return math.dist(*([sum(v) / len(v) for v in zip(*s, strict=True)] for s in spots))
+
+
+def _pinned(
+    part: MadePart, groups: list[_Group], loop: Loop, shafts: tuple[frozenset[str], frozenset[str]],
+    skip: Sequence[str], team: TeamProfile,
+) -> list[_Group]:  # fmt: skip
+    """The groups, with that of one shaft put on the hole of the other, where this makes a loop fit.
+
+    A group that is too large for that gets a small guide before it, for the hole of its shaft alone.
+    """
+    a, b = shafts
+    for alone in (False, True):
+        for first, second in ((a, b), (b, a)):
+            there = next((g for g in groups if g.tags >= second), _Group(second))
+            if len(first) > 1 or there.pin or there.tags & first or (alone and len(second) > 1):
+                continue
+            rest, pinned = [g for g in groups if g is not there], [replace(there, pin=min(first))]
+            if alone:
+                pinned = [_Group(second, min(first)), _Group(there.tags - second, min(second))]
+            found = _in_turn([*rest, *pinned])
+            made = _by_line(part, found, skip, team)
+            if len(made) == len(rest) + len(pinned) and (
+                shafts_error(part, made, a, b, team) <= min(loop.low, loop.high)
+            ):
+                return found
+    return groups
+
+
+def _in_turn(groups: Sequence[_Group]) -> list[_Group]:
+    """Each group after the one that its pin is in. Those that wait for each other are left out."""
+    out, left = list[_Group](), list(groups)
+    while ready := [g for g in left if not g.pin or any(g.pin in o.tags for o in out)]:
+        out += ready
+        left = [g for g in left if g not in ready]
+    return out
 
 
 def _edge_guides(

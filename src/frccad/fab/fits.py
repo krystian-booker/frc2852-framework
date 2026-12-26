@@ -16,17 +16,17 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
-from frccad.calc.transmission import LoopError, fit_loop
+from frccad.calc.transmission import LoopError
 from frccad.checks.context import Context
 from frccad.checks.fastening import _Fastener, _Layer, _made, _study
-from frccad.checks.manufacturing import position_needed
-from frccad.checks.power import BELT_SLACK, BELT_TIGHT, CHAIN_SLACK, CHAIN_TIGHT, power_model
+from frccad.checks.manufacturing import position_needed, threads
+from frccad.checks.power import on_one_axis, power_model
 from frccad.core.assembly import Placed
-from frccad.core.features import MadePart, made
+from frccad.core.features import Hole, MadePart, made
 from frccad.core.frames import Frame, Vec3
 from frccad.core.part import Mirrored, Origin, Part
 from frccad.export.bom import hub_screws
@@ -34,10 +34,10 @@ from frccad.export.step import shop_number
 from frccad.fab.order import PRESSED_IN, gripped, on_shaft, put_on
 from frccad.fab.sheets import both
 from frccad.fab.shop import HoleRow, hole_table
+from frccad.generators.fastening import roomy_hole
 from frccad.parts.bearings import Bearing
 from frccad.parts.belts import Belt
 from frccad.parts.bought import BoughtPart
-from frccad.parts.elevator import Turnbuckle
 from frccad.parts.fasteners import HARDWARE, BlindRivet
 from frccad.parts.gussets import TubePlug
 from frccad.parts.rollers import RollerHub, RollerTube
@@ -87,16 +87,17 @@ class Through:
 
 @dataclass(frozen=True, slots=True)
 class Loop:
-    """A belt or a chain between two shafts that nothing can move, so only the holes set how tight it is."""
+    """A belt or a chain between two shafts. The holes that hold them have to suit it, or what tightens it."""
 
     name: str
     belt: bool
-    low: float  # mm that its shafts may be closer together than drawn
-    high: float  # mm that they may be further apart
-    needs: str  # the distance of the shafts, for somebody who measures it
-    shafts: tuple[
-        tuple[int, ...], ...
-    ]  # the holes here that hold each shaft. Only one, if another part has the other
+    low: float = 0.0  # mm that its shafts may be closer together than drawn
+    high: float = 0.0  # mm that they may be further apart
+    needs: str = ""  # the distance of the shafts, for somebody who measures it. "" when nobody knows it
+    # The holes here that hold each shaft. Only one, if another part has the other
+    shafts: tuple[tuple[int, ...], ...] = ()
+    by: str = ""  # the idler, cam or turnbuckle that can tighten it. "" when nothing can
+    play: float = 0.0  # mm that what is screwed on here can be pushed in its holes, for both shafts
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +139,7 @@ class _Mate:
     rank: tuple[Any, ...]
     threaded: bool
     diameter: float
+    roomy: bool = False  # its screw has as much room as in the holes for a gearbox
 
 
 def tags_of(part: MadePart, rows: Sequence[HoleRow], holes: Iterable[int]) -> list[str]:
@@ -180,11 +182,11 @@ def find_uses(ctx: Context) -> dict[tuple[str, str], PartUse]:
         p.path: first.setdefault(shop_number(whole(p.part)) or called(p.part), called(p.part))
         for p in study.parts
     }
-    bearings, fixed = [p for p in inside if isinstance(p.part, Bearing)], list(_fixed_loops(ctx))
+    bearings, run = [p for p in inside if isinstance(p.part, Bearing)], list(_loops(ctx))
     held = {}
     for p in (p for placed in groups.values() for p in placed):
         tried = _tried(p, at_hole)
-        held[p.path] = [[_holds(p, end, tried, at_hole, bearings) for end in ends] for _, ends in fixed]
+        held[p.path] = [[_holds(p, end, tried, at_hole, bearings) for end in ends] for _, ends in run]
     # The card of a part that holds both shafts says it. Without such a part, that of each one that holds one.
     whole_loops = {n for shafts in held.values() for n, two in enumerate(shafts) if all(two)}
     out = {}
@@ -194,8 +196,8 @@ def find_uses(ctx: Context) -> dict[tuple[str, str], PartUse]:
         holes = [_hole_use(placed, i, at_hole, inside, names) for i in range(len(base.holes))]
         marked = dict.fromkeys(m for p in placed for m in _marked(p, study.parts))
         loops = dict.fromkeys(
-            replace(loop, shafts=tuple(filter(None, two)))
-            for p in placed for n, ((loop, _), two) in enumerate(zip(fixed, held[p.path], strict=True))
+            replace(loop, shafts=tuple(filter(None, two)), play=_play(p, two, at_hole))
+            for p in placed for n, ((loop, _), two) in enumerate(zip(run, held[p.path], strict=True))
             if all(two) or (any(two) and n not in whole_loops)
         )  # fmt: skip
         out[key] = PartUse(
@@ -228,8 +230,7 @@ def whole(part: Part) -> Part:
 
 def _on(p: Placed, base: MadePart, index: int, axis: Frame) -> bool:
     """Whether a fastener is in this hole, and not in another one of the same size."""
-    offset, tilt = axis.axis_offset(p.frame @ _axis(p, base, index))
-    return offset < 0.3 and min(tilt, 180 - tilt) < 1
+    return on_one_axis(axis, p.frame @ _axis(p, base, index))
 
 
 def _starts(n: _Layer, base: MadePart, index: int, f: _Fastener) -> bool:
@@ -315,8 +316,13 @@ def _mates(f: _Fastener) -> list[_Mate]:
             rank = (FIRST.get(form, 4), -len(real.holes), shop_number(real), real.key)
         thread = p.path in tapped or bool(n.hole and n.hole.thread)
         if n.hole is not None or thread:
-            out.append(_Mate(p, rank, thread, n.hole.diameter if n.hole else 0.0))
+            out.append(_Mate(p, rank, thread, n.hole.diameter if n.hole else 0.0, _is_roomy(n.hole)))
     return out
+
+
+def _is_roomy(hole: Hole | None) -> bool:
+    screw = hole.for_fastener if hole and not hole.thread else None
+    return hole is not None and screw in threads() and hole.diameter > roomy_hole(screw).diameter - 0.01
 
 
 def _needs(f: _Fastener) -> list[float]:
@@ -329,27 +335,44 @@ def _needs(f: _Fastener) -> list[float]:
     return out
 
 
-def _fixed_loops(ctx: Context) -> Iterator[tuple[Loop, list[Frame]]]:
-    """Belts and chains between two shafts that nothing can move, each with its two shafts."""
+def _play(p: Placed, shafts: Iterable[Sequence[int]], at_hole: Mapping[tuple[str, int], object]) -> float:
+    """How far what is screwed on here, such as a gearbox, can be pushed in its holes, in mm."""
+    base = _made(p.part)
+    assert base is not None
+    rooms = [
+        [(position_needed(base.holes[i]) or 0.0) / 2 for i in s if (p.path, i) in at_hole] for s in shafts
+    ]
+    return round(sum(min(each, default=0.0) for each in rooms), 3)
+
+
+def _loops(ctx: Context) -> Iterator[tuple[Loop, list[_Axis]]]:
+    """Belts and chains between two shafts, each with those shafts."""
     model = power_model(ctx)
     for run in model.loops:
-        joined = [k.other(run.path).part for k in model.by_part[run.path]]
-        if len(run.wheels) != 2 or any(isinstance(p, Turnbuckle) for p in joined):
-            continue  # a third wheel, a cam or a turnbuckle takes up what the shafts are off
-        a, b = run.wheels
-        way = (b.x - a.x, b.y - a.y)
+        loop = Loop(run.path.rpartition("/")[2].replace("_", " "), isinstance(run.part, Belt))
+        ends = run.ends
         try:
-            more = fit_loop(run.wheels, run.part.nominal_length, 1, way)
-        except (LoopError, MissingDataError):
-            continue  # power.belt-length and power.chain-length report it
-        belt = isinstance(run.part, Belt)
-        tight, slack = (BELT_TIGHT, BELT_SLACK) if belt else (CHAIN_TIGHT, CHAIN_SLACK)
-        name, right = run.path.rpartition("/")[2].replace("_", " "), math.hypot(*way) + more
-        needs = f"{both(right - slack)} to {both(right + tight)}"
-        yield (
-            Loop(name, belt, round(slack - more, 3), round(tight + more, 3), needs, ()),
-            [end.frame for end in run.ends],
-        )
+            give = model.give(run)
+        except LoopError:
+            continue  # the checks on belts and chains say so
+        except MissingDataError:
+            pass  # the card says that nobody knows it
+        else:
+            ends, apart = [ends[i] for i in (give.first, give.second)], give.distance
+            loop = replace(
+                loop, low=round(give.closer, 3), high=round(give.apart, 3),
+                needs=f"{both(apart - give.closer)} to {both(apart + give.apart)}",
+                by=called(model.parts[give.by].part) if give.by else "",
+            )  # fmt: skip
+        yield loop, [_Axis(end.frame, model.holders(end)) for end in ends]
+
+
+@dataclass(frozen=True, slots=True)
+class _Axis:
+    """The axis that a wheel turns about."""
+
+    frame: Frame
+    holders: Mapping[str, str]  # by the path of a plate or a tube: the part on it that holds this axis
 
 
 def _tried(p: Placed, at_hole: dict[tuple[str, int], list[_Fastener]]) -> list[set[int]]:
@@ -366,16 +389,21 @@ def _tried(p: Placed, at_hole: dict[tuple[str, int], list[_Fastener]]) -> list[s
 
 
 def _holds(
-    p: Placed, shaft: Frame, tried: Sequence[set[int]], at_hole: dict[tuple[str, int], list[_Fastener]],
+    p: Placed, axis: _Axis, tried: Sequence[set[int]], at_hole: dict[tuple[str, int], list[_Fastener]],
     bearings: Sequence[Placed],
 ) -> tuple[int, ...]:  # fmt: skip
-    """The holes of a part that hold a shaft: those of its gearbox, or that of its bearing or its screw."""
+    """The holes of a part that hold an axis: those of its gearbox, of its bearing, or of its screws."""
     base = _made(p.part)
     assert base is not None
-    if around := next((holes for holes in tried if _comes_out(p, holes, shaft)), None):
+    holes, holder = range(len(base.holes)), axis.holders.get(p.path)
+    if holder is None:  # nothing joins a pulley to the motor whose shaft it sits on
+        around = next((holes for holes in tried if _comes_out(p, holes, axis.frame)), ())
         return tuple(sorted(around))
-    there = (i for i in range(len(base.holes)) if _on(p, base, i, shaft))
-    return tuple(i for i in there if at_hole.get((p.path, i)) or any(_is_in(p, base, i, b) for b in bearings))
+    screwed = [
+        i for i in holes for f in at_hole.get((p.path, i), []) if holder in {m.placed.path for m in _mates(f)}
+    ]
+    seated = [i for i in holes for b in bearings if b.path == holder and _is_in(p, base, i, b)]
+    return tuple(dict.fromkeys(screwed or seated))
 
 
 def _comes_out(p: Placed, holes: set[int], shaft: Frame) -> bool:
@@ -395,10 +423,16 @@ def _outer(
     p: Placed, holes: set[int], at_hole: dict[tuple[str, int], list[_Fastener]], names: dict[str, str],
     bearings: Sequence[Placed], parts: Sequence[Placed],
 ) -> tuple[str, tuple[int, ...]]:  # fmt: skip
-    """The plate that has a bearing for the shaft between these holes, and the holes here that hold it."""
+    """The plate that has a bearing for the shaft between these holes, and the holes here that hold it.
+
+    It can be this plate itself: the shaft of a shooter goes through the middle of a printed journal.
+    """
     base = _made(p.part)
     assert base is not None
-    for b in (b for b in bearings if _comes_out(p, holes, b.frame)):
+    around = [b for b in bearings if _comes_out(p, holes, b.frame)]
+    if own := [i for i in range(len(base.holes)) for b in around if _is_in(p, base, i, b)]:
+        return names[p.path], tuple(own)
+    for b in around:
         for q in parts:
             plate = _made(q.part)
             if q.path == p.path or plate is None or plate.stock().get("form") != "sheet":
@@ -516,7 +550,8 @@ def _who_leads(path: str, mates: list[_Mate]) -> list[tuple[str, _Mate]]:
         return []
     first = min(mates, key=lambda m: (m.threaded, m.rank))
     if first.placed.path != path and not first.threaded:
-        return [("through", first)]
+        fits = first.rank[0] == 0 and any(m.roomy for m in mates if m.placed.path == path)
+        return [("try" if fits else "through", first)]  # a printed guide drills roomy holes well enough
     ready = [m for m in others if m.threaded and m.rank[0] == 0]
     return [("try", ready[0])] if ready else [("first", m) for m in others]
 
