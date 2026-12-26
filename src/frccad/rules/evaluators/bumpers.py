@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from typing import Any
 
 from frccad.checks.findings import Finding, Method, Severity, error, info, unresolved, warning
-from frccad.rules.bumpers import CORNER_STEP, BumperMap, Cut, Gap
+from frccad.rules.bumpers import JOINT_GAP, BumperMap, Cut, Gap, Section, Stretch
 from frccad.rules.limits import Limit, at_least, at_most
 from frccad.rules.registry import evaluator
 from frccad.rules.robot import RobotView, paths
@@ -17,9 +18,21 @@ SAMPLED = (
 MODELLED = "It measures the foam as drawn. Real foam is cut, bent and compressed when the cover goes on."
 
 
+HOLES = "A hole in the backing that only one cut meets, such as a bolt hole, is not reported."
+
+
 def _place(m: BumperMap, side: int, t: float) -> dict:
     x, y = m.sides[side].point(t)
     return {"at": (x, y, sum(m.robot.zone) / 2)}
+
+
+def _inches(stretch: Stretch) -> str:
+    low, high = stretch
+    return f"{to_inch(low):.2f} to {to_inch(high):.2f} in above the floor"
+
+
+def _tallest(stretches: Iterable[tuple[Cut, Stretch]]) -> tuple[Cut, Stretch] | None:
+    return max(stretches, key=lambda found: found[1][1] - found[1][0], default=None)
 
 
 @evaluator("bumper_coverage", Method.MESH, limits=[MODELLED])
@@ -83,14 +96,21 @@ def _corner_cover(m: BumperMap, gap: Gap, corner: Limit) -> Iterator[Finding]:
 @evaluator(
     "bumper_section",
     Method.MESH,
-    limits=[MODELLED, SAMPLED, "It does not check the foam type, the cloth cover or the fastening."],
+    limits=[
+        MODELLED,
+        SAMPLED,
+        HOLES,
+        "Stacked round pieces are less deep where they touch, which is legal. A notch no taller than such a "
+        "hollow is not reported.",
+        "It does not check the foam type, the cloth cover or the fastening.",
+    ],
 )
 def bumper_section(
     robot: RobotView, *, padding_depth: Limit, padding_height: Limit, backing_height: Limit
 ) -> Iterator[Finding]:
     """Any vertical cut shows enough foam, with a backing behind it."""
     m = robot.bumper_map
-    foam, backed = m.extents("padding"), m.extents("backing")
+    foam, backed = m.sections("padding"), m.sections("backing")
     if not foam:
         yield unresolved(
             "no foam is in front of the perimeter at bumper height", fix="check where the bumpers are"
@@ -100,21 +120,60 @@ def bumper_section(
         yield unresolved(
             "no part is tagged as bumper backing", fix="add tags={'bumper_backing'} to the plywood"
         )
-    elif bare := [c for c, _ in foam if c.backing is None]:
-        yield error(
-            f"the foam has no backing behind it at {len(bare)} of {len(foam)} cuts, first on the "
-            f"{m.sides[bare[0].side].name} side, {to_inch(bare[0].t):.1f} in from its start",
-            *paths(m.padding),
-            fix="extend the backing behind all of the foam",
-            **_place(m, bare[0].side, bare[0].t),
-        )
+    else:
+        yield from _support(m, foam)
     cut, size = min(foam, key=lambda f: f[1].depth)
     yield _at_cut(m, cut, "the foam depth", size.depth, padding_depth, "use thicker foam")
+    if not (padding_depth.none or padding_depth.unknown):
+        least, zone = padding_depth.at_inspection, robot.zone_at_inspection
+        whole = [(c, size) for c, size in foam if not size.voids]  # an empty stretch fails on its height
+        if found := _tallest((c, s) for c, size in whole for s in size.shallow(least, *zone)):
+            cut, stretch = found
+            yield error(
+                f"on the {m.sides[cut.side].name} side the foam is less than {padding_depth.show(least)} "
+                f"deep from {_inches(stretch)}",
+                *paths(m.padding),
+                fix="make the foam as deep there as in the rest of the bumper zone",
+                **_place(m, cut.side, cut.t),
+            )
     cut, size = min(foam, key=lambda f: f[1].height)
-    yield _at_cut(m, cut, "the foam height", size.height, padding_height, "use taller foam")
+    yield _at_cut(m, cut, "the foam height", size.height, padding_height, "use taller foam, in one piece")
     if backed:
         cut, size = min(backed, key=lambda b: b[1].height)
-        yield _at_cut(m, cut, "the backing height", size.height, backing_height, "cut taller backing")
+        yield _at_cut(
+            m, cut, "the backing height", size.height, backing_height, "cut taller backing, in one piece"
+        )
+
+
+def _support(m: BumperMap, foam: list[tuple[Cut, Section]]) -> Iterator[Finding]:
+    """The backing is behind all of the foam and touches it."""
+    faults: dict[str, list[tuple[Cut, float]]] = {"none": [], "away": [], "over": []}
+    for cut, size in foam:
+        if (back := cut.backing) is None:
+            faults["none"].append((cut, 0.0))
+            continue
+        away = size.inner - back.outer
+        over = max(size.top - back.top, back.bottom - size.bottom)
+        if away > m.bridge:
+            faults["away"].append((cut, away))
+        if over > m.bridge:
+            faults["over"].append((cut, over))
+    says = {
+        "none": ("the foam has no backing behind it", "extend the backing behind all of the foam"),
+        "away": ("the foam stands {} in off the backing", "move the foam against the backing"),
+        "over": ("the foam reaches {} in past the backing", "make the backing as tall as the foam"),
+    }
+    for kind, found in faults.items():
+        if found:
+            cut, worst = max(found, key=lambda f: f[1])
+            text, fix = says[kind]
+            yield error(
+                f"{text.format(f'{to_inch(worst):.2f}')} at {len(found)} of {len(foam)} cuts, such as on the "
+                f"{m.sides[cut.side].name} side, {to_inch(cut.t):.1f} in from its start",
+                *paths(m.padding),
+                fix=fix,
+                **_place(m, cut.side, cut.t),
+            )
 
 
 def _at_cut(m: BumperMap, cut: Cut, what: str, measured: float, limit: Limit, fix: str) -> Finding:
@@ -152,7 +211,7 @@ def bumper_hard_parts(robot: RobotView, *, limit: Limit, padding_beyond: Limit) 
     yield at_most(
         "the furthest hard part of the bumpers", far, limit, part.path, fix="move it closer to the frame"
     )
-    if foam := m.extents("padding"):
+    if foam := m.sections("padding"):
         cut, thinnest = min(foam, key=lambda f: f[1].outer)
         yield at_least(
             "the foam beyond the furthest hard part",
@@ -171,18 +230,19 @@ def bumper_hard_parts(robot: RobotView, *, limit: Limit, padding_beyond: Limit) 
         MODELLED,
         SAMPLED,
         "Heights are for the wheels as drawn. Tread wear, soft carpet and a leaning robot change them.",
-        "Space between stacked round foam pieces is not reported.",
+        HOLES,
+        "The hollows on the inner and outer face of stacked round foam pieces are not reported.",
     ],
 )
 def bumper_zone(robot: RobotView, *, bottom: Limit, top: Limit) -> Iterator[Finding]:
     """Foam and backing fill the bumper zone from bottom to top."""
     m = robot.bumper_map
-    for what, extents in {"foam": m.extents("padding"), "backing": m.extents("backing")}.items():
-        if not extents:
+    for what, sections in {"foam": m.sections("padding"), "backing": m.sections("backing")}.items():
+        if not sections:
             yield unresolved(f"no bumper {what} was found to measure", fix=f"tag the {what}")
             continue
-        low_cut, low = max(extents, key=lambda e: e[1].bottom)
-        high_cut, high = min(extents, key=lambda e: e[1].top)
+        low_cut, low = max(sections, key=lambda e: e[1].bottom)
+        high_cut, high = min(sections, key=lambda e: e[1].top)
         yield at_most(
             f"the bottom of the bumper {what}",
             low.bottom,
@@ -197,6 +257,31 @@ def bumper_zone(robot: RobotView, *, bottom: Limit, top: Limit) -> Iterator[Find
             fix="raise the bumper, or make it taller",
             **_place(m, high_cut.side, high_cut.t),
         )
+        inside = [
+            (cut, (max(a, bottom.value), min(b, top.value)))
+            for cut, size in sections
+            for a, b in size.voids
+            if a < top.value and b > bottom.value
+        ]
+        if found := _tallest(inside):
+            cut, void = found
+            where = f"the bumper {what} on the {m.sides[cut.side].name} side"
+            yield _void(m, where, void, f"make the {what} in one piece", **_place(m, cut.side, cut.t))
+
+
+def _void(m: BumperMap, where: str, void: Stretch, fix: str, **more: Any) -> Finding:
+    """Empty space where bumper must be. Inside the inspection tolerance it is a warning."""
+    size = void[1] - void[0]
+    make = error if size > m.bridge else warning
+    return make(
+        f"{where} has {to_inch(size):.2f} in of empty space, from {_inches(void)}; the whole bumper zone "
+        "must be filled",
+        fix=fix,
+        measured=size,
+        limit=0.0,
+        unit="mm",
+        **more,
+    )
 
 
 @evaluator(
@@ -217,15 +302,19 @@ def bumper_corners(robot: RobotView, *, limit: Limit) -> Iterator[Finding]:
         found.append(
             at_least(f"the foam at the {c.name} corner", c.padding, limit, fix="fill it with foam", **at)
         )
-        zone = f"{to_inch(robot.zone[0]):g} to {to_inch(robot.zone[1]):g} in"
-        low, high = robot.zone_at_inspection
-        if c.padding > 0 and (c.bottom > low + CORNER_STEP or c.top < high - CORNER_STEP):
+        if voids := [v for s in c.sections for v in s.thin(JOINT_GAP, *robot.zone)]:
+            worst = max(voids, key=lambda v: v[1] - v[0])
+            found.append(
+                _void(m, f"the {c.name} corner", worst, "fill the corner with foam to full height", **at)
+            )
+        elif not (limit.none or limit.unknown) and (
+            thin := [v for s in c.sections for v in s.shallow(limit.at_inspection, *robot.zone_at_inspection)]
+        ):
             found.append(
                 error(
-                    f"the {c.name} corner holds foam only from {to_inch(c.bottom):.1f} to "
-                    f"{to_inch(c.top):.1f} in "
-                    f"above the floor, not over the whole zone ({zone})",
-                    fix="fill the corner to full height",
+                    f"the foam at the {c.name} corner is less than {limit.show(limit.at_inspection)} deep "
+                    f"from {_inches(max(thin, key=lambda v: v[1] - v[0]))}",
+                    fix="fill the corner with foam to full depth",
                     **at,
                 )
             )
