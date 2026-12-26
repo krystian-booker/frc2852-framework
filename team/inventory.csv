@@ -1,0 +1,51 @@
+component_id,part_number,variants,description,manufacturer,state,quantity,reserved,min_spares,location,condition,unit_cost,currency,supplier,lead_time_days,counted_on,note
+stock.tube-1x2x0.125-6061-t6,,,"1 x 2 in aluminium tube, 1/8 in wall",,commonly_stocked,,,,,,,,,,,Brief section 2: the main structural material is believed to be 1 x 2 in. Wall and alloy are not confirmed.
+stock.tube-1x2x0.0625-6061-t6,,,"1 x 2 in aluminium tube, 1/16 in wall",,commonly_stocked,,,,,,,,,,,Brief section 2: the main structural material is believed to be 1 x 2 in. Wall and alloy are not confirmed.
+stock.hex-0.5-7075-t6,,,1/2 in hex shaft bar,,commonly_stocked,,,,,,,,,,,Brief section 2: the team uses 1/2 in hex. Alloy and bar length are not confirmed.
+,,,Aluminium sheet,,commonly_stocked,,,,,,,,,,,"Brief section 2: available, use sparingly. Thickness, alloy and sheet size are not stated."
+,,,Polycarbonate sheet,,commonly_stocked,,,,,,,,,,,Brief section 2: available. Thickness and sheet size are not stated.
+rev.compliant-wheels,,,Compliant wheels,,commonly_stocked,,,,,,,,,,,"Brief section 22. Various diameters, widths and hardnesses. Brand not stated."
+wcp.flex-wheels,,,Compliant wheels,,commonly_stocked,,,,,,,,,,,"Brief section 22. Various diameters, widths and hardnesses. Brand not stated."
+ttb.squish-wheels,,,Compliant wheels,,commonly_stocked,,,,,,,,,,,"Brief section 22. Various diameters, widths and hardnesses. Brand not stated."
+andymark.compliant-wheels,,,Compliant wheels,,commonly_stocked,,,,,,,,,,,"Brief section 22. Various diameters, widths and hardnesses. Brand not stated."
+wcp.colson-wheels,,,Colson wheels,,commonly_stocked,,,,,,,,,,,Brief section 22. Sizes and source not stated.
+colson.performa,,,Colson wheels,,commonly_stocked,,,,,,,,,,,Brief section 22. Sizes and source not stated.
+rev.omni-wheels,,,Omni wheels,,commonly_stocked,,,,,,,,,,,Brief section 22. Brand and sizes not stated.
+sds.4in-brass-flywheel,,,SDS brass flywheels,,in_stock_unknown_quantity,,,,,,,,,,,Brief section 22. Size not stated; the catalog lists only the 4 in one.
+,,,Rollers,,commonly_stocked,,,,,,,,,,,"Brief section 22. Various diameters, lengths and materials. Brand not stated."
+,,,Wheel hubs and mounting hardware,,commonly_stocked,,,,,,,,,,,Brief section 22. Common types. Brand not stated.
+rev.maxplanetary-base-kit,,,REV MAXPlanetary gearboxes,,in_stock_unknown_quantity,,,,,,,,,,,Brief section 22. Extensive access.
+rev.maxplanetary-cartridge,,,REV MAXPlanetary cartridges,,in_stock_unknown_quantity,,,,,,,,,,,"Brief section 22. Nearly all options, so check for this ratio."
+rev.maxplanetary-brake-cartridge,,,REV MAXPlanetary brake,,commonly_stocked,,,,,,,,,,,"Brief section 22. The team has nearly all options, but this one is not named."
+rev.maxplanetary-output-stage,,,REV MAXPlanetary hex output,,commonly_stocked,,,,,,,,,,,"Brief section 22. The team has nearly all options, but this one is not named."
+rev.maxplanetary-universal-input-v1,,,REV MAXPlanetary input stage V1,,commonly_stocked,,,,,,,,,,,"Brief section 22. The team has nearly all options, but this one is not named."
+rev.maxplanetary-universal-input-v2,,,REV MAXPlanetary input stage V2,,commonly_stocked,,,,,,,,,,,"Brief section 22. The team has nearly all options, but this one is not named."
+rev.maxplanetary-vortex-input-kit,,,REV MAXPlanetary NEO Vortex input,,commonly_stocked,,,,,,,,,,,"Brief section 22. The team has nearly all options, but this one is not named."
+rev.maxplanetary-neo-2-input-kit,,,REV MAXPlanetary NEO 2.0 input,,commonly_stocked,,,,,,,,,,,"Brief section 22. The team has nearly all options, but this one is not named."
+rev.maxplanetary-neo-550-input-kit,,,REV MAXPlanetary NEO 550 input,,commonly_stocked,,,,,,,,,,,"Brief section 22. The team has nearly all options, but this one is not named."
+rev.maxplanetary-input-coupler,,,REV MAXPlanetary input couplers,,commonly_stocked,,,,,,,,,,,"Brief section 22. The team has nearly all options, but this one is not named."
+rev.maxplanetary-maxspline-output-coupler,,,REV MAXPlanetary MAXSpline output,,commonly_stocked,,,,,,,,,,,"Brief section 22. The team has nearly all options, but this one is not named."
+rev.maxplanetary-hardware,,,REV MAXPlanetary assembly screws,,commonly_stocked,,,,,,,,,,,"Brief section 22. The team has nearly all options, but this one is not named."
+category:belt,,,Timing belts,,commonly_stocked,,,,,,,,,,,Brief section 22. Substantial inventory. Brands and sizes not stated.
+category:pulley,,,Timing pulleys,,commonly_stocked,,,,,,,,,,,Brief section 22. Substantial inventory. Brands and sizes not stated.
+category:chain,,,Roller chain,,commonly_stocked,,,,,,,,,,,Brief section 22. Substantial inventory. Brands and sizes not stated.
+category:sprocket,,,Sprockets,,commonly_stocked,,,,,,,,,,,Brief section 22. Substantial inventory. Brands and sizes not stated.
+category:gear,,,Spur gears,,commonly_stocked,,,,,,,,,,,Brief section 22. Substantial inventory. Brands and sizes not stated.
+rev.half-hex-shaft-collar,,,1/2 in hex shaft collars,,commonly_stocked,,,,,,,,,,,Brief section 22. Substantial inventory. Brand not stated.
+,,,Common transmission hardware,,commonly_stocked,,,,,,,,,,,Brief section 22. Not itemised.
+unbrako.socket-head-cap-screw-inch,,10-32,10-32 socket head screws,,commonly_stocked,,,,,,,,,,,"Brief section 22. Substantial inventory of 10-32 bolts and nuts. Head types, nut types and lengths not stated."
+unbrako.button-head-cap-screw-inch,,10-32,10-32 button head screws,,commonly_stocked,,,,,,,,,,,"Brief section 22. Substantial inventory of 10-32 bolts and nuts. Head types, nut types and lengths not stated."
+unbrako.flat-head-cap-screw-inch,,10-32,10-32 flat head screws,,commonly_stocked,,,,,,,,,,,"Brief section 22. Substantial inventory of 10-32 bolts and nuts. Head types, nut types and lengths not stated."
+generic.hex-nut-inch,,10-32,10-32 hex nuts,,commonly_stocked,,,,,,,,,,,"Brief section 22. Substantial inventory of 10-32 bolts and nuts. Head types, nut types and lengths not stated."
+generic.nylon-locknut-inch,,10-32,10-32 nylon locknuts,,commonly_stocked,,,,,,,,,,,"Brief section 22. Substantial inventory of 10-32 bolts and nuts. Head types, nut types and lengths not stated."
+,,,Other common imperial and metric fasteners,,commonly_stocked,,,,,,,,,,,Brief section 22. Available. Sizes not stated.
+rev.through-bore-encoder-v1,,,REV Through Bore Encoder,,commonly_stocked,,,,,,,,,,,Brief section 22. Version not stated.
+rev.through-bore-encoder-v2,,,REV Through Bore Encoder,,commonly_stocked,,,,,,,,,,,Brief section 22. Version not stated.
+rev.touch-sensor,,,Mechanical limit switches,,commonly_stocked,,,,,,,,,,,Brief section 22. Brand not stated.
+adafruit.beam-break-5mm,,,Beam break sensors,,commonly_stocked,,,,,,,,,,,Brief section 22. Brand not stated.
+,,,Proximity sensors,,commonly_stocked,,,,,,,,,,,Brief section 22. Type and brand not stated.
+,,,Other common FRC sensors,,commonly_stocked,,,,,,,,,,,Brief section 22. Not itemised.
+category:rope,,,String and rope,,commonly_stocked,,,,,,,,,,,Brief section 22. Materials and sizes not stated.
+category:spring,,,Constant-force springs,,commonly_stocked,,,,,,,,,,,Brief section 22. Forces and lengths not stated. The catalog lists only constant-force springs.
+,,,Extension springs,,commonly_stocked,,,,,,,,,,,Brief section 22. Sizes not stated.
+,,,Compression springs,,commonly_stocked,,,,,,,,,,,Brief section 22. Sizes not stated.

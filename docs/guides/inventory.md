@@ -1,0 +1,155 @@
+# Inventory, part lists and exported files
+
+The **catalog** says a part exists. The **inventory** says whether the team has one. They are kept apart, so
+a part in the catalog is never assumed to be on the shelf.
+
+Nothing here buys, reserves or changes stock. The reports are advice.
+
+## The inventory file
+
+`team/inventory.csv` has one row per item. Open it in a spreadsheet or a text editor.
+
+| Column | Meaning |
+|---|---|
+| `component_id` | the catalog id, or one of the special ids below; leave it empty for something not in the catalog |
+| `part_number` | one size or version; leave it empty to cover all of them |
+| `variants` | for items without part numbers: the sizes covered, such as `10-32;1/4-20` |
+| `description` | needed when there is no `component_id` |
+| `manufacturer`, `supplier`, `location`, `note` | text |
+| `state` | see below; the only column every row needs |
+| `quantity` | single pieces that someone counted |
+| `reserved` | pieces promised to something else |
+| `min_spares` | pieces to keep after the robot is built |
+| `condition` | `new`, `used`, `damaged` or `unknown`; damaged parts are not counted as usable |
+| `unit_cost`, `currency` | cost to replace one piece, such as `12.50` and `CAD` |
+| `lead_time_days` | days from order to arrival |
+| `counted_on` | date of the count, `2027-01-15` |
+
+**Count pieces, not packs.** A full 4-pack of wheels is 4. A raw bar or sheet is 1.
+
+### States
+
+| State | Use it when | Rank |
+|---|---|---|
+| `in_stock_verified_quantity` | someone counted them; needs a `quantity` | `IN_STOCK` 0 if enough are free, otherwise `PURCHASE` 3 |
+| `in_stock_unknown_quantity` | the team has this product, but nobody counted | `LIKELY` 1 |
+| `commonly_stocked` | the team keeps this kind of thing; this exact one needs checking | `COMMON` 2 |
+| `available_to_purchase` | it must be bought | `PURCHASE` 3 |
+| `special_order` | it can be had, but slowly | `SPECIAL_ORDER` 4 |
+| `unknown`, or no row at all | nobody has recorded it | `UNKNOWN` 5 |
+| `unavailable` | it cannot be had | `UNAVAILABLE` 6 |
+| `prohibited` | the team or the rules do not allow it | `PROHIBITED` 7 |
+
+A lower rank is easier to get. Plain words such as `In stock, unknown quantity` are accepted.
+
+### Special ids
+
+- `stock.tube-1x2x0.125-6061-t6` is raw stock. The cut list prints the id for every bar it needs. Copy it from there.
+  Roller tube and other stock with its own catalog entry keeps its catalog id.
+- `category:belt` covers every belt that has no row of its own.
+
+When several rows fit, the most specific wins: part number, then component, then category. A `prohibited` row for
+a component always wins. `REV-21-2029` and `REV-21-2029-PK4` count as the same part.
+
+### Changing it
+
+Edit the file, then check it:
+
+```python
+from frccad.inventory import load_inventory
+
+print(load_inventory().problems())  # rows that match nothing in the catalog, or reserve too many
+```
+
+Loading stops at bad rows and lists all of them with their line numbers. To convert between CSV and JSON, load
+one and save the other: `save_inventory(load_inventory(), Path("out/inventory.json"))`.
+
+### What the file says today
+
+It holds only what the project brief states, and **it has no counts**. Each note says what the brief leaves out,
+such as a brand or an alloy. Motors, motor controllers, the MK4i modules and SystemCore have no rows: the brief
+names them as the plan for the robot and does not say the team owns them. The first shop count should add them.
+
+## Asking about one part
+
+```python
+from frccad.inventory import Rank, availability
+
+rank = availability("rev.compliant-wheels", "REV-21-2029-PK4", quantity=6)
+if rank <= Rank.COMMON:
+    ...  # worth looking on the shelf first
+```
+
+Selectors use the rank to prefer what the team already has.
+
+## Connecting another system
+
+Write a class with a `name` and a `read` method that returns an `Inventory`. Pass the result as `inventory=`.
+
+```python
+from frccad.inventory import inventory_from_rows
+
+
+class ShopApp:
+    name = "shop app"
+
+    def read(self):
+        rows = fetch_from_the_app()  # your code
+        return inventory_from_rows(
+            (
+                {"component_id": r["sku"], "state": "in_stock_verified_quantity", "quantity": r["count"]}
+                for r in rows
+            ),
+            self.name,
+        )
+
+
+report = procurement_report(robot, inventory=ShopApp().read())
+```
+
+There is no write method on purpose.
+
+## Lists and reports
+
+```python
+from pathlib import Path
+from frccad.export.reports import procurement_report, write_reports
+
+print(procurement_report(robot, robots=2).to_text())
+write_reports(robot, Path("out/lists"))
+```
+
+`write_reports` writes the bill of materials, cut list, print list, hardware list, mass by subsystem and
+procurement report.
+
+- **An unknown mass, price or order number is written as `unknown`** and named in the totals. It is never zero.
+- **Currencies are not converted**, because no exchange rate is known. Totals stay apart.
+- **"At least"** in front of a price means the catalog has only a starting price for the family.
+- **Things sold by length**, such as rope, chain and wire, have no total price. Work out how many rolls you need.
+- **The cut list** loses one saw kerf to square each bar and one after each piece. The kerf is an assumption until
+  someone measures the blade. Pass `kerf_mm=` once it is known.
+- **Sheet parts are listed with their blank size, but not arranged on sheets.** The team profile has no sheet sizes.
+- **Substitutes** are offered only where every size that matters is known and equal. Someone must still check them.
+
+## Files for other programs
+
+```python
+from frccad.export.reports import write_part_files
+from frccad.export.step import write_step
+
+print(write_step(robot, Path("out/robot.step")).describe())
+write_part_files(robot, Path("out/parts"))  # one file per part the team makes or prints
+```
+
+| Format | Use it for | What it leaves out |
+|---|---|---|
+| STEP | another CAD program | parameters, joints, fits, threads, materials |
+| 3MF | 3D printing | exact curves, infill, supports, print direction |
+| STL | slicers without 3MF | the same, and also units, name and colour |
+| DXF | full-size templates and ordered plates | thickness and depth, except as notes |
+
+Each export returns a list of what the file leaves out. Every file is checked before it is kept: STEP and DXF are
+read back and compared with the design, and meshes must be closed and have the right volume. The same design
+always gives the same file, byte for byte.
+
+A DXF shows the plate from its `top` face. Measure the 100 mm line on a printed copy before using it.
