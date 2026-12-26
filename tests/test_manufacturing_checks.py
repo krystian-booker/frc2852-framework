@@ -1,0 +1,268 @@
+"""Manufacturing checks: a sound part passes, and each planted fault is found by the right check."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import SimpleNamespace
+from typing import Any, ClassVar
+
+import pytest
+
+from frccad.checks import manufacturing
+from frccad.checks.context import Context
+from frccad.checks.findings import Finding, run_checks
+from frccad.checks.manufacturing import Circle, drill_for, face_outline, thinnest_wall, thread
+from frccad.core.assembly import Assembly
+from frccad.core.features import Process
+from frccad.core.frames import Frame
+from frccad.core.interfaces import Hole, Interface
+from frccad.core.part import LOD, Origin, Part
+from frccad.parts.stock import HexShaft, Plate, RectTube
+from frccad.team.profile import TeamProfile, load_profile
+from frccad.units import inch
+from frccad.values import MissingDataError
+
+NINE = Hole(inch(0.196), for_fastener="10-32")
+LOOSE = Hole(inch(0.257), for_fastener="10-32")
+
+
+REAL_DRILL_LENGTHS = manufacturing.drill_lengths
+
+
+@pytest.fixture(autouse=True)
+def _drill_lengths(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A 13/64 in jobber drill for every size: 2 7/16 in flute and 3 5/8 in overall (AutomationDirect)."""
+    monkeypatch.setattr(manufacturing, "drill_lengths", lambda d: (inch(2.4375), inch(3.625)))
+
+
+def look(*parts: Part, team: TeamProfile | None = None) -> list[Finding]:
+    bench = Assembly("bench")
+    for i, p in enumerate(parts):
+        bench.add(p, f"p{i}", at=Frame.at(y=300 * i))
+    report = run_checks(Context(bench, team=team or load_profile()), only=["manufacturing"])
+    return report.findings()
+
+
+def bad(findings: list[Finding], severity: str = "error") -> set[str]:
+    return {f.check.removeprefix("manufacturing.") for f in findings if f.severity.value == severity}
+
+
+@dataclass(eq=False, kw_only=True)
+class Shell(Part):
+    """A printed cup with a wall of a chosen thickness."""
+
+    wall: float
+    size: float = 30.0
+
+    default_origin: ClassVar[Origin] = Origin.PRINTED
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        return {}
+
+    def build(self, lod: LOD) -> Any:
+        from build123d import Box, Pos
+
+        return Box(self.size, self.size, self.size) - Pos(0, 0, 4) * Box(
+            self.size - 2 * self.wall, self.size - 2 * self.wall, self.size
+        )
+
+
+def good_tube() -> RectTube:
+    t = RectTube(length=inch(20), part_id="G-1")
+    t.drill("top", inch(1), 0, LOOSE, through="wall")
+    t.drill("left", inch(3), inch(0.5), LOOSE, through="wall")
+    return t
+
+
+def test_sound_parts_raise_no_errors_or_warnings() -> None:
+    plate = Plate(thickness=inch(0.25), size=(80, 60))
+    plate.drill("top", -20, 0, LOOSE)
+    findings = look(good_tube(), plate, HexShaft(length=inch(10)), Shell(wall=3))
+    assert not bad(findings)
+    assert not bad(findings, "warning"), [f.message for f in findings]
+
+
+def test_process_the_team_does_not_have() -> None:
+    t = good_tube()
+    t.drill("top", inch(5), 0, LOOSE, through="wall", process=Process.CNC_MILL)
+    findings = look(t)
+    assert bad(findings) == {"process"}
+    assert any("cnc mill" in f.message for f in findings)
+
+
+def test_stock_that_is_not_on_the_rack_or_too_long() -> None:
+    assert "stock" in bad(look(RectTube(length=300, wall=inch(0.25), width=inch(1.5))))
+    longest = max(s.length_in for s in load_profile().stock.tube)
+    assert "stock" in bad(look(RectTube(length=inch(longest + 1))))
+    assert "stock" in bad(look(HexShaft(length=300, across_flats=inch(0.375))))
+    assert "stock" in bad(look(Plate(thickness=9.0, size=(50, 50))))
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "severity"),
+    # A 0.196 in hole wants 0.392 in from its centre to an edge, and must have 0.294 in.
+    [(0.40, 0.0, None), (0.35, 0.0, "warning"), (0.25, 0.0, "error"), (19.75, 0.0, "error")],
+)
+def test_hole_too_near_an_end(x: float, y: float, severity: str | None) -> None:
+    t = RectTube(length=inch(20))
+    t.drill("top", inch(x), inch(y), NINE, through="wall")
+    findings = [f for f in look(t) if f.check == "manufacturing.hole-edge"]
+    if severity is None:
+        assert not findings
+    else:
+        assert severity in {f.severity.value for f in findings}
+        assert findings[0].measured == pytest.approx(min(inch(x), inch(20 - x)), abs=0.01)
+
+
+def test_hole_too_near_the_corner_of_a_tube() -> None:
+    def severity(y: float) -> set[str]:
+        t = RectTube(length=inch(20))
+        t.drill("top", inch(5), inch(y), NINE, through="wall")
+        return {f.severity.value for f in look(t) if "corner of the tube" in f.message}
+
+    # The face ends 0.5 in from its middle. The hole wants 0.294 in from there, and a sliver of less than
+    # 1.5 mm (0.059 in) outside the hole is an error: 0.5 - 0.098 - 0.059 = 0.343 in.
+    assert severity(0.20) == set()
+    assert severity(0.25) == {"warning"}
+    assert severity(0.35) == {"error"}
+    middle = RectTube(length=inch(20))
+    middle.drill("top", inch(5), 0, LOOSE, through="wall")  # a 1/4 in screw on a 1 in face is normal practice
+    assert not [f for f in look(middle) if f.check == "manufacturing.hole-edge"]
+
+
+def test_hole_too_near_a_corner_or_a_slanted_edge_of_a_plate() -> None:
+    triangle = Plate(thickness=inch(0.25), outline=((0, 0), (80, 0), (0, 80)))
+    # (35, 35) is far from both straight sides but 10 / sqrt(2) = 7.07 mm from the slanted one.
+    triangle.drill("top", 35, 35, NINE)
+    (finding,) = [f for f in look(triangle) if f.check == "manufacturing.hole-edge"]
+    assert finding.severity.value == "error"  # 1.5 x 4.98 = 7.47 mm is the least
+    assert finding.measured == pytest.approx(10 / math.sqrt(2), abs=0.01)
+    outside = Plate(thickness=inch(0.25), outline=((0, 0), (80, 0), (0, 80)))
+    outside.drill("top", 41.5, 41.5, NINE)
+    assert "hole-edge" in bad(look(outside))
+
+
+def test_holes_too_near_each_other_are_reported_once() -> None:
+    t = RectTube(length=inch(10))
+    t.drill("left", 100, 0, NINE, through="wall")
+    t.drill("left", 106, 0, NINE, through="wall")  # 6.00 - 4.98 = 1.02 mm of metal between them
+    close = [f for f in look(t) if "next hole" in f.message]
+    assert len(close) == 1
+    assert close[0].severity.value == "error"
+    assert close[0].measured == pytest.approx(6 - inch(0.196), abs=0.01)
+
+
+@pytest.mark.parametrize("dx", [-9.0, 9.0])
+def test_hole_inside_a_larger_hole_is_found_on_either_side(dx: float) -> None:
+    """Found with random parts: a swallowed hole leaves no edge, and was missed on one side."""
+    plate = Plate(thickness=inch(0.25), size=(100, 80))
+    plate.drill("top", 0, 0, inch(1.125), reason="clearance")
+    plate.drill("top", dx, 0, NINE)
+    lost = [f for f in look(plate) if "off the metal" in f.message]
+    assert len(lost) == 1
+    assert lost[0].severity.value == "error"
+    assert "0.196 in" in lost[0].message
+
+
+def test_hole_that_runs_into_the_side_wall_of_a_tube() -> None:
+    t = RectTube(length=inch(10))
+    t.drill("left", 100, inch(0.75), NINE, through="wall")
+    # The inside ends 0.875 in from the middle, and this hole reaches 0.75 + 0.098 = 0.848 in.
+    assert not [f for f in look(t) if "side wall" in f.message]
+    t.drill("left", 150, inch(0.80), NINE, through="wall")
+    (finding,) = [f for f in look(t) if "side wall" in f.message]
+    assert finding.measured == pytest.approx(inch(0.80 + 0.098 - 0.875), abs=0.01)
+
+
+def test_large_aluminum_plate_and_large_print() -> None:
+    limit = load_profile().limits["aluminum_plate_max_mm"].value
+    assert "plate-size" in bad(look(Plate(thickness=inch(0.25), size=(limit + 5, 50))))
+    assert "plate-size" not in bad(look(Plate(thickness=inch(0.25), size=(limit - 5, 50))))
+    plastic = Plate(thickness=inch(0.25), size=(limit + 5, 50), material="polycarbonate")
+    assert "plate-size" not in bad(look(plastic))
+    biggest = max(max(p.build_mm) for p in load_profile().printers)
+    assert "print-size" in bad(look(Shell(wall=5, size=biggest + 10)))
+
+
+def test_thin_printed_walls_are_measured_on_the_solid() -> None:
+    thin, _ = thinnest_wall(Shell(wall=0.6))
+    assert thin == pytest.approx(0.6, abs=0.01)
+    assert "print-walls" in bad(look(Shell(wall=0.6)))
+    assert "print-walls" in bad(look(Shell(wall=1.0)), "warning")
+
+
+def test_drill_that_cannot_reach(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A 2 in deep tube needs 50.8 + 1.5 + 2 = 54.3 mm. 3 5/8 in less 25 mm in the chuck gives 67 mm.
+    t = RectTube(length=inch(10))
+    t.drill("top", 100, 0, NINE)
+    assert not [f for f in look(t) if f.check == "manufacturing.drill-reach"]
+    monkeypatch.setattr(manufacturing, "drill_lengths", lambda d: (inch(1), inch(2.5)))
+    (each_wall,) = [f for f in look(t) if f.check == "manufacturing.drill-reach"]
+    assert each_wall.severity.value == "info"
+    assert "from its own face" in each_wall.message
+    deep = Plate(thickness=60, size=(50, 50))
+    deep.drill("top", 0, 0, NINE)
+    assert "drill-reach" in bad(look(deep))
+
+
+def test_drill_lengths_are_read_from_a_catalog_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rows have the form that the catalog is asked for. 3/16 and 13/64 in are listed; #9 lies between."""
+    rows = [
+        {"drill": "3/16 in", "diameter_in": 0.1875, "flute_length_in": 2.3125, "overall_length_in": 3.5},
+        {"drill": "13/64 in", "diameter_in": 0.2031, "flute_length_in": 2.4375, "overall_length_in": 3.625},
+    ]
+    table = SimpleNamespace(category="tool", record=SimpleNamespace(options=rows))
+    monkeypatch.setattr(manufacturing, "catalog", lambda: {"drills": table})
+    assert REAL_DRILL_LENGTHS(inch(13 / 64)) == (pytest.approx(inch(2.4375)), pytest.approx(inch(3.625)))
+    assert REAL_DRILL_LENGTHS(inch(0.196)) == (pytest.approx(inch(2.3125)), pytest.approx(inch(3.5)))
+    with pytest.raises(MissingDataError, match="1/2 in"):
+        REAL_DRILL_LENGTHS(inch(0.5))
+    monkeypatch.setattr(manufacturing, "catalog", dict)
+    with pytest.raises(MissingDataError, match="jobber"):
+        REAL_DRILL_LENGTHS(inch(0.196))
+
+
+def test_thread_in_a_thin_wall() -> None:
+    # 10-32 has 32 threads per inch: a 1/16 in wall holds 2, and a 1/8 in wall holds 4.
+    tapped = Hole(thread("10-32").tap_drill, thread="10-32")
+    for wall, severity, count in ((0.0625, "error", 2), (0.125, "warning", 4)):
+        t = RectTube(length=inch(10), wall=inch(wall))
+        t.drill("top", 100, 0, tapped, through="wall")
+        (finding,) = [f for f in look(t) if f.check == "manufacturing.tapped-wall"]
+        assert finding.severity.value == severity
+        assert finding.measured == pytest.approx(count)
+    block = Plate(thickness=inch(0.25), size=(50, 50))
+    block.drill("top", 0, 0, tapped)
+    assert not [f for f in look(block) if f.check == "manufacturing.tapped-wall"]
+
+
+def test_accuracy_a_hole_needs_against_what_the_shop_can_do() -> None:
+    tight, roomy = good_tube(), good_tube()
+    tight.drill("top", inch(6), 0, NINE, through="wall")
+    roomy.drill("top", inch(6), 0, Hole(inch(0.25)), through="wall")
+    (warned,) = [f for f in look(tight) if f.check == "manufacturing.hole-accuracy"]
+    assert warned.severity.value == "warning"
+    assert warned.limit == pytest.approx(inch(0.196 - 0.190), abs=0.001)
+    (silent,) = [f for f in look(roomy) if f.check == "manufacturing.hole-accuracy"]
+    assert "do not name a screw" in silent.message.replace("does", "do")
+    seat = good_tube()
+    seat.drill("left", inch(8), 0, inch(1.125), reason="bearing", through="wall")
+    assert "hole-accuracy" in bad(look(seat), "warning")
+
+
+def test_missing_stock_data_is_unresolved_and_not_a_pass() -> None:
+    odd = Plate(thickness=6, size=(40, 40), material="Delrin")
+    assert "stock" in bad(look(odd), "unresolved")
+
+
+def test_drill_names_and_face_outline() -> None:
+    assert str(drill_for(inch(0.196))) == "#9 (0.196 in)"
+    assert str(drill_for(inch(1.125))) == "1 1/8 in"
+    assert drill_for(33.6).name == "33.6 mm"  # no drill is near, so it says the size
+    t = RectTube(length=100)
+    t.drill("left", 30, 5, NINE, through="wall")
+    (circle,) = [e for e in face_outline(t, "left") if isinstance(e, Circle)]
+    assert circle.center == (pytest.approx(30), pytest.approx(5))
+    assert not [e for e in face_outline(t, "right") if isinstance(e, Circle)]

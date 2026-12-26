@@ -1,0 +1,365 @@
+"""Dimensioned shop drawings, one PDF per made part.
+
+::
+
+    drawing(tube, Path("out/INT-003-drawing.pdf"), name="Left intake support")
+
+Each drilled face is drawn from outside with the datum end at the left, so what is on the paper is what
+lies on the bench. Every hole is measured from the same two edges, never from the hole before it. The
+tolerances are what the team profile says this shop can hold, not a drafting default.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from frccad.checks.manufacturing import drill_for, position_needed
+from frccad.core.features import MadePart
+from frccad.fab.sheets import (
+    GREY,
+    MARGIN,
+    Drawing2,
+    Sheet,
+    both,
+    inches,
+    look,
+    spread,
+)
+from frccad.fab.shop import HoleRow, datum, hole_table, stamp
+from frccad.parts.stock import HexShaft, RectTube
+from frccad.team.profile import Accuracy, TeamProfile, load_profile
+from frccad.units import to_inch
+
+SCALES = ((4, "4:1"), (2, "2:1"), (1, "1:1"), (1 / 1.5, "1:1.5"), (0.5, "1:2"), (0.4, "1:2.5"),
+          (1 / 3, "1:3"), (0.25, "1:4"), (0.2, "1:5"), (1 / 6, "1:6"), (0.125, "1:8"), (0.1, "1:10"),
+          (1 / 15, "1:15"), (0.05, "1:20"))  # fmt: skip
+LEFT = 30.0  # mm at the left of a view for dimensions across the part
+BELOW = 24.0  # mm under a view for distances along it
+KEY = 40.0  # mm: the square for the end view
+TITLE = 23.0  # mm: height of the title block
+
+
+def drawing(
+    part: MadePart,
+    path: Path,
+    *,
+    name: str = "",
+    revision: str = "",
+    quantity: int = 1,
+    team: TeamProfile | None = None,
+) -> Path:
+    """Write the drawing. ``revision`` is the letter from the part package, when there is one."""
+    team = team or load_profile()
+    rows = hole_table(part)
+    label = part.part_id or part.description
+    sheet = Sheet(path, f"{label} drawing, {stamp(part)}", landscape=True, foot="Break all sharp edges.")
+    faces = list(dict.fromkeys(r.face for r in rows))
+    if isinstance(part, RectTube):  # an angled cut is drawn on the face that shows its angle
+        faces += [c.face for c in (part.start_cut, part.end_cut) if c and c.angle and c.face not in faces]
+    faces = [f for f in part.faces() if f in faces] or [next(iter(part.faces()))]
+    views = {f: _face_view(part, f) for f in faces}
+    scale, text = _scale(views, sheet)
+    _title(sheet, part, team, name or part.description, revision, quantity, text)
+    y = sheet.top - TITLE - 9
+    for face, view in views.items():
+        left, low, _, high = view.limits()
+        tall = scale * (high - low)
+        if y - tall - BELOW < MARGIN + 4:
+            sheet.next_page()
+            y = sheet.top - 14
+        x = MARGIN + LEFT
+        at = (x - scale * left, y - tall - scale * low)
+        _face(sheet, part, face, view, at, scale, [r for r in rows if r.face == face])
+        y -= tall + BELOW + 9
+    y = _notes(sheet, part, team, rows, y + 5)
+    if rows:
+        _table(sheet, part, rows, y)
+    return sheet.save()
+
+
+def _face_view(part: MadePart, face: str) -> Drawing2:
+    """A face from outside: X along the part to the right, Y across it upwards."""
+    f = part.faces()[face]
+    return look(part, f.z_axis, f.y_axis, f.origin)
+
+
+def _scale(views: dict[str, Drawing2], sheet: Sheet) -> tuple[float, str]:
+    """The largest usual scale at which every view fits across the page, and two fit down it."""
+    room = sheet.right - MARGIN - LEFT - 4
+    limits = [v.limits() for v in views.values()]
+    wide = max(r - x for x, _, r, _ in limits)
+    tall = max(t - b for _, b, _, t in limits)
+    high = (sheet.top - TITLE - 9 - MARGIN) / min(len(views), 2) - BELOW - 12
+    fits = [s for s in SCALES if s[0] * wide <= room and s[0] * tall <= high]
+    return fits[0] if fits else (min(room / wide, high / tall), "not to a standard scale")
+
+
+def _title(
+    sheet: Sheet, part: MadePart, team: TeamProfile, name: str, revision: str, quantity: int, scale: str
+) -> None:
+    x, y, w = MARGIN, sheet.top - TITLE, sheet.right - MARGIN
+    sheet.box(x, y, w, TITLE, width=0.4)
+    sheet.text(x + 3, y + TITLE - 8, part.part_id or "no part id", size=18, bold=True)
+    sheet.text(x + 3, y + TITLE - 14.5, name, size=11)
+    sheet.text(x + 3, y + 3, f"Team {team.team}   Inches first, mm in brackets", size=8, color=GREY)
+    cells = (
+        ("Material", f"{part.material}"), ("Make", str(quantity)), ("Revision", revision or "-"),
+        ("Version", stamp(part)), ("Scale", scale),
+    )  # fmt: skip
+    widths = (34.0, 14.0, 20.0, 24.0, 22.0)
+    left = x + w - sum(widths)
+    for (head, value), wide in zip(cells, widths, strict=True):
+        sheet.line([(left, y), (left, y + TITLE)], width=0.2)
+        sheet.text(left + 2, y + TITLE - 5, head, size=7.5, color=GREY)
+        sheet.paragraph(
+            left + 2, y + TITLE - 12, value, wide - 3, size=10 if len(value) < 12 else 8, bold=True
+        )
+        left += wide
+
+
+def _face(
+    sheet: Sheet, part: MadePart, face: str, view: Drawing2, at: tuple[float, float], scale: float,
+    rows: Sequence[HoleRow],
+) -> None:  # fmt: skip
+    to_page = sheet.draw(view, at, scale)
+    left, low, right, high = view.limits()
+    d = datum(part, face)
+    (x0, y0), (x1, y1) = to_page(left, low), to_page(right, high)
+    sheet.text(x0, y1 + 2.5, f"{face.upper()} FACE", size=10, bold=True)
+    for r in rows:
+        x, y = to_page(r.hole.x, r.hole.y)
+        reach = scale * r.hole.hole.diameter / 2 + 1.2
+        sheet.line([(x - reach, y), (x + reach, y)], width=0.1, color=GREY)
+        sheet.line([(x, y - reach), (x, y + reach)], width=0.1, color=GREY)
+    _along(sheet, part, rows, to_page, (x0, x1, y0), d.end, right - left)
+    _across(sheet, rows, to_page, (x0, y0, y1), d.y0, d.edge)
+
+
+def _along(
+    sheet: Sheet, part: MadePart, rows: Sequence[HoleRow], to_page: Any, box: tuple[float, float, float],
+    end: str, length: float,
+) -> None:  # fmt: skip
+    """Distances from the datum end, on upright labels under the view."""
+    x0, x1, y0 = box
+    marks: dict[float, list[str]] = {}
+    for r in rows:
+        marks.setdefault(round(r.from_end, 3), []).append(r.tag)
+    items = [
+        (0.0, "0"),
+        *((v, f"{inches(v)}  {_tags(t)}") for v, t in marks.items()),
+        (length, inches(length)),
+    ]
+    items += [(v, words) for v, words in _shaft_steps(part) if all(abs(v - i[0]) > 0.01 for i in items)]
+    items.sort()
+    where = [x0 + (x1 - x0) * v / length for v, _ in items]
+    place = spread(where, 3.4, x0 - 3, sheet.right - 2)
+    for (v, words), x, label in zip(items, where, place, strict=True):
+        sheet.line([(x, y0 - 0.8), (x, y0 - 2.6), (label, y0 - 5.0)], width=0.12)
+        bold = v in (0.0, length)
+        sheet.text(label + 1.0, y0 - 5.6, words, size=7.5, turn=90, align="right", bold=bold)
+    sheet.text(x0 - 5.5, y0 - 5.6, end.upper(), size=8, bold=True, turn=90, align="right")
+    # The datum end is a heavy line, on the paper as on the metal.
+    top = to_page(0, 0)[1] * 2 - y0
+    sheet.line([(x0 - 0.3, y0), (x0 - 0.3, max(top, y0 + 1))], width=0.7)
+
+
+def _tags(tags: Sequence[str]) -> str:
+    return " ".join(tags) if len(tags) <= 2 else f"{tags[0]} to {tags[-1]}" if _run(tags) else " ".join(tags)
+
+
+def _run(tags: Sequence[str]) -> bool:
+    letters = {t.rstrip("0123456789") for t in tags}
+    numbers = [int(t[len(t.rstrip("0123456789")) :]) for t in tags]
+    return len(letters) == 1 and numbers == list(range(numbers[0], numbers[0] + len(numbers)))
+
+
+def _shaft_steps(part: MadePart) -> list[tuple[float, str]]:
+    """Shoulders and grooves of a turned shaft, from its start end."""
+    if not isinstance(part, HexShaft):
+        return []
+    out = []
+    if part.start_turn:
+        out.append((part.start_turn.length, f"{inches(part.start_turn.length)}  shoulder"))
+    if part.end_turn:
+        at = part.length - part.end_turn.length
+        out.append((at, f"{inches(at)}  shoulder"))
+    out += [(g.at, f"{inches(g.at)}  groove") for g in part.grooves]
+    return out
+
+
+def _across(
+    sheet: Sheet, rows: Sequence[HoleRow], to_page: Any, box: tuple[float, float, float], zero: float,
+    edge: str,
+) -> None:  # fmt: skip
+    """Distances from the datum edge, at the left of the view."""
+    x0, y0, y1 = box
+    values = {round(r.from_edge, 3): r.hole.y for r in rows}
+    if edge == "centreline":
+        values = {k: v for k, v in values.items() if abs(k) > 0.001}
+        if not values:
+            return
+    items = [(to_page(0, zero)[1], "0"), *((to_page(0, y)[1], inches(v)) for v, y in values.items())]
+    items.sort()
+    middle = (y0 + y1) / 2
+    room = max((y1 - y0) / 2 + 3, 1.75 * len(items))
+    place = spread([i[0] for i in items], 3.3, middle - room, middle + room)
+    for (y, words), label in zip(items, place, strict=True):
+        sheet.line([(x0 - 1.2, y), (x0 - 3.0, y), (x0 - 6.0, label)], width=0.12)
+        sheet.text(x0 - 6.8, label - 0.9, words, size=7.5, align="right", bold=words == "0")
+    here = to_page(0, zero)[1]
+    if edge != "centreline":
+        sheet.line([(x0, here), (x0 + 14, here)], width=0.7)
+    side = "" if "edge" in edge or edge == "centreline" else " side"
+    sheet.text(x0 - 17.5, middle, f"from {edge}{side}", size=7, turn=90, align="center", color=GREY)
+
+
+def _notes(sheet: Sheet, part: MadePart, team: TeamProfile, rows: Sequence[HoleRow], y: float) -> float:
+    """Stock, end cuts, lathe work and tolerances."""
+    lines = stock_lines(part) + tolerance_lines(part, team, rows)
+    key = part.stock().get("form") != "sheet"
+    wide = sheet.right - MARGIN - 36 - (KEY if key else 0)
+    need = max(5 * len(lines) + 10, KEY if key else 0)
+    if y - need < MARGIN + 4:
+        sheet.next_page()
+        y = sheet.top - 14
+    if key:
+        _end_view(sheet, part, sheet.right - KEY / 2, y - KEY / 2)
+    bottom = y - need
+    sheet.text(MARGIN, y - 4, "Stock and tolerances", size=10, bold=True)
+    y -= 9.5
+    for head, words in lines:
+        sheet.text(MARGIN, y, head, size=8.5, color=GREY)
+        y = sheet.paragraph(MARGIN + 34, y, words, wide, size=8.5) - 0.7
+    return min(y - 3, bottom) if key else y - 3
+
+
+def _end_view(sheet: Sheet, part: MadePart, x: float, y: float) -> None:
+    """The start end with the name of every face, so that nobody has to guess which side is TOP."""
+    faces = part.faces()
+    first = next(iter(faces.values()))
+    along = first.x_axis
+    view = look(part, (-along[0], -along[1], -along[2]), first.z_axis)
+    left, low, right, high = view.limits()
+    scale = 0.4 * KEY / max(right - left, high - low)
+    sheet.draw(Drawing2(view.visible), (x, y), scale, width=0.3)
+    side = tuple(-v for v in first.y_axis)  # to the right, seen from the start end
+    for name, f in faces.items():
+        u = sum(a * b for a, b in zip(f.z_axis, side, strict=True))
+        v = sum(a * b for a, b in zip(f.z_axis, first.z_axis, strict=True))
+        reach = scale * abs(sum(a * b for a, b in zip(f.origin, f.z_axis, strict=True))) + 1.6
+        turn = 90 if abs(u) > 0.9 else 0
+        shift = 1.0 if v < -0.1 and not turn else 0.0
+        px, py = x + u * (reach + (1.0 if turn else 0.0)), y + v * reach - 2.0 * shift
+        align = "center" if abs(u) < 0.1 or turn else ("left" if u > 0 else "right")
+        sheet.text(px + (1.0 if turn and u > 0 else 0.0), py, name.upper(), size=7, turn=turn, align=align)
+    sheet.text(x, y - KEY / 2 + 1.5, "seen from START", size=7, align="center", color=GREY)
+
+
+def stock_lines(part: MadePart) -> list[tuple[str, str]]:
+    """What to take from the rack, and how to cut and turn it."""
+    s = part.stock()
+    form, length = str(s.get("form", "stock")), float(s["length"])
+    out = []
+    if form == "rectangular tube":
+        size = " x ".join(f"{to_inch(float(s[k])):g}" for k in ("width", "height", "wall"))
+        out.append(("Stock", f"{size} in tube, {part.material}"))
+        out.append(("Cut length", both(length)))
+    elif form == "sheet":
+        out.append(("Stock", f"{to_inch(float(s['thickness'])):g} in sheet, {part.material}"))
+        out.append(("Blank size", f"{both(length)} x {both(float(s['width']))}"))
+    elif "across_flats" in s:
+        out.append(("Stock", f"{to_inch(float(s['across_flats'])):g} in {form}, {part.material}"))
+        out.append(("Cut length", both(length)))
+    if isinstance(part, RectTube):
+        for end, cut in (("start", part.start_cut), ("end", part.end_cut)):
+            if cut and cut.angle:
+                out.append((f"{end.capitalize()} cut", miter_words(part, cut.angle, cut.face)))
+    if isinstance(part, HexShaft):
+        out += _lathe_lines(part)
+    return out
+
+
+def miter_words(part: RectTube, angle: float, face: str) -> str:
+    """Which side keeps the long point, in the words painted on the tube."""
+    side = {"top": ("right", "left"), "left": ("bottom", "top")}[face][0 if angle > 0 else 1]
+    return (
+        f"{abs(angle):g} degrees from square, seen from the {face} face. The long point is on the {side} "
+        "side, and the cut length is measured to it."
+    )
+
+
+def _lathe_lines(part: HexShaft) -> list[tuple[str, str]]:
+    out = []
+    for end, turn, tap in (("start", part.start_turn, part.start_tap), ("end", part.end_turn, part.end_tap)):
+        if turn:
+            out.append((f"Turn {end}", f"{both(turn.diameter)} diameter, {both(turn.length)} long"))
+        if tap:
+            out.append(
+                (
+                    f"Tap {end}",
+                    f"drill {drill_for(tap.diameter)}, {both(tap.depth)} deep, then tap {tap.thread}",
+                )
+            )
+    out += [
+        ("Groove", f"{both(g.diameter)} diameter, {both(g.width)} wide, near edge {both(g.at)} from START")
+        for g in part.grooves
+    ]
+    return out
+
+
+def tolerance_lines(part: MadePart, team: TeamProfile, rows: Sequence[HoleRow]) -> list[tuple[str, str]]:
+    """What the shop can hold, what the screws need, and which of those numbers is still a guess."""
+    a = team.accuracy
+    keys = [Accuracy.SAW] + ([Accuracy.GUIDE, Accuracy.HAND] if rows else [])
+    if isinstance(part, HexShaft):
+        keys.append(Accuracy.LATHE)
+    words = {
+        Accuracy.SAW: "cut length", Accuracy.GUIDE: "hole position with a printed guide",
+        Accuracy.HAND: "hole position marked by hand", Accuracy.LATHE: "turned diameter",
+    }  # fmt: skip
+    out = [("This shop holds", "; ".join(f"{words[k]} within {_small(a[k].value)}" for k in keys) + ".")]
+    if any(not a[k].confirmed for k in keys):
+        out.append(("Not confirmed", "The team has not measured these yet. Check the first part made."))
+    needs = [(n, r.tag) for r in rows if (n := position_needed(r.hole)) is not None]
+    if needs:
+        least = min(needs)[0]
+        tags = [t for n, t in needs if n < least + 0.01]
+        some = ", ".join(tags[:6]) + (" and others" if len(tags) > 6 else "")
+        text = f"The screws still fit if a hole is up to {_small(least)} out of place ({some})."
+        if least < a[Accuracy.GUIDE].value:
+            text += " That is tighter than a guide holds: drill these with the mating part clamped on."
+        out.append(("Holes need", text))
+    return out
+
+
+def _small(length: float) -> str:
+    return f"{to_inch(length):.3f} in ({length:.2f} mm)"
+
+
+def _table(sheet: Sheet, part: MadePart, rows: Sequence[HoleRow], y: float) -> float:
+    if y - 12 - 6 * min(len(rows), 4) < MARGIN + 6:
+        sheet.next_page()
+        y = sheet.top - 14
+    sheet.text(MARGIN, y - 4, "Holes", size=10, bold=True)
+    end = datum(part, rows[0].face).end
+    heads, body, widths = hole_cells(rows, end)
+    return sheet.table(MARGIN, y - 6.5, heads, body, widths, size=8)
+
+
+def hole_cells(rows: Sequence[HoleRow], end: str) -> tuple[list[str], list[list[str]], list[float]]:
+    """Headings, cells and column widths of the hole table, for drawings and job cards."""
+    heads = ["Hole", "Face", f"From {end}", "From side", "Do this", "For"]
+    body = []
+    for r in rows:
+        middle = r.edge == "centreline"
+        edge = f"{both(r.from_edge)}, {r.edge}"
+        body.append([
+            r.tag, r.face, both(r.from_end), "on the centre" if middle and abs(r.from_edge) < 1e-3 else edge,
+            r.action, r.hole.reason or "-",
+        ])  # fmt: skip
+    return heads, body, [13.0, 16.0, 39.0, 54.0, 72.0, 63.0]
+
+
+__all__ = ["drawing", "hole_cells", "miter_words", "stock_lines", "tolerance_lines"]

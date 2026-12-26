@@ -1,0 +1,147 @@
+# Making the parts
+
+`frccad.fab` turns a made part (cut tube, plate or hex shaft) into what the shop needs: printed drill guides,
+1:1 paper templates, a dimensioned drawing, and a job card that a new student can follow.
+
+```python
+from pathlib import Path
+from frccad.core.interfaces import Hole
+from frccad.fab import part_package
+from frccad.parts.stock import RectTube
+from frccad.units import inch
+
+rail = RectTube(length=inch(18), part_id="INT-003", name="Intake support")
+for x in (1, 2, 16):
+    rail.drill("top", inch(x), 0, Hole(inch(0.257), for_fastener="10-32"), through="wall", reason="gusset")
+
+package = part_package(rail, Path("out/parts"), quantity=2)
+print(package.index)  # out/parts/INT-003/INT-003.pdf, the job card
+print(package.notes)  # what is wrong, tight or not checked: read these
+```
+
+Run it inside the repository, so that the team profile is found. `part_packages(robot, Path("out/parts"))` does
+this for every made part in an assembly and counts them.
+
+| In the folder | What it is |
+|---|---|
+| `INT-003.pdf` | The job card: stock, tools, drills, steps with pictures, hole table, checklist, safety, QR code |
+| `INT-003-drawing.pdf` | Views, dimensions from the datum end, hole table, what the shop can hold |
+| `INT-003-template.pdf` | Full-size paper template on Letter |
+| `INT-003-top-start.stl` | A drill guide, already turned the way it should be printed |
+| `package.json` | What the package was made from. Do not edit it |
+
+Calling it again is quick when nothing changed. When the part changes, the revision letter goes up, the old
+files are replaced, and files that you added yourself are left alone. A guide that fails its own checks is never
+written. If the part itself has a fault, the card says "Do not make this part yet" at the top.
+
+The QR code holds a relative path unless you pass `base_url="https://..."`. A phone can show a relative path but
+cannot open it.
+
+## Drill guides
+
+A guide is a printed block with hardened steel bushings. It sits on the part, and the drill follows the bushing.
+
+**It does not rely on a close fit.** Real 1 x 2 tube may be 0.018 to 0.035 in off its nominal size. So the guide
+touches the top, *one* side wall (the datum) and *one* end stop, and screws on the other side push it there.
+There is a gap on the clamp side on purpose. Always push the engraved side and the stop home before you tighten.
+
+```python
+from frccad.fab import check_guides, drill_guides
+
+guides = drill_guides(rail)
+report = check_guides(rail, guides)
+for f in report.findings():
+    print(f.severity.value, f.message)
+guides[0].write_stl(Path("out/guide.stl"))
+print(guides[0].hardware())  # bushings with part numbers, screws and nuts to buy
+```
+
+| `style` for tube | Use it for |
+|---|---|
+| `"clip_on"` | The normal choice. Open below, so it fits anywhere along the tube |
+| `"slip_on"` | Holes through both walls of a short tube. Must slide on from an end |
+| `"corner"` | A top and one side, with no screws. Fits any tube, and needs two shop clamps |
+
+- `faces=["top"]` limits the work to some faces. `together=True` puts several faces on one guide.
+- `skip=["A5"]` leaves out a hole, by its label in `hole_table(part)`.
+- A long part gets a guide for each end, and one that moves along. That one is located by a pin through a hole
+  you already drilled. The error grows with each move, so the card asks you to measure on the way.
+- A hole with no bushing of its size gets a smaller pilot bushing. Open the hole up after the guide is off.
+- Plates get a guide with two fences. Hex shaft gets a V-block that closes round the shaft.
+
+Every guide is engraved with the part number, a version code, the face, the end and the drill. **The code on
+the guide must match the code on the card.** If it does not, scrap the guide.
+
+### Before the first one
+
+1. Print a `PocketCoupon` with the bushing you bought, on the printer and in the material you will use. No
+   source gives a press fit for a steel bushing in printed plastic, so the default clearance is a guess.
+2. Set the clearance that worked in the team profile (`clearance_press_mm`).
+3. Drill scrap with the first guide and measure it. Put what you measure in the profile. Its accuracy numbers
+   have not been confirmed by the team, and every warning about accuracy depends on them.
+
+### How accurate it is
+
+The profile says that a printed guide places a hole within 0.3 mm (0.012 in). A #9 hole leaves a 10-32 screw
+only 0.15 mm (0.006 in) of room. So you will often see this warning, and it is right:
+
+> holes may be 0.30 mm from their place (guide 0.30), and the tightest needs 0.15 mm
+
+Do one of these: use a larger clearance hole in one of the two parts, or drill the second part through the first
+while they are clamped together.
+
+## What is checked
+
+`check_guides` puts each guide on the part and compares solids.
+
+| Check | Question |
+|---|---|
+| `fixture.revision` | Was the guide made for this version of the part? |
+| `fixture.holes` | Is every bushing over its hole, and square to it? |
+| `fixture.marks` | Do punch templates and miter guides mark the right place? |
+| `fixture.fit`, `.seating` | Does it fit the largest tube, and touch the face, datum and stop? |
+| `fixture.pocket-walls` | Is there enough plastic round each bushing? |
+| `fixture.drill-path`, `.drill-reach` | Does the drill miss the plastic, and is it long enough? |
+| `fixture.removal`, `.clamps` | Can it come off, and is there room to clamp? |
+| `fixture.printer` | Does it fit a printer? |
+| `fixture.accuracy` | Do the errors add up to more than the hole allows? |
+
+The `manufacturing.*` checks judge the part itself, and also run on a whole robot: a process the team does not
+have, stock that is not on the rack, holes too near an edge or each other, plates too large, prints too big or
+too thin, drills too short, threads in thin walls, and holes that need more accuracy than the shop has.
+
+They do not see a warped print, a worn bushing, a bent tube, or how well someone clamps. "Unresolved" means that
+a number is missing and nobody checked. It does not mean that the part is fine.
+
+## Paper templates
+
+`paper_template(part, Path("template.pdf"))` works for every part, and is the way to mark a hole that no guide
+can reach. Print at 100 %, never "Fit". Then **measure both check bars**. Each must be 6.000 in long, give or
+take 0.015 in. Line up the heavy edges and center punch through the crosses. Do not drill through paper.
+
+## Other printed tools
+
+| Tool | Why it is worth printing |
+|---|---|
+| `miter_guide(part, "end")` | Marks an angled cut at the right length, and shows a saw set to the wrong side |
+| `punch_template(part, "top")` | Marks a pattern without buying bushings. Less exact than a guide |
+| `SquaringCorner()` | Holds two tubes square. Still compare the diagonals of the frame |
+| `BearingPressTool(bearing=..., ring=...)` | Pushes on the outer ring only. Measure the ring's width first |
+| `SpacingGauge.between_rollers(...)` | Go and no-go gauge for the gap between two rollers |
+| `PocketCoupon(bushing=..., clearances=...)` | Finds the press fit before you print a whole guide |
+
+A miter guide is for scribing the line only. Set the saw to the line. **The blade must never touch a print.**
+
+There is no guide for square cuts, because a stop block on the saw is better. There is no printed belt gauge or
+bearing remover either.
+
+## Limits
+
+- The catalog has no drill lengths yet. Until it does, `fixture.drill-reach` is unresolved and `report.ok` is
+  false for every guide. Check by hand: each guide's message says how much drill must stick out of the chuck.
+- Time on the job card is a rough guess, not a measurement.
+- Clamp screws and nuts are listed to buy, but are not drawn in the assembly.
+- Holes that run into the next hole, or that an angled end cuts away, are refused with a message.
+- With `together=True` the guide may rest on a different side than the hole table measures from. Trust the
+  guide's engraving for fitting, and the table for measuring.
+- There is one index per part, and none for the whole robot.
