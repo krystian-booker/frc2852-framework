@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Any
 
 import pytest
 
@@ -12,8 +14,8 @@ from frccad.checks.findings import Finding, Report, Severity, run_checks
 from frccad.core.assembly import Assembly, Node
 from frccad.core.features import made
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Hole, HolePattern
-from frccad.core.part import Mirrored
+from frccad.core.interfaces import Hole, HolePattern, Interface
+from frccad.core.part import LOD, Mirrored, Part
 from frccad.generators.fastening import Fastening, fasten, rivet
 from frccad.parts.electrical import device
 from frccad.parts.fasteners import BlindRivet, Nut, Screw, ShoulderScrew, hex_key_reach, thread
@@ -215,16 +217,113 @@ def test_head_that_pulls_through() -> None:
     assert "pull through the 7.5 mm hole" in f.message
 
 
+def test_an_empty_hole_is_listed_once_when_the_structure_check_finds_it_too() -> None:
+    a, tube, *_ = joint()
+    tube.item.drill("left", 200, 0, Hole(5.0, for_fastener="10-32"), through="wall")  # type: ignore[union-attr]
+    both = run_checks(Context(a), only=["fastening.holes", "structure.empty-holes"])
+    assert [f.check for f in both.findings(W)] == ["structure.empty-holes"]
+    assert [f.check for f in both.repeats()] == ["fastening.holes"]
+    assert [f.check for f in run_checks(Context(a), only=["fastening.holes"]).findings(W)] == [
+        "fastening.holes"
+    ]
+
+
+def test_an_empty_hole_that_the_structure_check_accepts_is_still_reported() -> None:
+    a, tube, *_ = joint()
+    hole = Hole(5.0, for_fastener="10-32")
+    tube.item.drill("left", 200, 0, hole, through="wall")  # type: ignore[union-attr]
+    tube.item.drill("left", 220, 0, hole, through="wall", reason="open: zip tie")  # type: ignore[union-attr]
+    both = run_checks(Context(a), only=["fastening.holes", "structure.empty-holes"])
+    assert {f.check for f in both.findings(W)} == {"fastening.holes", "structure.empty-holes"}
+
+
 # Access ------------------------------------------------------------------------------------------------
 
 
-def test_screw_that_cannot_go_in() -> None:
+@dataclass(eq=False, kw_only=True)
+class Case(Part):
+    """A closed box in one piece, with room inside."""
+
+    size: tuple[float, float, float] = (400.0, 200.0, 200.0)
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        return {}
+
+    def build(self, lod: LOD) -> Any:
+        from build123d import Box
+
+        x, y, z = self.size
+        return Box(x, y, z) - Box(x - 10, y - 10, z - 10)
+
+
+def covered() -> tuple[Assembly, Node, Fastening]:
+    """Two screws in a tapped tube, with a lid 8 mm over the plate they hold."""
     a, _, plate, r = joint(face="top", thick=0.125, crush=None, into="tapped")
-    lid = a.add(Plate(thickness=5, size=(80, 40)), "lid")
+    lid = a.add(Plate(thickness=5, size=(80, 60)), "lid")
     a.mount(lid["bottom"], plate["top"], gap=8)
+    return a, lid, r
+
+
+def test_screws_that_go_in_before_the_part_over_them_are_a_note() -> None:
+    a, lid, r = covered()
+    assert not found(a, "access", W)
+    (f,) = found(a, "access", I)
+    assert "in before lid" in f.message
+    assert {n.name for n in r.fasteners} <= set(f.parts)
+    # The lid may be held too, as long as what holds it comes out first.
+    post = a.add(Plate(thickness=6, size=(80, 60)), "post")
+    a.mount(post["bottom"], lid["top"])
+    fasten(a, post["top"], [lid], points=((-25, 25), (25, 25)), into="tapped")
+    assert not found(a, "access", W)
+
+
+def test_screw_that_cannot_go_in() -> None:
+    """The lid is shut in a case, so no order of assembly gets the screws past it."""
+    a, _, r = covered()
+    a.add(Case(), "case", at=Frame.at(150, 0, 25))
     (f,) = found(a, "access", W)
     assert "lid is in the way" in f.message
     assert {n.name for n in r.fasteners} <= set(f.parts)
+
+
+def test_a_plate_that_only_moves_about_in_a_room_is_not_off() -> None:
+    """It has free space on every side, and further on a wall."""
+    a = Assembly("t")
+    a.add(Plate(thickness=5, size=(40, 40)), "lid", at=Frame.identity())
+    for i, way in enumerate(("+X", "-X", "+Y", "-Y", "+Z", "-Z")):
+        a.add(Plate(thickness=3, size=(200, 200)), f"wall{i}", at=Frame.looking((0, 0, 0), way).shifted(z=80))
+    study = fastening._study(Context(a))
+    lid, *walls = study.parts
+    assert fastening._comes_off(study, lid, study.parts) == {w.path for w in walls}
+    assert not fastening._comes_off(study, lid, study.parts[:-1])
+
+
+def test_a_screw_that_goes_in_early_still_needs_a_tool() -> None:
+    """The lid comes off. The tube over it stays, because its own screw is shut in, so no driver fits."""
+    a, _, r = covered()
+    roof = a.add(RectTube(length=200, height=inch(1)), "roof", at=Frame.at(0, 0, 55))
+    side = a.add(Plate(thickness=inch(0.125), size=(80, 20)), "side")
+    a.mount(side["bottom"], roof["top"].shifted(x=100))
+    assert not found(a, "access", W)  # the roof can go on last
+    fasten(a, side["top"], [roof], near_wall=True, head_on=roof)
+    assert "in before lid" in found(a, "access", I)[0].message
+    (f,) = found(a, "access", U if hex_key_reach(inch(5 / 32)) is None else W)
+    assert "no straight driver" in f.message
+    assert {n.name for n in r.fasteners} == set(f.parts)
+
+
+def test_two_plates_that_cover_each_others_screws() -> None:
+    """Neither screw comes out before the other."""
+    a = Assembly("t")
+    plate = lambda: Plate(thickness=6, size=(80, 60))  # noqa: E731
+    low = a.add(plate(), "low", at=Frame.identity())
+    one, two, high = (a.add(plate(), name) for name in ("one", "two", "high"))
+    a.mount(one["bottom"], low["top"])
+    a.mount(two["bottom"], one["top"], gap=8)
+    a.mount(high["bottom"], two["top"])
+    fasten(a, one["top"], [low], points=((-25, 0),), into="tapped")
+    fasten(a, two["bottom"], [high], points=((-25, 20),), into="tapped")
+    assert {f.parts[0] for f in found(a, "access", W)} >= {"one", "two"}
 
 
 def test_screw_with_its_head_inside_the_tube() -> None:

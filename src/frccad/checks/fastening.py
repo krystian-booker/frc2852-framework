@@ -56,6 +56,9 @@ from frccad.generators.fastening import (
     undrilled,
     walls_around,
 )
+from frccad.parts.battery import BatteryStrap
+from frccad.parts.belts import Belt
+from frccad.parts.chain import Chain
 from frccad.parts.fasteners import (
     HARDWARE,
     BlindRivet,
@@ -68,6 +71,7 @@ from frccad.parts.fasteners import (
     Washer,
     hex_key_reach,
 )
+from frccad.parts.pulleys import Pulley
 from frccad.parts.spacers import TurnedSpacer
 from frccad.units import N_PER_LBF, inch, to_inch
 from frccad.values import MissingDataError
@@ -209,12 +213,26 @@ def _spot(part: Part, index: int) -> str:
     return f"{h.face} x={h.x:.1f} y={h.y:.1f}"
 
 
+class _Scene(Scene):
+    """A scene that looks parts up by identity, which is much faster than hashing their parameters."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._meshes: dict[int, geometry.Mesh] = {}
+
+    def mesh(self, placed: Placed) -> geometry.Mesh:
+        found = self._meshes.get(id(placed.part))
+        if found is None:
+            found = self._meshes[id(placed.part)] = super().mesh(placed)
+        return found
+
+
 class _Study:
     """Every fastener of an assembly with what surrounds it. Built once and shared by the checks."""
 
     def __init__(self, ctx: Context) -> None:
         self.parts = ctx.parts
-        self.scene = Scene()
+        self.scene = _Scene()
         self.boxes = self.scene.boxes(self.parts) if self.parts else np.empty((0, 6))
         kinds = (Screw, ShoulderScrew, BlindRivet)
         self.fasteners = [self._study(p, p.part) for p in self.parts if isinstance(p.part, kinds)]
@@ -811,7 +829,10 @@ def _empty_holes(ctx: Context, study: _Study) -> Iterator[Finding]:
                 fix="fine if one part number is worth more than tidy holes; else fasten(..., only_here=True)",
             )  # fmt: skip
         else:
-            yield warning(text, path, fix="fasten them, or remove the holes")
+            yield warning(
+                text, path, fix="fasten them, or remove the holes", repeats=("structure.empty-holes", path),
+                data={"holes": [[path, _spot(part, i)] for i in missing]},
+            )  # fmt: skip
 
 
 def _on(p: Placed, made: MadePart, index: int, axis: Frame) -> bool:
@@ -838,36 +859,49 @@ def _held(f: _Fastener) -> set[str]:
     "Screws go in, and a tool reaches them",
     Method.MESH,
     assumes=["a straight driver needs 100 mm above the head; a hex key needs 60 degrees of swing"],
-    limits=["looks at the finished assembly in its home pose; a blocked screw may still go in earlier",
-            "treats the head as a plain cylinder", "does not model hands"],
+    limits=["looks at the finished assembly in its home pose", "treats the head as a plain cylinder",
+            "a covered screw is only a note when the design comes apart in straight lines, which shows an "
+            "order in which it can be built, not that the order is easy", "does not model hands"],
 )  # fmt: skip
 def access(ctx: Context) -> Iterator[Finding]:
     study = _study(ctx)
     blocked: dict[tuple[str, bool], list[_Fastener]] = defaultdict(list)
-    hidden: dict[str, list[_Fastener]] = defaultdict(list)
-    pullers: dict[str, list[_Fastener]] = defaultdict(list)
-    tool: dict[str, list[_Fastener]] = defaultdict(list)
+    stuck: dict[str, set[str]] = {}
+    free: list[tuple[_Fastener, set[str]]] = []  # what goes in, and the parts that are not there yet
     for f in ctx.examine(study.fasteners):
-        item = f.item
-        top = 0.0 if isinstance(item, Screw) and item.head == "flat" else item.head_height
-        radius = item.head_diameter / 2 - 0.1
+        top, radius = _head(f)
         found = _in_the_way(study, f, radius, -f.tip - top, -0.02)
         held = _held(f)
         for path in found:
             blocked[path, path in held].append(f)
         if found:
-            continue
-        straight = _in_the_way(study, f, radius, -top - STRAIGHT_TOOL, -0.02)
+            stuck[f.path] = {*found}
+        else:
+            free.append((f, set()))
+    loose, off = _come_out(study, stuck)
+    free += [(f, off - _held(f)) for f in study.fasteners if f.path in loose]
+    yield from _report_blocked(blocked, loose)
+    yield from _reach(study, free)
+
+
+def _reach(study: _Study, free: list[tuple[_Fastener, set[str]]]) -> Iterator[Finding]:
+    """Whether a tool gets to what goes in. With each fastener come the parts that go on after it."""
+    hidden: dict[str, list[_Fastener]] = defaultdict(list)
+    pullers: dict[str, list[_Fastener]] = defaultdict(list)
+    tool: dict[str, list[_Fastener]] = defaultdict(list)
+    for f, later in free:
+        item, held = f.item, _held(f)
+        top, radius = _head(f)
+        straight = [p for p in _in_the_way(study, f, radius, -top - STRAIGHT_TOOL, -0.02) if p not in later]
         if inside := held & set(straight):
             hidden[_short(sorted(inside))].append(f)
         elif isinstance(item, BlindRivet):
             if straight:
                 pullers[_short(sorted(straight))].append(f)
         elif item.head != "hex":  # a hex head is turned with a socket, like a nut
-            reached = _tool_reaches(study, f, item.key_size, top)
+            reached = _tool_reaches(study, f, item.key_size, top, later)
             if reached is not True:
                 tool["unknown" if reached is None else "no"].append(f)
-    yield from _report_blocked(blocked)
     for path, who in hidden.items():
         yield warning(
             f"the heads of {_names(who)} face the inside of {path}, where no straight tool reaches",
@@ -893,22 +927,114 @@ def access(ctx: Context) -> Iterator[Finding]:
         )  # fmt: skip
 
 
+def _head(f: _Fastener) -> tuple[float, float]:
+    """How far the head stands up, and its radius."""
+    flat = isinstance(f.item, Screw) and f.item.head == "flat"
+    return 0.0 if flat else f.item.head_height, f.item.head_diameter / 2 - 0.1
+
+
 def _names(who: list[_Fastener]) -> str:
     return _short([f.path for f in who])
 
 
-def _report_blocked(blocked: dict[tuple[str, bool], list[_Fastener]]) -> Iterator[Finding]:
+def _come_out(study: _Study, stuck: dict[str, set[str]]) -> tuple[set[str], set[str]]:
+    """Take the design apart: the covered fasteners that come out, and everything that comes off.
+
+    A part comes off when no fastener that is still in goes through it, and it can move away in a straight
+    line. What comes apart can be built in the opposite order.
+    """
+    parts, left = {p.path: p for p in study.parts}, {f.path: f for f in study.fasteners}
+    goal: set[str] = set()  # what is over the screws, and in the way of the tool
+    for f in (left[path] for path, over in stuck.items() if not over & _held(left[path])):
+        goal.update(_in_the_way(study, f, _head(f)[1], -_head(f)[0] - STRAIGHT_TOOL, -0.02), stuck[f.path])
+    gone: set[str] = set()
+    covers = {path: {path} for path in goal}  # what stopped each part when it was last tried
+    before = -1
+    while not goal <= gone and before != (before := len(gone) + len(covers)):
+        for f in [f for f in left.values() if stuck.get(f.path, set()) <= gone]:
+            gone |= {f.path, *f.own}
+            del left[f.path]
+        fixed = {path for f in left.values() for path in (*_held(f), *(h.path for h in f.holders))}
+        for path in sorted(covers.keys() - gone - fixed):
+            if covers[path] == {path} or covers[path] & gone:
+                covers[path] = _comes_off(study, parts[path], [p for p in study.parts if p.path not in gone])
+                gone |= set() if covers[path] else {path}
+        for path in set().union(*covers.values()) - covers.keys():
+            covers[path] = {path}
+    return {path for path, over in stuck.items() if over <= gone}, gone
+
+
+def _comes_off(study: _Study, part: Placed, left: list[Placed]) -> set[str]:
+    """What stops a part from moving away in a straight line, or nothing when some way is free.
+
+    A chain opens at its master link and a strap at its buckle. A belt comes off with one of its pulleys. None
+    of them stops a rigid part.
+    """
+    if isinstance(part.part, (Chain, BatteryStrap)):
+        return set()
+    scene = study.scene
+    low, high = scene.boxes([part])[0].reshape(2, 3)
+    if isinstance(part.part, Belt):
+        pulleys = {p.path for p in study.near(low, high) if isinstance(p.part, Pulley)}
+        return set() if pulleys - {p.path for p in left} else pulleys
+    others = [p for p in left if p.path != part.path and not isinstance(p.part, (Belt, Chain, BatteryStrap))]
+    solid = scene._manifold(part)
+    if solid is None:
+        return {part.path}
+    if not others:
+        return set()
+    boxes = scene.boxes(others)
+    size = float(np.linalg.norm(boxes[:, 3:].max(axis=0) - boxes[:, :3].min(axis=0)))  # of all that is left
+    ways = []
+    for axis in np.concatenate([np.eye(3), -np.eye(3)]):
+        way = np.array(part.frame.direction(tuple(axis)))
+        swept = np.minimum(low, low + way * size), np.maximum(high, high + way * size)
+        ways.append(
+            (np.flatnonzero(np.all((boxes[:, :3] <= swept[1]) & (boxes[:, 3:] >= swept[0]), axis=1)), way)
+        )
+    bodies: dict[int, Any] = {}
+    inside: dict[int, float] = {}
+    stops: set[str] = set()
+    for ahead, way in sorted(ways, key=lambda w: len(w[0])):  # the emptiest way first
+        thick = float(np.abs(way) @ (high - low))
+        moved, hit = 0.0, set()
+        while not hit and moved < size:
+            here, box = solid.translate(tuple(way * moved)), (low + way * moved, high + way * moved)
+            for i in ahead[
+                np.all((boxes[ahead, :3] <= box[1]) & (boxes[ahead, 3:] >= box[0]), axis=1)
+            ].tolist():
+                if i not in bodies:
+                    bodies[i] = scene._manifold(others[i])
+                    inside[i] = 0.0 if bodies[i] is None else (solid ^ bodies[i]).volume()
+                if bodies[i] is None or (here ^ bodies[i]).volume() > inside[i] + BLOCKED_VOLUME:
+                    hit.add(others[i].path)
+            moved += max(1.0, thick / 3)
+        if not hit:
+            return set()
+        stops |= hit
+    return stops
+
+
+def _report_blocked(blocked: dict[tuple[str, bool], list[_Fastener]], loose: set[str]) -> Iterator[Finding]:
     for (path, is_held), who in blocked.items():
-        names = [f.path for f in who]
+        if not is_held and (early := [f.path for f in who if f.path in loose]):
+            yield info(
+                f"put {_short(early)} in before {path}. It covers {'it' if len(early) == 1 else 'them'}, so "
+                "it has to come off again to tighten or replace one", path, *early, at=who[0].at,
+            )  # fmt: skip
+        still = [f for f in who if is_held or f.path not in loose]
+        if not still:
+            continue
+        names = [f.path for f in still]
         text = f"{path} is in the way when {_short(names)} go{'es' if len(names) == 1 else ''} in or out"
         if is_held:
             yield error(
-                f"{text}, and it is one of the parts being fastened", path, *names, at=who[0].at,
+                f"{text}, and it is one of the parts being fastened", path, *names, at=still[0].at,
                 fix="turn the screw round with head_on=, or make an access hole in the outer wall",
             )  # fmt: skip
         else:
             yield warning(
-                text, path, *names, at=who[0].at,
+                text, path, *names, at=still[0].at,
                 fix="turn the screw round, move it, or plan to fit it before that part",
             )  # fmt: skip
 
@@ -944,15 +1070,18 @@ def _disc(radius: float) -> list[tuple[float, float]]:
     return [(0.0, 0.0), *((r * radius * x, r * radius * y) for r in (0.5, 1.0) for x, y in ring)]
 
 
-def _tool_reaches(study: _Study, f: _Fastener, key: float, top: float) -> bool | None:
-    """Whether a driver from above, or a hex key from the side, can turn the screw. None: unknown."""
+def _tool_reaches(study: _Study, f: _Fastener, key: float, top: float, later: set[str]) -> bool | None:
+    """Whether a driver from above, or a hex key from the side, can turn the screw. None: unknown.
+
+    ``later`` are the parts that go on after the screw.
+    """
     corner = key / math.sqrt(3) + 0.5
-    if not _in_the_way(study, f, corner, -top - STRAIGHT_TOOL, -top - 0.05):
+    if not {*_in_the_way(study, f, corner, -top - STRAIGHT_TOOL, -top - 0.05)} - later:
         return True
     short = hex_key_reach(key)
     if short is None:
         return None
-    if _in_the_way(study, f, corner, -top - short, -top - 0.05):
+    if {*_in_the_way(study, f, corner, -top - short, -top - 0.05)} - later:
         return False
     # The long arm lies across the top. Find a sector that is free of parts.
     frame = f.placed.frame.shifted(z=-top - short + key / 2)
@@ -961,7 +1090,7 @@ def _tool_reaches(study: _Study, f: _Fastener, key: float, top: float) -> bool |
     around = [
         p
         for p in study.near(corner_box - reach, corner_box + reach)
-        if p.path != f.path and p.path not in f.own
+        if p.path != f.path and p.path not in f.own and p.path not in later
     ]
     free = []
     for a in range(0, 360, 10):
