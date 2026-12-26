@@ -930,14 +930,16 @@ def _runs_into(f: _Fastener, n: _Layer) -> bool:
     Method.MESH,
     assumes=["a straight driver needs 100 mm above the head; a hex key needs 60 degrees of swing"],
     limits=["looks at the finished assembly in its home pose", "treats the head as a plain cylinder",
-            "a covered screw is only a note when the design comes apart in straight lines, which shows an "
-            "order in which it can be built, not that the order is easy", "does not model hands"],
+            "a screw that is covered, or that no tool reaches, is only a note when the design comes apart in "
+            "straight lines. That shows an order in which it can be built, not that the order is easy",
+            "does not model hands"],
 )  # fmt: skip
 def access(ctx: Context) -> Iterator[Finding]:
     study = _study(ctx)
     blocked: dict[tuple[str, bool], list[_Fastener]] = defaultdict(list)
-    stuck: dict[str, set[str]] = {}
-    free: list[tuple[_Fastener, set[str]]] = []  # what goes in, and the parts that are not there yet
+    stuck: dict[str, set[str]] = {}  # by fastener, the parts that must be off before it goes in
+    tight: dict[str, list[_Fastener]] = defaultdict(list)  # by part, what goes in but leaves a tool no room
+    unsure: list[_Fastener] = []  # what goes in, and needs another look at the room for a tool
     for f in ctx.examine(study.fasteners):
         top, radius = _head(f)
         found = _in_the_way(study, f, radius, -f.tip - top, -0.02)
@@ -946,56 +948,73 @@ def access(ctx: Context) -> Iterator[Finding]:
             blocked[path, path in held].append(f)
         if found:
             stuck[f.path] = {*found}
-        else:
-            free.append((f, set()))
+        elif problem := _no_tool(study, f, set()):
+            unsure.append(f)
+            if not problem[1] & held:
+                stuck[f.path] = problem[1]
+                for path in problem[1]:
+                    tight[path].append(f)
     loose, off = _come_out(study, stuck)
-    free += [(f, off - _held(f)) for f in study.fasteners if f.path in loose]
     yield from _report_blocked(blocked, loose)
-    yield from _reach(study, free)
+    unsure += [f for f in study.fasteners if f.path in loose and f not in unsure]
+    problems = {}
+    for f in unsure:
+        problems[f.path] = _no_tool(study, f, off - _held(f) if f.path in loose else set())
+    yield from _report_tools([(f, problem) for f in unsure if (problem := problems[f.path])])
+    for path, who in tight.items():
+        if early := [f.path for f in who if not problems[f.path]]:
+            yield info(
+                f"put {_short(early)} in before {path}. It leaves no room for a tool, so it has to come off "
+                "again to tighten or replace one", path, *early, at=who[0].at,
+            )  # fmt: skip
 
 
-def _reach(study: _Study, free: list[tuple[_Fastener, set[str]]]) -> Iterator[Finding]:
-    """Whether a tool gets to what goes in. With each fastener come the parts that go on after it."""
-    hidden: dict[tuple[str, ...], list[_Fastener]] = defaultdict(list)
-    pullers: dict[tuple[str, ...], list[_Fastener]] = defaultdict(list)
-    tool: dict[str, list[_Fastener]] = defaultdict(list)
-    for f, later in free:
-        item, held = f.item, _held(f)
-        top, radius = _head(f)
-        straight = [p for p in _in_the_way(study, f, radius, -top - STRAIGHT_TOOL, -0.02) if p not in later]
-        if inside := held & set(straight):
-            hidden[tuple(sorted(inside))].append(f)
-        elif isinstance(item, BlindRivet):
-            if straight:
-                pullers[tuple(sorted(straight))].append(f)
-        elif item.head != "hex":  # a hex head is turned with a socket, like a nut
-            reached = _tool_reaches(study, f, item.key_size, top, later)
-            if reached is not True:
-                tool["unknown" if reached is None else "no"].append(f)
-    for paths, who in hidden.items():
-        yield warning(
-            f"the heads of {_names(who)} face the inside of {_short(list(paths))}, where no straight tool "
-            "reaches",
-            *(f.path for f in who), *paths, at=who[0].at,
-            fix="turn them round with head_on=, or make an access hole",
-        )  # fmt: skip
-    for paths, who in pullers.items():
-        yield warning(
-            f"{_short(list(paths))} leaves no straight line for a rivet tool on {_names(who)}",
-            *(f.path for f in who), *paths, at=who[0].at,
-            fix="set these rivets before that part goes on, or use screws",
-        )  # fmt: skip
-    if who := tool["no"]:
-        yield warning(
-            f"no straight driver and no hex key can turn {_names(who)}", *(f.path for f in who), at=who[0].at,
-            fix="move the screw, use a hex head or a nut on this side, or cut an access hole",
-        )  # fmt: skip
-    if who := tool["unknown"]:
-        yield unresolved(
-            f"no straight driver reaches {_names(who)}, and the catalog has no hex key of that size to try",
-            *(f.path for f in who), at=who[0].at,
-            fix="add hex key arm lengths to the catalog (unbrako.hex-key-inch)",
-        )  # fmt: skip
+def _no_tool(study: _Study, f: _Fastener, later: set[str]) -> tuple[str, set[str]] | None:
+    """Why no tool gets to a fastener that goes in, and the parts in its way. None when one does.
+
+    ``later`` are the parts that go on after it.
+    """
+    item, (top, radius) = f.item, _head(f)
+    straight = {*_in_the_way(study, f, radius, -top - STRAIGHT_TOOL, -0.02)} - later
+    if inside := _held(f) & straight:
+        return "hidden", inside
+    if isinstance(item, BlindRivet):
+        return ("puller", straight) if straight else None
+    if item.head == "hex":  # it is turned with a socket, like a nut
+        return None
+    reached = _tool_reaches(study, f, item.key_size, top, later)
+    return None if reached else ("unknown" if reached is None else "no", straight)
+
+
+def _report_tools(stuck: list[tuple[_Fastener, tuple[str, set[str]]]]) -> Iterator[Finding]:
+    groups: dict[tuple[str, tuple[str, ...]], list[_Fastener]] = defaultdict(list)
+    for f, (why, paths) in stuck:
+        groups[why, tuple(sorted(paths)) if why in ("hidden", "puller") else ()].append(f)
+    for (why, paths), who in groups.items():
+        names = [f.path for f in who]
+        if why == "hidden":
+            yield warning(
+                f"the heads of {_short(names)} face the inside of {_short(list(paths))}, where no straight "
+                "tool reaches", *names, *paths, at=who[0].at,
+                fix="turn them round with head_on=, or make an access hole",
+            )  # fmt: skip
+        elif why == "puller":
+            yield warning(
+                f"{_short(list(paths))} leaves no straight line for a rivet tool on {_short(names)}",
+                *names, *paths, at=who[0].at,
+                fix="set these rivets before that part goes on, or use screws",
+            )  # fmt: skip
+        elif why == "no":
+            yield warning(
+                f"no straight driver and no hex key can turn {_short(names)}", *names, at=who[0].at,
+                fix="move the screw, use a hex head or a nut on this side, or cut an access hole",
+            )  # fmt: skip
+        else:
+            yield unresolved(
+                f"no straight driver reaches {_short(names)}, and the catalog has no hex key of that size to "
+                "try", *names, at=who[0].at,
+                fix="add hex key arm lengths to the catalog (unbrako.hex-key-inch)",
+            )  # fmt: skip
 
 
 def _head(f: _Fastener) -> tuple[float, float]:
@@ -1057,7 +1076,8 @@ def _comes_off(study: _Study, part: Placed, left: list[Placed]) -> set[str]:
     if not others:
         return set()
     boxes = scene.boxes(others)
-    size = float(np.linalg.norm(boxes[:, 3:].max(axis=0) - boxes[:, :3].min(axis=0)))  # of all that is left
+    far, near = np.maximum(high, boxes[:, 3:].max(axis=0)), np.minimum(low, boxes[:, :3].min(axis=0))
+    size = float(np.linalg.norm(far - near))  # of all that is left, and the part itself
     ways = []
     for axis in np.concatenate([np.eye(3), -np.eye(3)]):
         way = np.array(part.frame.direction(tuple(axis)))
@@ -1067,13 +1087,16 @@ def _comes_off(study: _Study, part: Placed, left: list[Placed]) -> set[str]:
         )
     bodies: dict[int, Any] = {}
     inside: dict[int, float] = {}
+    hollow = solid.volume() < 0.5 * solid.hull().volume()  # its walls can jump over a small part inside it
     stops: set[str] = set()
     for ahead, way in sorted(ways, key=lambda w: len(w[0])):  # the emptiest way first
         whole = (solid + solid.translate(tuple(way * size))).hull()  # at least all that it passes through
-        near = [scene._manifold(others[i]) for i in ahead.tolist()]
-        free = all(b is not None and (whole ^ b).volume() <= BLOCKED_VOLUME for b in near)
+        there = [(i, scene._manifold(others[i])) for i in ahead.tolist()]
+        meets = [i for i, b in there if b is None or (whole ^ b).volume() > BLOCKED_VOLUME]
         thick = float(np.abs(way) @ (high - low))
-        moved, hit = size if free else 0.0, set()
+        if hollow and meets:
+            thick = min(thick, float(((boxes[meets, 3:] - boxes[meets, :3]) @ np.abs(way)).min()))
+        moved, hit = 0.0 if meets else size, set()
         while not hit and moved < size:
             here, box = solid.translate(tuple(way * moved)), (low + way * moved, high + way * moved)
             for i in ahead[
