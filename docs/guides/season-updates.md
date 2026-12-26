@@ -61,16 +61,24 @@ see `frccad.rules.overlays`.
 Plan for this every Tuesday and Friday of the build season. The numbers must be reviewed by a person: an agent may
 do steps 1 to 4, but not step 5.
 
-1. **Download** the new full manual and the update into `build/`. Keep the previous manual.
+1. **Download** the new full manual, on a new branch. Keep the previous one: the site has only the newest.
+
+   ```sh
+   git switch -c tu05 main
+   mv build/2027GameManual.pdf build/2027GameManual-old.pdf
+   curl -fL -o build/2027GameManual.pdf https://firstfrc.blob.core.windows.net/frc2027/Manual/2027GameManual.pdf
+   shasum -a 256 build/2027GameManual.pdf
+   ```
 2. **Find every change.** Read the update, then compare the two manuals. Text extraction loses strikethrough, so
    the comparison finds deletions that the update's own text does not show.
 
    ```sh
-   uv run python -m frccad.rules compare build/manual-old.pdf build/manual-new.pdf
-   uv run python -m frccad.rules manual 2027 build/manual-new.pdf
+   uv run python -m frccad.rules compare build/2027GameManual-old.pdf build/2027GameManual.pdf
+   uv run python -m frccad.rules manual 2027 build/2027GameManual.pdf
    ```
 
-   The second command lists quotes that are gone or on another page, and rules the package never mentions.
+   The second command lists quotes that are gone, on another page or in another rule, and rules that the package never
+   mentions.
 3. **Edit the package.**
    - `rules.yaml`: limits, quote, page and interpretation of each changed rule. Add or delete whole rules as needed.
    - `season.yaml`: `manual_revision`, and `sha256` and `retrieved` of the manual.
@@ -85,7 +93,8 @@ do steps 1 to 4, but not step 5.
      note: starting height lowered to 28 in
    ```
 4. **Compare the package with the last version.** A line that starts with `PROBLEM` names an edit that nobody would be
-   asked to review, such as a rule that changed without a new entry in `amendments.yaml`. There must be none.
+   asked to review, such as a rule that changed without a new entry in `amendments.yaml`. The command then exits
+   with 1.
 
    ```sh
    uv run python -m frccad.rules diff 2027@main 2027
@@ -223,8 +232,9 @@ An agent may do steps 1 to 8. Step 9 needs a person. The steps are written for 2
    ```
 
    Merge this branch before the first Team Update, so that `2027@main` is the version to compare with.
-9. **A person compares every rule with the manual**, and signs in `amendments.yaml`: `review: {by: Ana, on: 2027-01-10}`.
-   Until then every report on 2027 is unresolved, and `uv run python -m frccad.rules reviews 2027` exits with 1.
+9. **A person compares every rule with the manual**, and signs in `amendments.yaml`:
+   `review: {by: Ana, on: 2027-01-10}`. Until then every report on 2027 is unresolved, and
+   `uv run python -m frccad.rules reviews 2027` exits with 1.
 10. **Move the designs to the new season.** Change `season: int = 2026` to 2027 in `designs/drive_base.py` and any other
     design, and check them again: `uv run frc-cad validate drive_base`.
 

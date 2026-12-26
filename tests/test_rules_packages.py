@@ -298,6 +298,12 @@ def fake_manual(monkeypatch, pages: dict[str, list[str]]) -> None:
     monkeypatch.setattr("frccad.rules.updates.read_manual", read)
 
 
+def test_the_version_is_the_newest_one_in_the_footers():
+    """An update changes the footer only on the pages that it touches."""
+    pages = ["text\nV0 1 of 160", "text\nTU03 2 of 160", "text\nTU02 3 of 160"]
+    assert ManualText(Path("x.pdf"), "", pages).version == "TU03"
+
+
 OLD = "R104 *Size. The perimeter may not be more\n   than 110.0 in.\nR105 *Reach. Not more than 12 in.\n"
 NEW = "R104 *Size. The perimeter may not be more\n   than 100.0 in.\nR108 *New. A rule nobody expected.\n"
 
@@ -338,6 +344,14 @@ def test_checking_a_manual_reports_missing_and_moved_quotes(monkeypatch):
 
 def run(*arguments: str):
     return CliRunner().invoke(app, list(arguments))
+
+
+def test_diff_fails_when_an_edit_would_escape_review(monkeypatch):
+    assert run("diff", "2026", "2026").exit_code == 0
+    monkeypatch.setattr("frccad.rules.updates.package_problems", lambda old, new: ["R104 changed"])
+    found = run("diff", "2026", "2026")
+    assert found.exit_code == 1
+    assert "PROBLEM: R104 changed" in found.output
 
 
 def test_the_commands_answer_in_words_and_exit_codes():

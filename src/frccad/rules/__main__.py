@@ -100,12 +100,13 @@ def _in_full(season: Season, r: RuleRecord) -> str:
 
 @app.command()
 def diff(old: Which, new: Which) -> None:
-    """What changed between two seasons, or between two revisions of one."""
+    """What changed between two seasons, or two revisions of one. Exits with 1 if it finds a PROBLEM."""
     a, b = _season(old), _season(new)
     typer.echo(updates.diff_text(a, b), nl=False)
-    if a.year == b.year:
-        for problem in updates.package_problems(a, b):
-            typer.echo(f"PROBLEM: {problem}")
+    problems = updates.package_problems(a, b) if a.year == b.year else []
+    for problem in problems:
+        typer.echo(f"PROBLEM: {problem}")
+    raise typer.Exit(1 if problems else 0)
 
 
 @app.command()
@@ -123,7 +124,7 @@ def compare(old: Pdf, new: Pdf) -> None:
     changes = _reading(lambda: updates.compare_manuals(old, new))
     for id, text in changes.items():
         typer.echo(f"{id}: {text}\n")
-    typer.echo(f"{len(changes)} rules differ")
+    typer.echo(f"{len(changes)} rule{'' if len(changes) == 1 else 's'} changed")
 
 
 @app.command()

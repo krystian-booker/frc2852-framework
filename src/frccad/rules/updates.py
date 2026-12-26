@@ -227,8 +227,8 @@ class ManualText:
     @property
     def version(self) -> str:
         """The newest revision in the page footers. The file can change while this stays the same."""
-        found = [(int(m.group(2)), m.group(1)) for p in self.pages if (m := FOOTER.search(p.rstrip()))]
-        return "{1}{0}".format(*max(found)) if found else "unknown"
+        found = [(int(m[2]), m[1] + m[2]) for p in self.pages if (m := FOOTER.search(p.rstrip()))]
+        return max(found)[1] if found else "unknown"
 
     def rules(self) -> dict[str, str]:
         """The full text of every numbered rule, with its blue boxes."""
