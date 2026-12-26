@@ -469,14 +469,13 @@ function showMeasurement() {
     lines.push(el("p", {}, picks.length ? "Click the second point." : "Click the first point. Corners and hole centres snap."));
   } else {
     const m = measure(...picks);
-    const slanted = m.faces > 0.005 && m.along > 0.005;
     const say = (mm) => (m.rough ? "about " : "") + length(mm);
     lines.unshift(
       el("p", { class: "big", id: "distance" }, say(m.distance)),
-      slanted ? el("p", { class: "note" }, "The two places are in different faces, so this is the slanted distance.") : "",
+      m.slanted === false ? "" : el("p", { class: "note" }, m.slanted ? "The two places are in different faces, so this is the slanted distance." : "The page does not know whether the two places are in one face. If they are not, this is the slanted distance."),
       list([
         ["Between faces", m.faces === null ? null : say(m.faces)],
-        ["Along the faces", slanted ? say(m.along) : null],
+        ["Along the faces", m.slanted && m.along !== null ? say(m.along) : null],
         ["Along X", say(m.delta.x)],
         ["Along Y", say(m.delta.y)],
         ["Along Z", say(m.delta.z)],
@@ -505,9 +504,8 @@ $("gl").addEventListener("pointerup", (e) => {
   pressed = null;
   if (measuring.on) {
     const pick = snap(stage, ...position(e));
-    if (!pick) return;
-    measuring.picks = [...(measuring.picks.length === 2 ? [] : measuring.picks), pick];
-    measuring.note = "";
+    if (pick) measuring.picks = [...(measuring.picks.length === 2 ? [] : measuring.picks), pick];
+    measuring.note = pick ? "" : "There is nothing to measure at that place. Click on a part.";
     showMeasurement();
     redraw();
     return;

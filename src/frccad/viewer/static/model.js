@@ -293,7 +293,7 @@ export class Shape {
     return [...places.values()].some((sum) => !sum.lengthSq() || Math.abs(sum.normalize().getComponent(axis)) > 0.9999);
   }
 
-  /** For each triangle, the CAD face it belongs to. The kernel meshes each face with its own vertices. */
+  /** For each vertex, the CAD face it belongs to. The kernel meshes each face with its own vertices. */
   get faces() {
     if (!this._faces) {
       const parent = new Uint32Array(this.position.length / 3).map((_, i) => i);
@@ -305,26 +305,33 @@ export class Shape {
         parent[root(this.index[t + 1])] = root(this.index[t]);
         parent[root(this.index[t + 2])] = root(this.index[t]);
       }
-      this._faces = new Uint32Array(this.index.length / 3).map((_, t) => root(this.index[t * 3]));
+      this._faces = parent.map((_, i) => root(i));
     }
     return this._faces;
   }
 
-  /** A triangle's CAD face: its outward `normal` when it is flat, otherwise null, and the `spots` of its corners. */
-  faceOf(triangle) {
-    this._faceOf ??= new Map();
-    return getOrAdd(this._faceOf, this.faces[triangle], () => {
-      const first = new Vector3().fromArray(this.normal, this.index[triangle * 3] * 3);
+  /**
+   * The CAD face that a vertex belongs to: its outward `normal` when it is flat, otherwise null, its `corners` as
+   * points, and the `spots` of these.
+   */
+  faceAt(vertex) {
+    this._faceAt ??= new Map();
+    return getOrAdd(this._faceAt, this.faces[vertex], () => {
+      const first = new Vector3().fromArray(this.normal, vertex * 3);
       const n = new Vector3();
-      const spots = new Set();
+      const corners = [];
       let flat = true;
-      for (let i = 0; i < this.index.length; i++) {
-        if (this.faces[Math.floor(i / 3)] !== this.faces[triangle]) continue;
-        spots.add(spot(this.vertex(this.index[i], n)));
-        if (n.fromArray(this.normal, this.index[i] * 3).dot(first) < 0.99999) flat = false;
-      }
-      return { normal: flat ? first : null, spots };
+      this.faces.forEach((face, i) => {
+        if (face !== this.faces[vertex]) return;
+        corners.push(this.vertex(i));
+        if (n.fromArray(this.normal, i * 3).dot(first) < 0.99999) flat = false;
+      });
+      return { normal: flat ? first : null, corners, spots: new Set(corners.map(spot)) };
     });
+  }
+
+  faceOf(triangle) {
+    return this.faceAt(this.index[triangle * 3]);
   }
 }
 
@@ -416,7 +423,8 @@ function getOrAdd(map, key, make) {
 /**
  * `points` are the ends of all sharp edges that are not on a circle, each with whether it is a `corner`: a place
  * where three or more edges meet. `circles` are the round edges, each with its `center`, `radius`, `normal` and `rim`,
- * whether it is a `hole`, and the outward normal of the `face` that it lies in, or null when no flat face has it.
+ * whether it is a `hole`, the outward normal of the `face` that it lies in, or null when no flat face has it, and a
+ * `vertex` of that face.
  */
 function snapPoints(shape) {
   const { edges, position, normal } = shape;
@@ -464,7 +472,7 @@ function snapPoints(shape) {
     if (!circle) continue;
     const inward = circle.center.clone().sub(n).normalize();
     n.fromArray(normal, i * 3);
-    if (Math.abs(n.dot(circle.normal)) > 0.9999) circle.face = n.clone();
+    if (Math.abs(n.dot(circle.normal)) > 0.9999) Object.assign(circle, { face: n.clone(), vertex: i });
     else if (n.dot(inward) > 0.05) circle.hole = true;
   }
   return {
@@ -484,7 +492,7 @@ function fitCircle(points) {
     .divideScalar(2 * n.lengthSq()).add(a);
   const radius = center.distanceTo(a);
   const round = points.every((p) => Math.abs(p.distanceTo(center) - radius) < 0.01);
-  return round ? { center, radius, normal: n.normalize(), rim: points, hole: false, face: null } : null;
+  return round ? { center, radius, normal: n.normalize(), rim: points, hole: false, face: null, vertex: null } : null;
 }
 
 /** A row-major 3x4 list, as the GLB stores frames. */
