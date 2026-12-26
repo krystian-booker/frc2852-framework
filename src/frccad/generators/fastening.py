@@ -833,18 +833,18 @@ def _leaves(assembly: Assembly, node: Node) -> list[Placed]:
     return [Placed(node.name, node.item, frame, node, moves, node.tags)]
 
 
-def _way_down(ref: Ref) -> list[Node]:
-    """From the node that exposes an interface to the part that owns it."""
-    out = [ref.node]
+def _way_down(ref: Ref) -> list[Ref]:
+    """From an interface that an assembly exposes to the same one on the part that owns it."""
+    out = [ref]
     while isinstance(ref.node.item, Assembly):
         ref = ref.node.item.exposed[ref.name]
-        out.append(ref.node)
+        out.append(ref)
     return out
 
 
 def _leaf_path(ref: Ref) -> str:
     """The path of the part that owns an interface, following exposed interfaces down."""
-    return "/".join(n.name for n in _way_down(ref))
+    return "/".join(r.node.name for r in _way_down(ref))
 
 
 def _named(through: Sequence[Node | Ref]) -> frozenset[str]:
@@ -856,7 +856,7 @@ def _by_its_face(assembly: Assembly, node: Node) -> str:
     for top in assembly.nodes.values():
         for name in top.item.exposed if isinstance(top.item, Assembly) else ():
             ref = Ref(top, name)
-            if not ref.interface.is_axial and node in _way_down(ref):
+            if not ref.interface.is_axial and any(r.node is node for r in _way_down(ref)):
                 return f'name it by an exposed face: {top.name}["{name}"]'
     return "expose() a face of it, and name it by that face"
 

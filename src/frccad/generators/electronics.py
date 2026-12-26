@@ -43,19 +43,29 @@ which corner to move when there is no room. It does not find the way by itself: 
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from itertools import permutations
 from typing import TYPE_CHECKING, Any
 
 from frccad.core.assembly import Assembly, Node, Ref
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Face, Hole, HolePattern, Interface, Zone
 from frccad.core.part import LOD, Part
-from frccad.generators.fastening import fasten, rivet, screw_seat, washer_reach
+from frccad.generators.fastening import _way_down, fasten, rivet, screw_seat, washer_reach
 from frccad.generators.structure import gusset_joint
-from frccad.parts.battery import PrintedPart
+from frccad.parts.battery import Battery, PrintedPart
 from frccad.parts.bought import BoughtPart
-from frccad.parts.electrical import Radio, SignalLight, Wire, tie_notches
+from frccad.parts.electrical import (
+    BatteryConnector,
+    MainBreaker,
+    PowerDistribution,
+    Radio,
+    SignalLight,
+    Wire,
+    tie_notches,
+)
 from frccad.parts.fasteners import Nut, Screw, thread
 from frccad.parts.stock import Plate, RectTube
 from frccad.select.fasteners import choose_rivet
@@ -459,6 +469,52 @@ def _wire_zones(ref: Ref) -> list[Ref]:
         and "wire" in o.interface.spec.why
         and math.sumprod(o.frame.z_axis, ref.frame.z_axis) > 0.99
     ]
+
+
+@dataclass(frozen=True, slots=True)
+class WireRun:
+    """A wire that is drawn, and what each of its ends was put on: a part's path, and its interface there."""
+
+    path: str
+    wire: Wire
+    ends: Mapping[str, tuple[str, str]] = field(default_factory=dict)  # by "start" and "end"
+
+
+def wire_runs(assembly: Assembly) -> list[WireRun]:
+    """Every wire in the tree. :func:`cable` says what its ends are on; other wires have no ``ends``."""
+    out = {p.path: WireRun(p.path, p.part, {}) for p in assembly.parts() if isinstance(p.part, Wire)}
+    for prefix, join in assembly.all_joins():
+        run = out.get(prefix + join.moving.node.name)
+        if run is None or join.moving.name in run.ends:
+            continue
+        way = _way_down(join.fixed)
+        path = prefix + "/".join(r.node.name for r in way)
+        out[run.path] = replace(run, ends={**run.ends, join.moving.name: (path, way[-1].name)})
+    return list(out.values())
+
+
+def hub_wires(assembly: Assembly) -> dict[str, list[WireRun]]:
+    """The wires that leave the power hub, by the path of the part that each one goes to."""
+    hubs = {p.path for p in assembly.parts() if isinstance(p.part, PowerDistribution)}
+    out: dict[str, list[WireRun]] = defaultdict(list)
+    for run in wire_runs(assembly):
+        for (here, port), (there, _) in permutations(run.ends.values(), 2):
+            if here in hubs and port.startswith("wires_"):
+                out[there].append(run)
+    return dict(out)
+
+
+def main_wires(assembly: Assembly) -> list[WireRun]:
+    """The wires that carry the current of the whole robot: battery, plug, main breaker and hub."""
+    parts = {p.path: p.part for p in assembly.parts()}
+
+    def is_main(path: str, port: str) -> bool:
+        part = parts.get(path)
+        if isinstance(part, PowerDistribution):
+            return port == "battery_input"
+        return isinstance(part, Battery | BatteryConnector | MainBreaker)
+
+    return [run for run in wire_runs(assembly) if any(is_main(*end) for end in run.ends.values())]
 
 
 # Signal light ---------------------------------------------------------------------------------------------

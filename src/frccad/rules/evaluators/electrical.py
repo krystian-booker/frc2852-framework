@@ -1,7 +1,8 @@
 """Motors, controllers, breakers, wire and the battery.
 
 Motors, controllers and the battery come from the model. Which breaker feeds what is not geometry, so it is
-given as a list of ``Circuit``. Without that list the wiring rules are unresolved, never passed.
+given as a list of ``Circuit``. Without that list the wiring rules are unresolved, never passed. A wire that
+is drawn is judged by its own gauge, whatever its ``Circuit`` says.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from collections.abc import Iterator
 from frccad.catalog.registry import component
 from frccad.checks.findings import Finding, Method, Severity, error, info, unresolved
 from frccad.core.assembly import Placed
+from frccad.generators.electronics import hub_wires
 from frccad.rules.limits import Items, Limit, at_most
 from frccad.rules.registry import evaluator
 from frccad.rules.robot import CannotJudgeError, Circuit, RobotView, mass_of, order_number, paths
@@ -275,6 +277,7 @@ def breakers(
         WIRING,
         "It does not check wire length, voltage drop, or wires that come fitted to a device.",
         "It checks the wire from the distribution device, not the wire that goes on from an adapter board.",
+        "A wire that is not drawn is judged by the wire_awg of its Circuit alone.",
     ],
 )
 def wire_size(
@@ -289,11 +292,28 @@ def wire_size(
     tables = {"breaker": sorted(zip(breakers.values, wires.values, strict=True)), "fuse": []}
     if fuses and fuse_wires:
         tables["fuse"] = sorted(zip(fuses.values, fuse_wires.values, strict=True))
-    clean, circuits = True, _need_circuits(robot)
+    clean, circuits, drawn = True, _need_circuits(robot), hub_wires(robot.assembly)
+    on_paper = 0
     yield from _unwired(robot)
     for c in circuits:
         what = f"the circuit of {', '.join(c.feeds)}"
-        if c.breaker_a is None or c.wire_awg is None:
+        ends = [*c.feeds, *(m for group in c.feeds.values() for m in group)]
+        mine = [run for path in dict.fromkeys(ends) for run in drawn.get(path, ())]
+        on_paper += not mine
+        if unsized := [run.path for run in mine if run.wire.gauge_awg is None]:
+            clean = False
+            yield unresolved(
+                f"{what} has a ready-made cable, {', '.join(unsized)}, and the catalog does not say how "
+                "thick its wire is", *unsized, fix="read the size on the cable, and draw it with gauge_awg",
+            )  # fmt: skip
+        gauges = {run.path: run.wire.gauge_awg for run in mine if run.wire.gauge_awg is not None}
+        if c.wire_awg is not None and c.wire_awg >= max(gauges.values(), default=0):
+            thinnest, users = c.wire_awg, list(c.feeds)
+        else:
+            thinnest = max(gauges.values(), default=None)
+            users = [*(path for path, awg in gauges.items() if awg == thinnest), *c.feeds]
+            what += f", as drawn in {users[0]}," if gauges else ""
+        if c.breaker_a is None or thinnest is None:
             clean = False
             yield unresolved(
                 f"{what} has no breaker or wire size given", *c.feeds, fix="set breaker_a and wire_awg"
@@ -311,22 +331,23 @@ def wire_size(
                 *c.feeds,
                 fix=f"use a {kind} from the table, or add its row to the season package",
             )
-        elif c.wire_awg > needed:  # a larger AWG number is a thinner wire
+        elif thinnest > needed:  # a larger AWG number is a thinner wire
             clean = False
-            fused = if_fused is not None and c.wire_awg <= if_fused
+            fused = if_fused is not None and thinnest <= if_fused
             yield error(
-                f"{what} uses {c.wire_awg:g} AWG wire on a {c.breaker_a:g} A {kind}, which needs "
+                f"{what} uses {thinnest:g} AWG wire on a {c.breaker_a:g} A {kind}, which needs "
                 f"{needed:g} AWG or "
                 "thicker",
-                *c.feeds,
+                *users,
                 fix=f"use {needed:g} AWG wire"
                 + (", or write fuse=True in the Circuit if this is a fuse" if fused else ""),
-                measured=c.wire_awg,
+                measured=thinnest,
                 limit=needed,
                 unit="AWG",
             )
     if clean:
-        yield info(f"all {len(circuits)} circuits have thick enough wire")
+        only = f". For {on_paper} of them no wire is drawn, so only what the Circuit says was judged"
+        yield info(f"all {len(circuits)} circuits have thick enough wire{only if on_paper else ''}")
 
 
 CHANNELS = ("channels", "high_current_channels", "low_current_channels", "switched_channels")

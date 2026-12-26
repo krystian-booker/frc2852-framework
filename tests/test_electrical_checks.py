@@ -15,11 +15,21 @@ from frccad.core.assembly import Assembly, Joint
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Face, Interface
 from frccad.core.part import LOD, Mirrored, Origin, Part
+from frccad.generators.electronics import cable, wire_runs
 from frccad.generators.sensor_mounts import beam_break
 from frccad.parts.battery import Battery, BatteryStrap
 from frccad.parts.bought import BoughtPart
 from frccad.parts.controllers import SparkMax
-from frccad.parts.electrical import PDH, BatteryConnector, Connector, Radio, Systemcore, Wire, device
+from frccad.parts.electrical import (
+    PDH,
+    BatteryConnector,
+    Connector,
+    MainBreaker,
+    Radio,
+    Systemcore,
+    Wire,
+    device,
+)
 from frccad.parts.motors import motor
 from frccad.parts.stock import Plate
 from frccad.parts.swerve import MK4iBody, mk4i
@@ -193,6 +203,107 @@ def test_a_season_with_a_table_of_wire_sizes_judges_the_wires_itself():
     bare.rules = {id: rule for id, rule in bare.rules.items() if id != "R622"}
     told = texts(run(asm, "wire-sizes", circuits=wires, season=bare), Severity.UNRESOLVED)
     assert "no table of wire sizes" in told
+
+
+def wired(
+    *, motor_awg: int = 12, main_awg: int = 6, said: float | None = 12
+) -> tuple[Assembly, list[Circuit]]:
+    """A hub that feeds one docked controller, which is one level down, and a breaker that feeds the hub."""
+    asm, drive = Assembly("wired"), Assembly("drive")
+    drive.expose("leads", drive.add(SparkMax(), "spark", at=Frame.identity())["leads_a"])
+    hub = asm.add(PDH(), "hub", at=Frame.identity())
+    module = asm.add(drive, "drive", at=Frame.at(0, 400))
+    breaker = asm.add(MainBreaker(), "breaker", at=Frame.at(-500, 0))
+    cable(
+        asm, hub["wires_left"], module["leads"], gauge_awg=motor_awg, conductors=2, name="drive_power",
+        via=[(200, 300, 60)],
+    )  # fmt: skip
+    cable(
+        asm,
+        breaker["load_stud"],
+        hub["battery_input"],
+        gauge_awg=main_awg,
+        name="main",
+        via=[(-300, 100, 60)],
+    )
+    return asm, [Circuit(breaker_a=40, wire_awg=said, feeds={"drive/spark": []})]
+
+
+def judged(asm: Assembly, circuits: list[Circuit]) -> tuple[str, str]:
+    """What R622 of 2026 says of the circuits: the outcome, and every message."""
+    from frccad.rules import judge
+
+    [result] = [r for r in judge(asm, 2026, circuits=circuits).results if r.rule.id == "R622"]
+    return str(result.outcome), " / ".join(f.message for f in result.findings)
+
+
+def test_a_wire_knows_what_it_joins_through_the_assemblies_that_expose_it():
+    asm, _ = wired()
+    ends = {run.path: sorted(run.ends.values()) for run in wire_runs(asm)}
+    assert ends == {
+        "drive_power": [("drive/spark", "leads_a"), ("hub", "wires_left")],
+        "main": [("breaker", "load_stud"), ("hub", "battery_input")],
+    }
+
+
+def test_a_wire_that_is_drawn_is_judged_by_its_own_gauge():
+    """The Circuit said 12 AWG, the model and the shopping list 22, and the rule passed."""
+    asm, circuits = wired()
+    outcome_, said = judged(asm, circuits)
+    assert outcome_ == "pass"
+    assert "no wire is drawn" not in said
+    assert texts(run(asm, "wire-sizes", circuits=circuits, season=2026), Severity.ERROR) == ""
+
+    thin, circuits = wired(motor_awg=22)
+    outcome_, said = judged(thin, circuits)
+    assert outcome_ == "fail"
+    assert "as drawn in drive_power, uses 22 AWG wire on a 40 A breaker, which needs 12 AWG" in said
+    told = texts(run(thin, "wire-sizes", circuits=circuits), Severity.ERROR)  # also without a season
+    assert "drive_power is drawn, and will be bought, as 22 AWG, but its circuit says 12 AWG" in told
+
+
+def test_a_thicker_wire_than_described_is_only_a_warning():
+    asm, circuits = wired(motor_awg=10)
+    assert judged(asm, circuits)[0] == "pass"
+    result = run(asm, "wire-sizes", circuits=circuits, season=2026)
+    assert "as 10 AWG, but its circuit says 12 AWG" in texts(result, Severity.WARNING)
+
+
+def test_a_drawn_wire_is_enough_when_its_circuit_gives_no_size():
+    asm, circuits = wired(said=None)
+    assert judged(asm, circuits)[0] == "pass"
+    asm, circuits = wired(motor_awg=14, said=None)
+    assert "uses 14 AWG wire on a 40 A breaker" in judged(asm, circuits)[1]
+
+
+def test_a_wire_that_is_not_drawn_is_judged_by_its_circuit_and_that_is_said():
+    asm = bench([], controllers=1)
+    circuits = [Circuit(breaker_a=40, wire_awg=12, feeds={"spark_0": []})]
+    outcome_, said = judged(asm, circuits)
+    assert outcome_ == "pass"
+    assert "For 1 of them no wire is drawn, so only what the Circuit says was judged" in said
+
+
+def test_wires_between_battery_and_hub_need_the_size_of_the_main_path():
+    """R609 of 2026 asks for 6 AWG. No Circuit describes these wires, so nothing looked at them."""
+    asm, circuits = wired()
+    good = run(asm, "wire-sizes", circuits=circuits, season=2026)
+    assert "1 main wire of 6 AWG or thicker, as R609 asks" in texts(good, Severity.INFO)
+    thin, circuits = wired(main_awg=12)
+    told = texts(run(thin, "wire-sizes", circuits=circuits, season=2026), Severity.ERROR)
+    assert "main carries the current of the whole robot in 12 AWG wire. R609 asks for 6 AWG" in told
+    nobody = texts(run(thin, "wire-sizes"), Severity.UNRESOLVED)
+    assert "the size of 1 main wire was not checked (main), because no season is named" in nobody
+
+
+def test_a_wire_that_no_circuit_explains_is_not_passed():
+    asm, _ = wired()
+    other = [Circuit(breaker_a=10, wire_awg=18, feeds={"breaker": []})]
+    told = texts(run(asm, "wire-sizes", circuits=other, season=2026), Severity.UNRESOLVED)
+    assert "no Circuit names what is at the other end of drive_power" in told
+    asm.add(Wire(gauge_awg=12, path=((0, 0, 200), (100, 0, 200))), "stray", at=Frame.identity())
+    told = texts(run(asm, "wire-sizes", circuits=other, season=2026), Severity.UNRESOLVED)
+    assert "nobody says what stray joins" in told
 
 
 def test_a_21st_controller_does_not_fit_a_hub_with_20_channels():
