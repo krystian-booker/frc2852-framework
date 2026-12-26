@@ -147,6 +147,12 @@ Bumpers for a rectangular frame: two U-shaped halves of plywood and foam that bo
 - `GapPad(thickness, hole, size=)`: A printed pad that fills the gap between the frame and the board at a bolt.
 - `bumpers(*, length, width, rules, front_bolts, side_bolts, bolt_height, foam=, backing=, gap=, split=, backing_material=)`: Two equal halves, front and back, round a `length` x `width` frame (outside sizes, X and Y).
 
+### `frccad.generators.cams`
+
+A printed cam that sets how tight a chain between two fixed axes is.
+
+- `chain_cam(assembly, chain, *, line, plate, driver, driven, middle, side, name=)`: Screw a cam to `plate` that takes up the slack of `chain`.
+
 ### `frccad.generators.conveyor`
 
 Rollers in a row that move game pieces along a wall, linked so that one motor turns them all.
@@ -216,6 +222,7 @@ A gearbox bolted to a plate, with a pulley or sprocket on its shaft and a bearin
 - `no_link(choice, wanted, what)`: Why none of `wanted` will do.
 - `GearedDrive(gearbox, link, motor_at, peak_torque_nm)`: A gearbox and a belt or chain that fit together.
   - `.driven_rpm(torque_nm)`: Speed of the driven shaft under a steady torque on it, at the current limit or below.
+  - `.limit_note`: What to set in the motor controller, and why.
   - `.bolt_on(assembly, line, plate, *, middle, turn, name, far_plate=)`: Bolt the gearbox to `plate`, with its shaft through it, and return the driver on that shaft.
   - `.plate_on_posts(assembly, line, spot, *, gap, edge, name)`: A small plate round the gearbox's shaft, parallel to the plate of `spot`, on three posts.
 
@@ -232,7 +239,7 @@ A swerve drivetrain from its outside size: frame, belly pan, four modules, batte
   - `.wheel_contacts`: Where the wheels touch the floor, for `calc.stability`.
   - `.lowest`: The lowest part that is not a wheel, screws included, and its height above the floor on new tread.
   - `.ground_clearance`: Free height above the floor under everything but the wheels.
-- `perimeter_margin(team=)`: How much longer than drawn the string round a finished frame may be, in mm, in the worst case.
+- `perimeter_margin(team=)`: How much saw cuts and drill guides may add to the string round a finished frame, in mm.
 - `swerve_drivetrain(*, length, width, ratio, motor, steer_motor=, wheel=, current_limit_a=, steer_current_limit_a=, wall=, rail_start=, crossmembers=, pan_thickness=, pan_material=, battery=, battery_at=, bumper_rules=, front_bolts=, name=)`: A frame `length` (X) by `width` (Y) over the outside of its rails, with an MK4i in each corner.
 - `drill_at(unit, node, face, point, hole, why, through)`: Drill a made part where a point of the assembly lies on one of its faces.
 
@@ -246,6 +253,7 @@ Trays, plates and cradles for the control system, and the cables between the dev
   - `.corners(margin=)`: The footprint on the tray.
   - `.distance(x, y, lip=)`: From a point to the nearest edge of the footprint, made wider by a `lip` on each long side.
   - `.tie_holes()`: Where a plate is drilled for the cable ties: beside the device, close enough to pull it down.
+  - `.drilled()`: The middle and the width of each hole that a plate gets for this device.
 - `seat_for(name, spot, height=)`: Work out posts, nuts or cable ties from the device's `mount` interface.
 - `ElectronicsTray(size, seats, screws, screw=, thickness=, lift=)`: A flat printed plate with a seat for each device.
 - `electronics_tray(devices, *, size, screws=, screw=, thickness=, lift=, material=, name=)`: A printed tray carrying `devices`, centred on its own origin with its underside at z=0.
@@ -256,7 +264,8 @@ Trays, plates and cradles for the control system, and the cables between the dev
 - `where_in(assembly, ref)`: Where a port or a face is in the assembly, in inches.
 - `WireRun(path, wire, ends=)`: A wire that is drawn, and what each of its ends was put on: a part's path, and its interface there.
 - `wire_runs(assembly)`: Every wire in the tree.
-- `hub_wires(assembly)`: The wires that leave the power hub, by the path of the part that each one goes to.
+- `CircuitWires(power=, unclear=)`: The drawn wires of one circuit.
+- `circuit_wires(assembly, feeds)`: The drawn wires of each circuit, in order, and the wires from the power hub that no circuit explains.
 - `main_wires(assembly)`: The wires that carry the current of the whole robot: battery, plug, main breaker and hub.
 - `LightBracket(light, drop=, wall=, apart=)`: A printed shelf that holds a robot signal light beside a post, with room for its terminals under it.
   - `.reach`: From the post to the middle of the light, which leaves room for a rivet tool.
@@ -279,6 +288,7 @@ An elevator of nested 1x2 tube stages on REV bearing blocks, lifted by chain fro
 - `idler(frame, tube, face, y, *, out, name, tags)`: A sprocket on a short hex shaft that runs in two bearings, one in each wall of a cross tube.
 - `chain_loop(frame, links, on, name, pieces=)`: A chain round two sprockets, with an interface for each straight run.
 - `chain_tab(frame, tube, face, y, *, out, beside, name, turnbuckle=, pitches=)`: A plate that takes both ends of a chain, held off a cross tube by a printed block.
+- `on_pin(frame, moving, onto, *, x_to)`: Put a pin in a hole, or a hole on a pin, middle to middle, with its X axis pointing along `x_to`.
 - `ride(assembly, stage_node, riders, strand)`: Claim that a tab and all that goes with it lies on a strand, at every height.
 - `Lift(fixed, stages, joint, travel, drive, model, strands, notes=)`: What :func:`elevator` built.
   - `.motion()`: The motor and gearbox, for `lift` and `travel_time` of :mod:`frccad.calc.elevator`.
@@ -310,6 +320,15 @@ Bolting and riveting parts together: holes, screws, nuts and washers from one ho
 - `rivet(assembly, pattern, through, *, points=, only=, diameter=, body=, head_on=, only_here=, name=)`: Rivet parts together through a hole pattern, one wall of each part.
 - `mount_and_fasten(assembly, moving, onto, *, also_through=, gap=, turn=, **options)`: `assembly.mount(moving, onto)`, then `fasten` the two together.
 
+### `frccad.generators.level`
+
+A claw that stays level while its arm swings, without a motor of its own.
+
+- `level_length(about)`: The distance from pivot to wrist nearest to `about` that a level chain fits, in mm.
+- `level_gap(ear=)`: The `start_gap` that :func:`~frccad.generators.pivots.pivot` needs, for an ear this thick.
+- `ears_apart(width)`: The room between the claw's ears, for an arm `width` mm wide over its two plates.
+- `keep_level(assembly, turning, claw, *, arm_faces, ears, mass_kg, reach, teeth=, name=)`: Hang a claw on the end of an arm and run the chain that keeps it level.
+
 ### `frccad.generators.linkage`
 
 A four-bar linkage: two bars that swing on the frame, and a coupler between their far ends.
@@ -340,19 +359,26 @@ A four-bar linkage: two bars that swing on the frame, and a coupler between thei
   - `.weigh(assembly)`: Every part that moves, as a :class:`Mass`, and the names of the parts whose mass nobody recorded.
 - `linkage(assembly, four, *, start, end, crank, coupler, rocker, joint, axle_thread=, name=)`: Hang three members on a frame that is already placed, and close the loop.
 - `plan_linkage_drive(four, masses, lower, upper, *, seconds, motor_at, up=, **more)`: Choose a gearbox and chain that move the masses from one crank angle to the other in a given time.
-- `drive_linkage(assembly, made, drive, *, turn=, name=)`: Bolt a sprocket to the crank and the gearbox to the frame's end side, and run the chain between them.
+- `drive_linkage(assembly, made, drive, *, turn=, cam=, name=)`: Bolt a sprocket to the crank and the gearbox to the frame's end side, and run the chain between them.
 
 ### `frccad.generators.pivots`
 
 An arm that swings on a fixed axle, turned by a chain and a sprocket bolted to the arm.
 
 - `Pivot(axle, start, arm, arm_start, arm_end, joint, span, arm_from, arm_to)`: What :func:`pivot` built.
-- `pivot(assembly, arm, *, start, end, arm_start, arm_end, joint, axle_thread=, name=)`: Hang an arm between two uprights that are already placed.
-- `uprights_apart(width)`: The least room between the uprights for an arm `width` mm wide over its two plates.
+- `pivot(assembly, arm, *, start, end, arm_start, arm_end, joint, start_gap=, axle_thread=, name=)`: Hang an arm between two uprights that are already placed.
+- `dead_axle(assembly, start, end, *, thread=, name)`: A 1/2 in hex axle between two plates, screwed to both through its tapped ends, so it does not turn.
+- `axle_spacers(assembly, axle, low, high, *, name)`: Three loose spacers that keep the arm in its place along a dead axle.
+- `uprights_apart(width, start_gap=)`: The least room between the uprights for an arm `width` mm wide over its two plates.
+- `plate_face(arm, name)`: What an assembly exposes under a name, when it is the face of a plate.
+- `other_side(arm, ref)`: The same point on the plate's other face.
+- `width_at(arm, start, end)`: The arm's width at the axis, or a ValueError when its two faces do not share an axis.
 - `PivotDrive()`: A gearbox, a chain and a plate sprocket for a pivot.
-  - `.install(assembly, turning, plate, *, turn=, name=)`: Bolt the sprocket to the arm, and the gearbox to the end upright.
+  - `.install(assembly, turning, plate, *, turn=, cam=, name=)`: Bolt the sprocket to the arm, and the gearbox to the end upright.
+  - `.closer()`: The same drive with its gearbox a little nearer to the axis than its chain needs.
+  - `.run_chain(assembly, line, plate, driver, driven, *, middle, cam, name)`: Run the chain, over a cam on `plate` when `cam` is 1 or -1: see `install`.
 - `plan_pivot_drive(*, mass_kg, reach, travel_deg, seconds, motor_at, ratio=, inertia_kg_m2=, motors=, current_limit_a=, availability=)`: Choose a MAXPlanetary, a #25 chain and a sprocket, together, that swing an arm in a given time.
-- `stop_block(assembly, turning, *, angle, edge, facing, size=, material=, name=)`: A printed block, screwed to the start upright, that the arm's plate or tube lands on at `angle`.
+- `stop_block(assembly, turning, *, angle, edge, facing, on=, size=, material=, name=)`: A printed block, screwed to an upright, that the arm's plate or tube lands on at `angle`.
 
 ### `frccad.generators.rollers`
 
@@ -424,7 +450,7 @@ Flywheel shooters: a hood that a ball rolls along, a drive for the wheels, and t
 Joints between tubes, and tubes between plates, made with commercial gussets and plugs.
 
 - `gusset_joint(assembly, rail, cross, *, at, face=, end=, kind=, turn=)`: Butt the `end` of `cross` against a rail, and rivet a gusset over the joint on both sides.
-- `brace(assembly, start, end, *, width=, height=, wall=, turn=, name=)`: A tube screwed between two parallel plates, with a tapped REV plug in each end.
+- `brace(assembly, start, end, *, width=, height=, wall=, turn=, title=, name=)`: A tube screwed between two parallel plates, with a tapped REV plug in each end.
 
 ### `frccad.generators.winch`
 
@@ -449,6 +475,7 @@ A winch: rope on a drum between two plates, turned by a MAXPlanetary.
   - `.crush_mpa`: Squeeze in the tube's wall at that hardest pull, if the hubs and the core did not help.
   - `.problems`: What a person should change or accept.
   - `.gap`: The least distance between the inside faces of the two plates.
+  - `.limit_note`: What to set in the motor controller, and why.
   - `.install(assembly, *, near, far, to, beyond=, wound=, drawn_in=, turn=, name=)`: Build it between two plates that are already placed, and return the rope.
 - `plan_winch(*, mass_kg, travel, seconds, rope=, layers=, spare_turns=, safety_factor=, hold_unpowered=, motors=, current_limit_a=)`: Choose a gearbox and size the drum for a load that hangs on one run of rope.
 
@@ -479,6 +506,7 @@ Choosing a MAXPlanetary gearbox and motor for a job, with the reasons.
   - `.lift(*, mass_kg, drum_diameter, travel, seconds)`: A weight raised `travel` mm on a drum or sprocket turned directly by the gearbox.
 - `GearboxOption(gearbox, margin, torque_margin, speed_margin, move_seconds, running_current_a, holding_current_a, weakest_part, strength_used, length, mass, reasons, warnings)`: One gearbox that does the job.
   - `.current_limit_a`: What to set in the motor controller.
+  - `.limit_note`: What to set in the motor controller, and why not more.
 - `Rejected(gearbox, why, detail, margin=)`: One gearbox that does not do the job.
   - `.closeness`: To sort by.
 - `GearboxChoice(options, rejected, assumptions)`: Ranked options, best first, and everything that was turned down.
@@ -509,7 +537,7 @@ Choosing a belt, chain or gear pair between two shafts, from parts that are real
 - `DriveChoice(options, found, rejected)`: The answer from :func:`select_drive`: options best first, and why the others were left out.
   - `.why()`: What ruled out the most combinations, most common first.
   - `.report()`: The options as text, with everything to order and every warning.
-- `select_drive(driver, driven, *, ratio, torque_nm, speed_rpm, driver_bore=, driven_bore=, kinds=, max_shift=, ratio_tolerance=, max_driver_diameter=, max_driven_diameter=, max_width=, reverses=, service_factor=, availability=, limit=)`: Every way to connect two shafts with parts from the catalog, best first.
+- `select_drive(driver, driven, *, ratio, torque_nm, speed_rpm, driver_bore=, driven_bore=, kinds=, max_shift=, ratio_tolerance=, max_driver_diameter=, max_driven_diameter=, max_width=, reverses=, service_factor=, availability=, driver_ok=, driven_ok=, limit=)`: Every way to connect two shafts with parts from the catalog, best first.
 
 ### `frccad.catalog.registry`
 
@@ -620,10 +648,10 @@ Timing belts as closed loops, built from the pulleys they run on.
   - `.profile`: `"HTD 5M"`, `"GT2 3M"` or `"RT25"`.
   - `.back`: Distance from the pitch line to the back of the belt, where an outside idler presses.
   - `.tooth_tip`: Distance from the pitch line to the tips of the teeth, where a plain inside idler presses.
-- `belt_around(assembly, belt, *, teeth, on, outside=, name=, any_length=)`: Run a belt round pulleys that are already on their shafts, and return its node.
+- `belt_around(assembly, belt, *, teeth, on, outside=, name=, any_length=, carried_by=)`: Run a belt round pulleys that are already on their shafts, and return its node.
 - `loop_wheels(assembly, on, outside, running)`: The running faces, and the wheels they make in the plane of the first one, as placed now.
 - `with_names(problem, names)`: The problem, and which part each of its wheel numbers is.
-- `place_loop(assembly, part, refs, name)`: Put the loop on its first wheel, centred on the teeth, and claim the others.
+- `place_loop(assembly, part, refs, name, carried_by=)`: Put the loop on its first wheel, centred on the teeth, and claim the others.
 
 ### `frccad.parts.bought`
 
@@ -647,7 +675,9 @@ Roller chain as a closed loop, built from the sprockets it runs on.
   - `.band_width`: Width over the pins.
   - `.height`: Height of the link plates.
   - `.between_plates`: Space between the inner plates, where the sprocket teeth go.
-- `chain_around(assembly, chain=, *, links, on, outside=, name=, half_link=)`: Run a chain round sprockets that are already on their shafts, and return its node.
+- `chain_around(assembly, chain=, *, links, on, outside=, name=, half_link=, carried_by=)`: Run a chain round sprockets that are already on their shafts, and return its node.
+- `chain_wheels(assembly, plain, on, outside=)`: The faces that a chain runs on, and the wheels they make: see :func:`chain_around`.
+- `ChainCam(middle, material=)`: A printed disc with its screw off-centre, for the back of a chain.
 
 ### `frccad.parts.collars`
 
@@ -1158,6 +1188,12 @@ Flywheels and anything else that spins: inertia, energy, spin-up and recovery.
 - `spin_stress_mpa(*, diameter, rpm, density_kg_m3)`: Upper bound on the stress that spinning puts in a wheel made of one material: density x rim speed^2.
 - `SpinDuty(shaft, speed_rpm, tested_rpm=, flywheel=)`: How fast a shaft with wheels turns, declared so that validation can check wheel speed limits
 
+### `frccad.calc.loads`
+
+What a mechanism carries that is not drawn as a part of it: a game piece in a claw, or a robot on a hook.
+
+- `Carries(at, mass_kg, what)`: A mass at a point that moves with a part.
+
 ### `frccad.calc.motors`
 
 What a motor can do: torque, current, speed and power, and how fast it moves a load.
@@ -1433,7 +1469,7 @@ What the rules need to know about a robot, read from its assembly.
   - `.frame_of(path, pose)`: Where one part sits, without placing the whole robot.
   - `.reaches`: How far each moving body can get.
   - `.sides_over(xy)`: The sides some points are beyond, ignoring minor protrusions.
-- `turns_for_ever(joint)`: Whether a joint has no ends: no limits, or a full circle and no more.
+- `turns_for_ever(joint)`: Whether a joint has no ends: a full circle and no more.
 - `hull_points(xyz)`: Only the points on the convex hull.
 - `points(placed)`: World positions of the outermost points of a part.
 - `in_zone(placed, bottom, top)`: (x, y) of the part's surface between two heights: enough points to give its true outline there.
@@ -1444,9 +1480,11 @@ What the rules need to know about a robot, read from its assembly.
 Game pieces and field elements, as reference parts that are never counted as robot.
 
 - `sourced(season, measure, what)`: One measured field value with its document.
-- `GamePiece(id)`: A game piece, centred on its own origin.
-  - `.value(name)`: A measured value, such as `value("diameter")`, in internal units.
-- `game_piece(season, id)`: A game piece by the manual's name, such as `game_piece(2026, "FUEL")`.
+- `GamePiece(id, size=)`: A game piece of any shape, centred on its own origin.
+  - `.value(name)`: A number of the season's file, such as `value("diameter")`, in internal units.
+  - `.unknown`: What nobody knows about it yet, and why: often its grip and how soft it is.
+  - `.mass_properties()`: The season's mass, spread evenly through the shape.
+- `game_piece(season, id, *, size=)`: A game piece by the manual's name, such as `game_piece(2026, "FUEL")`.
 - `FieldElement(id)`: A field element drawn with a few plain solids.
   - `.value(name)`: A measured value, such as `value("passage_height")`, in internal units.
 - `field_element(season, id)`: A field element by the manual's name, such as `field_element(2026, "TRENCH")`.
@@ -1474,6 +1512,7 @@ Judging a robot by a season's rules.
 
 Limits as evaluators see them, and the one place where a measurement is compared with a limit.
 
+- `UnknownLimitError`: A rule needs one of its numbers, and the season package says that nobody knows it.
 - `Limit(name, record)`: One numeric parameter of a rule, in internal units.
   - `.none`: The season sets no limit.
   - `.values`: The numbers of a list or a range.
@@ -1597,13 +1636,15 @@ Lists of what a design is made of: bill of materials, cut list, print list, hard
   - `.of(lines)`: Add up (mass of one, paths of every instance).
 - `BomLine(key, origin, name, quantity, used_in, shop_numbers, component_id, order_number, variant, manufacturer, material, unit_mass, price, geometry, notes, part=)`: One part number and every place it is used.
   - `.comes_with_another_part`: A moving piece of a bought unit, drawn by itself so that it can move, such as a swerve wheel.
-- `Bom(assembly, lines)`: The bill of materials.
+- `Bom(assembly, lines, settings=)`: The bill of materials.
   - `.reference`: Things that are drawn but are not part of the robot.
   - `.mass()`: Everything on the robot, without reference parts.
   - `.mass_by_subsystem(depth=)`: Mass of each top-level subassembly.
   - `.cost()`: What it costs to buy every bought part new, in whole packs.
   - `.save(path)`: Write `.csv` (one row for each line) or `.json` (totals as well).
-- `build_bom(assembly, *, currency=)`: Count every part in the assembly.
+- `build_bom(assembly, *, currency=, settings=)`: Count every part in the assembly.
+- `is_estimate(part)`: Whether the design says that nobody may cut this part yet, because its size is only an estimate.
+- `saw_length(part)`: How long to saw a part: longer than the finished one when the lathe faces its ends afterwards.
 - `unit_mass(part)`: The mass of one part in kg, or unknown.
 - `variant_of(part)`: The size of a bought part, such as `10-32 x 1 in`, from the parameters that say what to buy.
 - `run_length(part)`: The length in mm cut from a roll, such as for a wire or a chain, or None for anything else.
@@ -1613,13 +1654,14 @@ Lists of what a design is made of: bill of materials, cut list, print list, hard
 - `subsystem(path, depth=)`: The subassembly a part belongs to: `"intake/roller/shaft"` is in `"intake"`.
 - `HardwareLine(kind, thread, diameter_mm, length_mm, style, order_number, quantity, by_subsystem, robots=)`: One size of screw, nut, washer, insert or spacer, counted over the whole assembly.
 - `hardware_list(design, *, robots=)`: Every fastener to buy, sorted by diameter, thread, length and type, for one order and one parts tray.
-- `Piece(label, length, width, quantity, ends, used_in)`: One part to cut.
+- `Piece(label, length, width, quantity, ends, used_in, finished, estimate=)`: One part to cut.
 - `Bar(pieces, offcut)`: One bar from the rack, in the order to cut it.
 - `StockCuts(stock_id, label, bar_length, pieces, bars, too_long, notes, size=)`: Everything cut from one kind of stock.
 - `cut_list(design, *, team=, kerf_mm=, robots=)`: Every made part, arranged on bars from the team's rack.
 - `stock_id(stock)`: The inventory id of raw stock, such as `stock.tube-1x2x0.125-6061-t6`.
 - `stock_label(stock)`: Raw stock in words: `"1 x 2 x 0.125 in 6061-T6 rectangular tube"`.
 - `print_list(design, *, team=, robots=)`: Every printed part with its material, size and the printers it fits.
+- `built_with(settings, rows)`: The rows with a column that says which settings of the design were changed, when any were.
 - `save_table(path, rows, document)`: Write rows as `.csv`, or the whole document as `.json`.
 
 ### `frccad.export.dxf`
@@ -1655,9 +1697,10 @@ The procurement report, and one call that writes every list for a design.
 - `Need`: What has to happen for one item.
 - `Substitute(component_id, part_number, name, same, rank)`: Another catalog part with the same key sizes.
 - `ProcurementLine(need, name, component_id, order_number, variant, needed, free, missing, spares, spares_reason, price, supplier, lead_time_days, why, supply, used_by, substitutes)`: One thing the design needs, from every place it is used.
-- `procurement_report(design, *, inventory=, team=, robots=)`: Compare what the design needs with what the team has.
+- `ToolPart(part, quantity, note)`: Something to buy that helps to make the robot and is not on it, such as a drill guide's bushing.
+- `procurement_report(design, *, inventory=, team=, robots=, settings=, tools=)`: Compare what the design needs with what the team has.
 - `substitutes(component_id, part_number=, *, row=, inventory=, limit=)`: Catalog parts with the same key sizes, easiest to get first.
-- `write_reports(assembly, folder, *, inventory=, team=, robots=)`: Write every list for a design into one folder, and return the files.
+- `write_reports(assembly, folder, *, inventory=, team=, robots=, settings=, tools=)`: Write every list for a design into one folder, and return the files.
 - `write_part_files(design, folder, *, formats=, include_bought=)`: One file per distinct part and format, for the parts the team makes and prints.
 
 ### `frccad.export.step`
@@ -1678,16 +1721,35 @@ STEP files for Onshape, Inventor and SolidWorks, written once per part and read 
 - `part_color(part)`: Red, green, blue and opacity from 0 to 1, the same as in the viewer.
 - `read_step(path)`: Every part instance in a STEP file, with its full path of instance names.
 
+### `frccad.fab.assembly_sheets`
+
+ASSEMBLY.pdf: how the parts go together, step by step, with pictures.
+
+- `assembly_sheets(ctx, folder, *, settings=)`: Write the sheets of a design, or keep them when nothing has changed.
+
 ### `frccad.fab.drawings`
 
 Dimensioned shop drawings, one PDF per made part.
 
-- `drawing(part, path, *, name=, revision=, quantity=, team=)`: Write the drawing.
+- `drawing(part, path, *, name=, revision=, quantity=, team=, use=)`: Write the drawing.
 - `view_frame(part)`: Where to look at a part from: Z towards the eye, and X along the part.
 - `stock_lines(part)`: What to take from the rack, and how to cut and turn it.
 - `miter_words(part, angle, face)`: Which side keeps the long point, in the words painted on the tube.
 - `tolerance_lines(part, team, rows)`: What the shop can hold, what the screws need, and which of those numbers is still a guess.
-- `hole_cells(rows, end)`: Headings, cells and column widths of the hole table, for drawings and job cards.
+- `hole_cells(rows, end, uses=)`: Headings, cells and column widths of the hole table, for drawings and job cards.
+
+### `frccad.fab.fits`
+
+What each made part is for on the robot: where it goes, and what goes into each of its holes.
+
+- `HoleUse(words, within=)`: One hole of a part.
+- `Through(how, other, groups, then=)`: Holes that are drilled through another part, or tried on it, as indexes into `part.holes`.
+- `Marked(words, hole)`: Holes that the drawing does not have, because only the part that goes in there shows where they are.
+- `tags_of(part, rows, holes)`: The labels in the hole table of `part`, for indexes into its holes, in the order of the table.
+- `part_key(part)`: Equal for parts that are one package.
+- `called(part)`: The number and name of a made part, or what a bought part is called, with its part number.
+- `find_uses(ctx)`: By :func:`part_key`, for every part that the shop makes.
+- `whole(part)`: The part that the shop makes: a mirrored one has a number of its own.
 
 ### `frccad.fab.fixtures`
 
@@ -1726,6 +1788,7 @@ Printed drill guides made from a part's own holes.
   - `.presses()`: Where a clamp foot or a clamp screw pushes on the work: on its surface, with Z pointing out.
   - `.rests_on()`: What locates the guide, and which way it is pushed to get there.
   - `.print_frame()`: Roof down on the bed: bushing axes are vertical and nothing overhangs.
+  - `.fittings()`: What to buy for this guide: its bushings, and its clamp screws with a nut for each.
   - `.hardware()`: What to put into the print before it is used.
 - `TubeGuide(style, across, depth, datum_wall, datum_face, span, has_stop, slack, screws=, pads=, clamp_thread=)`: A guide for rectangular tube.
   - `.print_frame()`: A sleeve stands on its stop.
@@ -1737,17 +1800,51 @@ Printed drill guides made from a part's own holes.
   - `.rests_on()`: The V stops the shaft going down or to either side.
   - `.print_frame()`: Standing on its base, with the bushing axis vertical.
 
+### `frccad.fab.index`
+
+READ-FIRST.pdf: everything there is to make, with a picture of each part, and what the design says.
+
+- `Entry(part, quantity, use=, picture=)`: A line of the list of parts.
+- `Pictures`: Pictures of single parts, and of the whole robot with one part in orange.
+  - `.where(placed)`: The robot from the front left, with these parts in orange.
+  - `.alone(p)`: A part by itself, lying along the page.
+- `read_first(assembly, folder, entries=, *, settings=, without=, sheets=)`: The list of parts, and the notes of the design with a box to tick for each.
+
+### `frccad.fab.order`
+
+In which order an assembly goes together, found by taking it apart.
+
+- `Move(name, parts, group, way=, fasteners=, covered_by=, shut_in_by=)`: One piece that goes on, with what fastens it to the pieces that are already there.
+- `build_orders(ctx)`: The order in which each subassembly goes together, and at the end the whole.
+- `group_of(root, path)`: The name that a piece shares with its neighbours: `drive` for `drive_belt` and `drive_plate`.
+- `on_shaft(p)`: The path of the part along whose axis a part was put.
+- `put_on(p)`: The path of the part that a part was put on.
+
 ### `frccad.fab.packages`
 
 Everything needed to make one part, in one folder.
 
 - `PartPackage(folder, index, revision, version, rebuilt, files, notes=)`: What was written, or found up to date.
+- `OnRobot(use, where, settings=)`: What a job card can say only when the design is known that the part is in.
 - `PackagesError`: Some parts have no package.
-- `part_package(part, folder, *, name=, quantity=, team=, style=, base_url=, pictures=, force=)`: Write the package of one part into `folder/<part id>`, or keep it when nothing has changed.
-- `part_packages(assembly, folder, *, team=, **options)`: A package for every different made part in an assembly, each with the number to make.
-- `read_first(assembly, folder)`: The notes of the design on paper, with a box to tick for each.
+- `part_package(part, folder, *, name=, quantity=, team=, style=, base_url=, pictures=, force=, about=)`: Write the package of one part into `folder/<part id>`, or keep it when nothing has changed.
+- `part_packages(assembly, folder, *, team=, settings=, workers=, told=, **options)`: A package for every different made part in an assembly, each with the number to make.
+- `guide_tools(assembly, *, team=)`: What to buy for the printed drill guides of a design: bushings, clamp screws and nuts.
 - `next_letter(letter)`: A, B, ...
 - `on_short_stock(part, tool, setup=, room=)`: A guide on the part for a picture, with a long part cut short so that the guide is easy to see.
+
+### `frccad.fab.pictures`
+
+Pictures of parts for paper: flat colours and black edges, drawn here, so no browser is needed.
+
+- `Item(corners, color=)`: One thing to draw: triangles in world coordinates, mm.
+- `View(eye, center, scale, size)`: A direction to look from, and the part of the world that the picture shows.
+  - `.axes()`: Right, up and towards the viewer, as rows.
+  - `.project(points)`: Pixels from the top left corner, and the distance towards the viewer in mm.
+- `fit(corners, eye, size, sides=)`: The view that shows all of these triangles.
+- `look_at(items, view)`: Which item one sees at each pixel, or -1.
+- `draw(items, view, *, through=)`: A picture of the items as they stand.
+- `show(picture, items, view, which)`: The same picture with these items on top, paler where something hides them.
 
 ### `frccad.fab.planning`
 
@@ -1799,8 +1896,11 @@ Letter-size PDF pages for the shop, drawn in millimetres, black on white so any 
   - `.arrow(a, b, *, width=, head=)`: A line from `a` to `b` with a filled head at `b`.
   - `.draw(view, at, scale, *, hidden=, width=)`: Draw a view with its origin at `at`.
   - `.image(path, x, y, w, h)`: Fit a picture into a box, centred, without stretching it.
+  - `.pixels(pixels, x, y, w, h)`: A picture as rows of (red, green, blue) bytes, stretched to a box of the same shape.
   - `.qr(data, x, y, size)`: A QR code with its lower left corner at (x, y), including the quiet border it needs.
   - `.table(x, y, heads, rows, widths, *, size=, floor=, pad=)`: A ruled table from its top edge down.
+  - `.next_page(heading=)`: Go on, on a new page.
+- `has_mark(path, mark)`: Whether a file is there that was written with this mark.
 - `wrap(words, width, size, *, bold=)`: Split text into lines no wider than `width` mm.
 - `inches(length)`: `1.000`: three decimals, because that is what a digital caliper shows.
 - `both(length)`: `0.250 in (6.35 mm)`.
@@ -1814,6 +1914,7 @@ How a part is measured and named in the shop: datum edges, hole labels and drill
 - `HoleWithoutBushingError`: One hole cannot have a bushing.
 - `HolesTooCloseError`: Two holes, `first` and `tag`, leave no room for two bushings.
 - `refuse_to_make(assembly)`: Stop when a design says that nobody may build it, in a note that starts with `DO NOT MAKE`.
+- `code_version()`: Changes when the code that writes papers, the shapes or the catalog change.
 - `stamp(part)`: The six characters that tie a printed guide or a sheet to one exact version of a part.
 - `tag_list(tags)`: Hole labels for a sentence, with three or more in a row in short: `A1, A2, B1 to B14, C3`.
 - `place_list(places)`: The same for (hole, wall) pairs.
@@ -1833,6 +1934,7 @@ How a part is measured and named in the shop: datum edges, hole labels and drill
   - `.length`: Length of the body that sits in the pocket, below the head if there is one.
   - `.body`: Largest body diameter.
   - `.head`: (diameter, height) of the head, or None for a headless bushing.
+- `drill_bushing(number)`: The same bushing each time, because planning the guides asks for it very often.
 - `bushing_choices(diameter)`: Bushings whose bore is this drill size, best first.
 - `pilot_choices(hole)`: Bushings for a pilot hole, when no bushing matches the finished size.
 - `is_drilled_on_lathe(part, hole)`: Whether a hole is in the middle of the end of a round bar, where the lathe drills it.
@@ -1842,7 +1944,11 @@ How a part is measured and named in the shop: datum edges, hole labels and drill
 The words of a job card: what to fetch, what to do in which order, and what to check at the end.
 
 - `Step(title, words, picture=)`: One thing to do.
-- `plan_work(part, guides, team)`: `guides` are (file name, guide) pairs, in the order they are used.
+- `plan_work(part, guides, team, use=)`: `guides` are (file name, guide) pairs, in the order they are used.
+- `DrilledThrough(rule, places)`: Holes that get their place from another part, because no guide is good enough for their screws.
+  - `.later`: The labels of the holes that no guide drills.
+- `drilled_through(part, use, team)`: The holes to drill through a part that is made first.
+- `machines(part, use=)`: What the part has to be taken to, for a list of the work.
 
 ### `frccad.fab.templates`
 

@@ -2,7 +2,7 @@
 
 <!-- Written by `uv run frc-cad docs`. Do not edit; change the code or the catalog. -->
 
-100 checks: 50 exact, 27 mesh, 20 calculation, 3 heuristic. `docs/guides/validation.md` explains how to read a report, and lists what no check covers.
+105 checks: 52 exact, 27 mesh, 22 calculation, 4 heuristic. `docs/guides/validation.md` explains how to read a report, and lists what no check covers.
 
 - **exact**: compares numbers or exact shapes.
 - **mesh**: measures finely faceted shapes, good to about 0.05 mm.
@@ -102,6 +102,7 @@ The wires that are drawn are as thick as their circuits and the season say. *Exa
 
 - Does not see: rules.power judges the wire of each circuit by its breaker; this only looks whether it can
 - Does not see: wires that are not drawn between battery, breaker and hub are not judged at all
+- Does not see: a wire between two devices that only use power is taken for a signal wire
 
 ## fastening
 
@@ -408,6 +409,7 @@ Something solid stops every joint at both ends of its travel. *Mesh.*
 - Takes for granted: whatever the moving side meets first at, or just past, the limit is the hard stop
 - Takes for granted: a stop may sit up to 10 degrees or 25 mm past the limit used by the software (estimated)
 - Takes for granted: a joint that turns 360 degrees and no more is taken to turn for ever, and needs no stop
+- Takes for granted: a part is made to be a stop when its own name says stop or bumper, as those of stop_block do
 - Does not see: does not check that the stop is strong enough, or that it loads the frame instead of a shaft
 - Does not see: stops inside a cylinder, gas spring or gearbox are not seen
 - Does not see: looks with the other joints at home
@@ -516,6 +518,18 @@ Each belt exists and fits its pulleys. *Calculation.*
 - Does not see: looks at the home pose only
 - Does not see: does not know about a tensioner that is not drawn
 
+### `power.belt-load`
+
+Each belt and chain can carry its pull. *Calculation.*
+
+- Takes for granted: in a jam a motor pushes at its full current limit, and no friction helps
+- Takes for granted: a chain may carry its working load: the lowest that a maker of that size gives
+- Takes for granted: Gates' tables are for belts that run for years, so more than that wears a belt out and does not snap it
+- Takes for granted: a chain that makes one joint follow another carries the weight behind it, or holds what it moves when that runs into something head-on
+- Does not see: a shock, such as an arm that lands on its hard stop, can pull several times harder
+- Does not see: a connecting link, a turnbuckle and a chain tab may be weaker than the chain; nobody publishes what they carry
+- Does not see: does not count what the belt was tightened to
+
 ### `power.belt-match`
 
 Belts and chain match their pulleys and sprockets. *Exact.*
@@ -538,6 +552,16 @@ Everything on a shaft fits it. *Exact.*
 - Takes for granted: a wheel, bearing or collar with over 0.3 mm of play is on the wrong shaft (estimated)
 - Does not see: uses nominal sizes: real 1/2 in hex varies by several hundredths of a millimetre
 
+### `power.chain-adjuster`
+
+A long chain can be tightened. *Heuristic.*
+
+- Takes for granted: a chain with a straight run over 18 in needs a tensioner: a rule of thumb from FRC teams, see docs/research/07. Chain wears in and gets longer
+- Takes for granted: a turnbuckle in the chain, or a third wheel that only guides it, can tighten it
+- Does not see: a slot or a cam that moves a shaft is not seen
+- Does not see: a shorter chain between holes that were drilled by hand needs a way to tighten it too
+- Does not see: does not look at belts, which hardly stretch, but whose shafts can still be too close
+
 ### `power.chain-length`
 
 Each chain closes and fits its sprockets. *Calculation.*
@@ -555,6 +579,15 @@ Pulleys and sprockets are in line. *Exact.*
 - Takes for granted: the 0.25 degree limit is from Gates, for toothed belts; it is used for chain as well
 - Does not see: compares the shafts as drawn; it does not see bent plates or loose bearings
 
+### `power.follower-ratio`
+
+Each joint that follows another is turned by its chain or gears as its ratio says. *Exact.*
+
+- Takes for granted: a chain, toothed belt or gear never slips
+- Does not see: looks at the pose at home, where a chain that is clamped to something runs as it is drawn
+- Does not see: a joint that follows through a linkage is not looked at: its bars are the reason that it follows
+- Does not see: does not know a rope or a rack that makes a joint follow
+
 ### `power.gear-spacing`
 
 Meshing gears are the right distance apart. *Exact.*
@@ -564,6 +597,12 @@ Meshing gears are the right distance apart. *Exact.*
 - Does not see: only gears joined with mesh_gears are checked
 - Does not see: holes drilled by hand are rarely this accurate: drill both from one printed template
 
+### `power.limits-to-set`
+
+Someone sets each motor's current limit in the robot code. *Exact.*
+
+- Does not see: nothing here can read the robot code: a person has to compare it with this list
+
 ### `power.motor-current-limit`
 
 Every motor has a current limit it can survive. *Exact.*
@@ -572,6 +611,21 @@ Every motor has a current limit it can survive. *Exact.*
 - Takes for granted: failing REV's stall test in under 10 s makes it an error, not a warning (estimated)
 - Does not see: reads the limit written in the design; it cannot see what the robot code sets
 - Does not see: a limit within REV's range does not prove that the motor stays cool in long use
+- Does not see: power.planetary-torque and power.belt-load say what each limit protects
+
+### `power.motor-strength`
+
+Each motor can move what is really drawn, at its current limit. *Calculation.*
+
+- Takes for granted: each part weighs what its catalog entry or its material says, and a part that nobody weighed weighs at most what it would in solid steel
+- Takes for granted: under 1.25 times the load is tight. That is our own number, the same one that frccad.select.gearbox uses: it has to cover friction, a low battery, wear, and getting up to speed
+- Takes for granted: each gear set of a MAXPlanetary passes on 90% of the torque, unless team/profile.yaml sets limits.planetary_stage_efficiency (estimated)
+- Takes for granted: belts, chains, single gears and bearings lose nothing
+- Does not see: looks at weight only: a push from a game piece, a wall or another robot is not in it
+- Does not see: does not say how fast it moves; the generators and frccad.sim do
+- Does not see: knows no springs or counterweights that are not drawn as a weight
+- Does not see: knows only the load that is drawn on a moving part or declared with frccad.calc.loads.Carries
+- Does not see: a rope pulls on the layer that it is drawn on
 
 ### `power.planetary-brake`
 
@@ -579,7 +633,7 @@ A MAXPlanetary brake is used where REV allows it, and holds the load. *Calculati
 
 - Takes for granted: REV's 150 in-lb is a working limit, so no more safety factor is put on the brake itself
 - Takes for granted: safety factor 1.5 on permanent twist of the output shaft (estimated)
-- Does not see: needs load_torque_nm from the design, and does not work it out
+- Does not see: knows the load from the masses that are drawn on a joint, and from load_torque_nm if that is more; a rope with nothing declared on it has only load_torque_nm
 - Does not see: sudden loads on a stopped mechanism are not included; REV gives no figure for them
 
 ### `power.planetary-stack`
@@ -600,6 +654,7 @@ The motor can move the load, and gears and output shaft survive a jam at its cur
 - Takes for granted: when it moves a load, each gear set passes on 90% of the torque, unless team/profile.yaml sets limits.planetary_stage_efficiency (estimated)
 - Does not see: shows only that the load can be moved, not how fast; frccad.select.gearbox works that out
 - Does not see: a roller or flywheel may leave out load_torque_nm, and is then not compared with its motor
+- Does not see: looks at the load that the design was planned for; power.motor-strength weighs what is drawn
 - Does not see: steady torque only: shock from hitting a hard stop at speed, and side load, can break it sooner
 - Does not see: a shaft is checked in twist only where it joins the gearbox directly; bending is a separate check
 
