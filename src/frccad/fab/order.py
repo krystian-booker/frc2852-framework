@@ -380,13 +380,16 @@ def _in_the_path(
     """What a piece runs into on its way out, in steps that cannot jump over a wall."""
     solid = piece.solid
     whole = (solid + solid.translate(tuple(way * size))).hull()  # at least all that it passes through
-    meets = [
-        i for i in ahead if others[i].solid is None or (whole ^ others[i].solid).volume() > BLOCKED_VOLUME
-    ]
-    if not meets:
+    parts: dict[int, Any] = {}  # of the others, what lies in there. That is far less to compare at each step
+    for i in ahead:
+        other = others[i].solid
+        parts[i] = None if other is None else whole ^ other
+        if parts[i] is not None and parts[i].volume() <= BLOCKED_VOLUME:
+            del parts[i]
+    if not parts:
         return set()
-    low, high = piece.box[:3], piece.box[3:]
-    boxes = np.array([others[i].box for i in meets])
+    low, high, meets = piece.box[:3], piece.box[3:], list(parts)
+    boxes = np.array([others[i].box if p is None else p.bounding_box() for i, p in parts.items()])
     step = max(1.0, min(piece.thin, *(others[i].thin for i in meets)) / 2)
     for moved in np.arange(step, size, step):
         shift = way * moved
@@ -395,7 +398,7 @@ def _in_the_path(
             continue
         here, hit = solid.translate(tuple(shift)), set()
         for i in (meets[k] for k in np.flatnonzero(near)):
-            other = others[i].solid
+            other = parts[i]
             if i not in inside:
                 inside[i] = 0.0 if other is None else (solid ^ other).volume()
             if other is None or (here ^ other).volume() > inside[i] + BLOCKED_VOLUME:
