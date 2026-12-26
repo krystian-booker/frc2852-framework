@@ -42,7 +42,8 @@ mounts:
 - **Read shared numbers from the contract** (`contract.value("frame_width")`), and place the mounts from it. In the
   example, `agreed(...)` exposes each mount where the contract puts it, so nobody types a position twice.
 - **Use the names of the poses that the rules know**: `starting`, `driving` and `extended`.
-- **Add a `keep_out` for hands and wires.** Here it is the place where the battery is unplugged.
+- **Add a `keep_out` for hands and wires.** Here it is the place where the battery is unplugged. A keep-out counts at
+  every pose. Only the boxes of `space` can have `poses`.
 
 ## Where there is room on the drivetrain
 
@@ -122,7 +123,8 @@ for pose, joints in intake.item.configurations.items():
 The limits of the rules count at every moment, and not only in the named poses. The widest reach of an arm can be
 half-way. `tests/test_demo_robot.py` steps through the swing for that reason.
 
-The contract is checked on the way between poses too. A box with `poses: [moving]` is the space for the way.
+The contract is checked on the way between poses too. A box with `poses: [moving]` is the space for the way, and not for
+the named poses at its ends: list those as well, or leave `poses` out for a box that always counts.
 
 ## What came out
 

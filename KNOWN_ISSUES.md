@@ -61,6 +61,17 @@ has looked at those results yet.
 - `demo_robot` tips at about 1.2 g with its arm half-way. It carries one row of balls and has no indexer or shooter. The
   wires to the intake's motors are named in its notes and not drawn.
 - A manual that is a text file and not a PDF is read only for rule numbers of one to three digits.
+- **Nothing says how far an arm bends or twists.** An arm that is driven on one side twists, and a long plate sags. Drive
+  both sides, or join them with a stiff tube, and try it with the load on.
+- **No check asks whether a claw keeps its game piece** when it tilts or loses power. `docs/guides/mechanisms.md` has more.
+- **Play is not compared with tolerance.** A pivot with 0.5 mm of play between parts that may each be 0.8 mm off can pass
+  every inspection and still bind. Keep a shim in hand, and turn the end faces of shafts and spacers on the lathe.
+- `fastening.access` asks whether a tool reaches a screw on the finished robot, not whether it did when the screw went in.
+- The viewer counts every finding, and `validate` counts groups of equal ones, so the viewer's numbers are higher.
+- `plan_drive` and `plan_pivot_drive` choose each drive by itself. Two equal drives can get #25 and #35 chain. For an arm
+  that has to stay up, pass `current_limit_a=40`: without it, the first answer may need more current than a motor can take
+  for long. They know only a drive on one side.
+- There is no generator for a gripper. `tests/test_carry.py` and `docs/guides/mechanisms.md` show how to test one.
 - In the drivetrain the screws of the battery tray are the lowest thing on the robot.
 
 ## Simulation
@@ -70,6 +81,13 @@ has looked at those results yet.
 - Nothing in it has been compared with a real mechanism. Last year's indexer will be the first.
 - A flat belt that carries balls cannot be simulated. Rollers and wheels can.
 - Heaps of balls can still jam now and then in `demo_indexer`. `docs/guides/simulation.md` has the counts.
+
+## Shop papers
+
+- **The demonstrations number their parts in the order of assembly**, so one more part moves the numbers after it. `package`
+  moves the cards of numbers that are gone to `OLD-DO-NOT-MAKE`, and says when a number now has another part. It cannot
+  collect paper from the shop. For a real robot, write a fixed `part_id` for each part once the first one is cut.
+- Wires are listed with their size and way. No paper says which terminal goes on them, or which end is plus.
 
 ## Drill guides
 

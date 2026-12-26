@@ -277,6 +277,9 @@ def test_a_tube_through_the_channel_is_found(source) -> None:
 - **Carry it along its whole path in small steps.** At each step something driven must touch it, and nothing may block
   it. `walk` and `trouble` in `frccad.generators.conveyor` do this faster for rows of rollers.
 - **Look at a section**: `uv run frc-cad render demo_indexer --section y --view left` shows the way through.
+- **Ask what keeps the piece in.** No check does. A claw with a wheel that no motor turns can let the piece roll out when it
+  tilts, and nothing in the report says so. Think of the claw tilted, shaken, and with its motors off, and try it with
+  a real piece and scrap before you cut anything else.
 - **Simulate it** when touching is not enough: `docs/guides/simulation.md`. A simulation needs measured grip and squash,
   or its numbers mean nothing.
 
