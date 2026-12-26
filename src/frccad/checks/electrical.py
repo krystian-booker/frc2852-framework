@@ -1,6 +1,10 @@
 """Electrical checks: who drives each motor, circuits, connectors, sensor beams, the battery and wire bends.
 
-    from frccad.checks import Context, load_all, run_checks
+    from frccad.checks import load_all
+    from frccad.checks.context import Context
+    from frccad.checks.findings import run_checks
+    from frccad.rules import load_season
+    from frccad.team.profile import load_profile
 
     load_all()
     report = run_checks(Context(robot, team=load_profile(), season=load_season(2026)), only=["electrical"])
@@ -30,12 +34,12 @@ from frccad.core.interfaces import HolePattern, Interface, Port, Zone
 from frccad.core.part import Mirrored, Origin
 from frccad.parts.battery import Battery
 from frccad.parts.controllers import how_to_drive
-from frccad.parts.electrical import PowerDistribution, Wire, bend_radius_min
+from frccad.parts.electrical import Connector, Device, PowerDistribution, Wire, bend_radius_min
 from frccad.parts.sensors import SENSING
 from frccad.parts.swerve import KIT_16T, MODULE, VORTEX, MK4iBody, Support, support
 from frccad.values import MissingDataError
 
-PROBE = 8.0  # mm: side of the square column tested in front of a connector
+PROBE = 8.0  # mm: side of the square column tested in front of a single wire, and the least for a plug
 SKIN = 0.5  # mm: a zone is made this much smaller all round, so that touching it does not count
 REMOVAL, REMOVABLE = "removal", "removable"
 
@@ -90,17 +94,19 @@ def _shared_path(a: str, b: str) -> int:
 def motor_controller(ctx: Context) -> Iterator[Finding]:
     motors, controllers = _motors(ctx), _controllers(ctx)
     yield from _team_list(ctx, motors, controllers)
-    declared = _declared(ctx, motors, controllers)
+    declared = _declared(ctx, motors)
     if isinstance(declared, Finding):
         yield declared
         return
-    pairs = declared
-    left = [m for m in ctx.examine(motors) if m.path not in pairs]
-    used = set(pairs.values())
+    yield from _wrong_wiring(declared, controllers)
+    left = [m for m in ctx.examine(motors) if m.path not in declared]
+    used = {source for sources in declared.values() for source in sources}
     here = {_id(p) for p in ctx.parts}
-    pairs |= _match(left, [c for c in controllers if c.path not in used], here)
+    matched = _match(left, [c for c in controllers if c.path not in used], here)
     by_path = {p.path: p for p in (*motors, *controllers)}
-    for motor, controller in sorted(pairs.items()):
+    wired = [(m, source) for m, sources in declared.items() for source in sources if source in by_path]
+    pairs = sorted({*wired, *matched.items()})
+    for motor, controller in pairs:
         how = how_to_drive(_id(by_path[motor]), _id(by_path[controller]))
         if not how.ok:
             yield error(
@@ -116,7 +122,7 @@ def motor_controller(ctx: Context) -> Iterator[Finding]:
                 controller,
                 fix=f"add {how.adapter}, or use another controller",
             )
-    alone = [m for m in motors if m.path not in pairs]
+    alone = [m for m in left if m.path not in matched]
     if alone and not controllers:
         yield unresolved(
             f"the design has {counted(len(alone), 'motor')} and no motor controllers",
@@ -132,7 +138,8 @@ def motor_controller(ctx: Context) -> Iterator[Finding]:
             limit=len(motors),
             fix="add a controller that can drive each of them",
         )
-    if spare := [c.path for c in controllers if c.path not in pairs.values()]:
+    driving = {controller for _, controller in pairs}
+    if spare := [c.path for c in controllers if c.path not in driving]:
         yield info(f"{counted(len(spare), 'controller')} without a motor", *spare)
 
 
@@ -155,11 +162,11 @@ def _team_list(ctx: Context, motors: list[Placed], controllers: list[Placed]) ->
             )
 
 
-def _declared(ctx: Context, motors: list[Placed], controllers: list[Placed]) -> dict[str, str] | Finding:
-    """Motor path to controller path, from the declared circuits."""
+def _declared(ctx: Context, motors: list[Placed]) -> dict[str, list[str]] | Finding:
+    """Motor path to the paths of whatever feeds it, from the declared circuits."""
     known = {p.path for p in ctx.parts}
-    driving, turning = {c.path for c in controllers}, {m.path for m in motors}
-    out: dict[str, str] = {}
+    turning = {m.path for m in motors}
+    out: dict[str, list[str]] = {}
     for circuit in ctx.options.get("circuits") or ():
         for source, loads in circuit.feeds.items():
             if missing := [path for path in (source, *loads) if path not in known]:
@@ -167,8 +174,45 @@ def _declared(ctx: Context, motors: list[Placed], controllers: list[Placed]) -> 
                     f"a circuit names {', '.join(missing)}, which is not in the design",
                     fix="use full part paths, as the report prints them",
                 )
-            out |= {load: source for load in loads if load in turning and source in driving}
+            for load in loads:
+                if load in turning and source not in out.setdefault(load, []):
+                    out[load].append(source)
     return out
+
+
+def _wrong_wiring(feeds: dict[str, list[str]], controllers: list[Placed]) -> Iterator[Finding]:
+    """Declared circuits that do not give each motor one controller of its own."""
+    loads: dict[str, list[str]] = {c.path: [] for c in controllers}
+    for motor, sources in feeds.items():
+        for source in sources:
+            if source in loads:
+                loads[source].append(motor)
+            else:
+                yield error(
+                    f"a circuit feeds {motor} from {source}, which is not a motor controller",
+                    motor,
+                    source,
+                    fix="name the motor's controller in the circuit's feeds, and add one if there is none",
+                )
+        if len(sources) > 1:
+            yield error(
+                f"{motor} is fed by {len(sources)} parts ({listed(sources)}), and a motor takes one",
+                motor,
+                *sources,
+                measured=len(sources),
+                limit=1,
+                fix="keep the motor in the feeds of one controller only",
+            )
+    for controller, motors in loads.items():
+        if len(motors) > 1:
+            yield error(
+                f"{controller} feeds {len(motors)} motors ({listed(motors)}), and a controller drives one",
+                controller,
+                *motors,
+                measured=len(motors),
+                limit=1,
+                fix="give each motor its own controller, with a Circuit for each",
+            )
 
 
 def _match(motors: list[Placed], controllers: list[Placed], here: set[str]) -> dict[str, str]:
@@ -396,19 +440,28 @@ _GAUGES = (22, 18, 14, 12, 10, 6)
     "electrical.ports",
     "Nothing blocks a connector",
     Method.MESH,
-    assumes=[f"a column {PROBE:g} mm square and as deep as the plug and its bend stands for each connector"],
+    assumes=[
+        "a column as wide as the connector and as deep as its plug and bend stands for each connector, "
+        f"and one {PROBE:g} mm square for a single wire"
+    ],
     limits=[
         "connectors are drawn at the middle of a side when the maker does not publish their position",
+        "a plug wider than its socket is not seen",
         "it does not prove that a hand or a screwdriver can reach them",
         "only the home pose is checked",
     ],
 )
 def ports(ctx: Context) -> Iterator[Finding]:
     silent: dict[str, list[str]] = defaultdict(list)
+    shapeless: dict[str, list[str]] = defaultdict(list)
+    placeless: dict[str, list[str]] = defaultdict(list)
     unknown = _Unknown()
     for p, table in _with_interfaces(ctx, "home", unknown):
         if isinstance(p.part, Wire):
             continue
+        real = p.part.base if isinstance(p.part, Mirrored) else p.part
+        if isinstance(real, Device) and not real.ports_known:
+            placeless[p.part.description].append(p.path)
         for name, i in table.items():
             if not isinstance(i.spec, Port):
                 continue
@@ -418,7 +471,11 @@ def ports(ctx: Context) -> Iterator[Finding]:
                 continue
             for _ in ctx.examine([i]):
                 pass
-            size = (PROBE, PROBE, room)
+            across = i.spec.size if isinstance(i.spec, Connector) else (0.0, 0.0)
+            if across is None:
+                shapeless[p.part.description].append(f"{p.path}[{name}]")
+                across = (0.0, 0.0)
+            size = (max(across[0], PROBE), max(across[1], PROBE), room)
             try:
                 hits = _blockers(
                     ctx, "home", p.frame @ i.frame, size, lambda q, p=p: q.path == p.path or _is_wire(q)
@@ -437,13 +494,33 @@ def ports(ctx: Context) -> Iterator[Finding]:
                     unit="mm",
                     fix="turn or move the device, or route the wire where there is room",
                 )
+    yield from _unmeasured(silent, shapeless, placeless)
+    yield from unknown.findings()
+
+
+def _unmeasured(
+    silent: dict[str, list[str]], shapeless: dict[str, list[str]], placeless: dict[str, list[str]]
+) -> Iterator[Finding]:
+    """Connectors whose room, width or place nobody has recorded, by the part they belong to."""
     for what, names in silent.items():
         yield unresolved(
             f"nobody has recorded how much room the connectors of {what} need: {listed(names)}",
             *dict.fromkeys(n.partition("[")[0] for n in names),
             fix="measure a real plug with its wire, and pass it as port_room=...",
         )
-    yield from unknown.findings()
+    for what, names in shapeless.items():
+        yield unresolved(
+            f"nobody has recorded how wide the connectors of {what} are, so only the middle of each was "
+            f"tested: {listed(names)}",
+            *dict.fromkeys(n.partition("[")[0] for n in names),
+            fix="measure them, and add socket_width and socket_height to that interface in the catalog",
+        )
+    if placeless:
+        yield unresolved(
+            f"nobody has recorded where the connectors of {listed(list(placeless))} are",
+            *(path for paths in placeless.values() for path in paths),
+            fix="check by eye that its plugs can go in",
+        )
 
 
 def _is_wire(p: Placed) -> bool:
@@ -664,7 +741,10 @@ def _motor_screws(
                     fix="add the module with mk4i(), which turns the motor to suit",
                 )
         if motors == VORTEX:
-            reach = body.component.value("motor_screw_engagement_vortex").value
+            plate, name = (body.component, "motor_screw_engagement_vortex")
+            if body.on_adapter(role):
+                plate, name = (component(KIT_16T), "motor_screw_engagement")
+            reach = plate.value(name).value
             most = min(
                 (h.depth for q, _, h in tapped if h.depth is not None and _id(q) != VORTEX), default=None
             )

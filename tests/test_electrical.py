@@ -14,6 +14,7 @@ from frccad.core.interfaces import HolePattern, Port, Zone
 from frccad.core.part import LOD, Origin, Part
 from frccad.generators.electronics import Spot, cradle, electronics_tray
 from frccad.parts.battery import Battery, BatteryBox, BatteryStrap
+from frccad.parts.controllers import SparkMax
 from frccad.parts.electrical import (
     PDH,
     BatteryConnector,
@@ -147,6 +148,42 @@ def test_a_corner_with_too_little_room_is_bent_as_tightly_as_it_must_be():
     assert Wire(gauge_awg=12, path=((0, 0, 0), (50, 0, 0), (90, 0, 0))).tightest_bend() is None
 
 
+def test_points_on_a_straight_run_change_nothing():
+    """6 AWG here is 8.128 mm across, so it bends at 6 x that: 48.77 mm, which fits in a 100 mm run.
+
+    200 mm of path, less 2 x 48.77 at the corner, plus a quarter circle: 76.60 mm. Together 179.07 mm.
+    """
+    clips = [((40, 0, 0),), ((20, 0, 0), (50, 0, 0), (90, 0, 0)), ((40, 0.05, 0),)]
+    for between in ((), *clips):
+        path = ((0, 0, 0), *between, (100, 0, 0), (100, 60, 0), (100, 100, 0))
+        wire = Wire(gauge_awg=6, path=path)
+        bend = wire.tightest_bend()
+        assert bend is not None
+        assert bend[1] == pytest.approx(48.768, abs=0.05), between
+        assert wire.length() == pytest.approx(179.07, abs=0.1), between
+        assert wire.shape().is_valid
+
+
+def test_two_corners_share_the_run_between_them_as_they_need():
+    """A 10 degree kink uses r x tan(5) = 0.087 r of a run, and a square corner uses r."""
+    kink = math.radians(10)
+    run = [(0, 0, 0), (100, 0, 0), (100 + 50 * math.cos(kink), 50 * math.sin(kink), 0)]
+    end = (run[2][0] - 100 * math.sin(kink), run[2][1] + 100 * math.cos(kink), 0)
+    bend = Wire(gauge_awg=6, path=(*run, end)).tightest_bend()
+    assert bend is not None
+    assert bend[1] == pytest.approx(50 / (1 + math.tan(kink / 2)), abs=0.01)
+    # Two square corners 60 mm apart: 30 mm each, and no more.
+    tight = Wire(gauge_awg=6, path=((0, 0, 0), (100, 0, 0), (100, 60, 0), (0, 60, 0))).tightest_bend()
+    assert tight is not None
+    assert tight[1] == pytest.approx(30)
+
+
+def test_a_wire_that_doubles_back_is_not_taken_for_straight():
+    back = Wire(gauge_awg=18, path=((0, 0, 0), (100, 0, 0), (50, 0, 0))).tightest_bend()
+    assert back is not None
+    assert back[1] < 1
+
+
 def test_bundles_and_thicker_wire_are_wider():
     path = ((0, 0, 0), (100, 0, 0))
     one, four = Wire(gauge_awg=18, path=path), Wire(gauge_awg=18, path=path, conductors=4)
@@ -244,17 +281,28 @@ def test_impossible_trays_are_refused(spots, message):
         electronics_tray(spots, size=(200, 200))
 
 
-def test_the_radio_lies_in_a_cradle_with_ties_through_it():
-    unit = cradle(Radio())
+@pytest.mark.parametrize(("held", "apart"), [(Radio(), 77.0), (SparkMax(), 44.0)])
+def test_ties_run_through_the_makers_notches(held, apart):
+    """VH-109's notches are 3.031 in apart, and REV's drawing of the SPARK MAX has them 44.0 mm apart."""
+    unit = cradle(held)
     _clean(unit)
-    tray, radio = _part(unit, "tray"), _part(unit, "device")
-    assert isinstance(radio, Radio)
-    for x, y in radio.tie_notches():
-        beside = math.copysign(abs(y) + 1.5, y)
-        assert not tray.shape(LOD.MECHANICAL).is_inside((x, beside, 3.5))
+    solid = _part(unit, "tray").shape(LOD.MECHANICAL)
+    beside = held.bounds()[1][1] + 1.5
+    for x in (-apart / 2, apart / 2):
+        for y in (-beside, beside):
+            assert not solid.is_inside((x, y, 3.5))
+            assert not solid.is_inside((x - 2.4, y, 3.5))
+            assert not solid.is_inside((x + 2.4, y, 3.5))
+    assert not any("cable-tie notches" in n for n in unit.notes)
     mount = unit.interface("mount").spec
     assert isinstance(mount, HolePattern)
     assert len(mount.points) == 2
+
+
+def test_a_tie_position_that_is_our_choice_is_said_so():
+    for id, ours in (("brainboxes.sw-005", True), ("limelight.4", False)):  # the camera has screw holes
+        unit = electronics_tray({"held": Spot(device(id), 0, 0)}, size=(180, 160))
+        assert any("the place of the ties is our choice" in n for n in unit.notes) is ours, id
 
 
 def test_main_breaker_studs_are_on_the_corners_without_holes():

@@ -242,14 +242,14 @@ class MK4iBody(BoughtPart):
     def _kit(self, name: str) -> float | None:
         return component(KIT_16T).value(name).value if self.gearing.adapter else None
 
-    def motor_axis(self, role: Literal["drive", "steer"]) -> tuple[float, float]:
+    def motor_axis(self, role: Role) -> tuple[float, float]:
         near, far = self.dim("drive_motor_axis_y"), self.dim("drive_motor_axis_x")
         if role == "drive":
             far = self._kit("drive_motor_axis_x") or far
             return self.corner - near, self.corner - far
         return self.corner - far, self.corner - near
 
-    def motor_face(self, role: Literal["drive", "steer"]) -> float:
+    def motor_face(self, role: Role) -> float:
         """Height of the motor's mounting face above the floor."""
         moved = self._kit("motor_face_height") if role == "drive" else None
         if moved is not None:
@@ -258,26 +258,41 @@ class MK4iBody(BoughtPart):
         thin = component("sds.semicircle-spacer").get("thickness") if motor == VORTEX else 0.0
         return self.dim("motor_mount_face_height") - thin
 
-    def motor_holes(self, role: Literal["drive", "steer"]) -> list[float]:
-        """Directions of the three motor screws from the motor's axis, in part coordinates, middle one second.
+    def on_adapter(self, role: Role) -> bool:
+        """Whether this motor sits on the 16T kit's adapter plate. Only the drive motor can."""
+        return role == "drive" and self.gearing.adapter is not None
 
-        The catalog gives them for the drive motor in the axes of SDS's file, as atan2(z, x). There, x runs
-        along our Y and z along our X, so our angle is 90 minus theirs. Steering is the mirror image of
-        drive about the corner's diagonal, which is 90 minus the angle once more.
+    def motor_holes(self, role: Role) -> list[float]:
+        """Directions of the motor screws from the motor's axis, in part coordinates.
+
+        There are three, or four on the 16T adapter. The catalog gives them for the drive motor in the axes of
+        SDS's file, as atan2(z, x). There, x runs along our Y and z along our X, so our angle is 90 minus
+        theirs. Steering is the mirror image of drive about the corner's diagonal, which is 90 minus the angle
+        once more.
         """
-        table = _numbers(self.component, "motor_mount_drive", "used_hole_angles_neo_vortex")
-        drive = [(90 - a) % 360 for a in table]
-        angles = drive if role == "drive" else [(90 - a) % 360 for a in drive]
-        for middle in angles:
-            near = sorted((a - middle + 180) % 360 - 180 for a in angles)
-            if [round(a) for a in near] == [-90, 0, 90]:
-                return [middle - 90, middle, middle + 90]
-        raise CatalogError(f"{MODULE}: the motor holes {table} are not three holes 90 degrees apart")
+        name = "used_hole_angles_neo_vortex"
+        if self.on_adapter(role) and self._kit_angles(name):
+            return [(90 - a) % 360 for a in self._kit_angles(name)]
+        table = _numbers(self.component, "motor_mount_drive", name)
+        return [a % 360 if role == "steer" else (90 - a) % 360 for a in table]
+
+    def wire_exit(self, role: Role) -> tuple[float, float] | None:
+        """The directions SDS allows for this motor's wires, as (from, to) counter-clockwise. None is any."""
+        shaded = self._kit_angles("wire_exit_neo_vortex") if self.on_adapter(role) else []
+        return ((90 - shaded[1]) % 360, (90 - shaded[0]) % 360) if shaded else None
+
+    def _kit_angles(self, name: str) -> list[float]:
+        """A list kept under the kit's motor face. Empty when the catalog has none."""
+        kit = component(KIT_16T)
+        return _numbers(kit, "motor_face", name) if name in interface_record(kit, "motor_face").values else []
 
     def guesses(self) -> list[str]:
+        out = []
         if self.gearing.adapter and self._kit("drive_motor_axis_x") is None:
-            return ["drive motor position with the 16T adapter: drawn where the 14T pinion puts it"]
-        return []
+            out.append("drive motor position with the 16T adapter: drawn where the 14T pinion puts it")
+        if self.gearing.adapter and not self._kit_angles("used_hole_angles_neo_vortex"):
+            out.append("drive motor screws with the 16T adapter: drawn where the 14T mount has them")
+        return out
 
     # Interfaces -------------------------------------------------------------------------------------------
 
@@ -313,9 +328,9 @@ class MK4iBody(BoughtPart):
         hole = Hole(frame_hole(), for_fastener="10-32")
         for role in ("drive", "steer"):
             x, y = self.motor_axis(role)
-            a = math.radians(self.motor_holes(role)[1])
-            seat = Frame.looking((x, y, self.motor_face(role)), "-Z", (math.cos(a), math.sin(a), 0))
-            pattern = HolePattern(((0, -r), (r, 0), (0, r)), hole)
+            seat = Frame.looking((x, y, self.motor_face(role)), "-Z", "+X")
+            angles = [math.radians(-a) for a in self.motor_holes(role)]  # seen from below
+            pattern = HolePattern(tuple((r * math.cos(a), r * math.sin(a)) for a in angles), hole)
             out[f"{role}_motor"] = Interface(f"{role}_motor", seat, pattern)
             motor = self.drive_motor if role == "drive" else self.steer_motor
             shaft = make_motor(motor).interface("output").spec
@@ -683,7 +698,10 @@ def mk4i(
 
 
 def motor_turn(body: Any, role: Role, motor: Part | Assembly) -> float:
-    """How far to turn a motor so that its holes line up and its wires leave away from the wheel."""
+    """How far to turn a motor so that its holes line up and its wires leave away from the wheel.
+
+    On the 16T adapter the wires must also leave inside the area that SDS shades in its drawing.
+    """
     spec = motor.interface("mount").spec
     assert isinstance(spec, HolePattern)
     holes = [math.degrees(math.atan2(y, x)) for x, y in spec.points]
@@ -697,6 +715,10 @@ def motor_turn(body: Any, role: Role, motor: Part | Assembly) -> float:
     except KeyError:
         return turns[0]  # the catalog does not say where this motor's wires leave
     away = math.degrees(math.atan2(y, x))
+    allowed = body.wire_exit(role)
+    if allowed is not None:
+        start, end = allowed
+        turns = [t for t in turns if (t + leads - start) % 360 <= (end - start) % 360 + 0.5] or turns
     return min(turns, key=lambda t: abs((t + leads - away + 180) % 360 - 180))
 
 
@@ -714,21 +736,27 @@ def build_notes(motor: str, steer: str, gearing: DriveRatio, level: Support, why
     out.append(
         "No source says which way the bevel gear faces at zero degrees. Choose one for all four modules."
     )
-    if VORTEX in (motor, steer):
-        vortex = component(VORTEX)
-        reach = to_inch(module.get("motor_screw_engagement_vortex"))
-        most = to_inch(
-            interface_value(component("rev.spark-flex"), "front_mount", "max_screw_depth").require("depth")
-        )
+    if gearing.adapter:
+        out.append(f"{gearing.name} needs the {component(gearing.adapter).name}.")
         out.append(
-            f"Vortex motors: fit the semicircle spacer. The screws then reach {reach:.4f} in and a SPARK "
-            f"Flex allows {most:.2f} in, so check every screw with the depth gauge etched on the controller."
+            "Drive motor on the 16T adapter: four 10-32 x 5/16 in screws in adapter holes 1, 2, 4 and 6, and "
+            "no semicircle spacer. Its wires leave inside the shaded area of SDS's adapter drawing."
+        )
+    if VORTEX in (motor, steer):
+        vortex, reaches = component(VORTEX), []
+        if VORTEX in (steer, None if gearing.adapter else motor):
+            out.append("Vortex motors on the module's own plate: fit the semicircle spacer.")
+            reaches.append(module.get("motor_screw_engagement_vortex"))
+        if gearing.adapter and motor == VORTEX:
+            reaches.append(component(gearing.adapter).get("motor_screw_engagement"))
+        most = interface_value(component("rev.spark-flex"), "front_mount", "max_screw_depth").require("depth")
+        out.append(
+            f"Vortex motors: the screws reach {to_inch(max(reaches)):.4f} in and a SPARK Flex allows "
+            f"{to_inch(most):.2f} in, so check every screw with the depth gauge etched on the controller."
         )
         out.append(
             f"Vortex motors: faceplate date code {vortex.text('faceplate_date_code_for_inverted_swerve')}, "
             "because older die-cast faceplates cracked in MK4i modules (reported on a public forum)."
         )
         out.append("SPARK Flex: use only units with the white dot above the logo; the others were recalled.")
-    if gearing.adapter:
-        out.append(f"{gearing.name} needs the {component(gearing.adapter).name}.")
     return out

@@ -6,9 +6,12 @@ import pytest
 
 from frccad.checks.interference import find_overlaps, intended_contacts
 from frccad.core.assembly import Assembly
+from frccad.core.frames import Frame
 from frccad.core.interfaces import HolePattern, Port, Shaft, Zone
 from frccad.core.part import Part
+from frccad.export.reports import procurement_report
 from frccad.generators.sensor_mounts import beam_break, encoder_mount, sensor_bracket
+from frccad.inventory import Inventory
 from frccad.parts.sensors import (
     BeamBreakHalf,
     CANcoder,
@@ -19,6 +22,7 @@ from frccad.parts.sensors import (
 from frccad.units import inch
 from frccad.values import MissingDataError
 
+BEAM_BREAK = "adafruit.beam-break-5mm"
 FOUR = [(-30, -30), (30, -30), (30, 30), (-30, 30)]
 
 
@@ -156,6 +160,19 @@ def test_beam_break_halves_face_each_other_along_one_line():
     assert isinstance(beam, Zone)
     assert beam.size[2] == 300
     assert "sensing" not in parts["receiver"].part.interfaces()
+
+
+def test_a_beam_break_is_ordered_once_for_both_halves():
+    """Adafruit's product 2168 is two wired modules of 3 g each, for one price."""
+    unit = Assembly("intake")
+    for i in range(2):
+        unit.add(beam_break(gap=300, diameter=8, length=20, height=40), f"gate_{i}", at=Frame.at(y=100 * i))
+    [line] = [
+        n for n in procurement_report(unit, inventory=Inventory()).lines if n.component_id == BEAM_BREAK
+    ]
+    assert line.needed == 2
+    halves = [p.part for p in unit.parts() if p.part.catalog_id == BEAM_BREAK]
+    assert [h.mass_properties().mass.require("mass") for h in halves] == pytest.approx([0.003] * 4)
 
 
 def test_beam_break_barrel_is_the_measured_size():

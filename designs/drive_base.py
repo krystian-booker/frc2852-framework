@@ -16,7 +16,10 @@ def design(
     motor: Literal["rev.neo-vortex", "rev.neo-v1-1"] = "rev.neo-vortex",
     season: int = 2026,
 ) -> Design:
-    """A square swerve base. Length runs front to back, width side to side, both without bumpers."""
-    rules = BumperRules.from_season(load_season(season))
+    """A square swerve base. Length runs front to back, width side to side, both without bumpers.
+
+    Until a season's manual is out, its bumpers are planning estimates and the boards are marked DO NOT CUT.
+    """
+    rules = BumperRules.from_season(load_season(season), allow_estimates=True)
     base = swerve_drivetrain(length=length, width=width, ratio=ratio, motor=motor, bumper_rules=rules)
     return Design(base, season=season)

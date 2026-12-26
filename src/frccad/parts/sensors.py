@@ -24,11 +24,13 @@ from frccad.core.part import LOD
 from frccad.parts.bought import BoughtPart
 from frccad.parts.electrical import (
     CONTROL_WIRE_AWG,
+    Connector,
     Device,
     FromMakersFile,
     bend_radius_min,
     interface_value,
     screw_for,
+    socket_size,
 )
 from frccad.values import MissingDataError, Sourced
 
@@ -101,7 +103,8 @@ class ThroughBoreEncoder(FromMakersFile):
         offset, thick = self.dim("mounting_face_offset"), self.dim("body_thickness")
         pattern = HolePattern(tuple((x, -y) for x, y in ears), Hole(width, for_fastener=screw_for(width)))
         end = Frame.looking((self.connector_end, 0, offset + thick / 2), "+X", "+Y")
-        room = self.port_room
+        signals = ("A", "B", "index", "duty cycle")
+        plug = Connector("JST-PH 6-pin", self.port_room, signals, socket_size(self.component, "port"))
         return {
             # The bore's flats face its own X axis, as they do on HexShaft.
             "bore": Interface(
@@ -116,7 +119,7 @@ class ThroughBoreEncoder(FromMakersFile):
                 "ear slots at their outer end; they allow the screws to sit nearer the shaft",
             ),
             "top": Interface("top", Frame.at(z=offset + thick), Face(self.body_width, self.body_width)),
-            "port": Interface("port", end, Port("JST-PH 6-pin", room, ("A", "B", "index", "duty cycle"))),
+            "port": Interface("port", end, plug),
         }
 
     def model(self) -> Body:
@@ -204,7 +207,8 @@ class LimitSwitch(Device):
         length, _, height = self.size()
         x = length / 2
         note = "drawn at the end of the part; the socket itself is set further in"
-        yield self._port("port", (x, 0, height / 2), "+X", "JST-PH 4-pin", note=note)
+        size = socket_size(self.component, "port")
+        yield self._port("port", (x, 0, height / 2), "+X", "JST-PH 4-pin", size=size, note=note)
 
     def interfaces(self) -> Mapping[str, Interface]:
         out = dict(super().interfaces())
@@ -278,6 +282,8 @@ class BeamBreakHalf(BoughtPart):
     The catalog has no dimensions for the usual beam break, and the team's own model is not recorded. So
     ``diameter`` and ``length`` are required: measure the barrel. ``beam`` is the distance to the other
     half, and only the sending half has it.
+
+    A product that is sold as a pair is ordered once, for the sending half.
     """
 
     component_id: str = "adafruit.beam-break-5mm"
@@ -297,6 +303,11 @@ class BeamBreakHalf(BoughtPart):
                 f"{self.component.name} reaches at most {far:.0f} mm, so not {self.beam:.0f} mm. It reaches "
                 "less than that on 3.3 V. Move the halves closer, or use a RangeSensor"
             )
+
+    @property
+    def comes_with(self) -> str:
+        pair = self.component.value("halves_per_product").value == 2
+        return self.component_id if pair and self.beam is None else ""
 
     @property
     def description(self) -> str:

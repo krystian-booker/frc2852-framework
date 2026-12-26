@@ -2,6 +2,7 @@
 
     from frccad.generators.bumpers import BumperRules, bumpers
     from frccad.rules import load_season
+    from frccad.units import inch
 
     rules = BumperRules.from_season(load_season(2026))
     pair = bumpers(length=inch(28), width=inch(28), rules=rules, bolt_height=inch(2.75),
@@ -56,7 +57,8 @@ _FROM_SEASON = {
 class BumperRules:
     """The season's bumper limits, in mm. ``None`` means that the season sets no such limit.
 
-    Heights are above the floor and depths are outwards from the frame perimeter.
+    Heights are above the floor and depths are outwards from the frame perimeter. ``estimates`` names the
+    entries of the season package that are our own planning values and not rules.
     """
 
     zone_bottom: float
@@ -68,24 +70,39 @@ class BumperRules:
     hard_depth_max: float | None
     foam_beyond_hard_min: float | None
     gap_max: float | None
+    estimates: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.zone_top <= self.zone_bottom:
             raise ValueError("the top of the bumper zone must be above its bottom")
 
     @classmethod
-    def from_season(cls, season: Season) -> BumperRules:
-        """Read the limits from a season package. A limit nobody knows yet raises ``MissingDataError``."""
+    def from_season(cls, season: Season, *, allow_estimates: bool = False) -> BumperRules:
+        """Read the limits from a season package. A limit nobody knows yet raises ``MissingDataError``.
+
+        So does one that is only our planning estimate, unless ``allow_estimates`` is given. Bumpers made from
+        estimates say so in their notes and in the names of their boards.
+        """
         found: dict[str, float | None] = {}
+        guessed: set[str] = set()
         for rule_id in season.rules:
             for bound in season.checks(rule_id):
                 for argument, limit in bound.arguments.items():
                     name = _FROM_SEASON.get((bound.evaluator.name, argument))
                     if name:
                         found[name] = None if limit.none else limit.value
-        if missing := [f.name for f in fields(cls) if f.name not in found]:
+                        owner = limit.name.rpartition(".")[0]
+                        guessed |= {i for i in (rule_id, owner) if season.rule(i).standing == "estimate"}
+        if missing := [f.name for f in fields(cls) if f.name not in found and f.name != "estimates"]:
             raise MissingDataError(f"bumper limits {', '.join(missing)}", f"the {season.year} season package")
-        return cls(**found)  # type: ignore[arg-type]
+        if guessed and not allow_estimates:
+            names = ", ".join(sorted(guessed))
+            raise MissingDataError(
+                f"the official size of the bumpers (it has only our planning estimates, {names}; pass "
+                "allow_estimates=True to draw a practice layout, and do not cut bumpers from it)",
+                f"the {season.year} season package",
+            )
+        return cls(**found, estimates=tuple(sorted(guessed)))  # type: ignore[arg-type]
 
 
 @dataclass(eq=False, kw_only=True)
@@ -212,12 +229,19 @@ def bumpers(
     hole = thread(screw).hole("close").diameter
     plan = _Plan(length / 2, width / 2, gap, backing, strip.depth, split / 2, middle, strip.height)
 
+    mark = " (ESTIMATE, DO NOT CUT)" if rules.estimates else ""
+
     def half(name: str) -> Assembly:
         unit = Assembly(name)
-        _half(unit, plan, foam, front_bolts, side_bolts, bolt_height, hole, screw, backing_material)
+        _half(unit, plan, foam, front_bolts, side_bolts, bolt_height, hole, screw, backing_material, mark)
         return unit
 
     both = Assembly("bumpers")
+    if rules.estimates:
+        both.notes.append(
+            "Bumpers: PLANNING ESTIMATE, NOT A RULE. Do not cut boards or order foam from this design. These "
+            f"numbers are not from a game manual: {', '.join(rules.estimates)}."
+        )
     both.add(half("front bumper"), "front", at=Frame.identity())
     both.add(half("back bumper"), "back", at=Frame.identity().turned(180))
     both.notes.append(
@@ -266,7 +290,7 @@ def _refuse(rules: BumperRules, foam: BumperFoam, backing: float, gap: float, sp
 
 def _half(
     unit: Assembly, p: _Plan, foam: str, front: Sequence[float], side: Sequence[float], height: float,
-    hole: float, screw: str, material: str,
+    hole: float, screw: str, material: str, mark: str,
 ) -> None:  # fmt: skip
     """The front half. Boards butt against the front board; foam overlaps at the corners."""
     wall_x, wall_y = p.x + p.gap, p.y + p.gap
@@ -282,7 +306,9 @@ def _half(
     for name, (run, seat, soft, shift) in seats.items():
         board = Plate(thickness=p.board, size=(run, p.height), material=material, color="#c49a6c")
         # Left and right have their holes at opposite ends, so they need names that tell them apart.
-        board.name = f"{name if name == 'front' else f'{name} side'} bumper board, {to_inch(run):.2f} in"
+        board.name = (
+            f"{name if name == 'front' else f'{name} side'} bumper board, {to_inch(run):.2f} in{mark}"
+        )
         along = {
             "front": list(front),
             "left": [centre - x for x in side],

@@ -1,17 +1,19 @@
 """Printed trays and cradles for the control system.
 
     from frccad.generators.electronics import Spot, cradle, electronics_tray
+    from frccad.parts.electrical import Radio, Systemcore, device
 
     tray = electronics_tray(
         {"systemcore": Spot(Systemcore(), 0, 45), "power": Spot(device("rev.mini-power-module"), 0, -30)},
-        size=(170, 150),
+        size=(170, 180),
     )
     robot.mount(robot.add(tray, "brain")["mount"], pan["top"])
     radio = cradle(Radio())                       # for a part without screw holes: held with two cable ties
 
 A device with screw holes stands on posts. Its screws go down into nuts in hexagonal pockets, which are open
 at the underside, so fit the nuts before the tray goes on the robot. A device without holes lies between two
-lips, and cable ties run through slots and a groove under the tray. The tray itself is held by ``mount``:
+lips, and cable ties run through slots and a groove under the tray, in line with the device's own notches. The
+tray itself is held by ``mount``:
 ``fasten(robot, tray["mount"], [pan])``.
 
 Device screws are not added. Their length depends on how thick a device's mounting ears are, which no maker
@@ -30,7 +32,8 @@ from frccad.core.frames import Frame
 from frccad.core.interfaces import Face, Hole, HolePattern, Interface
 from frccad.core.part import LOD, Part
 from frccad.parts.battery import PrintedPart
-from frccad.parts.electrical import Radio
+from frccad.parts.bought import BoughtPart
+from frccad.parts.electrical import tie_notches
 from frccad.parts.fasteners import Nut, thread
 
 if TYPE_CHECKING:
@@ -99,11 +102,12 @@ def seat_for(name: str, spot: Spot) -> Seat:
             name, spot.x, spot.y, spot.turn, size, tuple((x, -y) for x, y in mount.points),
             mount.hole.diameter, fastener, (nut.across_flats + NUT_ROOM, nut.height + 0.5) if nut else None,
         )  # fmt: skip
-    if isinstance(spot.device, Radio):
-        ties = tuple(sorted({x for x, _ in spot.device.tie_notches()}))
-    else:
-        ties = (-size[0] / 4, size[0] / 4)
+    ties = _notches(spot.device) or (-size[0] / 4, size[0] / 4)
     return Seat(name, spot.x, spot.y, spot.turn, size, ties=ties)
+
+
+def _notches(device: Part) -> tuple[float, ...]:
+    return tie_notches(device.component) if isinstance(device, BoughtPart) else ()
 
 
 @dataclass(eq=False, kw_only=True)
@@ -214,6 +218,12 @@ def electronics_tray(
             )
         if guesses := getattr(spot.device, "guesses", list)():
             unit.notes.append(f"{spot.device.description}: not in the catalog: {'; '.join(guesses)}.")
+    for seat in seats:
+        if seat.ties and not _notches(devices[seat.name].device):
+            unit.notes.append(
+                f"{devices[seat.name].device.description}: the catalog has no cable-tie notches for it, so "
+                "the place of the ties is our choice. Check on the real part that they cover no connector."
+            )
     unit.expose("mount", tray["mount"])
     unit.expose("top", tray["top"])
     return unit

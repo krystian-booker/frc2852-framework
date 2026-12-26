@@ -10,6 +10,7 @@ import pytest
 
 from frccad.catalog.registry import component
 from frccad.checks.interference import find_overlaps, intended_contacts
+from frccad.core.assembly import Assembly
 from frccad.core.interfaces import HolePattern
 from frccad.parts.fasteners import Screw
 from frccad.parts.swerve import (
@@ -173,23 +174,55 @@ def test_the_wheel_points_where_it_is_told(heading):
     assert find_overlaps(unit.parts(), intended=intended_contacts(unit)) == []
 
 
+def _screws_that_meet(module: Assembly, role: str) -> list[int]:
+    """Directions of the drawn motor screws that meet a tapped hole, seen from above, in whole degrees."""
+    seat = module.interface(f"{role}_motor")
+    assert isinstance(seat.spec, HolePattern)
+    tapped = [
+        p.frame.point(i.frame.point((x, y, 0)))
+        for p in module.parts()
+        if p.path.startswith(role)
+        for name, i in p.part.interfaces().items()
+        if name == "mount" and isinstance(i.spec, HolePattern)
+        for x, y in i.spec.points
+    ]
+    cx, cy, _ = seat.frame.origin
+    holes = [seat.frame.point((x, y, 0)) for x, y in seat.spec.points]
+    return sorted(
+        round(math.degrees(math.atan2(h[1] - cy, h[0] - cx))) % 360
+        for h in holes
+        if min(math.dist(h, t) for t in tapped) < 0.1
+    )
+
+
 def test_three_screws_of_each_motor_meet_tapped_holes(module):
-    parts = {p.path: p for p in module.parts()}
     for role in ("drive", "steer"):
-        seat = module.interface(f"{role}_motor")
-        assert isinstance(seat.spec, HolePattern)
-        assert len(seat.spec.points) == 3
-        tapped = [
-            p.frame.point(i.frame.point((x, y, 0)))
-            for path, p in parts.items()
-            if path.startswith(role)
-            for name, i in p.part.interfaces().items()
-            if name == "mount" and isinstance(i.spec, HolePattern)
-            for x, y in i.spec.points
-        ]
-        for x, y in seat.spec.points:
-            hole = seat.frame.point((x, y, 0))
-            assert min(math.dist(hole, t) for t in tapped) < 0.1
+        angles = _screws_that_meet(module, role)
+        assert len(angles) == 3
+        assert {(b - a) % 360 for a, b in zip(angles, angles[1:] + angles[:1], strict=True)} == {90, 180}
+
+
+@pytest.mark.parametrize("motor", [NEO, "rev.neo-vortex"])
+@pytest.mark.parametrize("ratio", ["L1+", "L2+", "L3+"])
+def test_the_16t_adapter_holds_the_drive_motor_with_four_screws(ratio, motor):
+    """SDS's adapter file: holes 1, 2, 4 and 6 are 1.000 in from the axis along +X, +Z, -X and -Z of the file.
+
+    Those are the X and Y axes of our module. SDS's drawing lets the wires out between holes 4 and 2, which is
+    from -X to -Y here. Steering still has its three screws, and only its Vortex needs the semicircle spacer.
+    """
+    unit = mk4i(ratio=ratio, motor=motor)
+    assert _screws_that_meet(unit, "drive") == [0, 90, 180, 270]
+    assert len(_screws_that_meet(unit, "steer")) == 3
+    parts = [p for p in unit.parts() if p.path.startswith("drive") and "leads" in p.part.interfaces()]
+    for p in parts:
+        x, y, _ = (p.frame @ p.part.interface("leads").frame).z_axis
+        assert 179.5 <= math.degrees(math.atan2(y, x)) % 360 <= 270.5, p.path
+    assert parts
+    assert find_overlaps(unit.parts(), intended=intended_contacts(unit)) == []
+    text = "\n".join(unit.notes)
+    assert "four 10-32 x 5/16 in screws" in text
+    assert "no semicircle spacer" in text
+    assert ("on the module's own plate: fit the semicircle spacer" in text) is (motor != NEO)
 
 
 def test_motor_turning_finds_every_way_the_holes_line_up():

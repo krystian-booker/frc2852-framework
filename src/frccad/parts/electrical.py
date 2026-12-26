@@ -43,6 +43,17 @@ MISPLACED = 5.0  # mm: a maker's file further than this from our part is probabl
 CONTROL_WIRE_AWG = 22  # the size of CAN and sensor wire on REV and Systemcore cables
 
 
+@dataclass(frozen=True, slots=True)
+class Connector(Port):
+    """A port wider than one wire: a plug, or a row of sockets that are drawn as one.
+
+    ``size`` is the width and height of the sockets, along the frame's X and Y. None means that nobody has
+    recorded it, and the connector check then says so. A plain ``Port`` is a single wire.
+    """
+
+    size: tuple[float, float] | None = None
+
+
 def interface_record(part: Component, name: str) -> InterfaceRecord:
     found = next((i for i in part.record.interfaces if i.name == name), None)
     if found is None:
@@ -54,6 +65,22 @@ def interface_value(part: Component, interface: str, name: str) -> Sourced:
     """A number kept under one of a component's catalog interfaces, in internal units."""
     record = interface_record(part, interface).values.get(name)
     return Sourced.unknown("not in the catalog") if record is None else part.record.sourced(record)
+
+
+def socket_size(part: Component, interface: str) -> tuple[float, float] | None:
+    """Width and height of a connector's opening, or of the whole row. None when the catalog has none."""
+    width, height = (interface_value(part, interface, n).value for n in ("socket_width", "socket_height"))
+    return None if width is None or height is None else (width, height)
+
+
+def tie_notches(part: Component) -> tuple[float, ...]:
+    """X of the cable-tie notches in the long edges of a part. Empty when the catalog has none."""
+    for record in part.record.interfaces:
+        for name in ("spacing", "notch_pitch"):
+            if record.kind == "strap_notch" and name in record.values:
+                half = interface_value(part, record.name, name).require(name, part.id) / 2
+                return (-half, half)
+    return ()
 
 
 def positions(part: Component, interface: str) -> list[tuple[float, float]]:
@@ -180,6 +207,7 @@ class Device(FromMakersFile):
 
     @property
     def ports_known(self) -> bool:
+        """Whether this part says where its connectors are."""
         return type(self).ports is not Device.ports
 
     def _port(
@@ -190,14 +218,19 @@ class Device(FromMakersFile):
         connector: str,
         *,
         wire_awg: int | None = None,
-        signals: tuple[str, ...] = (),
+        size: tuple[float, float] | None = None,
+        single: bool = False,
         note: str = "",
     ) -> Interface:
-        """``wire_awg`` is given for bare wire in a terminal, where the bend is all the room needed."""
+        """``wire_awg`` is given for bare wire in a terminal, where the bend is all the room needed.
+
+        ``size`` is across the side and up it. ``single`` is for one wire, which needs no size.
+        """
         room = self.port_room
         if room is None and wire_awg is not None:
             room = bend_radius_min(wire_awg).value
-        return Interface(name, Frame.looking(at, OUT_OF[way]), Port(connector, room, signals), note)
+        spec = Port(connector, room) if single else Connector(connector, room, size=size)
+        return Interface(name, Frame.looking(at, OUT_OF[way], "+Y" if "X" in way else "+X"), spec, note)
 
     def mount_interface(self) -> Interface:
         """The screw holes, or a plain face for a part that has none. It points out of the base."""
@@ -299,9 +332,10 @@ class Systemcore(Device):
         for record in self.component.record.interfaces:
             if record.cable_exit != "+Z":
                 continue
+            size = socket_size(self.component, record.name)
             for name, signals, (x, y) in _named_ports(record, positions(self.component, record.name)):
                 z = tall if record.kind.startswith(("usb_a", "rj45")) else lid
-                yield Interface(name, Frame.at(x, y, z), Port(record.kind, room, signals), note)
+                yield Interface(name, Frame.at(x, y, z), Connector(record.kind, room, signals, size), note)
 
     def interfaces(self) -> Mapping[str, Interface]:
         out = dict(super().interfaces())
@@ -386,11 +420,14 @@ class PowerDistribution(Device):
 
     def ports(self) -> Iterable[Interface]:
         _, _, height = self.size()
-        side = interface_value(self.component, "battery_input", "offset_y")
+        side, up = (interface_value(self.component, "battery_input", n) for n in ("offset_y", "offset_z"))
         y = self._or_guess(side, 0.0, "where the battery terminals sit across the input end")
-        at = (self._input_end, y, height / 2)
-        note = "middle of the two terminals"
-        yield self._port("battery_input", at, "-X", "lever terminal", wire_awg=6, note=note)
+        z = self._or_guess(up, height / 2, "how high the battery terminals are")
+        size = socket_size(self.component, "battery_input")
+        yield self._port(
+            "battery_input", (self._input_end, y, z), "-X", "lever terminals", wire_awg=6, size=size,
+            note="both terminals, positive and negative",
+        )  # fmt: skip
 
     def interfaces(self) -> Mapping[str, Interface]:
         out = dict(super().interfaces())
@@ -411,9 +448,10 @@ class PowerDistribution(Device):
         assert isinstance(pattern, HolePattern)
         strip = 2 * max(x for x, _ in pattern.points) - 4 * pattern.hole.diameter
         body += Pos(0, 0, height / 2) * Box(strip, width, height / 2)
-        end = self._input_end
-        body += Pos(end / 2, 0, height / 2) * Box(-end, width / 4, height / 2)
-        return self._drilled(body)
+        inputs = next(iter(self.ports()))
+        assert isinstance(inputs.spec, Connector)
+        (x, y, z), (wide, tall) = inputs.frame.origin, inputs.spec.size or (width / 4, height / 2)
+        return self._drilled(body + Pos(x / 2, y, z) * Box(-x, wide, tall))
 
 
 def PDH(**fields: Any) -> PowerDistribution:  # noqa: N802 - reads like the part it makes
@@ -433,16 +471,18 @@ class Radio(Device):
     pin_colour: ClassVar[str] = "#1f3a5f"
 
     def ports(self) -> Iterable[Interface]:
+        """One port for all the sockets of an end."""
         length, _, height = self.size()
         for name, side in (("ports_end_a", -1), ("ports_end_b", 1)):
+            y, z = (interface_value(self.component, name, n) for n in ("offset_y", "offset_z"))
+            at = (
+                side * length / 2,
+                self._or_guess(y, 0.0, f"where the sockets of {name} are across the end"),
+                self._or_guess(z, height / 2, f"how high the sockets of {name} are"),
+            )
             kind = interface_record(self.component, name).kind
-            yield self._port(name, (side * length / 2, 0, height / 2), "+X" if side > 0 else "-X", kind)
-
-    def tie_notches(self) -> list[tuple[float, float]]:
-        """Centres of the four cable-tie notches, two on each long edge."""
-        half = interface_value(self.component, "tie_notches", "spacing").require("notch spacing") / 2
-        y = self.dim("width") / 2
-        return [(-half, y), (half, y), (-half, -y), (half, -y)]
+            size = socket_size(self.component, name)
+            yield self._port(name, at, "+X" if side > 0 else "-X", kind, size=size)
 
 
 @dataclass(eq=False, kw_only=True)
@@ -473,9 +513,8 @@ class MainBreaker(Device):
             sorted(_points(studs.value)), (("battery_stud", "-X"), ("load_stud", "+X")), strict=True
         ):
             note = f"the stud is {length / 2 - abs(x):.1f} mm in from this end"
-            yield self._port(
-                name, (length / 2 if x > 0 else -length / 2, y, z), way, "1/4-28 stud", wire_awg=6, note=note
-            )
+            at = (length / 2 if x > 0 else -length / 2, y, z)
+            yield self._port(name, at, way, "1/4-28 stud", wire_awg=6, single=True, note=note)
 
     def model(self) -> Body:
         from build123d import Box, Pos
@@ -517,11 +556,12 @@ class BatteryConnector(Device):
         return [(first, 0.0), (first - spacing, 0.0)]
 
     def ports(self) -> Iterable[Interface]:
-        length, _, height = self.size()
-        yield self._port("cable", (-length / 2, 0, height / 2), "-X", "6 AWG pair", wire_awg=6)
+        length, width, height = self.size()
+        size = (width, height)
+        yield self._port("cable", (-length / 2, 0, height / 2), "-X", "6 AWG pair", wire_awg=6, size=size)
         if not self.mated:
-            grip = Port("SB50", self.pull_room)
-            yield Interface("plug", Frame.looking((length / 2, 0, height / 2), "+X"), grip)
+            grip = Connector("SB50", self.pull_room, size=size)
+            yield Interface("plug", Frame.looking((length / 2, 0, height / 2), "+X", "+Y"), grip)
 
 
 @dataclass(eq=False, kw_only=True)
@@ -590,6 +630,17 @@ def device(component_id: str, **fields: Any) -> Device:
 
 # Wire ----------------------------------------------------------------------------------------------------
 
+STRAIGHT = 0.1  # mm: a point no further than this from the line between its neighbours is not a bend
+
+
+def _off_line(point: Vec3, start: Vec3, end: Vec3) -> float:
+    """How far a point is from a line segment."""
+    along = [b - a for a, b in zip(start, end, strict=True)]
+    to = [b - a for a, b in zip(start, point, strict=True)]
+    size = math.sumprod(along, along)
+    part = max(0.0, min(1.0, math.sumprod(along, to) / size)) if size > 0 else 0.0
+    return math.dist(to, [part * a for a in along])
+
 
 @dataclass(eq=False, kw_only=True)
 class Wire(BoughtPart):
@@ -637,23 +688,33 @@ class Wire(BoughtPart):
             return self.bend_radius
         return bend_radius_min(self.gauge_awg).require("bend_radius_min", self.component_id)
 
+    def turning_points(self) -> list[Vec3]:
+        """The path without the points that lie on a straight run, such as a clip or a grommet."""
+        kept = [self.path[0]]
+        for here, after in pairwise(self.path[1:]):
+            if _off_line(here, kept[-1], after) > STRAIGHT:
+                kept.append(here)
+        return [*kept, self.path[-1]]
+
     def corners(self) -> list[tuple[Vec3, float, float]]:
-        """Each corner: where it is, the turn in degrees, and the largest radius its straight parts allow."""
-        out = []
-        p = self.path
-        lengths = [math.dist(a, b) for a, b in pairwise(p)]
-        for i in range(1, len(p) - 1):
-            u = [(b - a) / lengths[i - 1] for a, b in zip(p[i - 1], p[i], strict=True)]
-            v = [(b - a) / lengths[i] for a, b in zip(p[i], p[i + 1], strict=True)]
-            turn = math.degrees(math.acos(max(-1.0, min(1.0, sum(a * b for a, b in zip(u, v, strict=True))))))
-            if turn < 0.01:
-                continue
-            # A segment between two corners is shared, so each corner may use half of it.
-            before = lengths[i - 1] if i == 1 else lengths[i - 1] / 2
-            after = lengths[i] if i == len(p) - 2 else lengths[i] / 2
-            tangent = math.tan(math.radians(turn) / 2)
-            out.append((p[i], turn, min(before, after) / tangent if tangent > 1e-9 else math.inf))
-        return out
+        """Each corner: where it is, the turn in degrees, and the largest radius its straight parts allow.
+
+        A bend of radius r uses r x tan(turn / 2) of the straight part on each side of its corner, so two
+        corners with a run of length L between them have room for r = L / (tan + tan) each.
+        """
+        p = self.turning_points()
+        runs = [math.dist(a, b) for a, b in pairwise(p)]
+        ways = [[(b - a) / run for a, b in zip(p[i], p[i + 1], strict=True)] for i, run in enumerate(runs)]
+        turns = [math.acos(max(-1.0, min(1.0, math.sumprod(u, v)))) for u, v in pairwise(ways)]
+        uses = [0.0, *(math.tan(t / 2) for t in turns), 0.0]  # nothing bends at the two ends
+        return [
+            (
+                p[i],
+                math.degrees(t),
+                min(runs[i - 1] / (uses[i - 1] + uses[i]), runs[i] / (uses[i] + uses[i + 1])),
+            )
+            for i, t in enumerate(turns, 1)
+        ]
 
     def tightest_bend(self) -> tuple[Vec3, float] | None:
         """The sharpest corner as it will really be bent: (where, radius). None for a straight wire."""
@@ -662,7 +723,7 @@ class Wire(BoughtPart):
 
     def length(self) -> float:
         """Length along the middle of the wire, with rounded corners."""
-        total = sum(math.dist(a, b) for a, b in pairwise(self.path))
+        total = sum(math.dist(a, b) for a, b in pairwise(self.turning_points()))
         for _, turn, room in self.corners():
             r, half = min(self.radius_wanted, room), math.radians(turn) / 2
             total -= 2 * r * (math.tan(half) - half)
@@ -694,15 +755,14 @@ class Wire(BoughtPart):
         from build123d import Circle, FilletPolyline, Plane, Polyline, sweep
 
         corners = self.corners()
-        points = (self.path[0], *(where for where, _, _ in corners), self.path[-1])
+        points = self.turning_points()
         if corners:
             limit = min(min(self.radius_wanted, room) for _, _, room in corners)
             line = FilletPolyline(*points, radius=max(limit * 0.999, 0.05))
         else:
             line = Polyline(*points)
-        start = Frame.looking(
-            self.path[0], [b - a for a, b in zip(self.path[0], self.path[1], strict=True)]
-        ).to_location()
+        way = [b - a for a, b in zip(points[0], points[1], strict=True)]
+        start = Frame.looking(points[0], way).to_location()
         return sweep(Plane(start) * Circle(self.diameter / 2), path=line)
 
     def mass_properties(self) -> MassProperties:

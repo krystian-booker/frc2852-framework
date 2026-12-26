@@ -17,7 +17,7 @@ from frccad.generators.sensor_mounts import beam_break
 from frccad.parts.battery import Battery, BatteryStrap
 from frccad.parts.bought import BoughtPart
 from frccad.parts.controllers import SparkMax
-from frccad.parts.electrical import PDH, Radio, Systemcore, Wire
+from frccad.parts.electrical import PDH, BatteryConnector, Connector, Radio, Systemcore, Wire, device
 from frccad.parts.motors import motor
 from frccad.parts.stock import Plate
 from frccad.parts.swerve import MK4iBody, mk4i
@@ -117,6 +117,31 @@ def test_a_motor_the_team_does_not_use_is_an_error():
     assert "the team does not use" in texts(result, Severity.ERROR)
 
 
+def _wired(asm: Assembly, *circuits: dict[str, list[str]]) -> str:
+    """The errors, when the design is wired like this."""
+    declared = [Circuit(feeds=feeds, breaker_a=40, wire_awg=12) for feeds in circuits]
+    return texts(run(asm, "motor-controller", circuits=declared), Severity.ERROR)
+
+
+def test_a_controller_drives_one_motor_however_it_is_declared():
+    """A brushless motor needs its own controller. A spare one on the robot does not excuse the wiring."""
+    for spare in (0, 1):
+        asm = bench([NEO, NEO], controllers=1 + spare)
+        shared = _wired(asm, {"spark_0": ["motor_0", "motor_1"]})
+        assert "spark_0 feeds 2 motors (motor_0, motor_1), and a controller drives one" in shared
+        assert "a controller drives one" in _wired(asm, {"spark_0": ["motor_0"]}, {"spark_0": ["motor_1"]})
+    good = bench([NEO, NEO], controllers=2)
+    assert _wired(good, {"spark_0": ["motor_0"]}, {"spark_1": ["motor_1"]}) == ""
+
+
+def test_a_motor_on_two_controllers_or_on_none_is_an_error():
+    asm = bench([NEO], controllers=2)
+    twice = _wired(asm, {"spark_0": ["motor_0"]}, {"spark_1": ["motor_0"]})
+    assert "motor_0 is fed by 2 parts (spark_0, spark_1)" in twice
+    asm.add(PDH(), "hub", at=Frame.at(0, 600, 0))
+    assert "from hub, which is not a motor controller" in _wired(asm, {"hub": ["motor_0"]})
+
+
 # Counting --------------------------------------------------------------------------------------------------
 
 
@@ -193,6 +218,79 @@ def test_a_wall_in_front_of_a_connector_is_found():
     clear.fixed_at = port.shifted(0, 0, 25)
     result = run(asm, "ports")
     assert "wall is in the way of hub[battery_input], which needs 30 mm" in texts(result, Severity.ERROR)
+
+
+def _blocked(device: Part, port: str, x: float, y: float) -> bool:
+    """Whether a 10 mm cube, 4 mm in front of a connector on an end of a device, is seen.
+
+    ``x`` is -1 or 1 for the end, and ``y`` is the middle of the cube across it.
+    """
+    asm = Assembly("bench")
+    asm.add(device, "device", at=Frame.identity())
+    at = device.interface(port).frame.origin
+    cube = Plate(thickness=10, size=(10, 10))
+    asm.add(cube, "cube", at=Frame.at(at[0] + 9 * x, y, at[2] - 5))
+    text = texts(run(asm, "ports"), Severity.ERROR)
+    assert not text or f"cube is in the way of device[{port}]" in text
+    return bool(text)
+
+
+def test_every_socket_of_a_row_is_tested_and_not_only_the_middle():
+    """REV's PDH file: the two battery terminals are 10 mm wide, at y = -32.9 and -17.9 mm.
+
+    VH-109's file, on end A: two jacks from y = -15.8 to 15.8. On end B: two jacks from y = -22.0 to 9.6, and
+    the power terminal from 9.95 to 17.65. An SB50 is 35 mm wide.
+    """
+    for y in (-32.9, -25.4, -17.9):
+        assert _blocked(PDH(), "battery_input", -1, y), y
+    radio = Radio(port_room=40)
+    for y in (-15, -9, 0, 9, 15):
+        assert _blocked(radio, "ports_end_a", -1, y), y
+    for y in (-20, -9, 0, 9, 15):
+        assert _blocked(radio, "ports_end_b", 1, y), y
+    for y in (-15, 0, 15):
+        assert _blocked(BatteryConnector(), "cable", -1, y), y
+        assert _blocked(BatteryConnector(), "plug", 1, y), y
+    # Beside the sockets there is room for a bracket.
+    assert not _blocked(PDH(), "battery_input", -1, 0)
+    assert not _blocked(radio, "ports_end_a", -1, 25)
+    assert not _blocked(radio, "ports_end_b", 1, 25)
+
+
+@pytest.mark.parametrize(
+    ("port", "x", "y"),
+    [("usb_a_x4", 8, -24), ("usb_a_x4", 42, -24), ("smart_io", -47, -27.5), ("smart_io", -10, -27.5),
+     ("ethernet", 46, 6), ("ethernet", 61, 6), ("can_s0", -4.9, 28.5)],
+)  # fmt: skip
+def test_a_post_over_any_socket_of_systemcore_is_found(port, x, y):
+    """The maker's file: USB from x = 5 to 45 mm, SmartIO from -50 to -7, Ethernet from 43 to 64."""
+    asm = Assembly("brain")
+    asm.add(Systemcore(plug_height=12), "brain", at=Frame.identity())
+    top = Systemcore().bounds()[1][2]
+    asm.add(Plate(thickness=10, size=(3, 3)), "post", at=Frame.at(x, y, top + 3))
+    assert f"post is in the way of brain[{port}]" in texts(run(asm, "ports"), Severity.ERROR)
+
+
+def test_a_connector_of_unknown_width_or_place_is_unresolved():
+    @dataclass(eq=False, kw_only=True)
+    class Box(Ball):
+        def interfaces(self):
+            seat = Frame.looking((0, 0, 0), "+X", "+Y")
+            return {"plug": Interface("plug", seat.shifted(0, 0, 60), Connector("mystery plug", 30))}
+
+    asm = Assembly("bench")
+    asm.add(Box(), "box", at=Frame.identity())
+    result = run(asm, "ports")
+    assert outcome(result) == "unresolved"
+    assert "how wide the connectors" in texts(result, Severity.UNRESOLVED)
+    asm.add(_wall(), "wall", at=Frame.looking((70, 0, 0), "+X", "+Y"))
+    assert "wall is in the way of box[plug]" in texts(run(asm, "ports"), Severity.ERROR)
+
+    small = Assembly("bench")
+    small.add(device("rev.mini-power-module"), "module", at=Frame.identity())
+    result = run(small, "ports")
+    assert outcome(result) == "unresolved"
+    assert "where the connectors of" in texts(result, Severity.UNRESOLVED)
 
 
 def test_a_wire_does_not_block_its_own_connector_but_an_unknown_plug_is_unresolved():
@@ -314,6 +412,13 @@ def test_a_battery_under_an_arm_is_fine_when_one_pose_clears_it():
     result = run(asm, "battery-removal", poses={"service": {"slide": 400.0}})
     assert outcome(result) == "pass"
     assert "'service'" in texts(result, Severity.INFO)
+
+
+def test_a_clip_on_a_straight_wire_does_not_make_its_bend_too_tight():
+    asm = Assembly("loom")
+    path = ((0, 0, 0), (40, 0, 0), (100, 0, 0), (100, 100, 0))
+    asm.add(Wire(gauge_awg=6, path=path), "feed", at=Frame.identity())
+    assert outcome(run(asm, "bend-radius")) == "pass"
 
 
 def test_a_wire_bent_too_tightly_is_found_at_its_corner():

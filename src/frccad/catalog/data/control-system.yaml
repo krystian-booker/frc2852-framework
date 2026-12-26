@@ -36,32 +36,43 @@
               value: 64.0, unit: mm, status: measured_from_cad, source: s1}, hole_diameter: {value: 4.5, unit: mm, status: measured_from_cad,
               source: s1}}, count: 4, hole: '4.5 mm plain through hole: M4 or #8 screw. A #10-32 screw (4.83 mm) does NOT fit'}, {name: power_bridge,
           kind: molex_microfit_plus_4pin, values: {mating_housing: {value: '2064610400', unit: text, status: provisional, note: copied
-                without its own source}}, position: 'top face, centre (-38.17, 26.22) mm', cable_exit: +Z}, {name: usb_c, kind: usb_c_data_only,
-          values: {}, position: 'top face, centre (-21.24, 28.34) mm', cable_exit: +Z}, {name: can_s0_to_s4, kind: molex_sl_2pin, values: {
-            pitch: {value: 13.7, unit: mm, status: measured_from_cad, source: s1}}, position: 'top face, y = 28.54 mm, x = -4.91, 8.79,
-            22.49, 36.19, 49.89 mm (pitch 13.70 mm)', cable_exit: +Z}, {name: smart_io_0_to_5, kind: molex_sl_3pin, values: {mating_housing: {
-              value: '50579403', unit: text, status: provisional, note: copied without its own source}}, position: 'top face, block
-            centre (-28.75, -27.50) mm, 44.85 mm long', cable_exit: +Z}, {name: rsl, kind: molex_sl_2pin, values: {mating_housing: {
-              value: '50579402', unit: text, status: provisional, note: copied without its own source}}, position: 'top face, centre
-            (-59.75, -21.72) mm', cable_exit: +Z}, {name: usb_a_x4, kind: usb_a, values: {}, position: 'top face, block centre (25.21,
-            -23.56) mm', cable_exit: +Z}, {name: i2c_x2, kind: molex_sl_4pin, values: {mating_housing: {value: '50579404', unit: text,
-              status: provisional, note: copied without its own source}}, position: 'top face, block centre (55.86, -18.92) mm (identified
-            by pocket size)', cable_exit: +Z}, {name: ethernet, kind: rj45, values: {}, position: 'top face, centre (53.75, 6.30) mm
-            (identified by pocket size)', cable_exit: +Z}], options: [{name: 4 GB RAM (required in FRC in 2027)}, {name: 2 GB RAM (sales
-            begin 2027)}], prices: [{value: 550.0, currency: USD, source: s4, retrieved: 2026-12-25, note: 4 GB unit; 2 GB unit announced
-            at 450. One 4 GB unit per FRC team ships in the 2027 Kickoff Kit}], compatible_with: [rev.pdh, ctre.pdp-2, ctre.pdp, andymark.ampd,
-        thriftybot.power-hub, vivid.vh-109, vivid.radio-v2, rev.pneumatic-hub], unknown: [production_mass, center_of_mass, production_datasheet,
-        vibration_rating, mating_plug_height_above_lid, connector_pin_1_orientation], notes: '2027 legality PROVISIONAL until the game
-        manual is published at Kickoff (2027-01-09). FIRST states it is the only legal main robot controller at official FRC events
-        in 2027 (s8). Coordinates: origin at the body centre, X along the 135.5 mm side, Z up from the base; measured from the CAD dated
-        2026-11-19, which already lacks the alpha Weidmuller power input, so it looks like production geometry (inference). Every connector
-        exits straight up from the top face: reserve plug height plus cable bend above it. Two 2.5 mm blind holes at (-0.29,-30.56)
-        and (50.71,-30.56) sit beside the USB-A block. Needs battery voltage directly from the power distribution device, not from a
-        regulator (s5). Final board uses pull-ups on SmartIO (alpha used pull-downs) and 2-pin Molex SL CAN connectors (s9). Bus names
-        in software: can_s0 to can_s4 (s5). The compatible_with list follows the 2027 WPILib hardware overview (s7).', cad_files: [
-        {url: 'https://downloads.limelightvision.io/cad/SYSTEMCORE_SIMPLIFIED_STEP.step', bytes: 2366076, sha256: 0025ed368ef91e768c8dd254243bcfbb670f697fedd5241d48377b41118532ad,
-          name: SYSTEMCORE_SIMPLIFIED_STEP.step}]}, {id: first.motioncore, category: electrical, name: Motioncore expansion device,
-      manufacturer: FIRST / Limelight Vision, sources: {s1: {url: 'https://community.firstinspires.org/control-system-update-first-tech-challenge-edition',
+                without its own source}, socket_width: {value: 9.52, unit: mm, status: measured_from_cad, source: s1, note: 'width along
+                X, height along Y'}, socket_height: {value: 13.53, unit: mm, status: measured_from_cad, source: s1}}, position: 'top
+            face, centre (-38.17, 26.22) mm', cable_exit: +Z}, {name: usb_c, kind: usb_c_data_only, values: {socket_width: {value: 14.52,
+              unit: mm, status: measured_from_cad, source: s1}, socket_height: {value: 9.52, unit: mm, status: measured_from_cad, source: s1}},
+          position: 'top face, centre (-21.24, 28.34) mm', cable_exit: +Z}, {name: can_s0_to_s4, kind: molex_sl_2pin, values: {pitch: {
+              value: 13.7, unit: mm, status: measured_from_cad, source: s1}, socket_width: {value: 7.11, unit: mm, status: measured_from_cad,
+              source: s1, note: each socket}, socket_height: {value: 7.89, unit: mm, status: measured_from_cad, source: s1}}, position: 'top
+            face, y = 28.54 mm, x = -4.91, 8.79, 22.49, 36.19, 49.89 mm (pitch 13.70 mm)', cable_exit: +Z}, {name: smart_io_0_to_5,
+          kind: molex_sl_3pin, values: {mating_housing: {value: '50579403', unit: text, status: provisional, note: copied without its
+                own source}, socket_width: {value: 42.87, unit: mm, status: measured_from_cad, source: s1, note: the pocket for all
+                six}, socket_height: {value: 10.5, unit: mm, status: measured_from_cad, source: s1}}, position: 'top face, block centre
+            (-28.75, -27.50) mm, 44.85 mm long', cable_exit: +Z}, {name: rsl, kind: molex_sl_2pin, values: {mating_housing: {value: '50579402',
+              unit: text, status: provisional, note: copied without its own source}, socket_width: {value: 7.01, unit: mm, status: measured_from_cad,
+              source: s1}, socket_height: {value: 7.79, unit: mm, status: measured_from_cad, source: s1}}, position: 'top face, centre
+            (-59.75, -21.72) mm', cable_exit: +Z}, {name: usb_a_x4, kind: usb_a, values: {socket_width: {value: 40.44, unit: mm, status: measured_from_cad,
+              source: s1, note: over all four}, socket_height: {value: 14.32, unit: mm, status: measured_from_cad, source: s1}}, position: 'top
+            face, block centre (25.21, -23.56) mm', cable_exit: +Z}, {name: i2c_x2, kind: molex_sl_4pin, values: {mating_housing: {
+              value: '50579404', unit: text, status: provisional, note: copied without its own source}, socket_width: {value: 14.19,
+              unit: mm, status: measured_from_cad, source: s1, note: the pocket for both}, socket_height: {value: 13.04, unit: mm, status: measured_from_cad,
+              source: s1}}, position: 'top face, block centre (55.86, -18.92) mm (identified by pocket size)', cable_exit: +Z}, {name: ethernet,
+          kind: rj45, values: {socket_width: {value: 21.12, unit: mm, status: measured_from_cad, source: s1, note: the pocket round
+                the jack}, socket_height: {value: 18.66, unit: mm, status: measured_from_cad, source: s1}}, position: 'top face, centre
+            (53.75, 6.30) mm (identified by pocket size)', cable_exit: +Z}], options: [{name: 4 GB RAM (required in FRC in 2027)}, {
+          name: 2 GB RAM (sales begin 2027)}], prices: [{value: 550.0, currency: USD, source: s4, retrieved: 2026-12-25, note: 4 GB
+            unit; 2 GB unit announced at 450. One 4 GB unit per FRC team ships in the 2027 Kickoff Kit}], compatible_with: [rev.pdh,
+        ctre.pdp-2, ctre.pdp, andymark.ampd, thriftybot.power-hub, vivid.vh-109, vivid.radio-v2, rev.pneumatic-hub], unknown: [production_mass,
+        center_of_mass, production_datasheet, vibration_rating, mating_plug_height_above_lid, connector_pin_1_orientation], notes: '2027
+        legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). FIRST states it is the only legal main robot
+        controller at official FRC events in 2027 (s8). Coordinates: origin at the body centre, X along the 135.5 mm side, Z up from
+        the base; measured from the CAD dated 2026-11-19, which already lacks the alpha Weidmuller power input, so it looks like production
+        geometry (inference). Every connector exits straight up from the top face: reserve plug height plus cable bend above it. Two
+        2.5 mm blind holes at (-0.29,-30.56) and (50.71,-30.56) sit beside the USB-A block. Needs battery voltage directly from the
+        power distribution device, not from a regulator (s5). Final board uses pull-ups on SmartIO (alpha used pull-downs) and 2-pin
+        Molex SL CAN connectors (s9). Bus names in software: can_s0 to can_s4 (s5). The compatible_with list follows the 2027 WPILib
+        hardware overview (s7).', cad_files: [{url: 'https://downloads.limelightvision.io/cad/SYSTEMCORE_SIMPLIFIED_STEP.step', bytes: 2366076,
+          sha256: 0025ed368ef91e768c8dd254243bcfbb670f697fedd5241d48377b41118532ad, name: SYSTEMCORE_SIMPLIFIED_STEP.step}]}, {id: first.motioncore,
+      category: electrical, name: Motioncore expansion device, manufacturer: FIRST / Limelight Vision, sources: {s1: {url: 'https://community.firstinspires.org/control-system-update-first-tech-challenge-edition',
           kind: third_party, retrieved: 2026-12-25}, s2: {url: 'https://www.firstinspires.org/community-blog/2026-systemcore-pricing-and-availability',
           kind: third_party, retrieved: 2026-12-25}}, values: {device_port_count: {value: 20, unit: count, status: provisional, source: s1,
           note: '4-pin Micro-Fit+, 1 Mbit/s CAN plus power'}, quadrature_port_count: {value: 3, unit: count, status: provisional, source: s1,
@@ -111,7 +122,10 @@
           kind: lever_terminal, values: {}, position: 'both long sides, 10 per side', cable_exit: 'sideways, away from the body (wires
             need room on BOTH long sides)'}, {name: battery_input, kind: lever_terminal, values: {offset_y: {value: -25.4, unit: mm,
               status: measured_from_cad, source: s3, note: 'middle of the two terminals: lid up, input end at -X, hub length along X'},
-            spacing: {value: 15.0, unit: mm, status: measured_from_cad, source: s3}}, position: front face at one short end, cable_exit: toward
+            spacing: {value: 15.0, unit: mm, status: measured_from_cad, source: s3}, offset_z: {value: 21.1, unit: mm, status: measured_from_cad,
+              source: s3, note: 'middle of the terminals'' front, from 6.5 to 35.7 mm above the base'}, socket_width: {value: 25.0,
+              unit: mm, status: measured_from_cad, source: s3, note: 'over both terminals: each front is 10 mm wide'}, socket_height: {
+              value: 29.15, unit: mm, status: measured_from_cad, source: s3}}, position: front face at one short end, cable_exit: toward
             that short end}, {name: low_current_and_switched, kind: lever_terminal, values: {}, position: 'front face, long side near
             the input end', cable_exit: sideways}], prices: [{value: 250.0, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [
         center_of_mass, fatigue_or_vibration_rating], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
@@ -348,15 +362,21 @@
             this far away, except behind the radio'}, protection_max: {value: 10, unit: A, status: manufacturer_verified, source: s7,
           note: 2026 R617 circuit limit}}, interfaces: [{name: tie_notches, kind: strap_notch, values: {spacing: {value: 3.031, unit: in,
               status: manufacturer_verified, source: s1}, notch_width: {value: 0.276, unit: in, status: manufacturer_verified, source: s1}},
-          count: 4, hole: 'no screw holes: two notches on each long edge for cable ties'}, {name: ports_end_a, kind: rj45_x2, values: {},
-          position: one short end, cable_exit: lengthwise}, {name: ports_end_b, kind: rj45_x2_plus_lever_terminal, values: {}, position: opposite
-            short end, cable_exit: lengthwise}], options: [{name: WCP-1538}], unknown: [center_of_mass], notes: '2027 legality PROVISIONAL
-        until the game manual is published at Kickoff (2027-01-09). FIRST says V1 and V1.5 stay legal outside China (s6). Mount against
-        a metal tube or plate as a heatsink, status lights facing out and visible, never fully enclosed, never facing the floor (s3).
-        Port layout and power options: s4. CAD measured: s2. Needs a printed cradle or tie slots plus cable space at BOTH short ends.'},
-    {id: vivid.radio-v2, category: electrical, name: Robot Radio V2, manufacturer: Vivid Technologies, product_url: 'https://wcproducts.com/products/frc-radio-v2',
-      sources: {s1: {url: 'https://docs.wcproducts.com/welcome/frc-build-system/electronics-and-pneumatics/miscellaneous', kind: third_party,
-          retrieved: 2026-12-25}, s2: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2',
+          count: 4, hole: 'no screw holes: two notches on each long edge for cable ties'}, {name: ports_end_a, kind: rj45_x2, values: {
+            offset_y: {value: 0.0, unit: mm, status: measured_from_cad, source: s2}, offset_z: {value: 12.6, unit: mm, status: measured_from_cad,
+              source: s2, note: 'middle of the jacks, above the base'}, socket_width: {value: 31.6, unit: mm, status: measured_from_cad,
+              source: s2, note: over both jacks}, socket_height: {value: 12.6, unit: mm, status: measured_from_cad, source: s2}}, position: one
+            short end, cable_exit: lengthwise}, {name: ports_end_b, kind: rj45_x2_plus_lever_terminal, values: {offset_y: {value: -2.17,
+              unit: mm, status: measured_from_cad, source: s2}, offset_z: {value: 12.6, unit: mm, status: measured_from_cad, source: s2,
+              note: 'middle of the jacks, above the base'}, socket_width: {value: 39.65, unit: mm, status: measured_from_cad, source: s2,
+              note: 'over both jacks and the power terminal beside them; end B is +X, with the lights up'}, socket_height: {value: 12.6,
+              unit: mm, status: measured_from_cad, source: s2}}, position: opposite short end, cable_exit: lengthwise}], options: [
+        {name: WCP-1538}], unknown: [center_of_mass], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
+        (2027-01-09). FIRST says V1 and V1.5 stay legal outside China (s6). Mount against a metal tube or plate as a heatsink, status
+        lights facing out and visible, never fully enclosed, never facing the floor (s3). Port layout and power options: s4. CAD measured:
+        s2. Needs a printed cradle or tie slots plus cable space at BOTH short ends.'}, {id: vivid.radio-v2, category: electrical, name: Robot
+        Radio V2, manufacturer: Vivid Technologies, product_url: 'https://wcproducts.com/products/frc-radio-v2', sources: {s1: {url: 'https://docs.wcproducts.com/welcome/frc-build-system/electronics-and-pneumatics/miscellaneous',
+          kind: third_party, retrieved: 2026-12-25}, s2: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2',
           kind: third_party, retrieved: 2026-12-25}}, values: {supply_voltage_min: {value: 4.5, unit: V, status: provisional, source: s1},
         supply_voltage_max: {value: 60, unit: V, status: provisional, source: s1}}, interfaces: [{name: tie_notches, kind: strap_notch,
           values: {}, count: 4, hole: four edge notches are visible in the reseller render; spacing unknown}, {name: ports_robot_aux2_12v,
@@ -509,7 +529,9 @@
             radius_inner: {value: 22.9, unit: mm, status: measured_from_cad, source: s3}, radius_outer: {value: 25.4, unit: mm, status: measured_from_cad,
               source: s3}, angle_from_body_axis: {value: 129.0, unit: deg, status: measured_from_cad, source: s3, note: slot line angle
                 from the direction in which the connector body points}}, count: 2, hole: 'radial slot, 5.0 mm wide'}, {name: bore, kind: hex_bore,
-          values: {across_flats: {value: 0.5, unit: in, status: manufacturer_verified, source: s2}}}], options: [{name: 'insert set
+          values: {across_flats: {value: 0.5, unit: in, status: manufacturer_verified, source: s2}}}, {name: port, kind: jst_ph_6pin,
+          values: {socket_width: {value: 13.9, unit: mm, status: measured_from_cad, source: s3, note: the JST header; width across the
+                part}, socket_height: {value: 4.8, unit: mm, status: measured_from_cad, source: s3}}}], options: [{name: 'insert set
             REV-25-1870: 3/8 in hex, 5 mm hex, 1/4 in round'}], prices: [{value: 40.8, currency: USD, source: s1, retrieved: 2026-12-25,
           note: sale price; list 48}], unknown: [center_of_mass, shaft_axial_retention], notes: '2027 legality PROVISIONAL until the
         game manual is published at Kickoff (2027-01-09). Same mounting as V2, different PWM constants: software must know which version
@@ -536,7 +558,9 @@
             radius_inner: {value: 22.9, unit: mm, status: measured_from_cad, source: s3}, radius_outer: {value: 25.4, unit: mm, status: measured_from_cad,
               source: s3}, angle_from_body_axis: {value: 129.0, unit: deg, status: measured_from_cad, source: s3, note: slot line angle
                 from the direction in which the connector body points}}, count: 2, hole: 'radial slot, 5.0 mm wide'}, {name: bore, kind: hex_bore,
-          values: {across_flats: {value: 0.5, unit: in, status: manufacturer_verified, source: s2}}}], options: [{name: 'insert set
+          values: {across_flats: {value: 0.5, unit: in, status: manufacturer_verified, source: s2}}}, {name: port, kind: jst_ph_6pin,
+          values: {socket_width: {value: 13.9, unit: mm, status: measured_from_cad, source: s3, note: the JST header; width across the
+                part}, socket_height: {value: 4.8, unit: mm, status: measured_from_cad, source: s3}}}], options: [{name: 'insert set
             REV-25-1870: 3/8 in hex, 5 mm hex, 1/4 in round'}], prices: [{value: 48.0, currency: USD, source: s1, retrieved: 2026-12-25}],
       unknown: [center_of_mass, shaft_axial_retention], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
         (2027-01-09). Works from the 3.3 V SmartIO supply. JST-PH 6-pin connector: Systemcore needs an adapter cable to Molex SL.',
@@ -568,9 +592,11 @@
           value: 5, unit: mm, status: manufacturer_verified, source: s1, note: 'typical, with the included magnet'}}, interfaces: [
         {name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: measured_from_cad, source: s3}, hole_diameter: {
               value: 3.4, unit: mm, status: measured_from_cad, source: s3}, offset_x: {value: 0, unit: mm, status: measured_from_cad,
-              source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: M3 clearance}], prices: [
-        {value: 17.5, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027 legality PROVISIONAL until the
-        game manual is published at Kickoff (2027-01-09). Senses on three sides. JST-PH 4-pin., cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1462.STEP',
+              source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: M3 clearance}, {
+          name: port, kind: jst_ph_4pin, values: {socket_width: {value: 9.9, unit: mm, status: measured_from_cad, source: s3, note: the
+                JST header; width across the part}, socket_height: {value: 4.8, unit: mm, status: measured_from_cad, source: s3}}}],
+      prices: [{value: 17.5, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027 legality PROVISIONAL until
+        the game manual is published at Kickoff (2027-01-09). Senses on three sides. JST-PH 4-pin., cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1462.STEP',
           bytes: 4443621, sha256: 614834dc196f9c8d32b9206af936bf8ea7328c12ca1d224e8ccca47b0135a966, name: REV-31-1462.STEP}]}, {id: rev.touch-sensor,
       category: sensor, name: Touch Sensor (mechanical limit switch), manufacturer: REV Robotics, part_number: REV-31-1425, product_url: 'https://www.revrobotics.com/rev-31-1425/',
       cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1425/',
@@ -583,7 +609,9 @@
             faces +X}}, interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: manufacturer_verified,
               source: s1}, offset_x: {value: 0, unit: mm, status: measured_from_cad, source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad,
               source: s3}, hole_diameter: {value: 3.4, unit: mm, status: measured_from_cad, source: cadw, note: 'tapered: 3.40 at the
-                base, 3.92 at the top'}}, count: 2, hole: M3 clearance}], prices: [{value: 8.75, currency: USD, source: s1, retrieved: 2026-12-25}],
+                base, 3.92 at the top'}}, count: 2, hole: M3 clearance}, {name: port, kind: jst_ph_4pin, values: {socket_width: {value: 9.9,
+              unit: mm, status: measured_from_cad, source: s3, note: the JST header; width across the part}, socket_height: {value: 4.8,
+              unit: mm, status: measured_from_cad, source: s3}}}], prices: [{value: 8.75, currency: USD, source: s1, retrieved: 2026-12-25}],
       unknown: [mass, plunger_travel, actuation_force], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
         (2027-01-09). A hard stop must take the load, not the switch.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP',
           bytes: 2807654, sha256: 7791adf5807288e7274d4f3633adb187838fc00ed15459d9a430afa4eb69d4b2, name: REV-31-1425.STEP}]}, {id: rev.color-sensor-v3,
@@ -646,11 +674,13 @@
             range}, length: {value: 20, unit: mm, status: manufacturer_verified, source: s1, note: each half}, width: {value: 10, unit: mm,
           status: manufacturer_verified, source: s1, note: each half}, height: {value: 8, unit: mm, status: manufacturer_verified, source: s1,
           note: each half}, mass: {value: 3, unit: g, status: manufacturer_verified, source: s1, note: each half}, cable_length: {value: 250,
-          unit: mm, status: manufacturer_verified, source: s1, note: each half}}, prices: [{value: 5.95, currency: USD, source: s1,
-          retrieved: 2026-12-25}], unknown: [mounting_pattern, range_at_3v3, mounting_hole_position], notes: '2027 legality PROVISIONAL
-        until the game manual is published at Kickoff (2027-01-09). Open-collector output that needs a pull-up; the production Systemcore
-        SmartIO has one. SmartIO supplies only 3.3 V, so expect less than the 50 cm range. The team''s own beam breaks were not identified:
-        confirm the model.'}, {id: limelight.4, category: sensor, name: Limelight 4 vision camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
+          unit: mm, status: manufacturer_verified, source: s1, note: each half}, halves_per_product: {value: 2, unit: count, status: provisional,
+          source: s1, note: the page shows two wired modules and weighs 'each half'; it does not say in words that both are in the box}},
+      prices: [{value: 5.95, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mounting_pattern, range_at_3v3, mounting_hole_position],
+      notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Open-collector output that needs
+        a pull-up; the production Systemcore SmartIO has one. SmartIO supplies only 3.3 V, so expect less than the 50 cm range. The
+        team''s own beam breaks were not identified: confirm the model.'}, {id: limelight.4, category: sensor, name: Limelight 4 vision
+        camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
       cad_url: 'https://downloads.limelightvision.io/cad/LIMELIGHT4CAD_STEP.stp', sources: {s1: {url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://downloads.limelightvision.io/cad/LIMELIGHT4CAD_STEP.stp', kind: cad,
           retrieved: 2026-12-25}}, values: {length: {value: 80.11, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 48.11,
