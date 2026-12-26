@@ -413,7 +413,8 @@ def _as_finding(ctx: Context, breach: Breach) -> Finding:
     ],
     limits=[
         "runs only when a contract is given",
-        "space is checked at home and the named poses, not between them",
+        "between two poses, space is checked in steps of 3 degrees or 15 mm, with all joints moving "
+        "together. Joints that move one after another go another way",
         "CAN devices other than motor controllers are not counted",
         "does not check that a design reads the shared numbers",
     ],
