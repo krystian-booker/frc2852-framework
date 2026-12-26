@@ -286,9 +286,17 @@ def loop_wheels(
     return refs, tuple(wheels)
 
 
+def with_names(problem: LoopError, names: Sequence[str]) -> str:
+    """The problem, and which part each of its wheel numbers is."""
+    return f"{problem} (wheel {', '.join(f'{i} is {name}' for i, name in enumerate(names, start=1))})"
+
+
 def place_loop(assembly: Assembly, part: Any, refs: Sequence[Ref], name: str) -> Node:
     """Put the loop on its first wheel, centred on the teeth, and claim the others."""
-    _ = part.path  # fail now, with a clear message, if the loop is impossible
+    try:
+        _ = part.path  # fail now, with a clear message, if the loop is impossible
+    except LoopError as problem:
+        raise LoopError(with_names(problem, [r.node.name for r in refs])) from None
     node = assembly.add(part, name)
     for i, ref in enumerate(refs, start=1):
         spec = ref.interface.spec
