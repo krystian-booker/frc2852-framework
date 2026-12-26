@@ -6,7 +6,7 @@
 
 The status is that of the least certain number that the whole entry shares. *Unknown* means that the entry has no such number: its sizes are in the table of versions, each with its own status. A check that needs a missing number says that it is not known.
 
-| Category | Components | Sizes | manufacturer verified | measured from cad | calculated | estimated | provisional | unknown | With CAD | With price |
+| Category | Components | Sizes | manufacturer verified | measured from cad | calculated | estimated | provisional | unknown | CAD | Price |
 |---|---|---|---|---|---|---|---|---|---|---|
 | battery | 1 | 1 | 1 |  |  |  |  |  | 0 | 0 |
 | bearing | 8 | 69 | 3 |  |  |  | 2 | 3 | 3 | 3 |

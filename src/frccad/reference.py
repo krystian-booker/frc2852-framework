@@ -179,6 +179,7 @@ def component_coverage() -> str:
         by_category.setdefault(parts[key].category, []).append(key)
     sizes = sum(max(1, len(parts[key].record.options)) for key in parts)
     order = [s.value for s in Status]
+    statuses = " | ".join(order).replace("_", " ")
     lines = [
         "# Component coverage", "", NOTE, "",
         f"{len(parts)} components in {len(by_category)} categories, with {sizes} sizes and versions. "
@@ -186,7 +187,7 @@ def component_coverage() -> str:
         "The status is that of the least certain number that the whole entry shares. *Unknown* means that the "
         "entry has no such number: its sizes are in the table of versions, each with its own status. A check "
         "that needs a missing number says that it is not known.", "",
-        f"| Category | Components | Sizes | {' | '.join(order).replace('_', ' ')} | With CAD | With price |",
+        f"| Category | Components | Sizes | {statuses} | CAD | Price |",
         "|---|---|---|" + "---|" * (len(order) + 2),
     ]  # fmt: skip
     for category, keys in sorted(by_category.items()):

@@ -374,11 +374,17 @@ def package(
     """Student build packages: job cards, drill guides, 1:1 templates and drawings for every made part."""
 
     def work() -> Answer:
-        from frccad.fab import part_packages
+        from frccad.core.part import Origin
+        from frccad.fab import PackagesError, part_packages
 
         d = _design(target, settings)
         folder = _folder(out, target) / "shop"
-        made = part_packages(d.assembly, folder, base_url=url, pictures=pictures)
+        failed: dict[str, str] = {}
+        try:
+            made = part_packages(d.assembly, folder, base_url=url, pictures=pictures)
+        except PackagesError as problem:
+            made, failed = problem.packages, {str(k): str(v) for k, v in problem.failed.items()}
+        printed = len({p.part.key for p in d.assembly.parts() if p.part.origin is Origin.PRINTED})
         rows = [
             {"folder": str(p.folder), "job_card": str(p.index), "revision": p.revision, "rebuilt": p.rebuilt,
              "files": p.files, "notes": p.notes} for p in made
@@ -388,7 +394,11 @@ def package(
             lines.append(
                 f"  {p.index}  revision {p.revision}" + (f"  ({len(p.notes)} notes)" if p.notes else "")
             )
-        return Answer({"design": d.name, "packages": rows}, "\n".join(lines))
+        lines += [f"  NOT MADE {name}: {reason}" for name, reason in failed.items()]
+        if printed:
+            lines.append(f"  {printed} printed parts: frc-cad export {target} --to stl")
+        data = {"design": d.name, "packages": rows, "failed": failed, "printed_parts": printed}
+        return Answer(data, "\n".join(lines), 1 if failed else 0)
 
     respond(as_json, work)
 

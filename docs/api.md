@@ -1308,6 +1308,7 @@ STEP files for Onshape, Inventor and SolidWorks, written once per part and read 
 Dimensioned shop drawings, one PDF per made part.
 
 - `drawing(part, path, *, name=, revision=, quantity=, team=)`: Write the drawing.
+- `view_frame(part)`: Where to look at a part from: Z towards the eye, and X along the part.
 - `stock_lines(part)`: What to take from the rack, and how to cut and turn it.
 - `miter_words(part, angle, face)`: Which side keeps the long point, in the words painted on the tube.
 - `tolerance_lines(part, team, rows)`: What the shop can hold, what the screws need, and which of those numbers is still a guess.
@@ -1337,23 +1338,24 @@ Printed shop tools other than drill guides: each one says in `why` what it is wo
 
 Printed drill guides made from a part's own holes.
 
-- `Station(wall, x, y, finished, bushing, use=)`: One bushing.
-- `Setup(face, end=, shift=, locate=, chain=, tags=)`: One place where the guide is used.
+- `Station(wall, x, y, finished, bushing, use=, both=)`: One bushing.
+- `Setup(face, end=, shift=, locate=, chain=, from_line=, tags=)`: One place where the guide is used.
 - `DrillGuide(made_for, part_id, stations, setups, chip_gap, roof, press, slip)`: What every guide shares: bushings, setups, and the key of the part it belongs to.
   - `.revision`: The part version engraved on the guide.
   - `.wall_frame(wall)`: The work's surface under one wall: X along the work, Z out of it.
   - `.pocket(station)`: The top of a bushing pocket, with Z pointing down the drill's path.
   - `.place(part, setup)`: Where the guide sits on the part, in the part's coordinates.
+  - `.face_under(part, at, station)`: The part's face under a bushing, when the guide is at `at` in the part's coordinates.
   - `.interfaces()`: `seat` meets the drilled face.
   - `.clamp_pads()`: Flat places on the roof for a clamp foot.
+  - `.presses()`: Where a clamp foot or a clamp screw pushes on the work: on its surface, with Z pointing out.
   - `.rests_on()`: What locates the guide, and which way it is pushed to get there.
   - `.print_frame()`: Roof down on the bed: bushing axes are vertical and nothing overhangs.
   - `.hardware()`: What to put into the print before it is used.
-- `TubeGuide(style, across, depth, datum_wall, datum_face, span, has_stop, slack, screws=, clamp_thread=)`: A guide for rectangular tube.
-  - `.clamp_pads()`: At the far end always, and near the stop when no bushing is there.
+- `TubeGuide(style, across, depth, datum_wall, datum_face, span, has_stop, slack, screws=, pads=, clamp_thread=)`: A guide for rectangular tube.
   - `.print_frame()`: A sleeve stands on its stop.
 - `print_strength(material)`: Datasheet strength in the plane of the layers, MPa.
-- `PlateGuide(thickness, corner, toward, size, pads=)`: A guide that covers one corner of a plate, with a fence along its two datum edges.
+- `PlateGuide(thickness, corner, toward, edges, size, pads=)`: A guide that covers one corner of a plate, with a fence along its two datum edges.
   - `.fence`: How far the fence reaches down the plate's edge.
 - `ShaftGuide(across_flats, span, has_stop, screws, peep, clamp_thread=)`: A V-block with a bushing over it, for drilling across a hex shaft.
   - `.rests_on()`: The V stops the shaft going down or to either side.
@@ -1364,6 +1366,7 @@ Printed drill guides made from a part's own holes.
 Everything needed to make one part, in one folder.
 
 - `PartPackage(folder, index, revision, version, rebuilt, files, notes=)`: What was written, or found up to date.
+- `PackagesError`: Some parts have no package.
 - `part_package(part, folder, *, name=, quantity=, team=, style=, base_url=, pictures=, force=)`: Write the package of one part into `folder/<part id>`, or keep it when nothing has changed.
 - `part_packages(assembly, folder, *, team=, **options)`: A package for every different made part in an assembly, each with the number to make.
 - `next_letter(letter)`: A, B, ...
@@ -1373,12 +1376,19 @@ Everything needed to make one part, in one folder.
 
 Working out which guides a part needs: which faces, how many pieces, and which bushings.
 
-- `Shot(tag, face, x, y, hole)`: One push of the drill: a hole as seen from the face it is drilled from.
+- `Shot(tag, face, x, y, hole, both=)`: One push of the drill: a hole as seen from the face it is drilled from.
 - `drill_guides(part, *, faces=, skip=, style=, together=, team=, material=)`: The printed guides that drill a part's holes.
-- `shots(part)`: Every hole, once for each face it must be drilled from.
-- `choose_bushings(points, press, tags)`: A bushing for each point (wall, x, y, hole), small enough to leave plastic between neighbours.
-- `Window(end, origin, locate, chain, shots, pin=)`: A stretch of the part drilled in one setup.
+- `goes_through_both(part, hole)`: Whether a hole goes through both walls of a rectangular tube.
+- `shots(part)`: Every hole, as it is seen on each face where it comes out of a tube.
+- `drilled_by(part, guide, setup, at=)`: What one setup drills: (hole label, the face of each wall that the drill goes through).
+- `not_drilled(part, done)`: The holes that are left, as (label, face).
+- `work_depth(part, hole, *, both)`: How far the drill goes below the surface: the hole's depth, one wall, or right through.
+- `drill_needed(guide, station, depth)`: How much drill must stick out of the chuck: guide, metal, the drill's point and 2 mm more.
+- `Point(wall, x, y, hole, tag, pin=)`: A hole on a wall of the guide.
+- `choose_bushings(points, press)`: A bushing for each point, small enough to leave plastic between neighbours.
+- `Window(end, locate, shots, pins=)`: A stretch of the part drilled in one setup.
 - `split(items, length, room)`: Cover every shot with stretches no longer than `room` from stop to last bushing.
+- `Drilled(bore, chain, from_line)`: What is known about a hole once a guide has made it: the next guide may be pinned there.
 - `tube_variation(size)`: How far the outside of extruded tube may be from its nominal size, away from the corners.
 
 ### `frccad.fab.printed`
@@ -1421,11 +1431,14 @@ Letter-size PDF pages for the shop, drawn in millimetres, black on white so any 
 How a part is measured and named in the shop: datum edges, hole labels and drill bushings.
 
 - `FabError`: A guide, template or sheet cannot be made for this part.
+- `HoleWithoutBushingError`: One hole cannot have a bushing.
 - `HolesTooCloseError`: Two holes leave no room for two bushings.
 - `stamp(part)`: The six characters that tie a printed guide or a sheet to one exact version of a part.
-- `Datum(end, edge, x0, y0, side)`: The two edges that a face is measured from.
+- `Datum(end, edge, x0, y0, side, way=, firm=)`: The two edges that a face is measured from.
   - `.measure(x, y)`: Distances from the datum end and from the datum edge, both positive on the part.
 - `datum(part, face)`: Where to measure a face from.
+- `is_shaped(part)`: Whether a plate is more than a rectangle, so that its outline must be cut from a drawing.
+- `tag_words(tags, to=)`: Hole labels in short: `A1 to A4` when none is left out between them, else every one of them.
 - `outline_corners(part, face)`: The end points of every straight edge of a face.
 - `HoleRow(tag, face, from_end, from_edge, edge, drill, hole, hollow=)`: One line of the hole table.
   - `.is_for(part, hole)`: Whether this line is that hole of the part.
@@ -1451,7 +1464,8 @@ Full-size paper templates: tape one on, line up two edges, and punch the hole ce
 
 - `Mark(tag, x, y, diameter, words)`: A hole as it is seen on one face.
 - `Piece(face, x, y)`: One rectangle of a face that fits on a page, in the face's coordinates.
-- `paper_template(part, path, *, faces=, title=)`: Write a 1:1 PDF of every face with holes.
+- `has_template(part)`: Whether there is anything to print: holes in a flat face, or the shape of a plate.
+- `paper_template(part, path, *, faces=, title=)`: Write a 1:1 PDF of every face with holes, and of the outline of a shaped plate.
 - `pieces(part, face, marks)`: Cut a face into page-size rectangles, moving a boundary that would cut through a hole.
 
 ### `frccad.fab.validate`

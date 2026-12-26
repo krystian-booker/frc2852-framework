@@ -2,7 +2,7 @@
 
 <!-- Written by `uv run frc-cad docs`. Do not edit; change the code or the catalog. -->
 
-95 checks: 47 exact, 26 mesh, 19 calculation, 3 heuristic. `docs/guides/validation.md` explains how to read a report, and lists what no check covers.
+97 checks: 48 exact, 26 mesh, 20 calculation, 3 heuristic. `docs/guides/validation.md` explains how to read a report, and lists what no check covers.
 
 - **exact**: compares numbers or exact shapes.
 - **mesh**: measures finely faceted shapes, good to about 0.05 mm.
@@ -222,6 +222,12 @@ Punch templates and miter guides mark the right places. *Exact.*
 
 - Does not see: Compares the CAD solids, not how well the mark is made by hand.
 
+### `fixture.pins`
+
+The pin of a moved guide fits the hole it goes through. *Exact.*
+
+- Does not see: A pilot opened to its full size too early leaves the pin loose. The job card says when.
+
 ### `fixture.pocket-walls`
 
 There is enough plastic round every bushing. *Mesh.*
@@ -313,6 +319,13 @@ Holes keep enough material around them. *Heuristic.*
 - Does not see: Looks at the drilled face only, not at the far wall of a tube.
 - Does not see: Does not calculate stress.
 
+### `manufacturing.hole-size`
+
+Holes are the right size for their threads and screws. *Calculation.*
+
+- Takes for granted: The tap drill is the one in the catalog's thread table. Another size is an error when it leaves under half the thread's height, or over all of it (1.0825 x pitch, ISO 68-1).
+- Does not see: Does not know how the hole is really drilled; a worn drill cuts large.
+
 ### `manufacturing.part-names`
 
 Different parts have different names in the shop. *Exact.*
@@ -360,6 +373,7 @@ The raw material is on the team's rack. *Exact.*
 Threads have enough metal to hold. *Calculation.*
 
 - Takes for granted: Pull-out = pi x pitch diameter x shear strength x length / 3 (NASA RP-1228), in 6061-T6.
+- Takes for granted: A shaft end needs 1.5 mm of metal round its thread (estimate).
 - Does not see: Counts full threads through the wall; chamfers and burrs are ignored.
 - Does not see: Does not know the load on the screw.
 
