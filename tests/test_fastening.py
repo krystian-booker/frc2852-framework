@@ -371,6 +371,26 @@ def test_parts_that_are_not_there_are_named() -> None:
         fasten(a, plate["top"], [])
 
 
+@pytest.mark.parametrize("join", [rivet, fasten])
+def test_holes_in_the_opposite_wall_of_a_tube_are_not_in_the_way(join) -> None:
+    """A plate on top and one below, 1.5 mm further along: each fastener goes through its own wall."""
+    options = {"near_wall": True, "into": "tapped", "crush": None} if join is fasten else {}
+
+    def below(face: str) -> Assembly:
+        a, tube, plate = tube_and_plate(face="top")
+        join(a, plate["top"], [tube], points=[(0, 0)], **options)
+        other = a.add(Plate(thickness=EIGHTH, size=(60, 40)), "other")
+        a.mount(other["bottom"], tube[face].shifted(x=101.5))
+        join(a, other["top"], [tube], points=[(0, 0)], **options)
+        return a
+
+    tube = below("bottom").nodes["tube"].item
+    assert isinstance(tube, RectTube)
+    assert sorted((h.face, h.through) for h in tube.holes) == [("bottom", "wall"), ("top", "wall")]
+    with pytest.raises(FastenError, match="would cut into an existing hole"):
+        below("top")
+
+
 def test_bought_parts_are_never_drilled() -> None:
     a = Assembly("t")
     g = a.add(Gusset(kind="90deg"), "gusset", at=Frame.identity())

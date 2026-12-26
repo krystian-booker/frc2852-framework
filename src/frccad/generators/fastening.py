@@ -326,11 +326,11 @@ def declared_hole(
         for x, y in points:
             local = axis.inverse().point(world.point((x, y, 0.0)))
             off = math.hypot(local[0], local[1])
-            if off > ALIGNED:
-                miss = min(miss, off)
-                continue
             low, high = wall if one_wall else within
             if not low <= local[2] <= high:
+                continue
+            if off > ALIGNED:
+                miss = min(miss, off)
                 continue
             # A thread wins over a plain hole, then the nearest mouth: a standoff has a thread at each end.
             rank = (hole.thread is not None, -round(abs(local[2]), 2), facing > 0)
@@ -339,6 +339,21 @@ def declared_hole(
     if best is not None:
         return best[1]
     return miss if miss < NEAR_MISS else None
+
+
+def nearest_hole(leaf: Placed, axis: Frame) -> tuple[float, Hole] | None:
+    """How far beside a line the nearest hole is that runs along it, and that hole."""
+    line, best = axis.inverse(), None
+    for frame, points, hole, _ in _declared_holes(leaf.part):
+        world = leaf.frame @ frame
+        if abs(_dot(world.z_axis, axis.z_axis)) < 0.9999:
+            continue
+        for x, y in points:
+            local = line.point(world.point((x, y, 0.0)))
+            off = math.hypot(local[0], local[1])
+            if best is None or off < best[0]:
+                best = off, hole
+    return best
 
 
 def _declared_holes(part: Part) -> Iterator[tuple[Frame, tuple[tuple[float, float], ...], Hole, bool]]:

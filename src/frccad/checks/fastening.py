@@ -52,6 +52,7 @@ from frccad.generators.fastening import (
     declared_hole,
     ear,
     kind_of,
+    nearest_hole,
     screw_seat,
     undrilled,
     walls_around,
@@ -86,6 +87,9 @@ TOOL_BEHIND_NUT = 40.0  # mm of free line that a socket needs
 STRAIGHT_TOOL = 100.0  # mm of free line above the head for a T-handle or driver
 SWING = 60.0  # degrees of swing that let a hex key take the next bite
 ROOMY = 2.0  # x wrench size: any socket fits in a circle this wide
+HOLDS_NUT = (
+    0.5  # mm3 of a nut that would go into a wall when it turns: the corners of the smallest one do more
+)
 BLOCKED_VOLUME = 5.0  # mm^3: less is two faces touching
 PROBE = 0.3  # mm outside the hole
 
@@ -178,6 +182,13 @@ class _Fastener:
             h = min(self.holders, key=lambda h: h.start)
             out.append(_Slice(h.path, h.start - h.flange, h.end, hardware=h.kind == "nut"))
         return sorted(out, key=lambda s: (s.top, s.bottom))
+
+    def falls_through(self, layer: _Layer) -> bool:
+        """Whether the hole of a part lets the head, the washers and the nut through, and so holds nothing."""
+        head = self.item.head_diameter
+        washers = [p.part.outer_diameter for p, _ in self.washers if isinstance(p.part, Washer)]
+        widest = max(head, *(h.width for h in self.holders), *washers, 0.0)
+        return layer.hole is not None and layer.hole.diameter > widest
 
     def gaps(self) -> list[tuple[_Slice, _Slice]]:
         """Neighbours in the stack with more air between them than tightening closes. Not under the head."""
@@ -590,7 +601,10 @@ def threads(ctx: Context) -> Iterator[Finding]:
     "Screws are locked, and threadlocker stays away from polycarbonate",
     Method.HEURISTIC,
     assumes=["a nylon locknut locks itself", "a screw in a metal thread needs threadlocker"],
-    limits=["only sees polycarbonate that the screw passes through, not parts that threadlocker may drip on"],
+    limits=[
+        "only sees polycarbonate that the screw goes through in a hole of about its own size, not parts that "
+        "threadlocker may drip on"
+    ],
 )
 def threadlocker(ctx: Context) -> Iterator[Finding]:
     loose: list[str] = []
@@ -599,7 +613,7 @@ def threadlocker(ctx: Context) -> Iterator[Finding]:
     soft = {p.path for p in study.parts if _soft(p.part)}
     for f in ctx.examine(study.screws):
         assert isinstance(f.item, (Screw, ShoulderScrew))
-        clear = [n.placed.path for n in f.layers if is_polycarbonate(n.material)]
+        clear = [n.placed.path for n in f.layers if is_polycarbonate(n.material) and not f.falls_through(n)]
         if f.item.threadlocker and clear:
             yield error(
                 f"{f.path} has threadlocker and is in polycarbonate ({_short(clear)})",
@@ -658,7 +672,11 @@ def _unnamed(study: _Study) -> Iterator[Finding]:
     "Every fastener has a hole, and every fastener hole has a fastener",
     Method.MESH,
     assumes=["a hole is for a fastener when it is threaded or names one in for_fastener"],
-    limits=["spare holes of bought parts are not reported", "looks at the home pose only"],
+    limits=[
+        "spare holes of bought parts are not reported",
+        "looks at the home pose only",
+        "a screw that cuts into a part which it does not hold is found by geometry.interference",
+    ],
 )
 def holes(ctx: Context) -> Iterator[Finding]:
     study = _study(ctx)
@@ -689,10 +707,20 @@ def _through(f: _Fastener) -> Iterator[Finding]:
                 fix="call fasten() after the parts are in their final place, or use a shorter screw",
             )  # fmt: skip
         elif any(_overlap(t, free) > 0.2 for t in n.tight):
-            yield error(
-                f"the hole in {path} is smaller than {f.path} ({size:.2f} mm)", f.path, path, at=f.at,
-                limit=size, unit="mm", fix="drill a clearance hole",
-            )  # fmt: skip
+            off, hole = nearest_hole(n.placed, f.placed.frame) or (0.0, None)
+            if hole is not None and off > (hole.diameter + size) / 2:
+                hole = None  # it has nothing to do with this screw
+            if hole is None or (hole.diameter < size and not hole.thread):
+                yield error(
+                    f"the hole in {path} is smaller than {f.path} ({size:.2f} mm)", f.path, path, at=f.at,
+                    limit=size, unit="mm", fix="drill a clearance hole",
+                )  # fmt: skip
+            elif any(b > 0.05 and a < f.end_of_grip - 0.05 for a, b in n.walls):
+                yield error(
+                    f"the hole in {path} is {off:.2f} mm out of place for {f.path}", f.path, path, at=f.at,
+                    measured=off, limit=max((hole.diameter - size) / 2, 0.0), unit="mm",
+                    fix="move the hole, or the part: a larger hole would only hide it",
+                )  # fmt: skip
 
 
 def _overlap(stretch: Interval, free: list[Interval]) -> float:
@@ -1124,11 +1152,15 @@ def nut_access(ctx: Context) -> Iterator[Finding]:
     sockets = {_size_of(k): float(v) for k, v in ctx.options.get("socket_od_mm", {}).items()}
     tight: list[tuple[float, _Fastener, str]] = []
     hidden: dict[str, list[tuple[_Fastener, str]]] = defaultdict(list)
-    nuts = {p.path: p.part for p in study.parts if isinstance(p.part, Nut)}
+    nuts = {p.path: p for p in study.parts if isinstance(p.part, Nut)}
     pairs = [(f, h, nuts[h.path]) for f in study.screws for h in f.holders if h.kind == "nut"]
-    for f, h, nut in ctx.examine(pairs):
+    for f, h, placed in ctx.examine(pairs):
+        nut = placed.part
+        assert isinstance(nut, Nut)
         end = max(f.tip, h.end) + nut.height
         found = _in_the_way(study, f, nut.widest / 2 - 0.1, h.start + 0.05, end)
+        pocket = _pocket(study, f, placed, end - nut.height - h.start) if found else set()
+        found = [path for path in found if path not in pocket]
         if found:
             make = error if set(found) & _held(f) else warning
             yield make(
@@ -1140,6 +1172,8 @@ def nut_access(ctx: Context) -> Iterator[Finding]:
         if inside := set(beyond) & _held(f):
             hidden[_short(sorted(inside))].append((f, h.path))
             continue
+        if pocket:
+            continue  # its flat walls hold the nut, so it needs no wrench
         need = next((od for size, od in sockets.items() if abs(size - nut.across_flats) < 0.3), None)
         room = need if need is not None else ROOMY * nut.across_flats
         if not _in_the_way(study, f, room / 2, h.start + nut.height / 3, end):
@@ -1174,6 +1208,26 @@ def nut_access(ctx: Context) -> Iterator[Finding]:
             *(p for _, _, p in tight), at=f.at, measured=least, unit="mm",
             fix="measure the team's socket and pass options={'socket_od_mm': {'3/8': ...}}",
         )  # fmt: skip
+
+
+def _pocket(study: _Study, f: _Fastener, nut: Placed, travel: float) -> set[str]:
+    """Parts with flat walls that the nut slides in between, along its screw, and cannot turn in."""
+    solid, axis = study.scene._manifold(nut), f.placed.frame.z_axis
+    if solid is None:
+        return set()
+    far = [travel * c for c in axis]
+    slide = (solid + solid.translate(far)).hull()
+    turn = nut.frame @ Frame.rotation("+Z", 30) @ nut.frame.inverse()  # corners to where the flats were
+    turned = solid.transform(turn.matrix[:3, :])
+    out = set()
+    low, high = np.array(slide.bounding_box()).reshape(2, 3)
+    for p in study.near(low, high):
+        body = study.scene._manifold(p) if p.path != f.path and p.path not in f.own else None
+        if body is None or (slide ^ body).volume() > BLOCKED_VOLUME:
+            continue
+        if (turned ^ body).volume() > (solid ^ body).volume() + HOLDS_NUT:
+            out.add(p.path)
+    return out
 
 
 def _size_of(name: str | float) -> float:
