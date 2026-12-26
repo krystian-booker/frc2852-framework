@@ -923,10 +923,14 @@ def _check_mass(terms: Subsystem, parts: Sequence[Placed]) -> list[Breach]:
     return out
 
 
-def _component_name(p: Placed) -> str:
+def _needs_can_id(p: Placed) -> bool:
+    """Motor controllers, encoders and sensors do. The power hub and pneumatic hub keep their usual id."""
     from frccad.catalog.registry import component
 
-    return component(p.part.catalog_id).name if p.part.catalog_id else ""
+    if not p.part.catalog_id:
+        return False
+    found = component(p.part.catalog_id)
+    return found.flag("uses_can") and found.value("can_id_default").value != 1
 
 
 def _check_electrical(terms: Subsystem, parts: Sequence[Placed]) -> list[Breach]:
@@ -938,8 +942,7 @@ def _check_electrical(terms: Subsystem, parts: Sequence[Placed]) -> list[Breach]
 
     out = []
     motors = of("motor")
-    # The category also holds docks and adapters, which have no CAN id. Only their names tell them apart.
-    controllers = [p for p in of("motor_controller") if "controller" in _component_name(p).lower()]
+    on_bus = [p for p in parts if _needs_can_id(p)]
     if terms.motors is None and motors:
         out.append(Breach(terms.name, f"has {len(motors)} motors, but no motor budget", known=False))
     elif terms.motors is not None and len(motors) > terms.motors:
@@ -953,17 +956,17 @@ def _check_electrical(terms: Subsystem, parts: Sequence[Placed]) -> list[Breach]
                 limit=terms.motors,
             )
         )
-    if controllers and terms.can_ids is None:
+    if on_bus and terms.can_ids is None:
         out.append(
-            Breach(terms.name, f"has {len(controllers)} motor controllers, but no can_ids", known=False)
+            Breach(terms.name, f"has {len(on_bus)} devices that need a CAN id, but no can_ids", known=False)
         )
-    elif terms.can_ids is not None and len(controllers) > len(terms.can_ids):
+    elif terms.can_ids is not None and len(on_bus) > len(terms.can_ids):
         out.append(
             Breach(
                 terms.name,
-                f"has {len(controllers)} motor controllers and {len(terms.can_ids)} CAN ids",
-                "agree on more ids",
-                measured=len(controllers),
+                f"has {len(on_bus)} devices that need a CAN id, and {len(terms.can_ids)} ids",
+                "agree on more ids; encoders and sensors on the CAN bus need them too",
+                measured=len(on_bus),
                 limit=len(terms.can_ids),
             )
         )

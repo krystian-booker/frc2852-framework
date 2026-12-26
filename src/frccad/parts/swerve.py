@@ -670,8 +670,9 @@ def mk4i(
         item = make_motor(which, current_limit_a=amps)
         node = unit.add(item, role, tags={tag})
         unit.on_shaft(node["output"], body[f"{role}_pinion"], turn=motor_turn(body.item, role, item))
-    encoder = unit.add(CANcoder(included_in="the MK4i module"), "encoder")
-    unit.mount(encoder["mount"], body["encoder"])
+    sensor = CANcoder(included_in="the MK4i module")
+    encoder = unit.add(sensor, "encoder")
+    unit.mount(encoder["mount"].shifted(sensor.sensing_x), body["encoder"])  # its magnet is on the steer axis
 
     seats = ("rail_x", "rail_y", "clamp_x", "clamp_y", "screw_x", "screw_y")
     for name in (*seats, "axis", "drive_motor", "steer_motor", "top"):

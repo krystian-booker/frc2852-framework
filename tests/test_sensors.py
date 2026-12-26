@@ -16,6 +16,7 @@ from frccad.parts.sensors import (
     RangeSensor,
     ThroughBoreEncoder,
 )
+from frccad.units import inch
 from frccad.values import MissingDataError
 
 FOUR = [(-30, -30), (30, -30), (30, 30), (-30, 30)]
@@ -165,3 +166,16 @@ def test_beam_break_barrel_is_the_measured_size():
         BeamBreakHalf(diameter=0, length=20)
     with pytest.raises(ValueError, match="too low"):
         beam_break(gap=300, diameter=8, length=20, height=5)
+
+
+def test_cancoder_holes_are_on_a_tilted_line_centred_on_the_magnet():
+    """The CTRE drawing gives 0.586 in between holes, and the magnet midway between them."""
+    part = CANcoder()
+    spec = part.interface("mount").spec
+    assert isinstance(spec, HolePattern)
+    (ax, ay), (bx, by) = spec.points
+    assert math.hypot(bx - ax, by - ay) == pytest.approx(inch(0.586), abs=0.02)
+    assert (ax + bx) / 2 == pytest.approx(part.sensing_x, abs=0.01)
+    assert (ay + by) / 2 == pytest.approx(0, abs=0.01)
+    assert part.interface("magnet").frame.origin[0] == pytest.approx(part.sensing_x)
+    assert abs(math.degrees(math.atan2(by - ay, bx - ax))) % 90 == pytest.approx(60, abs=0.5)

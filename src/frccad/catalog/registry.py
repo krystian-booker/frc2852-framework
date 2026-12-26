@@ -54,6 +54,11 @@ class Component:
         record = self.record.values.get(name)
         return None if record is None or record.value is None else str(record.value)
 
+    def flag(self, name: str) -> bool:
+        """A yes-or-no value, such as ``uses_can``. False when the catalog does not say."""
+        record = self.record.values.get(name)
+        return record is not None and record.value is True
+
     def table(self, name: str) -> Any:
         """A list or table value with its numbers in internal units, such as hole positions."""
         record = self.record.values.get(name)

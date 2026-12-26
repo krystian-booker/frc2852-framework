@@ -28,7 +28,6 @@ from frccad.parts.electrical import (
     screw_for,
 )
 from frccad.units import inch, to_inch
-from frccad.values import MissingDataError
 
 
 def _part(unit: Assembly, path: str) -> Part:
@@ -111,9 +110,8 @@ def test_screw_for_a_hole(hole, screw):
 
 
 def test_unknown_sizes_are_asked_for():
-    with pytest.raises(MissingDataError, match="measure your light"):
-        SignalLight().shape()
-    assert SignalLight(diameter=70, height=100, mount_hole=22).shape().is_valid
+    assert SignalLight().shape().is_valid
+    assert SignalLight(diameter=70, height=100).shape().bounding_box().size.X == pytest.approx(70)
     bare, plug = PDH().interface("battery_input").spec, Radio().interface("ports_end_a").spec
     assert isinstance(bare, Port)
     assert isinstance(plug, Port)
@@ -257,3 +255,15 @@ def test_the_radio_lies_in_a_cradle_with_ties_through_it():
     mount = unit.interface("mount").spec
     assert isinstance(mount, HolePattern)
     assert len(mount.points) == 2
+
+
+def test_main_breaker_studs_are_on_the_corners_without_holes():
+    breaker = MainBreaker()
+    holes = breaker.interface("mount").spec
+    assert isinstance(holes, HolePattern)
+    corners = {(x > 0, -y > 0) for x, y in holes.points}  # Y reads reversed from below
+    studs = {
+        (breaker.interface(n).frame.origin[0] > 0, breaker.interface(n).frame.origin[1] > 0)
+        for n in ("battery_stud", "load_stud")
+    }
+    assert len(corners | studs) == 4

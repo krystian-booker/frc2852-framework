@@ -346,7 +346,7 @@ def test_real_motors_and_controllers_against_their_budgets(contract: Contract) -
     messages = "\n".join(b.message for b in contract.check("lifter", a) if b.known)
     assert "has 2 motors, above its budget of 1" in messages
     assert "motor current limits add up to 120 A, above its 40 A" in messages
-    assert "has 2 motor controllers and 1 CAN ids" in messages
+    assert "has 2 devices that need a CAN id, and 1 ids" in messages
 
 
 def test_a_motor_with_no_current_limit_is_not_assumed_to_be_fine(contract: Contract) -> None:

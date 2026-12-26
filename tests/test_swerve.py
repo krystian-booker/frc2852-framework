@@ -203,3 +203,11 @@ def test_nothing_is_weighed_twice():
     whole = component("sds.mk4i").get("mass_with_neo")
     parts = [p.part.mass_properties().mass for p in mk4i(ratio="L2", motor=NEO).parts()]
     assert sum(m.require("mass") for m in parts) == pytest.approx(whole)
+
+
+def test_the_encoder_reads_the_steering_axis() -> None:
+    module = mk4i(ratio="L2", motor="rev.neo-vortex")
+    placed = next(p for p in module.parts() if p.path == "encoder")
+    magnet = placed.frame @ placed.part.interface("magnet").frame
+    assert magnet.origin[0] == pytest.approx(0, abs=0.01)
+    assert magnet.origin[1] == pytest.approx(0, abs=0.01)

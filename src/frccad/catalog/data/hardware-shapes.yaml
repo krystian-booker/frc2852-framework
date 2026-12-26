@@ -100,4 +100,12 @@
           source: s1}]}, {id: generic.steel-alloy, category: material, name: Alloy steel, manufacturer: generic, sources: {s1: {url: 'https://www.azom.com/article.aspx?ArticleID=6769',
           kind: third_party, retrieved: '2026-12-25', note: 'AISI 4140, read from a search result.'}}, values: {density: {value: 7.85,
           unit: g/cm3, status: provisional, source: s1, note: 'Used for screws, nuts and washers. With it a 10-32 x 1 in socket head
-            screw comes out within 10 percent of the 9.20 lb per 1000 in the Unbrako US Product Guide.'}}}]}
+            screw comes out within 10 percent of the 9.20 lb per 1000 in the Unbrako US Product Guide.'}}}, {id: generic.plywood-birch,
+      category: material, name: Birch plywood, manufacturer: Generic, datasheet_url: 'https://koskisen.fi/en/downloads/koskistandard',
+      sources: {s1: {url: 'https://koskisen.fi/en/downloads/koskistandard', kind: datasheet, retrieved: 2026-12-25}, s2: {url: 'https://www.finieris.com/wp-content/uploads/2026/05/RigaWood_PlywoodHandbook.pdf',
+          kind: manual, retrieved: 2026-12-25, note: 'section 3.2, page 62'}, s3: {url: 'https://law.resource.org/pub/us/cfr/ibr/inc/ansi/apa.d-510c.2020.pdf',
+          kind: third_party, retrieved: 2026-12-25, note: 'APA panel weights, table 13'}}, values: {density: {value: 700, unit: kg/m3,
+          status: manufacturer_verified, source: s1, note: 'about; another maker gives 670 to 760 (s2). Softwood panels are lighter,
+            about 560 to 590 from their weight per area (s3), so this errs on the heavy side'}, aliases: {value: plywood|baltic birch,
+          unit: text, status: estimated, source: s1, note: short names that designs use for this material}}, notes: Used for bumper
+        backing. Weigh your own boards when the robot is close to the weight limit.}]}

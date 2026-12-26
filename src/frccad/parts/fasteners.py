@@ -894,7 +894,18 @@ class BlindRivet(BoughtPart):
         return body + tail + _dome(self.head_diameter, self.head_height)
 
     def mass(self) -> Sourced:
-        return Sourced.unknown("no source gives the mass of a set rivet")
+        """Shank, head and formed end. A steel mandrel leaves a stub inside, taken as 0.55 of the diameter."""
+        shank = math.pi / 4 * self.diameter**2 * self.stack
+        tail = math.pi / 4 * self.tail_diameter**2 * self.tail_length
+        head = math.pi / 6 * self.head_height * (0.75 * self.head_diameter**2 + self.head_height**2)
+        stub = 0.0
+        if "steel-mandrel" in self.component_id:
+            stub = math.pi / 4 * (0.55 * self.diameter) ** 2 * (self.stack + self.tail_length)
+        body, core = _mass_of(shank + tail + head - stub, "5052-H32"), _steel_mass(stub)
+        if body.value is None or core.value is None:
+            return Sourced.unknown("no density for the rivet's materials in the catalog")
+        note = "volume x density; heads and stub are estimates"
+        return Sourced(body.value + core.value, Status.ESTIMATED, body.source, note)
 
     def mass_properties(self) -> MassProperties:
         return MassProperties(self.mass(), (0.0, 0.0, self.stack / 2), Status.ESTIMATED)

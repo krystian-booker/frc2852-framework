@@ -150,6 +150,9 @@ class ThroughBoreEncoder(FromMakersFile):
 class CANcoder(Device):
     """CTRE CANcoder: an absolute encoder that reads a magnet on the axis under it, through z=0.
 
+    The magnet's axis is ``sensing_x`` from the middle of the box, away from the connector. Put that point
+    on the shaft: ``mount(encoder["mount"].shifted(encoder.item.sensing_x), ...)``.
+
     ``included_in`` names an assembly whose published mass already counts this encoder.
     """
 
@@ -159,6 +162,10 @@ class CANcoder(Device):
     def size(self) -> Vec3:
         height = self.component.value("height").value
         return self.dim("length"), self.dim("width"), height or self.dim("height_on_mk4i")
+
+    @property
+    def sensing_x(self) -> float:
+        return self.dim("sensing_offset_x")
 
     def mass(self) -> Sourced:
         if self.included_in:
@@ -170,7 +177,7 @@ class CANcoder(Device):
         gap = self.dim("air_gap_max_ideal")
         out["magnet"] = Interface(
             "magnet",
-            Frame.looking((0, 0, 0), "-Z", "+X"),
+            Frame.looking((self.sensing_x, 0, 0), "-Z", "+X"),
             Face(self.dim("magnet_diameter"), self.dim("magnet_diameter")),
             f"put the magnet's face {self.dim('air_gap_min'):g} to {gap:g} mm away, on the axis",
         )

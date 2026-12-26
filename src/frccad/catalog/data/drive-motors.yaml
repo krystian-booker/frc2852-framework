@@ -429,28 +429,32 @@
           kind: manual, retrieved: 2026-12-25}, stock: {url: 'https://www.revrobotics.com/stock/', kind: product_page, retrieved: 2026-12-25},
         recall: {url: 'https://www.revrobotics.com/blog/spark-flex-recall-replacement/', kind: manual, retrieved: 2026-12-25}, cad: {
           url: 'https://revrobotics.com/content/cad/NEO-Vortex-Moter-and-SPARK-Flex-Motor-Controller-with-8mm-Shaft.STEP', kind: cad,
-          retrieved: 2026-12-25}}, values: {continuous_current: {value: 60, unit: A, status: manufacturer_verified, source: docs, note: tested
-            for 3 minutes}, peak_current: {value: 100, unit: A, status: manufacturer_verified, source: docs, note: 2 s}, voltage_range: {
-          value: 6-24, unit: V, status: manufacturer_verified, source: docs, note: absolute maximum 30 V}, body_length: {value: 28.2,
-          unit: mm, status: manufacturer_verified, source: s1, note: not docked; CAD 28.2}, footprint_flats: {value: 2.0, unit: in,
-          status: manufacturer_verified, source: s1, note: CAD 50.75 mm}, footprint_round: {value: 60.0, unit: mm, status: manufacturer_verified,
+          retrieved: 2026-12-25}, can: {url: 'https://docs.revrobotics.com/brushless/spark-flex/spark-flex-feature-description/control-interfaces',
+          kind: manual, retrieved: 2026-12-25}}, values: {continuous_current: {value: 60, unit: A, status: manufacturer_verified, source: docs,
+          note: tested for 3 minutes}, peak_current: {value: 100, unit: A, status: manufacturer_verified, source: docs, note: 2 s},
+        voltage_range: {value: 6-24, unit: V, status: manufacturer_verified, source: docs, note: absolute maximum 30 V}, body_length: {
+          value: 28.2, unit: mm, status: manufacturer_verified, source: s1, note: not docked; CAD 28.2}, footprint_flats: {value: 2.0,
+          unit: in, status: manufacturer_verified, source: s1, note: CAD 50.75 mm}, footprint_round: {value: 60.0, unit: mm, status: manufacturer_verified,
           source: s1}, through_bore: {value: 16.5, unit: mm, status: manufacturer_verified, source: s1}, mass: {value: 142, unit: g,
           status: manufacturer_verified, source: s1, note: 0.31 lb with wires; docs say 130 g / 0.29 lb with wires and screws. Use the
             higher value}, power_wire: {value: '12 AWG, 450 mm', unit: text, status: manufacturer_verified, source: s1, note: captive},
         control_wire: {value: '26 AWG, 450 mm', unit: text, status: manufacturer_verified, source: s1, note: captive CAN/PWM}, data_port: {
           value: '10-pin 2x5, 0.05 in pitch, latching', unit: text, status: manufacturer_verified, source: port, note: '5 V 500 mA,
             analog, 2 limit switches, external quadrature, absolute duty cycle'}, in_stock: {value: false, unit: bool, status: manufacturer_verified,
-          source: stock, note: 'out of stock on 2026-12-25, REV expects early January'}}, interfaces: [{name: front_mount, kind: bolt_circle,
-          values: {diameter: {value: 2.0, unit: in, status: manufacturer_verified, source: holes}, max_screw_depth: {value: 0.25, unit: in,
-              status: manufacturer_verified, source: holes, note: ABSOLUTE maximum; deeper screws permanently damage it and void warranty.
-                Depth gauge etched on the side}, hole_angles: {value: [0, 45, 135, 180, 225, 315], unit: deg, status: measured_from_cad,
-              source: cad}}, count: 6, hole: 10-32 tapped}, {name: dock, kind: dock, values: {screw_pattern_x: {value: 26.5, unit: mm,
-              status: measured_from_cad, source: cad}, screw_pattern_y: {value: 44.74, unit: mm, status: measured_from_cad, source: cad,
-              note: four M3 on a 52.0 mm circle}}, count: 4, hole: 'M3 clearance, counterbored from the mounting face'}], prices: [
-        {value: 110.0, currency: USD, source: s1, retrieved: 2026-12-25}], compatible_with: [rev.neo-vortex, rev.flex-dock], unknown: [
-        center_of_mass], notes: 'Drives NEO Vortex directly. Drives NEO, NEO 2.0 and NEO 550 only through the Flex Dock. Units shipped
-        on or before 2024-01-24 were recalled (possible phase short to case); checked units have a white dot above the logo.'}, {id: rev.spark-max,
-      category: motor_controller, name: SPARK MAX Motor Controller, manufacturer: REV Robotics, part_number: REV-11-2158, product_url: 'https://www.revrobotics.com/rev-11-2158/',
+          source: stock, note: 'out of stock on 2026-12-25, REV expects early January'}, uses_can: {value: true, unit: '', status: manufacturer_verified,
+          source: can, note: needs its own CAN id; another REV page says 1 to 63}, can_id_default: {value: 0, unit: count, status: manufacturer_verified,
+          source: can}, can_id_min: {value: 1, unit: count, status: manufacturer_verified, source: can}, can_id_max: {value: 62, unit: count,
+          status: manufacturer_verified, source: can}}, interfaces: [{name: front_mount, kind: bolt_circle, values: {diameter: {value: 2.0,
+              unit: in, status: manufacturer_verified, source: holes}, max_screw_depth: {value: 0.25, unit: in, status: manufacturer_verified,
+              source: holes, note: ABSOLUTE maximum; deeper screws permanently damage it and void warranty. Depth gauge etched on the
+                side}, hole_angles: {value: [0, 45, 135, 180, 225, 315], unit: deg, status: measured_from_cad, source: cad}}, count: 6,
+          hole: 10-32 tapped}, {name: dock, kind: dock, values: {screw_pattern_x: {value: 26.5, unit: mm, status: measured_from_cad,
+              source: cad}, screw_pattern_y: {value: 44.74, unit: mm, status: measured_from_cad, source: cad, note: four M3 on a 52.0
+                mm circle}}, count: 4, hole: 'M3 clearance, counterbored from the mounting face'}], prices: [{value: 110.0, currency: USD,
+          source: s1, retrieved: 2026-12-25}], compatible_with: [rev.neo-vortex, rev.flex-dock], unknown: [center_of_mass], notes: 'Drives
+        NEO Vortex directly. Drives NEO, NEO 2.0 and NEO 550 only through the Flex Dock. Units shipped on or before 2024-01-24 were
+        recalled (possible phase short to case); checked units have a white dot above the logo.'}, {id: rev.spark-max, category: motor_controller,
+      name: SPARK MAX Motor Controller, manufacturer: REV Robotics, part_number: REV-11-2158, product_url: 'https://www.revrobotics.com/rev-11-2158/',
       cad_url: 'https://www.revrobotics.com/content/cad/REV-11-2158.STEP', cad_files: [{name: REV-11-2158.STEP, url: 'https://www.revrobotics.com/content/cad/REV-11-2158.STEP',
           bytes: 3047359, sha256: b8b374fc3dbb3bfa07ed10c9bdbc2ee407591a35bbe42035ddda87a0dcfa7e4d, format: STEP AP203, retrieved: 2026-12-25,
           note: file dated 2023-12-18.}], datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-2158-DR.pdf', sources: {s1: {
@@ -459,26 +463,30 @@
           retrieved: 2026-12-25}, spin: {url: 'https://docs.revrobotics.com/brushless/spark-max/gs/make-it-spin', kind: manual, retrieved: 2026-12-25},
         enc: {url: 'https://docs.revrobotics.com/brushless/spark-max/specs/encoder-port', kind: manual, retrieved: 2026-12-25}, port: {
           url: 'https://docs.revrobotics.com/brushless/spark-max/specs/data-port', kind: manual, retrieved: 2026-12-25}, cad: {url: 'https://www.revrobotics.com/content/cad/REV-11-2158.STEP',
-          kind: cad, retrieved: 2026-12-25}}, values: {continuous_current: {value: 60, unit: A, status: manufacturer_verified, source: docs,
-          note: 'power page: 60 A for 3 minutes'}, peak_current: {value: 100, unit: A, status: manufacturer_verified, source: docs,
-          note: 2 s}, voltage_range: {value: 5.5-24, unit: V, status: manufacturer_verified, source: docs, note: absolute maximum 30
-            V}, length: {value: 70.0, unit: mm, status: manufacturer_verified, source: docs, note: drawing 69.3}, width: {value: 35.0,
-          unit: mm, status: manufacturer_verified, source: docs, note: drawing and CAD 34.5}, height: {value: 25.5, unit: mm, status: manufacturer_verified,
-          source: docs, note: drawing 25.0; CAD 29.65 including the wire retention clip}, mass: {value: 113.3, unit: g, status: manufacturer_verified,
-          source: docs, note: 0.25 lb}, power_motor_wire: {value: '12 AWG, 150 mm each end', unit: text, status: manufacturer_verified,
-          source: s1}, default_current_limit: {value: 80, unit: A, status: manufacturer_verified, source: spin}, encoder_port: {value: JST-PH
-            6-pin, unit: text, status: manufacturer_verified, source: enc}, data_port: {value: '10-pin, 1.27 mm pitch', unit: text,
-          status: manufacturer_verified, source: port, note: 'absolute encoder needs REV-11-3326 adapter, alternate quadrature needs
-            REV-11-1881'}, control_connector: {value: JST-PH 4-pin (CAN/PWM) and USB-C, unit: text, status: manufacturer_verified, source: dr}},
-      interfaces: [{name: zip_tie_notches, kind: strap_notch, values: {notch_width: {value: 6.0, unit: mm, status: manufacturer_verified,
-              source: dr}, notch_pitch: {value: 44.0, unit: mm, status: manufacturer_verified, source: dr, note: centre to centre of
-                the two notch pairs; the outer span is about 50 mm and the clear gap about 38 mm}}, count: 4, note: no screw mounting
-            holes on the drawing; REV docs call these zip-tie notches}], prices: [{value: 100.0, currency: USD, source: s1, retrieved: 2026-12-25}],
-      compatible_with: [rev.neo-v1-1, rev.neo-2-0, rev.neo-550, rev.vortex-solo-adapter], unknown: [center_of_mass], notes: 'The product
-        page links no STEP, but the file exists at the usual REV path. In brushless mode the data-port quadrature pins are not usable
-        unless Alternate Encoder Mode is set.'}, {id: rev.vortex-solo-adapter, category: motor_controller, name: NEO Vortex Solo Adapter,
-      manufacturer: REV Robotics, part_number: REV-11-2828, product_url: 'https://www.revrobotics.com/rev-11-2828/', sources: {s1: {
-          url: 'https://www.revrobotics.com/rev-11-2828/', kind: product_page, retrieved: 2026-12-25}, docs: {url: 'https://docs.revrobotics.com/brushless/neo/vortex/solo-adapter',
+          kind: cad, retrieved: 2026-12-25}, can: {url: 'https://docs.revrobotics.com/brushless/spark-max/control-interfaces', kind: manual,
+          retrieved: 2026-12-25}}, values: {continuous_current: {value: 60, unit: A, status: manufacturer_verified, source: docs, note: 'power
+            page: 60 A for 3 minutes'}, peak_current: {value: 100, unit: A, status: manufacturer_verified, source: docs, note: 2 s},
+        voltage_range: {value: 5.5-24, unit: V, status: manufacturer_verified, source: docs, note: absolute maximum 30 V}, length: {
+          value: 70.0, unit: mm, status: manufacturer_verified, source: docs, note: drawing 69.3}, width: {value: 35.0, unit: mm, status: manufacturer_verified,
+          source: docs, note: drawing and CAD 34.5}, height: {value: 25.5, unit: mm, status: manufacturer_verified, source: docs, note: drawing
+            25.0; CAD 29.65 including the wire retention clip}, mass: {value: 113.3, unit: g, status: manufacturer_verified, source: docs,
+          note: 0.25 lb}, power_motor_wire: {value: '12 AWG, 150 mm each end', unit: text, status: manufacturer_verified, source: s1},
+        default_current_limit: {value: 80, unit: A, status: manufacturer_verified, source: spin}, encoder_port: {value: JST-PH 6-pin,
+          unit: text, status: manufacturer_verified, source: enc}, data_port: {value: '10-pin, 1.27 mm pitch', unit: text, status: manufacturer_verified,
+          source: port, note: 'absolute encoder needs REV-11-3326 adapter, alternate quadrature needs REV-11-1881'}, control_connector: {
+          value: JST-PH 4-pin (CAN/PWM) and USB-C, unit: text, status: manufacturer_verified, source: dr}, uses_can: {value: true, unit: '',
+          status: manufacturer_verified, source: can, note: needs its own CAN id; another REV page says 1 to 63}, can_id_default: {
+          value: 0, unit: count, status: manufacturer_verified, source: can}, can_id_min: {value: 1, unit: count, status: manufacturer_verified,
+          source: can}, can_id_max: {value: 62, unit: count, status: manufacturer_verified, source: can}}, interfaces: [{name: zip_tie_notches,
+          kind: strap_notch, values: {notch_width: {value: 6.0, unit: mm, status: manufacturer_verified, source: dr}, notch_pitch: {
+              value: 44.0, unit: mm, status: manufacturer_verified, source: dr, note: centre to centre of the two notch pairs; the outer
+                span is about 50 mm and the clear gap about 38 mm}}, count: 4, note: no screw mounting holes on the drawing; REV docs
+            call these zip-tie notches}], prices: [{value: 100.0, currency: USD, source: s1, retrieved: 2026-12-25}], compatible_with: [
+        rev.neo-v1-1, rev.neo-2-0, rev.neo-550, rev.vortex-solo-adapter], unknown: [center_of_mass], notes: 'The product page links
+        no STEP, but the file exists at the usual REV path. In brushless mode the data-port quadrature pins are not usable unless Alternate
+        Encoder Mode is set.'}, {id: rev.vortex-solo-adapter, category: motor_controller, name: NEO Vortex Solo Adapter, manufacturer: REV
+        Robotics, part_number: REV-11-2828, product_url: 'https://www.revrobotics.com/rev-11-2828/', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-2828/',
+          kind: product_page, retrieved: 2026-12-25}, docs: {url: 'https://docs.revrobotics.com/brushless/neo/vortex/solo-adapter',
           kind: manual, retrieved: 2026-12-25}}, values: {body_length: {value: 28.2, unit: mm, status: manufacturer_verified, source: docs},
         through_bore: {value: 16.5, unit: mm, status: manufacturer_verified, source: docs}, mass: {value: 95, unit: g, status: manufacturer_verified,
           source: s1, note: 0.21 lb with wires}, phase_wire: {value: '12 AWG, 150 mm', unit: text, status: manufacturer_verified, source: s1}},

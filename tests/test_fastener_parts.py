@@ -54,14 +54,18 @@ def test_metric_pitch_must_be_the_listed_one() -> None:
         thread("M5x0.5")
 
 
-def test_10_24_is_worked_out_from_its_name() -> None:
+def test_10_24_uses_the_drill_that_leaves_enough_thread() -> None:
     """The thread of a standard 1/4 in shoulder screw. Unbrako prints a stress area of 0.0175 in2."""
     t = thread("10-24")
     assert t.major == pytest.approx(inch(0.190))
     assert t.stress_area == pytest.approx(0.0175 * 25.4**2, rel=0.01)
     assert t.hole("close").diameter == pytest.approx(inch(0.196))
+    assert t.hole("tapped").diameter == pytest.approx(inch(0.1495))  # #25, not the #22 of one shop chart
+
+
+def test_a_thread_outside_the_table_has_no_guessed_tap_drill() -> None:
     with pytest.raises(MissingDataError, match="tapped hole size"):
-        t.hole("tapped")
+        thread("12-24").hole("tapped")
 
 
 def test_unknown_thread_says_how_to_write_one() -> None:
@@ -226,3 +230,27 @@ def test_rows_are_read_in_any_unit(row, expected) -> None:
     assert row_value(row, "test", "b", "a") == pytest.approx(expected)
     with pytest.raises(MissingDataError, match="test: c"):
         row_value(row, "test", "c")
+
+
+# Brighton-Best 2010 catalog, "Weight/M" columns for 10-32, read as pounds per 1000. A carton of 2,500
+# 10-32 x 7/8 screws weighs 22.38 lb with its box, which agrees with pounds.
+WEIGHT_LB_PER_1000 = {
+    "socket": {0.375: 5.04, 0.5: 5.79, 0.75: 7.29, 1.0: 8.82, 1.25: 10.62, 2.0: 17.64, 2.5: 21.67},
+    "button": {0.375: 4.29, 0.5: 4.91, 0.75: 6.35, 1.0: 7.59},
+}
+
+
+@pytest.mark.parametrize("head", ["socket", "button"])
+def test_screw_masses_agree_with_a_makers_weight_table(head) -> None:
+    for length, pounds in WEIGHT_LB_PER_1000[head].items():
+        ours = Screw(thread="10-32", length=inch(length), head=head).mass().require("mass")
+        assert ours * 1000 / 0.45359237 == pytest.approx(pounds, rel=0.2), length
+
+
+def test_a_rivet_is_lighter_than_its_share_of_a_full_carton() -> None:
+    """4,000 rivets for 1/4 in of grip weigh 11.92 lb with box and mandrels (Fastener SuperStore)."""
+    aluminum = BlindRivet(component_id="marson.blind-rivet-aluminum", part_number="M50247", stack=inch(0.25))
+    grams = aluminum.mass().require("mass") * 1000
+    assert 0.5 * 1.35 < grams < 1.35
+    steel = BlindRivet(part_number="M50347", stack=inch(0.25)).mass().require("mass") * 1000
+    assert grams < steel < 2 * grams

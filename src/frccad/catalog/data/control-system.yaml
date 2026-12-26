@@ -84,39 +84,44 @@
           retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1850.STEP', kind: cad, retrieved: 2026-12-25,
           note: '69.5 MB file; the download was cut off, so nothing was measured from it'}, s4: {url: 'https://docs.revrobotics.com/ion-control/pdh/specs',
           kind: datasheet, retrieved: 2026-12-25}, s5: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf',
-          kind: manual, retrieved: 2026-12-25}}, values: {length: {value: 225.4, unit: mm, status: manufacturer_verified, source: s2,
-          note: body; 227.1 over the terminals}, width: {value: 111.1, unit: mm, status: manufacturer_verified, source: s2, note: body;
-            112.7 over the levers}, height: {value: 39.7, unit: mm, status: manufacturer_verified, source: s2}, mass: {value: 1.14,
-          unit: lb, status: manufacturer_verified, source: s1, note: 517 g}, length_over_terminals: {value: 227.1, unit: mm, status: manufacturer_verified,
-          source: s2}, width_over_terminals: {value: 112.7, unit: mm, status: manufacturer_verified, source: s2}, supply_voltage_min: {
-          value: 4.7, unit: V, status: manufacturer_verified, source: s4, note: product page says 4.75}, supply_voltage_max: {value: 18,
-          unit: V, status: manufacturer_verified, source: s4}, high_current_channels: {value: 20, unit: count, status: manufacturer_verified,
-          source: s1}, high_current_channel_max: {value: 40, unit: A, status: manufacturer_verified, source: s4, note: ATO/ATC breaker},
-        low_current_channels: {value: 3, unit: count, status: manufacturer_verified, source: s1}, low_current_channel_continuous: {
-          value: 15, unit: A, status: manufacturer_verified, source: s4, note: ATM/APM fuse; 20 A peak for 5 minutes; 20 A fuse allowed
-            for a pneumatic hub}, switched_channels: {value: 1, unit: count, status: manufacturer_verified, source: s1, note: 15 A},
-        input_wire_max: {value: 4, unit: AWG, status: manufacturer_verified, source: s4, note: stranded; range 18 to 4}, input_strip_length: {
-          value: 0.75, unit: in, status: manufacturer_verified, source: s4}, channel_wire_max: {value: 8, unit: AWG, status: manufacturer_verified,
-          source: s4, note: range 24 to 8; 10 AWG with ferrule}, channel_strip_length: {value: 0.5, unit: in, status: manufacturer_verified,
-          source: s4}, mount_grid_pitch: {value: 0.5, unit: in, status: manufacturer_verified, source: s4}}, interfaces: [{name: mount,
-          kind: rectangular_hole_pattern, values: {spacing_x: {value: 215.9, unit: mm, status: manufacturer_verified, source: s2, note: '8.50
-                x 4.00 in, hole centres 4.8 mm from the body edges'}, spacing_y: {value: 101.6, unit: mm, status: manufacturer_verified,
-              source: s2}, hole_diameter: {value: 5.0, unit: mm, status: manufacturer_verified, source: s2}}, count: 4, hole: '#10 clearance'},
-        {name: high_current_channels, kind: lever_terminal, values: {}, position: 'both long sides, 10 per side', cable_exit: 'sideways,
-            away from the body (wires need room on BOTH long sides)'}, {name: battery_input, kind: lever_terminal, values: {offset_y: {
-              value: -25.4, unit: mm, status: measured_from_cad, source: s3, note: 'middle of the two terminals: lid up, input end at
-                -X, hub length along X'}, spacing: {value: 15.0, unit: mm, status: measured_from_cad, source: s3}}, position: front
-            face at one short end, cable_exit: toward that short end}, {name: low_current_and_switched, kind: lever_terminal, values: {},
-          position: 'front face, long side near the input end', cable_exit: sideways}], prices: [{value: 250.0, currency: USD, source: s1,
-          retrieved: 2026-12-25}], unknown: [center_of_mass, fatigue_or_vibration_rating], notes: '2027 legality PROVISIONAL until the
-        game manual is published at Kickoff (2027-01-09). Contains a 120 ohm CAN terminator. Do not use thread-locking fluid: it damages
-        the ABS case (s4). 2026 rule R613 required the device, wiring and breakers to be visible for inspection (s5).', cad_files: [
-        {url: 'https://www.revrobotics.com/content/cad/REV-11-1850.STEP', bytes: 69542205, sha256: bb14d12b33e8b21bb49f85166f9fb55e358d3044f85580321a291e3a7b9a1fa9,
-          name: REV-11-1850.STEP}]}, {id: rev.mini-power-module, category: electrical, name: Mini Power Module (MPM), manufacturer: REV
-        Robotics, part_number: REV-11-1956, product_url: 'https://www.revrobotics.com/rev-11-1956/', cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP',
-      datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1956/',
-          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf', kind: drawing,
-          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP', kind: cad, retrieved: 2026-12-25},
+          kind: manual, retrieved: 2026-12-25}, can: {url: 'https://docs.wpilib.org/en/stable/docs/software/can-devices/power-distribution-module.html',
+          kind: manual, retrieved: 2026-12-25}, wago: {url: 'https://cdn.soselectronic.com/productdata/53/11/53be46e2/2606-1102.pdf',
+          kind: datasheet, retrieved: 2026-12-25, note: WAGO sheet hosted by a distributor}}, values: {length: {value: 225.4, unit: mm,
+          status: manufacturer_verified, source: s2, note: body; 227.1 over the terminals}, width: {value: 111.1, unit: mm, status: manufacturer_verified,
+          source: s2, note: body; 112.7 over the levers}, height: {value: 39.7, unit: mm, status: manufacturer_verified, source: s2},
+        mass: {value: 1.14, unit: lb, status: manufacturer_verified, source: s1, note: 517 g}, length_over_terminals: {value: 227.1,
+          unit: mm, status: manufacturer_verified, source: s2}, width_over_terminals: {value: 112.7, unit: mm, status: manufacturer_verified,
+          source: s2}, supply_voltage_min: {value: 4.7, unit: V, status: manufacturer_verified, source: s4, note: product page says
+            4.75}, supply_voltage_max: {value: 18, unit: V, status: manufacturer_verified, source: s4}, high_current_channels: {value: 20,
+          unit: count, status: manufacturer_verified, source: s1}, high_current_channel_max: {value: 40, unit: A, status: manufacturer_verified,
+          source: s4, note: ATO/ATC breaker}, low_current_channels: {value: 3, unit: count, status: manufacturer_verified, source: s1},
+        low_current_channel_continuous: {value: 15, unit: A, status: manufacturer_verified, source: s4, note: ATM/APM fuse; 20 A peak
+            for 5 minutes; 20 A fuse allowed for a pneumatic hub}, switched_channels: {value: 1, unit: count, status: manufacturer_verified,
+          source: s1, note: 15 A}, input_wire_max: {value: 4, unit: AWG, status: manufacturer_verified, source: s4, note: stranded;
+            range 18 to 4}, input_strip_length: {value: 0.75, unit: in, status: manufacturer_verified, source: s4}, channel_wire_max: {
+          value: 8, unit: AWG, status: manufacturer_verified, source: s4, note: range 24 to 8; 10 AWG with ferrule}, channel_strip_length: {
+          value: 0.5, unit: in, status: manufacturer_verified, source: s4}, mount_grid_pitch: {value: 0.5, unit: in, status: manufacturer_verified,
+          source: s4}, uses_can: {value: true, unit: '', status: provisional, source: can, note: needs its own CAN id; WPILib expects
+            this id}, can_id_default: {value: 1, unit: count, status: provisional, source: can}, height_levers_open: {value: 43.2, unit: mm,
+          status: estimated, source: wago, note: 'high-current side: 6.5 mm board height from the maker''s STEP plus 36.7 mm; the battery
+            input reaches about 56 mm. Leave finger room too'}}, interfaces: [{name: mount, kind: rectangular_hole_pattern, values: {
+            spacing_x: {value: 215.9, unit: mm, status: manufacturer_verified, source: s2, note: '8.50 x 4.00 in, hole centres 4.8 mm
+                from the body edges'}, spacing_y: {value: 101.6, unit: mm, status: manufacturer_verified, source: s2}, hole_diameter: {
+              value: 5.0, unit: mm, status: manufacturer_verified, source: s2}}, count: 4, hole: '#10 clearance'}, {name: high_current_channels,
+          kind: lever_terminal, values: {}, position: 'both long sides, 10 per side', cable_exit: 'sideways, away from the body (wires
+            need room on BOTH long sides)'}, {name: battery_input, kind: lever_terminal, values: {offset_y: {value: -25.4, unit: mm,
+              status: measured_from_cad, source: s3, note: 'middle of the two terminals: lid up, input end at -X, hub length along X'},
+            spacing: {value: 15.0, unit: mm, status: measured_from_cad, source: s3}}, position: front face at one short end, cable_exit: toward
+            that short end}, {name: low_current_and_switched, kind: lever_terminal, values: {}, position: 'front face, long side near
+            the input end', cable_exit: sideways}], prices: [{value: 250.0, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [
+        center_of_mass, fatigue_or_vibration_rating], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
+        (2027-01-09). Contains a 120 ohm CAN terminator. Do not use thread-locking fluid: it damages the ABS case (s4). 2026 rule R613
+        required the device, wiring and breakers to be visible for inspection (s5).', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-1850.STEP',
+          bytes: 69542205, sha256: bb14d12b33e8b21bb49f85166f9fb55e358d3044f85580321a291e3a7b9a1fa9, name: REV-11-1850.STEP}]}, {id: rev.mini-power-module,
+      category: electrical, name: Mini Power Module (MPM), manufacturer: REV Robotics, part_number: REV-11-1956, product_url: 'https://www.revrobotics.com/rev-11-1956/',
+      cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf',
+      sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1956/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf',
+          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP', kind: cad, retrieved: 2026-12-25},
         s4: {url: 'https://docs.revrobotics.com/ion-control/mpm/specs', kind: datasheet, retrieved: 2026-12-25}}, values: {length: {
           value: 85.7, unit: mm, status: manufacturer_verified, source: s2}, width: {value: 47.6, unit: mm, status: manufacturer_verified,
           source: s2}, height: {value: 29.5, unit: mm, status: manufacturer_verified, source: s2, note: CAD 29.5}, mass: {value: 18,
@@ -155,28 +160,32 @@
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1852-DR.pdf', kind: drawing,
           retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1852.STEP', kind: cad, retrieved: 2026-12-25},
         s4: {url: 'https://docs.revrobotics.com/ion-control/ph/specs', kind: datasheet, retrieved: 2026-12-25}, s5: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-1',
-          kind: third_party, retrieved: 2026-12-25}}, values: {length: {value: 4.375, unit: in, status: manufacturer_verified, source: s4,
+          kind: third_party, retrieved: 2026-12-25}, can: {url: 'https://docs.wpilib.org/en/stable/docs/software/hardware-apis/pneumatics/index.html',
+          kind: manual, retrieved: 2026-12-25}}, values: {length: {value: 4.375, unit: in, status: manufacturer_verified, source: s4,
           note: CAD 111.13 mm}, width: {value: 1.875, unit: in, status: manufacturer_verified, source: s4, note: CAD 47.63 mm}, height: {
           value: 0.75, unit: in, status: manufacturer_verified, source: s4, note: CAD 18.63 mm}, mass: {value: 74, unit: g, status: manufacturer_verified,
           source: s1}, solenoid_channels: {value: 16, unit: count, status: manufacturer_verified, source: s1}, solenoid_channel_current_max: {
           value: 200, unit: mA, status: manufacturer_verified, source: s4}, compressor_current_continuous: {value: 15, unit: A, status: manufacturer_verified,
-          source: s4}, supply_wire_max: {value: 14, unit: AWG, status: manufacturer_verified, source: s4}}, interfaces: [{name: mount,
-          kind: rectangular_hole_pattern, values: {spacing_x: {value: 101.6, unit: mm, status: measured_from_cad, source: s3, note: 4.00
-                x 1.50 in}, spacing_y: {value: 38.1, unit: mm, status: measured_from_cad, source: s3}, hole_diameter: {value: 5.0, unit: mm,
-              status: measured_from_cad, source: s3}}, count: 4, hole: '#10 clearance'}], prices: [{value: 90.0, currency: USD, source: s1,
-          retrieved: 2026-12-25}], unknown: [center_of_mass], notes: 2027 legality PROVISIONAL until the game manual is published at
-        Kickoff (2027-01-09). FIRST said on 2026-08-31 that pneumatics rules will not change significantly for 2027; 2028 and later
-        are under review (s5). No thread-locking fluid on the ABS case.}, {id: rev.servo-hub, category: electrical, name: Servo Hub,
-      manufacturer: REV Robotics, part_number: REV-11-1855, product_url: 'https://www.revrobotics.com/rev-11-1855/', cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1855.STEP',
-      datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1855-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1855/',
-          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2',
-          kind: third_party, retrieved: 2026-12-25}}, values: {length: {value: 85.7, unit: mm, status: manufacturer_verified, source: s1},
+          source: s4}, supply_wire_max: {value: 14, unit: AWG, status: manufacturer_verified, source: s4}, uses_can: {value: true, unit: '',
+          status: provisional, source: can, note: needs its own CAN id; WPILib expects this id}, can_id_default: {value: 1, unit: count,
+          status: provisional, source: can}}, interfaces: [{name: mount, kind: rectangular_hole_pattern, values: {spacing_x: {value: 101.6,
+              unit: mm, status: measured_from_cad, source: s3, note: 4.00 x 1.50 in}, spacing_y: {value: 38.1, unit: mm, status: measured_from_cad,
+              source: s3}, hole_diameter: {value: 5.0, unit: mm, status: measured_from_cad, source: s3}}, count: 4, hole: '#10 clearance'}],
+      prices: [{value: 90.0, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [center_of_mass], notes: 2027 legality PROVISIONAL
+        until the game manual is published at Kickoff (2027-01-09). FIRST said on 2026-08-31 that pneumatics rules will not change significantly
+        for 2027; 2028 and later are under review (s5). No thread-locking fluid on the ABS case.}, {id: rev.servo-hub, category: electrical,
+      name: Servo Hub, manufacturer: REV Robotics, part_number: REV-11-1855, product_url: 'https://www.revrobotics.com/rev-11-1855/',
+      cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1855.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1855-DR.pdf',
+      sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1855/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2',
+          kind: third_party, retrieved: 2026-12-25}, can: {url: 'https://docs.revrobotics.com/rev-hardware-client/crossover/servo-hub',
+          kind: manual, retrieved: 2026-12-25}}, values: {length: {value: 85.7, unit: mm, status: manufacturer_verified, source: s1},
         width: {value: 47.6, unit: mm, status: manufacturer_verified, source: s1}, height: {value: 18.3, unit: mm, status: manufacturer_verified,
           source: s1}, mass: {value: 44, unit: g, status: manufacturer_verified, source: s1}, channels: {value: 6, unit: count, status: manufacturer_verified,
           source: s1}, total_current_max: {value: 15, unit: A, status: manufacturer_verified, source: s1}, supply_voltage_min: {value: 7,
           unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 15, unit: V, status: manufacturer_verified,
-          source: s1}}, interfaces: [{name: mount, kind: rectangular_hole_pattern, values: {spacing_x: {value: 76.2, unit: mm, status: manufacturer_verified,
-              source: s1, note: '3.00 x 1.50 in, same as the Mini Power Module'}, spacing_y: {value: 38.1, unit: mm, status: manufacturer_verified,
+          source: s1}, uses_can: {value: true, unit: '', status: manufacturer_verified, source: can, note: needs its own CAN id}}, interfaces: [
+        {name: mount, kind: rectangular_hole_pattern, values: {spacing_x: {value: 76.2, unit: mm, status: manufacturer_verified, source: s1,
+              note: '3.00 x 1.50 in, same as the Mini Power Module'}, spacing_y: {value: 38.1, unit: mm, status: manufacturer_verified,
               source: s1}, hole_diameter: {value: 5.0, unit: mm, status: manufacturer_verified, source: s1}}, count: 4, hole: '#10 clearance'}],
       prices: [{value: 90.0, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [center_of_mass], notes: '2027 legality PROVISIONAL
         until the game manual is published at Kickoff (2027-01-09). Systemcore does not power servos, so any servo needs this or another
@@ -193,12 +202,14 @@
       sources: {s1: {url: 'https://www.revrobotics.com/rev-11-3350/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-3350-DR.PDF',
           kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-3350.STEP', kind: cad, retrieved: 2026-12-25},
         s4: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2', kind: third_party,
-          retrieved: 2026-12-25}}, values: {length: {value: 68.13, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 38.1,
-          unit: mm, status: manufacturer_verified, source: s1}, height: {value: 22.0, unit: mm, status: manufacturer_verified, source: s1},
-        mass: {value: 132, unit: g, status: manufacturer_verified, source: s1}, current_2s: {value: 100, unit: A, status: manufacturer_verified,
-          source: s1}, supply_voltage_min: {value: 6.5, unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 21,
-          unit: V, status: manufacturer_verified, source: s1}, continuous_current: {value: 40, unit: A, status: manufacturer_verified,
-          source: s1}}, interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {value: 50.8, unit: mm, status: manufacturer_verified,
+          retrieved: 2026-12-25}, can: {url: 'https://www.revrobotics.com/rev-11-3350/', kind: manual, retrieved: 2026-12-25}}, values: {
+        length: {value: 68.13, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 38.1, unit: mm, status: manufacturer_verified,
+          source: s1}, height: {value: 22.0, unit: mm, status: manufacturer_verified, source: s1}, mass: {value: 132, unit: g, status: manufacturer_verified,
+          source: s1}, current_2s: {value: 100, unit: A, status: manufacturer_verified, source: s1}, supply_voltage_min: {value: 6.5,
+          unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 21, unit: V, status: manufacturer_verified,
+          source: s1}, continuous_current: {value: 40, unit: A, status: manufacturer_verified, source: s1}, uses_can: {value: true,
+          unit: '', status: manufacturer_verified, source: can, note: needs its own CAN id; the maker gives no id range yet; assume
+            the SPARK MAX rule}}, interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {value: 50.8, unit: mm, status: manufacturer_verified,
               source: s2, note: 2.00 x 1.00 in}, spacing_y: {value: 25.4, unit: mm, status: manufacturer_verified, source: s2}, hole_diameter: {
               value: 5.0, unit: mm, status: manufacturer_verified, source: s2}, diagonal: {value: +x-y, unit: text, status: measured_from_cad,
               source: s3}}, count: 2, hole: '#10 clearance, two holes on the diagonal'}], prices: [{value: 60.0, currency: USD, source: s1,
@@ -263,39 +274,45 @@
           url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf', kind: manual, retrieved: 2026-12-25}, s3: {
           url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2', kind: third_party,
           retrieved: 2026-12-25}, ds: {url: 'https://www.chiefdelphi.com/uploads/default/original/3X/9/0/9069a1adbf4739455106b3f083f1a67a69c2247a.pdf',
-          kind: datasheet, retrieved: 2026-12-25}}, values: {length: {value: 73.41, unit: mm, status: provisional, source: ds, note: Cooper
-            Bussmann Series 180 data sheet; older print hosted by a third party}, width: {value: 48.26, unit: mm, status: provisional,
-          source: ds, note: Cooper Bussmann Series 180 data sheet; older print hosted by a third party}, height: {value: 36.58, unit: mm,
-          status: provisional, source: ds, note: 'to the top of the moulded cover ONLY. The red trip button stands above it, by an amount
-            no source gives. Cooper Bussmann Series 180 data sheet; older print hosted by a third party'}, base_thickness: {value: 10.16,
+          kind: datasheet, retrieved: 2026-12-25}, rs: {url: 'https://assets.rs-online.com/v1705409171/Datasheets/7434154d9111e5aea2fbd3882040b83e.pdf',
+          kind: third_party, retrieved: 2026-12-25, note: maker data sheet hosted by a distributor}}, values: {length: {value: 73.41,
           unit: mm, status: provisional, source: ds, note: Cooper Bussmann Series 180 data sheet; older print hosted by a third party},
-        current_rating: {value: 120, unit: A, status: manufacturer_verified, source: s2, note: rule R609 calls for one 120 A breaker}},
-      interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {value: 56.64, unit: mm, status: provisional, source: ds},
-            spacing_y: {value: 26.67, unit: mm, status: provisional, source: ds}, hole_diameter: {value: 6.6, unit: mm, status: provisional,
-              source: s1}, diagonal: {value: +x+y, unit: text, status: provisional, source: s1, note: from the Ionnic drawing}}, count: 2,
-          hole: two holes on the diagonal}, {name: terminals, kind: stud, values: {}, count: 2, hole: 1/4-28 stud}], unknown: [mass,
-        lever_swing_envelope, height_with_trip_button], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
-        (2027-01-09). Eaton''s site refused automated access, so dimensions are third-party. Legal in 2026: CB185-120, CB185F-120, CB285-120,
-        CB285F-120, CB285120F, Optifuse 153120 and 253120 (R609). Littelfuse 185120 is announced as an addition (s3). 2026 rule R612:
-        quickly reachable from outside the robot.'}, {id: anderson.sb50, category: electrical, name: SB50 two-pole battery connector
-        housing, manufacturer: Anderson Power Products, part_number: '992', datasheet_url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf',
-      sources: {s1: {url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf', kind: datasheet, retrieved: 2026-12-25}},
-      values: {length: {value: 1.89, unit: in, status: calculated, source: s1, note: 0.89 + 0.75 + 0.25 from the bottom view}, width: {
-          value: 1.38, unit: in, status: manufacturer_verified, source: s1}, height: {value: 0.63, unit: in, status: manufacturer_verified,
-          source: s1}, mated_length: {value: 3.2, unit: in, status: manufacturer_verified, source: s1}, current_rating_ul: {value: 120,
-          unit: A, status: manufacturer_verified, source: s1, note: 'wire to wire, 6 AWG; CSA 50 A; hot plugging 50 A'}, wire_max: {
-          value: 6, unit: AWG, status: manufacturer_verified, source: s1}, insulation_od_max: {value: 0.44, unit: in, status: manufacturer_verified,
-          source: s1}, mating_force: {value: 10, unit: lbf, status: manufacturer_verified, source: s1, note: low-force contacts; 15
-            lbf high-force}, mating_cycles: {value: 10000, unit: cycles, status: manufacturer_verified, source: s1, note: 'silver contacts,
-            no load'}, contact_retention: {value: 50, unit: lbf, status: manufacturer_verified, source: s1}}, interfaces: [{name: housing_mount,
-          kind: hole_row, values: {spacing: {value: 0.75, unit: in, status: manufacturer_verified, source: s1, note: first hole 0.89
-                in behind the mating face}, hole_diameter: {value: 0.14, unit: in, status: manufacturer_verified, source: s1}}, count: 2,
-          hole: 'through hole on the centreline; 0.14 in is a close fit for a #6 screw (0.138 in)'}], options: [{name: 992 gray}, {
-          name: 992G1 red}, {name: 992G2 black}, {name: 992G4 blue}, {name: 992G5 yellow}, {name: 992G6 green}, {name: 992G7 orange},
-        {name: 'contacts 1307 (6 AWG, low force)'}, {name: 'contacts 5900 (6 AWG, high force)'}, {name: cable clamp 990 (8 to 6 AWG)}],
-      unknown: [mass], notes: 'Genderless: it mates with itself. Leave at least the mated length plus finger room and cable bend space.'},
-    {id: enersys.np18-12, category: battery, name: NP18-12B 12 V sealed lead-acid battery, manufacturer: EnerSys, part_number: NP18-12B,
-      datasheet_url: 'https://www.enersys.com/4a1436/globalassets/documents/product-documentation/genesis/np/amer/amer-en-rs-np_0625.pdf',
+        width: {value: 48.26, unit: mm, status: provisional, source: ds, note: Cooper Bussmann Series 180 data sheet; older print hosted
+            by a third party}, height: {value: 36.58, unit: mm, status: provisional, source: ds, note: 'to the top of the moulded cover
+            ONLY. The red trip button stands above it, by an amount no source gives. Cooper Bussmann Series 180 data sheet; older print
+            hosted by a third party'}, base_thickness: {value: 10.16, unit: mm, status: provisional, source: ds, note: Cooper Bussmann
+            Series 180 data sheet; older print hosted by a third party}, current_rating: {value: 120, unit: A, status: manufacturer_verified,
+          source: s2, note: rule R609 calls for one 120 A breaker}, terminal_torque_max: {value: 50, unit: lbf*in, status: provisional,
+          source: rs}, height_with_trip_button: {value: 1.62, unit: in, status: estimated, source: rs, note: 'scaled from the drawing,
+            which gives no number; measure a real one'}}, interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {
+              value: 56.64, unit: mm, status: provisional, source: ds}, spacing_y: {value: 26.67, unit: mm, status: provisional, source: ds},
+            hole_diameter: {value: 6.6, unit: mm, status: provisional, source: s1}, diagonal: {value: +x+y, unit: text, status: provisional,
+              source: s1, note: from the Ionnic drawing}}, count: 2, hole: two holes on the diagonal}, {name: terminals, kind: stud,
+          values: {stud_positions: {value: [[-28.32, 13.335], [28.32, -13.335]], unit: mm, status: provisional, source: rs, note: 'from
+                the box centre, seen from above: on the two corners without mounting holes. Assumes the pattern is centred'}}, count: 2,
+          hole: 1/4-28 stud}], unknown: [mass, lever_swing_envelope], notes: '2027 legality PROVISIONAL until the game manual is published
+        at Kickoff (2027-01-09). Eaton''s site refused automated access, so dimensions are third-party. Legal in 2026: CB185-120, CB185F-120,
+        CB285-120, CB285F-120, CB285120F, Optifuse 153120 and 253120 (R609). Littelfuse 185120 is announced as an addition (s3). 2026
+        rule R612: quickly reachable from outside the robot.'}, {id: anderson.sb50, category: electrical, name: SB50 two-pole battery
+        connector housing, manufacturer: Anderson Power Products, part_number: '992', datasheet_url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf',
+      sources: {s1: {url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf', kind: datasheet, retrieved: 2026-12-25},
+        pw: {url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf', kind: datasheet, retrieved: 2026-12-25}}, values: {
+        length: {value: 1.89, unit: in, status: calculated, source: s1, note: 0.89 + 0.75 + 0.25 from the bottom view}, width: {value: 1.38,
+          unit: in, status: manufacturer_verified, source: s1}, height: {value: 0.63, unit: in, status: manufacturer_verified, source: s1},
+        mated_length: {value: 3.2, unit: in, status: manufacturer_verified, source: s1}, current_rating_ul: {value: 120, unit: A, status: manufacturer_verified,
+          source: s1, note: 'wire to wire, 6 AWG; CSA 50 A; hot plugging 50 A'}, wire_max: {value: 6, unit: AWG, status: manufacturer_verified,
+          source: s1}, insulation_od_max: {value: 0.44, unit: in, status: manufacturer_verified, source: s1}, mating_force: {value: 10,
+          unit: lbf, status: manufacturer_verified, source: s1, note: low-force contacts; 15 lbf high-force}, mating_cycles: {value: 10000,
+          unit: cycles, status: manufacturer_verified, source: s1, note: 'silver contacts, no load'}, contact_retention: {value: 50,
+          unit: lbf, status: manufacturer_verified, source: s1}}, interfaces: [{name: housing_mount, kind: hole_row, values: {spacing: {
+              value: 0.75, unit: in, status: manufacturer_verified, source: s1, note: first hole 0.89 in behind the mating face}, hole_diameter: {
+              value: 0.14, unit: in, status: manufacturer_verified, source: s1}, first_hole_from_face: {value: 0.89, unit: in, status: manufacturer_verified,
+              source: pw}}, count: 2, hole: 'through hole on the centreline; 0.14 in is a close fit for a #6 screw (0.138 in)'}], options: [
+        {name: 992 gray}, {name: 992G1 red}, {name: 992G2 black}, {name: 992G4 blue}, {name: 992G5 yellow}, {name: 992G6 green}, {name: 992G7
+            orange}, {name: 'contacts 1307 (6 AWG, low force)'}, {name: 'contacts 5900 (6 AWG, high force)'}, {name: cable clamp 990
+            (8 to 6 AWG)}], unknown: [mass], notes: 'Genderless: it mates with itself. Leave at least the mated length plus finger room
+        and cable bend space.'}, {id: enersys.np18-12, category: battery, name: NP18-12B 12 V sealed lead-acid battery, manufacturer: EnerSys,
+      part_number: NP18-12B, datasheet_url: 'https://www.enersys.com/4a1436/globalassets/documents/product-documentation/genesis/np/amer/amer-en-rs-np_0625.pdf',
       sources: {s1: {url: 'https://www.enersys.com/4a1436/globalassets/documents/product-documentation/genesis/np/amer/amer-en-rs-np_0625.pdf',
           kind: datasheet, retrieved: 2026-12-25}, s2: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf',
           kind: manual, retrieved: 2026-12-25}, s3: {url: 'https://github.com/wpilibsuite/wpilib-docs', kind: manual, retrieved: 2026-12-25},
@@ -349,11 +366,19 @@
         Provided in rookie totes (s2). Do NOT assume the V1 outline.'}, {id: rockwell.855pb-b12me522, category: electrical, name: 'Robot
         signal light (RSL), 855PB-B12ME522', manufacturer: Rockwell Automation / Allen-Bradley, part_number: 855PB-B12ME522, sources: {
         s1: {url: 'https://frcdocs.readthedocs.io/en/latest/docs/controls-overviews/control-system-hardware.html', kind: manual, retrieved: 2026-12-25},
-        s2: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf', kind: manual, retrieved: 2026-12-25}},
-      options: [{name: am-3583 (AndyMark alternative)}], unknown: [dimensions, mounting_hole, mass, price], notes: '2027 legality PROVISIONAL
-        until the game manual is published at Kickoff (2027-01-09). Part numbers from s1. 2026 rule R709 (s2): 1 or 2 lights, visible
-        from 36 in away from at least one side. The maker''s page refused access. A search-engine extract of that page showed 45 mm
-        diameter, 72 mm height, 22.5 mm mounting hole, 1.7 N*m nut torque and 40 g; treat these as a hint to check, not as data.'},
+        s2: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf', kind: manual, retrieved: 2026-12-25},
+        td: {url: 'https://docs.clearpathrobotics.com/assets/files/clearpath_robotics_027220-TDS1-c5a9aa06432bf8fe612aa76f1934d773.pdf',
+          kind: datasheet, retrieved: 2026-12-25, note: 'Rockwell publication 855-TD001G, hosted by a reseller'}}, options: [{name: am-3583
+            (AndyMark alternative)}], unknown: [price], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
+        (2027-01-09). Part numbers from s1. 2026 rule R709 (s2): 1 or 2 lights, visible from 36 in away from at least one side. The
+        maker''s page refused access. A search-engine extract of that page showed 45 mm diameter, 72 mm height, 22.5 mm mounting hole,
+        1.7 N*m nut torque and 40 g; treat these as a hint to check, not as data.', values: {diameter: {value: 45, unit: mm, status: manufacturer_verified,
+          source: td}, height: {value: 48, unit: mm, status: manufacturer_verified, source: td, note: above the panel; the maker says
+            its drawing is not for manufacturing}, depth_behind_panel: {value: 33, unit: mm, status: manufacturer_verified, source: td,
+          note: 24 mm of body and 9 mm of terminal block; wire bend is extra}, mount_hole: {value: 22.5, unit: mm, status: manufacturer_verified,
+          source: td, note: with a 3.5 mm notch}, mass: {value: 40, unit: g, status: manufacturer_verified, source: td}, supply_voltage: {
+          value: 12, unit: V, status: manufacturer_verified, source: td, note: 'plus or minus 10 percent. Systemcore gives this light
+            10 V, which is below that range: test the pair'}, supply_current: {value: 60, unit: mA, status: manufacturer_verified, source: td}}},
     {id: brainboxes.sw-005, category: electrical, name: SW-005 5-port 10/100 Ethernet switch, manufacturer: Brainboxes, part_number: SW-005,
       product_url: 'https://www.brainboxes.com/product/industrial-ethernet-switch/sw-005', sources: {s1: {url: 'https://www.brainboxes.com/product/industrial-ethernet-switch/sw-005',
           kind: product_page, retrieved: 2026-12-25}}, values: {length: {value: 106.6, unit: mm, status: manufacturer_verified, source: s1,
@@ -365,68 +390,89 @@
         shows FRC teams or FIRST recommending it. Only 100 Mbit/s. The radio and Systemcore already provide several Ethernet ports,
         so check whether a switch is needed at all.'}, {id: ctre.pigeon-2, category: sensor, name: Pigeon 2.0 IMU, manufacturer: CTR
         Electronics, datasheet_url: 'https://ctre.download/files/user-manual/Pigeon2%20User''s%20Guide.pdf', sources: {s1: {url: 'https://ctre.download/files/user-manual/Pigeon2%20User''s%20Guide.pdf',
-          kind: manual, retrieved: 2026-12-25}}, values: {length: {value: 1.77, unit: in, status: manufacturer_verified, source: s1},
-        width: {value: 1.77, unit: in, status: manufacturer_verified, source: s1}, height: {value: 0.51, unit: in, status: manufacturer_verified,
+          kind: manual, retrieved: 2026-12-25}, can: {url: 'https://v6.docs.ctr-electronics.com/en/stable/docs/tuner/device-details-page.html',
+          kind: manual, retrieved: 2026-12-25}, s1m: {url: 'https://ctre.download/files/user-manual/Pigeon2%20User''s%20Guide.pdf',
+          kind: manual, retrieved: 2026-12-25, note: mechanical drawing}}, values: {length: {value: 1.77, unit: in, status: manufacturer_verified,
+          source: s1}, width: {value: 1.77, unit: in, status: manufacturer_verified, source: s1}, height: {value: 0.51, unit: in, status: manufacturer_verified,
           source: s1}, mass: {value: 30.39, unit: g, status: manufacturer_verified, source: s1, note: with wires}, supply_voltage_min: {
           value: 6, unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 28, unit: V, status: manufacturer_verified,
-          source: s1}, supply_current: {value: 46, unit: mA, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount,
-          kind: diagonal_hole_pair, values: {spacing_x: {value: 1.14, unit: in, status: manufacturer_verified, source: s1}, spacing_y: {
-              value: 1.14, unit: in, status: manufacturer_verified, source: s1}, hole_diameter: {value: 0.1285, unit: in, status: manufacturer_verified,
-              source: s1}}, count: 2, hole: 'counterbore 0.190 in; hole suits a #4 screw'}], unknown: [public_step_link, price, center_of_mass],
-      notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Keep away from motors, steel and
-        magnets. Mount rigidly to the frame.'}, {id: kauailabs.navx2-mxp, category: sensor, name: navX2-MXP IMU, manufacturer: Kauai
-        Labs, sources: {s1: {url: 'https://pdocs.kauailabs.com/navx-mxp/intro/technical-specifications/', kind: manual, retrieved: 2026-12-25},
-        s2: {url: 'https://docs.wpilib.org/en/latest/docs/yearly-overview/yearly-changelog.html', kind: manual, retrieved: 2026-12-25}},
-      unknown: [dimensions, mounting_pattern, mass, price, systemcore_support], notes: 'PROVISIONAL and doubtful for 2027: it is built
-        to plug into the roboRIO MXP port, which Systemcore does not have. WPILib 2027 removed SPI (s2). USB, UART and I2C interfaces
-        exist (s1), but no Systemcore support statement was found.'}, {id: ctre.cancoder, category: encoder, name: CANcoder, manufacturer: CTR
-        Electronics, product_url: 'https://store.ctr-electronics.com/products/cancoder', datasheet_url: 'https://ctre.download/files/user-manual/CANCoder%20User''s%20Guide.pdf',
+          source: s1}, supply_current: {value: 46, unit: mA, status: manufacturer_verified, source: s1}, uses_can: {value: true, unit: '',
+          status: manufacturer_verified, source: can, note: needs its own CAN id}, can_id_default: {value: 0, unit: count, status: manufacturer_verified,
+          source: can}, can_id_min: {value: 0, unit: count, status: manufacturer_verified, source: can}, can_id_max: {value: 62, unit: count,
+          status: manufacturer_verified, source: can}}, interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {value: 1.14,
+              unit: in, status: manufacturer_verified, source: s1}, spacing_y: {value: 1.14, unit: in, status: manufacturer_verified,
+              source: s1}, hole_diameter: {value: 0.1285, unit: in, status: manufacturer_verified, source: s1}, diagonal: {value: +x-y,
+              unit: text, status: manufacturer_verified, source: s1m, note: cable side on +Y or -Y}, screw_seat_height: {value: 0.37,
+              unit: in, status: manufacturer_verified, source: s1m, note: height of the counterbore floor above the base}}, count: 2,
+          hole: 'counterbore 0.190 in; hole suits a #4 screw'}], unknown: [public_step_link, price, center_of_mass], notes: '2027 legality
+        PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Keep away from motors, steel and magnets. Mount rigidly
+        to the frame.'}, {id: kauailabs.navx2-mxp, category: sensor, name: navX2-MXP IMU, manufacturer: Kauai Labs, sources: {s1: {
+          url: 'https://pdocs.kauailabs.com/navx-mxp/intro/technical-specifications/', kind: manual, retrieved: 2026-12-25}, s2: {url: 'https://docs.wpilib.org/en/latest/docs/yearly-overview/yearly-changelog.html',
+          kind: manual, retrieved: 2026-12-25}}, unknown: [dimensions, mounting_pattern, mass, price, systemcore_support], notes: 'PROVISIONAL
+        and doubtful for 2027: it is built to plug into the roboRIO MXP port, which Systemcore does not have. WPILib 2027 removed SPI
+        (s2). USB, UART and I2C interfaces exist (s1), but no Systemcore support statement was found.'}, {id: ctre.cancoder, category: encoder,
+      name: CANcoder, manufacturer: CTR Electronics, product_url: 'https://store.ctr-electronics.com/products/cancoder', datasheet_url: 'https://ctre.download/files/user-manual/CANCoder%20User''s%20Guide.pdf',
       sources: {s1: {url: 'https://ctre.download/files/user-manual/CANCoder%20User''s%20Guide.pdf', kind: manual, retrieved: 2026-12-25},
         s1b: {url: 'https://web.archive.org/web/20261116215556/https://store.ctr-electronics.com/products/cancoder', kind: product_page,
           retrieved: 2026-12-25}, sdsb: {url: 'https://www.swervedrivespecialties.com/products/mk4i-swerve-module', kind: product_page,
           retrieved: 2026-12-25}, cadb: {url: 'https://drive.google.com/uc?export=download&id=1iK0Yr3t_oIU8X3nC4Ix4_volSijCPy2n', kind: cad,
-          retrieved: 2026-12-25}}, values: {magnet: {value: 0.250 dia x 0.500 in, unit: text, status: manufacturer_verified, source: sdsb},
-        height_on_mk4i: {value: 13.5, unit: mm, status: measured_from_cad, source: cadb, note: housing as placed in the MK4i STEP; sits
-            under the encoder guard}, bus: {value: CAN 2.0 and CAN FD, unit: text, status: manufacturer_verified, source: s1b}, length: {
-          value: 1.059, unit: in, status: manufacturer_verified, source: s1}, width: {value: 0.856, unit: in, status: manufacturer_verified,
-          source: s1}, supply_voltage_min: {value: 6, unit: V, status: manufacturer_verified, source: s1}, supply_current: {value: 60,
-          unit: mA, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 16, unit: V, status: manufacturer_verified,
+          retrieved: 2026-12-25}, can: {url: 'https://v6.docs.ctr-electronics.com/en/stable/docs/tuner/device-details-page.html', kind: manual,
+          retrieved: 2026-12-25}, s1m: {url: 'https://ctre.download/files/user-manual/CANCoder%20User''s%20Guide.pdf', kind: manual,
+          retrieved: 2026-12-25, note: 'bottom view, page 22'}}, values: {magnet: {value: 0.250 dia x 0.500 in, unit: text, status: manufacturer_verified,
+          source: sdsb}, height_on_mk4i: {value: 13.5, unit: mm, status: measured_from_cad, source: cadb, note: housing as placed in
+            the MK4i STEP; sits under the encoder guard}, bus: {value: CAN 2.0 and CAN FD, unit: text, status: manufacturer_verified,
+          source: s1b}, length: {value: 1.059, unit: in, status: manufacturer_verified, source: s1}, width: {value: 0.856, unit: in,
+          status: manufacturer_verified, source: s1}, supply_voltage_min: {value: 6, unit: V, status: manufacturer_verified, source: s1},
+        supply_current: {value: 60, unit: mA, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 16, unit: V, status: manufacturer_verified,
           source: s1}, magnet_diameter: {value: 0.25, unit: in, status: manufacturer_verified, source: s1}, magnet_length: {value: 0.5,
           unit: in, status: manufacturer_verified, source: s1}, air_gap_min: {value: 0.75, unit: mm, status: manufacturer_verified,
           source: s1, note: ideal range}, air_gap_max_ideal: {value: 1.5, unit: mm, status: manufacturer_verified, source: s1}, air_gap_limit: {
           value: 2.95, unit: mm, status: manufacturer_verified, source: s1}, magnet_offset_max: {value: 0.25, unit: mm, status: manufacturer_verified,
-          source: s1}}, interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 0.586, unit: in, status: manufacturer_verified,
-              source: s1, note: symmetric about the sensing centre}, hole_diameter: {value: 0.104, unit: in, status: manufacturer_verified,
-              source: s1}}, count: 2, hole: 3-48 screw}, {name: locating_pin, kind: pin, values: {diameter: {value: 0.07, unit: in,
-              status: manufacturer_verified, source: s1}}, count: 1}], options: [{key: standard, part_number: 19-676768, price_usd: 73.49,
-          note: no wires}, {key: wired, part_number: 22-676768, price_usd: 94.49}, {key: Molex SL, part_number: 26-676768, price_usd: 99.79}],
-      unknown: [height, mass, public_step_link, price], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
-        (2027-01-09). Used on the SDS MK4i for absolute steering angle. CAN device in the CTRE ecosystem. If the team prefers no CTRE
-        devices, SDS also lists Thrifty and Redux magnetic encoders.'}, {id: ctre.canrange, category: sensor, name: CANrange distance
-        sensor, manufacturer: CTR Electronics, datasheet_url: 'https://ctre.download/files/user-manual/CANrange%20User''s%20Guide.pdf',
-      sources: {s1: {url: 'https://ctre.download/files/user-manual/CANrange%20User''s%20Guide.pdf', kind: manual, retrieved: 2026-12-25}},
+          source: s1}, uses_can: {value: true, unit: '', status: manufacturer_verified, source: can, note: needs its own CAN id}, can_id_default: {
+          value: 0, unit: count, status: manufacturer_verified, source: can}, can_id_min: {value: 0, unit: count, status: manufacturer_verified,
+          source: can}, can_id_max: {value: 62, unit: count, status: manufacturer_verified, source: can}, sensing_offset_x: {value: 3.185,
+          unit: mm, status: calculated, source: s1m, note: 'half of 1.059 in less 0.404 in: the magnet axis is 0.655 in from the connector
+            edge, not in the middle of the box'}}, interfaces: [{name: mount, kind: hole_list, values: {spacing: {value: 0.586, unit: in,
+              status: manufacturer_verified, source: s1, note: symmetric about the sensing centre}, hole_diameter: {value: 0.104, unit: in,
+              status: manufacturer_verified, source: s1}, positions: {value: [[-0.536, 6.445], [6.906, -6.445]], unit: mm, status: measured_from_cad,
+              source: cadb, note: 'from the box centre, X away from the connector, seen from the lid. The line through the holes is
+                tilted, not parallel to an edge. From the SDS MK4i file; the spacing agrees with the CTRE drawing'}}, count: 2, hole: 3-48
+            screw}, {name: locating_pin, kind: pin, values: {diameter: {value: 0.07, unit: in, status: manufacturer_verified, source: s1},
+            position_x: {value: -2.53, unit: mm, status: measured_from_cad, source: cadb}}, count: 1}], options: [{key: standard, part_number: 19-676768,
+          price_usd: 73.49, note: no wires}, {key: wired, part_number: 22-676768, price_usd: 94.49}, {key: Molex SL, part_number: 26-676768,
+          price_usd: 99.79}], unknown: [height, mass, public_step_link, price], notes: '2027 legality PROVISIONAL until the game manual
+        is published at Kickoff (2027-01-09). Used on the SDS MK4i for absolute steering angle. CAN device in the CTRE ecosystem. If
+        the team prefers no CTRE devices, SDS also lists Thrifty and Redux magnetic encoders.'}, {id: ctre.canrange, category: sensor,
+      name: CANrange distance sensor, manufacturer: CTR Electronics, datasheet_url: 'https://ctre.download/files/user-manual/CANrange%20User''s%20Guide.pdf',
+      sources: {s1: {url: 'https://ctre.download/files/user-manual/CANrange%20User''s%20Guide.pdf', kind: manual, retrieved: 2026-12-25},
+        can: {url: 'https://v6.docs.ctr-electronics.com/en/stable/docs/tuner/device-details-page.html', kind: manual, retrieved: 2026-12-25}},
       values: {length: {value: 1.45, unit: in, status: manufacturer_verified, source: s1}, width: {value: 1.36, unit: in, status: manufacturer_verified,
           source: s1}, height: {value: 0.71, unit: in, status: manufacturer_verified, source: s1}, mass: {value: 0.6, unit: oz, status: manufacturer_verified,
           source: s1, note: without enclosure or wires}, supply_voltage_min: {value: 6, unit: V, status: manufacturer_verified, source: s1},
         supply_voltage_max: {value: 16, unit: V, status: manufacturer_verified, source: s1}, supply_current: {value: 60, unit: mA, status: manufacturer_verified,
-          source: s1}, range_max: {value: 3, unit: m, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount, kind: hole_row,
-          values: {spacing: {value: 1.0, unit: in, status: manufacturer_verified, source: s1}, hole_diameter: {value: 0.13, unit: in,
-              status: manufacturer_verified, source: s1}}, count: 2, hole: '#4 clearance, 0.20 in counterbore'}], unknown: [public_step_link,
-        price, mass_with_enclosure], notes: 2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Sensing
-        window 0.37 x 0.27 in must stay clear. Uses no SmartIO port.}, {id: ctre.canivore, category: electrical, name: CANivore USB
-        to CAN FD adapter, manufacturer: CTR Electronics, datasheet_url: 'https://ctre.download/files/user-manual/CANivore%20User''s%20Guide.pdf',
-      sources: {s1: {url: 'https://ctre.download/files/user-manual/CANivore%20User''s%20Guide.pdf', kind: manual, retrieved: 2026-12-25},
-        s2: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-1', kind: third_party,
-          retrieved: 2026-12-25}}, values: {length: {value: 2.17, unit: in, status: manufacturer_verified, source: s1}, width: {value: 1.55,
-          unit: in, status: manufacturer_verified, source: s1}, height: {value: 0.76, unit: in, status: manufacturer_verified, source: s1},
-        mass: {value: 32.89, unit: g, status: manufacturer_verified, source: s1}, supply_voltage_min: {value: 5.2, unit: V, status: manufacturer_verified,
-          source: s1}, supply_voltage_max: {value: 28, unit: V, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount,
-          kind: diagonal_hole_pair, values: {spacing_x: {value: 1.6, unit: in, status: manufacturer_verified, source: s1}, spacing_y: {
-              value: 0.9, unit: in, status: manufacturer_verified, source: s1}, hole_diameter: {value: 0.129, unit: in, status: manufacturer_verified,
-              source: s1}}, count: 2, hole: '#4 clearance'}], options: [{name: 21-678682}, {name: WCP-1522}], unknown: [public_step_link,
-        price], notes: 2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). FIRST says it may add buses
-        in 2027 only; from 2028 all buses must start at Systemcore (s2).}, {id: ctre.candi, category: sensor, name: CANdi digital input
-        adapter, manufacturer: CTR Electronics, datasheet_url: 'https://ctre.download/files/user-manual/CANdi%20User''s%20Guide.pdf',
+          source: s1}, range_max: {value: 3, unit: m, status: manufacturer_verified, source: s1}, uses_can: {value: true, unit: '',
+          status: manufacturer_verified, source: can, note: needs its own CAN id}, can_id_default: {value: 0, unit: count, status: manufacturer_verified,
+          source: can}, can_id_min: {value: 0, unit: count, status: manufacturer_verified, source: can}, can_id_max: {value: 62, unit: count,
+          status: manufacturer_verified, source: can}}, interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 1.0, unit: in,
+              status: manufacturer_verified, source: s1}, hole_diameter: {value: 0.13, unit: in, status: manufacturer_verified, source: s1}},
+          count: 2, hole: '#4 clearance, 0.20 in counterbore'}], unknown: [public_step_link, price, mass_with_enclosure], notes: 2027
+        legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Sensing window 0.37 x 0.27 in must stay clear.
+        Uses no SmartIO port.}, {id: ctre.canivore, category: electrical, name: CANivore USB to CAN FD adapter, manufacturer: CTR Electronics,
+      datasheet_url: 'https://ctre.download/files/user-manual/CANivore%20User''s%20Guide.pdf', sources: {s1: {url: 'https://ctre.download/files/user-manual/CANivore%20User''s%20Guide.pdf',
+          kind: manual, retrieved: 2026-12-25}, s2: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-1',
+          kind: third_party, retrieved: 2026-12-25}, s1m: {url: 'https://ctre.download/files/user-manual/CANivore%20User''s%20Guide.pdf',
+          kind: manual, retrieved: 2026-12-25, note: mechanical drawing}}, values: {length: {value: 2.17, unit: in, status: manufacturer_verified,
+          source: s1}, width: {value: 1.55, unit: in, status: manufacturer_verified, source: s1}, height: {value: 0.76, unit: in, status: manufacturer_verified,
+          source: s1}, mass: {value: 32.89, unit: g, status: manufacturer_verified, source: s1}, supply_voltage_min: {value: 5.2, unit: V,
+          status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 28, unit: V, status: manufacturer_verified, source: s1}},
+      interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {value: 1.6, unit: in, status: manufacturer_verified,
+              source: s1}, spacing_y: {value: 0.9, unit: in, status: manufacturer_verified, source: s1}, hole_diameter: {value: 0.129,
+              unit: in, status: manufacturer_verified, source: s1}, diagonal: {value: +x-y, unit: text, status: manufacturer_verified,
+              source: s1m, note: 'X along the length, seen from the label'}, screw_seat_height: {value: 0.405, unit: in, status: manufacturer_verified,
+              source: s1m, note: height of the counterbore floor above the base}}, count: 2, hole: '#4 clearance'}], options: [{name: 21-678682},
+        {name: WCP-1522}], unknown: [public_step_link, price], notes: 2027 legality PROVISIONAL until the game manual is published at
+        Kickoff (2027-01-09). FIRST says it may add buses in 2027 only; from 2028 all buses must start at Systemcore (s2).}, {id: ctre.candi,
+      category: sensor, name: CANdi digital input adapter, manufacturer: CTR Electronics, datasheet_url: 'https://ctre.download/files/user-manual/CANdi%20User''s%20Guide.pdf',
       sources: {s1: {url: 'https://ctre.download/files/user-manual/CANdi%20User''s%20Guide.pdf', kind: manual, retrieved: 2026-12-25}},
       values: {length: {value: 2.43, unit: in, status: manufacturer_verified, source: s1}, width: {value: 1.04, unit: in, status: manufacturer_verified,
           source: s1, note: drawing; table 1.05}, height: {value: 0.74, unit: in, status: manufacturer_verified, source: s1, note: drawing
@@ -446,56 +492,60 @@
       product_url: 'https://www.revrobotics.com/rev-11-1271/', cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1271.STEP',
       datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1271-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1271/',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1271-DR.pdf', kind: drawing,
-          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1271.STEP', kind: cad, retrieved: 2026-12-25}},
-      values: {length: {value: 57.4, unit: mm, status: manufacturer_verified, source: s2, note: overall}, width_across_ears: {value: 61.1,
-          unit: mm, status: manufacturer_verified, source: s2}, width: {value: 49.8, unit: mm, status: manufacturer_verified, source: s2},
-        body_thickness: {value: 13.3, unit: mm, status: manufacturer_verified, source: s2}, total_thickness: {value: 15.3, unit: mm,
-          status: manufacturer_verified, source: s2, note: CAD 15.83}, mounting_face_offset: {value: 2.0, unit: mm, status: manufacturer_verified,
-          source: s2}, bore_hex: {value: 0.5, unit: in, status: manufacturer_verified, source: s2, note: drawn as 12.8 mm across flats},
-        bearing_clearance_diameter: {value: 31.1, unit: mm, status: manufacturer_verified, source: s2, note: clears a flanged 1/2 in
-            hex bearing}, mass: {value: 23.0, unit: g, status: manufacturer_verified, source: s1}, resolution_absolute: {value: 10,
-          unit: bit, status: manufacturer_verified, source: s1}, pwm_period: {value: 1025, unit: us, status: manufacturer_verified,
-          source: s1}, quadrature_cpr: {value: 2048, unit: cycles/rev, status: manufacturer_verified, source: s1}, speed_max: {value: 10000,
-          unit: rpm, status: manufacturer_verified, source: s1}}, interfaces: [{name: ear_slots, kind: slot_pair, values: {spacing: {
-              value: 50.8, unit: mm, status: manufacturer_verified, source: s2, note: 2.00 in}, slot_width: {value: 5.0, unit: mm, status: manufacturer_verified,
-              source: s2, note: '#10 clearance'}, radius_inner: {value: 22.9, unit: mm, status: measured_from_cad, source: s3}, radius_outer: {
-              value: 25.4, unit: mm, status: measured_from_cad, source: s3}, angle_from_body_axis: {value: 129.0, unit: deg, status: measured_from_cad,
-              source: s3, note: slot line angle from the direction in which the connector body points}}, count: 2, hole: 'radial slot,
-            5.0 mm wide'}, {name: bore, kind: hex_bore, values: {across_flats: {value: 0.5, unit: in, status: manufacturer_verified,
-              source: s2}}}], options: [{name: 'insert set REV-25-1870: 3/8 in hex, 5 mm hex, 1/4 in round'}], prices: [{value: 40.8,
-          currency: USD, source: s1, retrieved: 2026-12-25, note: sale price; list 48}], unknown: [center_of_mass, shaft_axial_retention],
-      notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Same mounting as V2, different PWM
-        constants: software must know which version is fitted.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-1271.STEP',
-          bytes: 10017537, sha256: acc7a6237c6583e84aab159a47eadb784e03969e6e8cd095ed5c99a4565159dd, name: REV-11-1271.STEP}]}, {id: rev.through-bore-encoder-v2,
-      category: encoder, name: Through Bore Encoder V2, manufacturer: REV Robotics, part_number: REV-11-3174, product_url: 'https://www.revrobotics.com/rev-11-3174/',
-      cad_url: 'https://www.revrobotics.com/content/cad/REV-11-3174.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-3174-DR.pdf',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-11-3174/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-3174-DR.pdf',
-          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-3174.STEP', kind: cad, retrieved: 2026-12-25}},
-      values: {length: {value: 57.5, unit: mm, status: manufacturer_verified, source: s2, note: overall}, width_across_ears: {value: 61.3,
-          unit: mm, status: manufacturer_verified, source: s2}, width: {value: 50.0, unit: mm, status: manufacturer_verified, source: s2},
-        body_thickness: {value: 13.3, unit: mm, status: manufacturer_verified, source: s2}, total_thickness: {value: 15.3, unit: mm,
-          status: manufacturer_verified, source: s2, note: CAD 15.8}, mounting_face_offset: {value: 2.0, unit: mm, status: manufacturer_verified,
-          source: s2}, bore_hex: {value: 0.5, unit: in, status: manufacturer_verified, source: s2, note: drawn as 12.8 mm across flats},
-        bearing_clearance_diameter: {value: 31.1, unit: mm, status: manufacturer_verified, source: s2, note: clears a flanged 1/2 in
-            hex bearing}, mass: {value: 23.0, unit: g, status: manufacturer_verified, source: s1}, resolution_absolute: {value: 12,
-          unit: bit, status: manufacturer_verified, source: s1}, pwm_period: {value: 1000, unit: us, status: manufacturer_verified,
-          source: s1, note: pulse 3.884 to 998.06}, accuracy: {value: 0.5, unit: deg, status: manufacturer_verified, source: s1, note: plus
-            or minus}, supply_voltage_min: {value: 3.3, unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 5,
-          unit: V, status: manufacturer_verified, source: s1}}, interfaces: [{name: ear_slots, kind: slot_pair, values: {spacing: {
-              value: 50.8, unit: mm, status: manufacturer_verified, source: s2, note: 2.00 in}, slot_width: {value: 5.0, unit: mm, status: manufacturer_verified,
-              source: s2, note: '#10 clearance'}, radius_inner: {value: 22.9, unit: mm, status: measured_from_cad, source: s3}, radius_outer: {
-              value: 25.4, unit: mm, status: measured_from_cad, source: s3}, angle_from_body_axis: {value: 129.0, unit: deg, status: measured_from_cad,
-              source: s3, note: slot line angle from the direction in which the connector body points}}, count: 2, hole: 'radial slot,
-            5.0 mm wide'}, {name: bore, kind: hex_bore, values: {across_flats: {value: 0.5, unit: in, status: manufacturer_verified,
-              source: s2}}}], options: [{name: 'insert set REV-25-1870: 3/8 in hex, 5 mm hex, 1/4 in round'}], prices: [{value: 48.0,
-          currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [center_of_mass, shaft_axial_retention], notes: '2027 legality
-        PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Works from the 3.3 V SmartIO supply. JST-PH 6-pin connector:
-        Systemcore needs an adapter cable to Molex SL.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-3174.STEP',
-          bytes: 8734084, sha256: 490326709804084203ff0ba589bfd7ccdd6ae40da414feeb4b9d4d6bf557d039, name: REV-11-3174.STEP}]}, {id: rev.maxspline-encoder,
-      category: encoder, name: MAXSpline Encoder, manufacturer: REV Robotics, part_number: REV-11-9008, product_url: 'https://www.revrobotics.com/rev-11-9008/',
-      cad_url: 'https://www.revrobotics.com/content/cad/REV-11-9008.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-9008-DR.pdf',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-11-9008/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-9008-DR.pdf',
-          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-9008.STEP', kind: cad, retrieved: 2026-12-25}},
+          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1271.STEP', kind: cad, retrieved: 2026-12-25},
+        cadw: {url: 'https://www.revrobotics.com/content/cad/REV-11-1271.STEP', kind: cad, retrieved: 2026-12-25}}, values: {length: {
+          value: 57.4, unit: mm, status: manufacturer_verified, source: s2, note: overall}, width_across_ears: {value: 61.1, unit: mm,
+          status: manufacturer_verified, source: s2}, width: {value: 49.8, unit: mm, status: manufacturer_verified, source: s2}, body_thickness: {
+          value: 13.3, unit: mm, status: manufacturer_verified, source: s2}, total_thickness: {value: 15.3, unit: mm, status: manufacturer_verified,
+          source: s2, note: CAD 15.83}, mounting_face_offset: {value: 2.0, unit: mm, status: manufacturer_verified, source: s2}, bore_hex: {
+          value: 0.5, unit: in, status: manufacturer_verified, source: s2, note: drawn as 12.8 mm across flats}, bearing_clearance_diameter: {
+          value: 31.1, unit: mm, status: manufacturer_verified, source: s2, note: clears a flanged 1/2 in hex bearing}, mass: {value: 23.0,
+          unit: g, status: manufacturer_verified, source: s1}, resolution_absolute: {value: 10, unit: bit, status: manufacturer_verified,
+          source: s1}, pwm_period: {value: 1025, unit: us, status: manufacturer_verified, source: s1}, quadrature_cpr: {value: 2048,
+          unit: cycles/rev, status: manufacturer_verified, source: s1}, speed_max: {value: 10000, unit: rpm, status: manufacturer_verified,
+          source: s1}, body_width: {value: 27.57, unit: mm, status: measured_from_cad, source: cadw, note: cover without the ears}},
+      interfaces: [{name: ear_slots, kind: slot_pair, values: {spacing: {value: 50.8, unit: mm, status: manufacturer_verified, source: s2,
+              note: 2.00 in}, slot_width: {value: 5.0, unit: mm, status: manufacturer_verified, source: s2, note: '#10 clearance'},
+            radius_inner: {value: 22.9, unit: mm, status: measured_from_cad, source: s3}, radius_outer: {value: 25.4, unit: mm, status: measured_from_cad,
+              source: s3}, angle_from_body_axis: {value: 129.0, unit: deg, status: measured_from_cad, source: s3, note: slot line angle
+                from the direction in which the connector body points}}, count: 2, hole: 'radial slot, 5.0 mm wide'}, {name: bore, kind: hex_bore,
+          values: {across_flats: {value: 0.5, unit: in, status: manufacturer_verified, source: s2}}}], options: [{name: 'insert set
+            REV-25-1870: 3/8 in hex, 5 mm hex, 1/4 in round'}], prices: [{value: 40.8, currency: USD, source: s1, retrieved: 2026-12-25,
+          note: sale price; list 48}], unknown: [center_of_mass, shaft_axial_retention], notes: '2027 legality PROVISIONAL until the
+        game manual is published at Kickoff (2027-01-09). Same mounting as V2, different PWM constants: software must know which version
+        is fitted.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-1271.STEP', bytes: 10017537, sha256: acc7a6237c6583e84aab159a47eadb784e03969e6e8cd095ed5c99a4565159dd,
+          name: REV-11-1271.STEP}]}, {id: rev.through-bore-encoder-v2, category: encoder, name: Through Bore Encoder V2, manufacturer: REV
+        Robotics, part_number: REV-11-3174, product_url: 'https://www.revrobotics.com/rev-11-3174/', cad_url: 'https://www.revrobotics.com/content/cad/REV-11-3174.STEP',
+      datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-3174-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-3174/',
+          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-3174-DR.pdf', kind: drawing,
+          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-3174.STEP', kind: cad, retrieved: 2026-12-25},
+        cadw: {url: 'https://www.revrobotics.com/content/cad/REV-11-3174.STEP', kind: cad, retrieved: 2026-12-25}}, values: {length: {
+          value: 57.5, unit: mm, status: manufacturer_verified, source: s2, note: overall}, width_across_ears: {value: 61.3, unit: mm,
+          status: manufacturer_verified, source: s2}, width: {value: 50.0, unit: mm, status: manufacturer_verified, source: s2}, body_thickness: {
+          value: 13.3, unit: mm, status: manufacturer_verified, source: s2}, total_thickness: {value: 15.3, unit: mm, status: manufacturer_verified,
+          source: s2, note: CAD 15.8}, mounting_face_offset: {value: 2.0, unit: mm, status: manufacturer_verified, source: s2}, bore_hex: {
+          value: 0.5, unit: in, status: manufacturer_verified, source: s2, note: drawn as 12.8 mm across flats}, bearing_clearance_diameter: {
+          value: 31.1, unit: mm, status: manufacturer_verified, source: s2, note: clears a flanged 1/2 in hex bearing}, mass: {value: 23.0,
+          unit: g, status: manufacturer_verified, source: s1}, resolution_absolute: {value: 12, unit: bit, status: manufacturer_verified,
+          source: s1}, pwm_period: {value: 1000, unit: us, status: manufacturer_verified, source: s1, note: pulse 3.884 to 998.06},
+        accuracy: {value: 0.5, unit: deg, status: manufacturer_verified, source: s1, note: plus or minus}, supply_voltage_min: {value: 3.3,
+          unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 5, unit: V, status: manufacturer_verified,
+          source: s1}, body_width: {value: 27.57, unit: mm, status: measured_from_cad, source: cadw, note: cover without the ears}},
+      interfaces: [{name: ear_slots, kind: slot_pair, values: {spacing: {value: 50.8, unit: mm, status: manufacturer_verified, source: s2,
+              note: 2.00 in}, slot_width: {value: 5.0, unit: mm, status: manufacturer_verified, source: s2, note: '#10 clearance'},
+            radius_inner: {value: 22.9, unit: mm, status: measured_from_cad, source: s3}, radius_outer: {value: 25.4, unit: mm, status: measured_from_cad,
+              source: s3}, angle_from_body_axis: {value: 129.0, unit: deg, status: measured_from_cad, source: s3, note: slot line angle
+                from the direction in which the connector body points}}, count: 2, hole: 'radial slot, 5.0 mm wide'}, {name: bore, kind: hex_bore,
+          values: {across_flats: {value: 0.5, unit: in, status: manufacturer_verified, source: s2}}}], options: [{name: 'insert set
+            REV-25-1870: 3/8 in hex, 5 mm hex, 1/4 in round'}], prices: [{value: 48.0, currency: USD, source: s1, retrieved: 2026-12-25}],
+      unknown: [center_of_mass, shaft_axial_retention], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
+        (2027-01-09). Works from the 3.3 V SmartIO supply. JST-PH 6-pin connector: Systemcore needs an adapter cable to Molex SL.',
+      cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-3174.STEP', bytes: 8734084, sha256: 490326709804084203ff0ba589bfd7ccdd6ae40da414feeb4b9d4d6bf557d039,
+          name: REV-11-3174.STEP}]}, {id: rev.maxspline-encoder, category: encoder, name: MAXSpline Encoder, manufacturer: REV Robotics,
+      part_number: REV-11-9008, product_url: 'https://www.revrobotics.com/rev-11-9008/', cad_url: 'https://www.revrobotics.com/content/cad/REV-11-9008.STEP',
+      datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-9008-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-9008/',
+          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-9008-DR.pdf', kind: drawing,
+          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-9008.STEP', kind: cad, retrieved: 2026-12-25}},
       values: {length: {value: 107.5, unit: mm, status: manufacturer_verified, source: s2}, width: {value: 49.7, unit: mm, status: manufacturer_verified,
           source: s2, note: product page says 50.8}, height: {value: 15.9, unit: mm, status: manufacturer_verified, source: s2, note: CAD
             16.0}, mass: {value: 75, unit: g, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount, kind: grid_holes,
@@ -525,12 +575,15 @@
       category: sensor, name: Touch Sensor (mechanical limit switch), manufacturer: REV Robotics, part_number: REV-31-1425, product_url: 'https://www.revrobotics.com/rev-31-1425/',
       cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1425/',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-31-1425-DR.pdf', kind: drawing,
-          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', kind: cad, retrieved: 2026-12-25}},
-      values: {length: {value: 46.0, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 15.0, unit: mm, status: manufacturer_verified,
-          source: s1}, height: {value: 14.0, unit: mm, status: manufacturer_verified, source: s1, note: CAD 15.9 with the plunger}},
-      interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: manufacturer_verified, source: s1},
-            offset_x: {value: 0, unit: mm, status: measured_from_cad, source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad,
-              source: s3}}, count: 2, hole: M3 clearance}], prices: [{value: 8.75, currency: USD, source: s1, retrieved: 2026-12-25}],
+          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', kind: cad, retrieved: 2026-12-25},
+        cadw: {url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', kind: cad, retrieved: 2026-12-25}}, values: {length: {
+          value: 46.0, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 15.0, unit: mm, status: manufacturer_verified,
+          source: s1}, height: {value: 14.0, unit: mm, status: manufacturer_verified, source: s1, note: CAD 15.9 with the plunger},
+        plunger_offset_x: {value: -5.57, unit: mm, status: measured_from_cad, source: cadw, note: from the middle of the body; the connector
+            faces +X}}, interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: manufacturer_verified,
+              source: s1}, offset_x: {value: 0, unit: mm, status: measured_from_cad, source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad,
+              source: s3}, hole_diameter: {value: 3.4, unit: mm, status: measured_from_cad, source: cadw, note: 'tapered: 3.40 at the
+                base, 3.92 at the top'}}, count: 2, hole: M3 clearance}], prices: [{value: 8.75, currency: USD, source: s1, retrieved: 2026-12-25}],
       unknown: [mass, plunger_travel, actuation_force], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
         (2027-01-09). A hard stop must take the load, not the switch.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP',
           bytes: 2807654, sha256: 7791adf5807288e7274d4f3633adb187838fc00ed15459d9a430afa4eb69d4b2, name: REV-31-1425.STEP}]}, {id: rev.color-sensor-v3,
@@ -572,15 +625,21 @@
       name: LaserCAN distance sensor (bare board), manufacturer: Grapple Robotics, product_url: 'https://github.com/GrappleRobotics/LaserCAN',
       cad_url: 'https://raw.githubusercontent.com/GrappleRobotics/LaserCAN/HEAD/LaserCAN-Board/LaserCAN-Rev4-Board.step', sources: {
         s1: {url: 'https://github.com/GrappleRobotics/LaserCAN', kind: drawing, retrieved: 2026-12-25}, s2: {url: 'https://raw.githubusercontent.com/GrappleRobotics/LaserCAN/HEAD/LaserCAN-Board/LaserCAN-Rev4-Board.step',
-          kind: cad, retrieved: 2026-12-25}}, values: {length: {value: 25.0, unit: mm, status: measured_from_cad, source: s2, note: Rev3
-            drawing agrees}, width: {value: 25.0, unit: mm, status: measured_from_cad, source: s2}, height: {value: 5.2, unit: mm, status: measured_from_cad,
-          source: s2, note: 'Rev4 board with parts, no case or cable'}}, interfaces: [{name: mount, kind: diagonal_hole_pair, values: {
-            spacing_x: {value: 18.0, unit: mm, status: measured_from_cad, source: s2, note: hole centres 3.50 mm from the edges}, spacing_y: {
-              value: 18.0, unit: mm, status: measured_from_cad, source: s2}, hole_diameter: {value: 3.2, unit: mm, status: measured_from_cad,
-              source: s2}, diagonal: {value: +x-y, unit: text, status: measured_from_cad, source: s2}}, count: 2, hole: M3 clearance}],
-      unknown: [case_dimensions, mass, price, systemcore_library_support], notes: 2027 legality PROVISIONAL until the game manual is
-        published at Kickoff (2027-01-09). The vendor documentation site could not be reached.}, {id: adafruit.beam-break-5mm, category: sensor,
-      name: 'IR break-beam sensor, 5 mm LEDs', manufacturer: Adafruit, part_number: '2168', product_url: 'https://www.adafruit.com/product/2168',
+          kind: cad, retrieved: 2026-12-25}, can: {url: 'https://docs.thethriftybot.com/lasercan/getting-started', kind: manual, retrieved: 2026-12-25},
+        ttb: {url: 'https://docs.thethriftybot.com/lasercan/mechanical-interface', kind: manual, retrieved: 2026-12-25, note: drawing
+            TTB-0112/113}}, values: {length: {value: 25.0, unit: mm, status: measured_from_cad, source: s2, note: Rev3 drawing agrees},
+        width: {value: 25.0, unit: mm, status: measured_from_cad, source: s2}, height: {value: 5.2, unit: mm, status: measured_from_cad,
+          source: s2, note: 'Rev4 board with parts, no case or cable'}, uses_can: {value: true, unit: '', status: manufacturer_verified,
+          source: can, note: needs its own CAN id}, mass: {value: 0.12, unit: lb, status: manufacturer_verified, source: ttb, note: 'from
+            the drawing of the version with a case; looks high, so weigh one'}, case_hole_spacing: {value: 1.5, unit: in, status: manufacturer_verified,
+          source: ttb, note: 'version with a case: two holes on the centreline'}, case_hole_diameter: {value: 0.198, unit: in, status: manufacturer_verified,
+          source: ttb}, case_height: {value: 0.438, unit: in, status: manufacturer_verified, source: ttb}}, interfaces: [{name: mount,
+          kind: diagonal_hole_pair, values: {spacing_x: {value: 18.0, unit: mm, status: measured_from_cad, source: s2, note: hole centres
+                3.50 mm from the edges}, spacing_y: {value: 18.0, unit: mm, status: measured_from_cad, source: s2}, hole_diameter: {
+              value: 3.2, unit: mm, status: measured_from_cad, source: s2}, diagonal: {value: +x-y, unit: text, status: measured_from_cad,
+              source: s2}}, count: 2, hole: M3 clearance}], unknown: [price, systemcore_library_support], notes: 2027 legality PROVISIONAL
+        until the game manual is published at Kickoff (2027-01-09). The vendor documentation site could not be reached.}, {id: adafruit.beam-break-5mm,
+      category: sensor, name: 'IR break-beam sensor, 5 mm LEDs', manufacturer: Adafruit, part_number: '2168', product_url: 'https://www.adafruit.com/product/2168',
       sources: {s1: {url: 'https://www.adafruit.com/product/2168', kind: product_page, retrieved: 2026-12-25}}, values: {range_max: {
           value: 50, unit: cm, status: manufacturer_verified, source: s1}, supply_voltage_min: {value: 3.3, unit: V, status: manufacturer_verified,
           source: s1}, supply_voltage_max: {value: 5.5, unit: V, status: manufacturer_verified, source: s1, note: 5 V recommended for
@@ -790,4 +849,17 @@
           note: Royal Excelene 120 (s2)}, bend_radius_min: {value: 1.92, unit: in, status: estimated, source: s3, note: '6 x 0.32 in;
             the 6 x OD rule is printed for another maker''s 6 AWG, 259-strand welding cable'}}, options: [{name: red}, {name: black}],
       unknown: [ampacity_short_duration], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09).
-        2026 rule R609 (s4): 6 AWG or thicker from the battery through the breaker to the distribution device.'}]}
+        2026 rule R609 (s4): 6 AWG or thicker from the battery through the breaker to the distribution device.'}, {id: ni.roborio-2,
+      category: electrical, name: NI roboRIO 2.0, manufacturer: NI, part_number: am-3000a, product_url: 'https://andymark.com/am-3000a',
+      datasheet_url: 'https://www.ni.com/docs/en-US/bundle/roborio-20-specs/page/specs.html', sources: {s1: {url: 'https://www.ni.com/docs/en-US/bundle/roborio-20-specs/page/specs.html',
+          kind: datasheet, retrieved: 2026-12-25}, dr: {url: 'https://docs-be.ni.com/bundle/roborio-20-umanual/page/GUID-3B89C86B-ECC4-4885-9B70-48D9F0A64FA5-a5.svg?_LANG=enus',
+          kind: drawing, retrieved: 2026-12-25, note: 'underside, figure 4'}, am: {url: 'https://andymark.com/am-3000a', kind: product_page,
+          retrieved: 2026-12-25}}, values: {length: {value: 14.6, unit: cm, status: manufacturer_verified, source: s1}, width: {value: 14.3,
+          unit: cm, status: manufacturer_verified, source: s1}, height: {value: 3.5, unit: cm, status: manufacturer_verified, source: s1},
+        mass: {value: 335, unit: g, status: manufacturer_verified, source: s1}, supply_voltage_min: {value: 7, unit: V, status: manufacturer_verified,
+          source: s1}, supply_voltage_max: {value: 16, unit: V, status: manufacturer_verified, source: s1}, power_max: {value: 45, unit: W,
+          status: manufacturer_verified, source: s1}}, interfaces: [{name: mount, kind: rectangular_hole_pattern, values: {spacing_x: {
+              value: 101.6, unit: mm, status: manufacturer_verified, source: dr}, spacing_y: {value: 127.0, unit: mm, status: manufacturer_verified,
+              source: dr}}, count: 4, hole: 4-40 threaded inserts in the underside}], prices: [{value: 399.0, currency: USD, source: am,
+          retrieved: 2026-12-25}], unknown: [center_of_mass, cad], notes: For robots built to the 2025 and 2026 rules. The seller states
+        that it will not be used in competition for the 2027 season; Systemcore replaces it.}]}

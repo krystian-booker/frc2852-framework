@@ -30,6 +30,7 @@ from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Face, Hole, HolePattern, Interface, Port, Zone
 from frccad.core.part import LOD, MassProperties, Representation
 from frccad.parts.bought import BoughtPart
+from frccad.units import to_internal
 from frccad.values import MissingDataError, Sourced, Status
 
 if TYPE_CHECKING:
@@ -218,6 +219,9 @@ class Device(FromMakersFile):
         def get(name: str) -> Sourced:
             return interface_value(self.component, record.name, name)
 
+        if record.kind == "hole_list":
+            value = record.values["positions"]
+            return [(to_internal(x, value.unit), to_internal(y, value.unit)) for x, y in _points(value.value)]
         if record.kind == "hole_row":
             half = get("spacing").require(f"{record.name}.spacing", self.component_id) / 2
             x0 = self._or_guess(get("offset_x"), 0.0, "where the hole row sits along the part")
@@ -253,7 +257,11 @@ class Device(FromMakersFile):
         return body - drill
 
 
-_MOUNTS = ("rectangular_hole_pattern", "diagonal_hole_pair", "hole_row")
+_MOUNTS = ("rectangular_hole_pattern", "diagonal_hole_pair", "hole_row", "hole_list")
+
+
+def _points(value: Any) -> list[tuple[float, float]]:
+    return [(float(x), float(y)) for x, y in value]
 
 
 def _is_mount(kind: str) -> bool:
@@ -457,12 +465,17 @@ class MainBreaker(Device):
         return out
 
     def ports(self) -> Iterable[Interface]:
+        """Where each cable leaves the breaker, in line with its stud. The studs are on opposite corners."""
         length, _, _ = self.size()
         z = self.dim("base_thickness")
-        note = "drawn at the ends; stud positions are not in the catalog"
-        for name, way in (("battery_stud", "-X"), ("load_stud", "+X")):
-            x = length / 2 if way == "+X" else -length / 2
-            yield self._port(name, (x, 0, z), way, "1/4-28 stud", wire_awg=6, note=note)
+        studs = interface_record(self.component, "terminals").values["stud_positions"]
+        for (x, y), (name, way) in zip(
+            sorted(_points(studs.value)), (("battery_stud", "-X"), ("load_stud", "+X")), strict=True
+        ):
+            note = f"the stud is {length / 2 - abs(x):.1f} mm in from this end"
+            yield self._port(
+                name, (length / 2 if x > 0 else -length / 2, y, z), way, "1/4-28 stud", wire_awg=6, note=note
+            )
 
     def model(self) -> Body:
         from build123d import Box, Pos
@@ -513,7 +526,10 @@ class BatteryConnector(Device):
 
 @dataclass(eq=False, kw_only=True)
 class SignalLight(BoughtPart):
-    """The robot signal light. The catalog has no dimensions, so measure yours and pass all three."""
+    """The robot signal light. Pass sizes that you measured yourself to replace the catalog's.
+
+    ``mount`` is the hole in a panel. ``behind`` is the room its body and terminals need under the panel.
+    """
 
     component_id: str = "rockwell.855pb-b12me522"
     diameter: float | None = None
@@ -522,9 +538,7 @@ class SignalLight(BoughtPart):
 
     def _need(self, name: str) -> float:
         value = getattr(self, name)
-        if value is None:
-            raise MissingDataError(f"{name} (measure your light and pass {name}=...)", "robot signal light")
-        return value
+        return self.dim(name) if value is None else value
 
     def interfaces(self) -> Mapping[str, Interface]:
         d, h = self._need("diameter"), self._need("height")
@@ -532,7 +546,11 @@ class SignalLight(BoughtPart):
         return {
             "mount": Interface("mount", Frame.looking((0, 0, 0), "-Z", "+X"), HolePattern(((0, 0),), hole)),
             "top": Interface("top", Frame.at(z=h), Face(d, d)),
-        }
+            "behind": Interface(
+                "behind", Frame.looking((0, 0, 0), "-Z", "+X"),
+                Zone((d, d, self.dim("depth_behind_panel")), "the light's body, terminals and wires"),
+            ),
+        }  # fmt: skip
 
     def model(self) -> Body:
         from build123d import Cylinder, Pos
