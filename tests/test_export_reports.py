@@ -19,6 +19,7 @@ from frccad.core.part import Mirrored
 from frccad.export.reports import Need, procurement_report, substitutes, write_reports
 from frccad.inventory import Inventory, Item, Rank
 from frccad.parts.bought import BoughtPart
+from frccad.parts.elevator import ConnectingLink, Turnbuckle
 from frccad.parts.fasteners import Screw
 from frccad.parts.stock import Plate, RectTube
 from frccad.units import inch
@@ -305,6 +306,25 @@ def test_rolls_are_not_pieces():
     assert none.need is Need.BUY
     assert "8.44 m needed in all" in none.why
     assert counted.cost_to_buy().low == {}
+
+
+def test_connecting_links_and_turnbuckles_are_pieces_and_chain_is_not():
+    """They are filed with the chain. The links come five to a pack, REV-41-1366-PK5, for 6.00 USD."""
+    links = [ConnectingLink() for _ in range(8)]
+    report = procurement_report(
+        design(*links, Turnbuckle(), Turnbuckle()),
+        inventory=shelf("available_to_purchase", component_id="rev.25-chain"),
+    )
+    by_name = {line.name: line for line in report.lines}
+    link, buckle = by_name["#25 connecting link"], by_name["#25 Chain Turnbuckle"]
+    assert (link.needed, link.missing, link.order_number) == (8, 8, "REV-41-1366-PK5")
+    assert link.to_dict()["packs_to_buy"] == 2
+    assert report.cost_to_buy().low["USD"] >= 12.0
+    assert buckle.needed == 2
+    assert not any("sold by length" in line.why for line in report.lines)
+    [roll] = procurement_report(robot(1, "rev.25-chain"), inventory=Inventory()).lines
+    assert roll.needed is None
+    assert "sold by length" in roll.why
 
 
 def test_the_teams_price_for_one_piece_fills_a_pack():
