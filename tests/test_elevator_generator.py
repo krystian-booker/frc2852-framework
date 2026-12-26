@@ -1,18 +1,21 @@
 """The elevator generator: hand calculations, geometry at every height, planted faults, the demonstration."""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Joint, Node, Ref
+from frccad.core.features import MadePart
 from frccad.core.frames import Frame
 from frccad.core.geometry import mesh
 from frccad.design import Design, load_design
+from frccad.export.bom import build_bom
 from frccad.generators import elevator as made
 from frccad.generators.elevator import Lift, bearing_blocks, elevator, slide, stage
-from frccad.parts.elevator import ChainTab, ConnectingLink, ElevatorBlock, StopPuck, Turnbuckle
+from frccad.parts.elevator import ChainTab, ConnectingLink, ElevatorBlock, LiftChain, StopPuck, Turnbuckle
 from frccad.parts.stock import RectTube
 from frccad.units import inch
 
@@ -235,7 +238,70 @@ def test_the_chain_is_cut_to_whole_links_that_a_connecting_link_can_join(travel)
     assert all(n % 2 == 1 for pieces in lift.strands.values() for n in pieces)
 
 
+def test_the_papers_say_how_long_to_cut_each_chain(two) -> None:
+    """In links and in inches, in the notes of the design and on the buying list."""
+    robot, lift = two
+    (drive,), (over, under) = lift.strands["drive_chain"], lift.strands["cascade_chain"]
+    loop = inside(robot, "elevator_fixed").nodes["drive_chain"].item
+    assert isinstance(loop, LiftChain)
+    assert drive == loop.links - 8 - 8 - 3  # a tab, a turnbuckle and three connecting links
+    notes = " ".join(robot.notes)
+    assert (
+        f"elevator: cut the drive chain to {drive} links ({drive / 4:g} in, {drive * 6.35:.0f} mm)" in notes
+    )
+    assert f"cut the cascade chain to {over} links ({over / 4:g} in" in notes
+    assert f" and {under} links ({under / 4:g} in" in notes
+    assert f"the cascade piece of {over} links goes over the top sprocket" in notes
+    lines = {line.name: line for line in build_bom(robot).lines if line.component_id == "ansi.25-chain"}
+    for name, pieces in ((f"cut to {drive} links", [drive]), (f"cut to {over} links", [over, under])):
+        (line,) = [line for text, line in lines.items() if name in text]
+        assert f"{sum(pieces) * PITCH / 1000:.2f} m in all" in " ".join(line.notes)
+        assert line.unit_mass.value == pytest.approx(sum(pieces) * PITCH / 304.8 * 0.09 * 0.45359, rel=1e-3)
+
+
+def test_a_chain_that_nobody_measured_says_so(two) -> None:
+    chain = inside(two[0], "elevator_fixed").nodes["drive_chain"].item
+    assert isinstance(chain, LiftChain)
+    loop = replace(chain, pieces=())
+    assert loop.description == f"#25 chain, loop of {chain.links} links, length to cut unknown"
+
+
 # The whole thing, and faults that must be found -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("stages", [1, 2])
+def test_nothing_hangs_below_the_uprights_as_it_comes(stages) -> None:
+    robot = Assembly("test")
+    lift = elevator(robot, width=inch(20), travel=800, carried_kg=5, seconds=1.2, stages=stages)
+    lowest = min(p.frame.point(tuple(v))[2] for p in robot.parts() for v in mesh(p.part).vertices)
+    assert lowest == pytest.approx(0, abs=0.01)
+    assert "gearbox plate reaches" not in " ".join(lift.notes)
+
+
+def test_an_elevator_without_legs_says_how_far_its_gearbox_hangs_down() -> None:
+    robot, lift = build(stages=1, legs=0)
+    plate = next(p for p in robot.parts() if p.path == "elevator_fixed/gearbox_plate")
+    low = min(plate.frame.point(tuple(v))[2] for v in mesh(plate.part).vertices) - inch(2)
+    assert low < -10
+    assert f"the gearbox plate reaches {-low:.0f} mm below the lower end of the uprights" in " ".join(
+        lift.notes
+    )
+
+
+def test_two_elevators_that_differ_share_no_name() -> None:
+    """Nobody may make the upright of one in place of the upright of the other."""
+    robot = Assembly("two lifts")
+    job = {"carried_kg": 5, "seconds": 1, "motors": ["rev.neo-vortex"]}
+    elevator(robot, width=406, travel=400, name="scorer", **job)
+    elevator(robot, width=381, travel=300, name="rear_lift", stages=1, at=Frame.at(x=400), **job)
+    assert errors(robot, "manufacturing.part-names") == []
+    made_here = [p.part for p in robot.parts() if isinstance(p.part, MadePart)]
+    assert {"Scorer fixed upright", "Rear lift fixed upright", "Rear lift gearbox plate"} <= {
+        part.description for part in made_here
+    }
+    numbers = {part.part_id for part in made_here if part.part_id}
+    assert {"SCORER-11", "REAR_LIFT-11"} <= numbers
+    assert not any(number.startswith("ELV") for number in numbers)
 
 
 @pytest.mark.parametrize(
