@@ -45,6 +45,7 @@ from frccad.rules import load_season
 from frccad.rules.robot import Circuit
 from frccad.units import inch, to_inch
 
+WIDTH = 27.5  # inches. In a narrower frame a CAN wire crosses the space for the wires of the hub
 MAST_Y = -5.5
 PLUG_TOP = 5.5  # mm from a Systemcore socket to the top of its rim. How far a plug stands above is unknown
 RJ45_PLUG = inch(1.5)  # our allowance for a network plug and its boot: the maker does not publish it
@@ -65,6 +66,11 @@ def design(
 
     Until a season's manual is out, its bumpers are planning estimates and the boards are marked DO NOT CUT.
     """
+    if width < inch(WIDTH) - 0.01:
+        raise ValueError(
+            f"this layout needs a frame at least {WIDTH} in wide, not {to_inch(width):g} in: in a narrower "
+            "one the CAN wire of the back right module crosses the space for the wires of the hub"
+        )
     rules = BumperRules.from_season(load_season(season), allow_estimates=True)
     base = swerve_drivetrain(length=length, width=width, ratio=ratio, motor=motor, bumper_rules=rules)
     base.name = "demonstration drivetrain"

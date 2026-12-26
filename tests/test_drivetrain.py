@@ -21,6 +21,7 @@ from frccad.core.geometry import mesh
 from frccad.core.part import Mirrored
 from frccad.design import load_design
 from frccad.generators import bumpers as bumpers_module
+from frccad.generators import drive_wiring
 from frccad.generators import drivetrain as drivetrain_module
 from frccad.generators.bumpers import BumperRules, TeeNut, bumpers
 from frccad.generators.drivetrain import SwerveDrivetrain, perimeter_margin, swerve_drivetrain
@@ -31,6 +32,7 @@ from frccad.generators.electronics import (
     electronics_tray,
     fasten_devices,
     radio_mast,
+    where_in,
 )
 from frccad.generators.fastening import rivet
 from frccad.generators.sensor_mounts import sensor_bracket
@@ -716,8 +718,27 @@ def test_something_over_the_breaker_or_the_battery_is_reported():
 
 
 def test_a_frame_too_small_for_the_layout_is_refused():
-    with pytest.raises(ValueError, match="at least 27"):
+    with pytest.raises(ValueError, match="at least 27 in long and wide"):
         load_design("demo_drivetrain", {"length": "26in"})
+    with pytest.raises(ValueError, match=r"at least 27\.5 in wide"):
+        load_design("demo_drivetrain", {"width": "27in"})
+
+
+@pytest.mark.parametrize("size", [(27, 27), (27.25, 27.25), (27.25, 27.5)])
+def test_every_frame_near_that_size_can_have_the_panel_and_the_main_wires(size):
+    """Another robot takes these from ``generators.drive_wiring``, and copies nothing from a demonstration."""
+    base = swerve_drivetrain(length=inch(size[0]), width=inch(size[1]), ratio="L2", motor=VORTEX)
+    panel = drive_wiring.power_panel(base)
+    drive_wiring.systemcore_on_pan(base)
+    drive_wiring.battery_cables(base, panel)
+    drive_wiring.motor_leads(base, panel)
+    checks = ["geometry", "electrical", "fastening"]
+    report = validate(base, season=2026, circuits=base.circuits(), only=checks)
+    assert [f.message for f in report.findings(Severity.ERROR)] == []
+    [told] = [f.message for f in report.findings() if "main wires of 6 AWG" in f.message]
+    assert told.startswith("5 main wires")
+    y = where_in(base, drive_wiring.hub_channel(base, panel, "left", -3.4))[1]
+    assert y == pytest.approx(-3.4)
 
 
 # Power panel, device screws and cables ---------------------------------------------------------------------

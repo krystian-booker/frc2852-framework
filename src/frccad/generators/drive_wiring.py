@@ -10,8 +10,8 @@
     motor_leads(base, panel)               # 12 AWG from the eight SPARK Flex, each to its own channel
     cable(base, my_port, hub_channel(base, panel, "left", -3.4), gauge_awg=18, conductors=2, name="mine")
 
-This is one layout, worked out by hand for a frame of about 27 x 27.5 in with the battery in the middle, so
-use the functions together. ``designs/demo_drivetrain.py`` and ``designs/demo_robot.py`` do, and each adds its
+This is one layout, worked out by hand for a frame of 27 to 27.5 in with the battery in the middle, so use
+the functions together. ``designs/demo_drivetrain.py`` and ``designs/demo_robot.py`` do, and each adds its
 own mast and small wires. For another layout, use ``generators.electronics`` directly.
 
 **Channels in use.** ``motor_leads`` takes these Y positions of the hub, in inches: 2.2, 2.55, 2.9, -2.2,
@@ -33,7 +33,7 @@ from frccad.generators.fastening import fasten, rivet
 from frccad.parts.electrical import PDH, BatteryConnector, MainBreaker, Systemcore, Wire
 from frccad.units import inch, to_inch
 
-SMALLEST = (27.0, 27.5)  # length and width that this layout fits in
+SMALLEST = 27.0  # length and width that this layout fits in
 HUB_Y = -1.1  # middle of the hub: off centre, so that its battery cables have room to turn into it
 BREAKER = (-2.45, 5.42)
 PLUG = (2.64, 4.55)
@@ -60,11 +60,10 @@ def power_panel(base: SwerveDrivetrain) -> Node:
     It is an L. The long leg lies across both crossmembers, beside the battery. The hub is between the back
     crossmember and the back rail. The corners are cut away over a bumper screw and beside a module.
     """
-    if base.length < inch(SMALLEST[0]) - 0.01 or base.width < inch(SMALLEST[1]) - 0.01:
+    if min(base.length, base.width) < inch(SMALLEST) - 0.01:
         raise ValueError(
-            f"this layout needs a frame at least {SMALLEST[0]} in long and {SMALLEST[1]} in wide, not "
-            f"{to_inch(base.length):g} x {to_inch(base.width):g} in: the hub and its battery cables have to "
-            "fit between the modules"
+            f"this layout needs a frame at least {SMALLEST:g} in long and wide, not "
+            f"{to_inch(base.length):g} x {to_inch(base.width):g} in: the hub and its battery cables have to fit between the modules"
         )
     front, back = crossmembers(base)
     x, rail = back - 3.2, to_inch(-base.length / 2)
