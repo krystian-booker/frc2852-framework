@@ -2,9 +2,9 @@
 
 A student does what the paper says. So a sentence is written only when the model proves it: a hole that the
 screw really passes through, an end from which the part really goes on, a part that is really there in that
-step. Where the software cannot know, the sheet shows the picture, names the parts and the screws, and says to
-ask a mentor. ``tests/test_fab_sentences.py`` reads the sentences of every demonstration and compares them
-with the solids.
+step. It says what is so in that step, and never what will hold a part later. Where the software cannot know,
+the sheet shows the picture, names the parts and the screws, and says to ask a mentor.
+``tests/test_fab_sentences.py`` reads the sentences of every demonstration and compares them with the solids.
 """
 
 from __future__ import annotations
@@ -28,7 +28,21 @@ from frccad.core.part import Origin, Part
 from frccad.export.bom import hub_screws
 from frccad.export.step import shop_number
 from frccad.fab.fits import whole
-from frccad.fab.order import TOUCH, Move, Order, between, build_orders, gripped, on_shaft, put_on, wheels_of
+from frccad.fab.order import (
+    BENDS,
+    PRESSED_IN,
+    TOUCH,
+    Move,
+    Order,
+    build_orders,
+    gripped,
+    holds,
+    hubs_in,
+    on_shaft,
+    put_on,
+    real,
+    wheels_of,
+)
 from frccad.fab.sheets import wrap
 from frccad.generators.winch import WoundRope
 from frccad.parts.battery import BatteryStrap
@@ -36,7 +50,8 @@ from frccad.parts.bearings import Bearing
 from frccad.parts.belts import LoopPart
 from frccad.parts.electrical import Wire
 from frccad.parts.fasteners import HARDWARE, Nut, Screw
-from frccad.parts.rollers import RollerHub, RollerTube
+from frccad.parts.gussets import TubePlug
+from frccad.parts.rollers import RollerHub
 
 MOST = 14  # pieces in one step
 LABEL = 27.0  # mm of paper for a label beside a picture
@@ -122,7 +137,7 @@ def is_block(m: Move) -> bool:
     return m.name != m.parts[0].path
 
 
-def _is_bought(m: Move) -> bool:
+def is_bought(m: Move) -> bool:
     return all(q.part.origin is Origin.BOUGHT for q in m.parts)
 
 
@@ -177,34 +192,29 @@ class Chapter:
     def hubs(self) -> list[tuple[Placed, list[Placed], list[Placed]]]:
         """Each tube that hubs carry, with its hubs, and with what else the screws of those hubs hold."""
         parts, out = [m.parts[0] for m in self.moves if not is_block(m)], []
-        for tube in (p for p in parts if isinstance(p.part, RollerTube)):
-            hubs = [p for p in parts if isinstance(p.part, RollerHub)]
-            hubs = [p for p in hubs if put_on(p) == tube.path or put_on(tube) == p.path]
-            if hubs:
+        for tube in parts:
+            if hubs := hubs_in(tube, parts):
                 words = f"{HELD} {hub_of(hubs[0]).held_by}"
                 out.append((tube, hubs, [p for p in parts if put_on(p) == tube.path and words in p.tags]))
         return out
 
     def _say(self, step: Step) -> list[str]:
-        out, book = [], self.book
-        at_once = {m.name for m in self.order.together}
-        if step.moves[0].name in at_once:
-            names = _counted(book.label(m) for m in step.moves if m.name in at_once)
-            out.append(
-                f"The software found no order for these, so ask a mentor: {', '.join(names)}. Taken one by "
-                "one, each is held by another. They go on at the same time, or something has to bend."
-            )
+        book, together = self.book, self.order.together
+        out: list[str] = []
+        if step.moves[0] in together:
+            names = ", ".join(_counted(map(book.label, together)))
+            out.append(f"The software found no order for these, so ask a mentor: {names}.")
         out += self._on_the_bench(step)
-        rows: list[tuple[str, str, list[Move]]] = []
-        for m in step.moves:
-            if m.name in at_once:
-                continue
-            where, after = next(self._places(m, step))
-            if rows and not after and rows[-1][:2] == (where, after):
-                rows[-1][2].append(m)
+        rows: list[tuple[str, list[Move]]] = []  # a place with what goes there, or a sentence with nothing
+        for m in (m for m in step.moves if m not in together):
+            where = next(self._places(m))
+            if rows and rows[-1][0] == where and rows[-1][1]:
+                rows[-1][1].append(m)
             else:
-                rows.append((where, after, [m]))
-        for words in (self._put(*row) for row in rows):
+                rows.append((where, [m]))
+            rows += [(words, []) for words in self._hub_screws(m)]
+        for where, row in rows:
+            words = self._put(where, row) if row else where
             out.append(words if words not in out else words.replace("Put", "Also put", 1))
         out += self._screws(f for m in step.moves for f in m.fasteners)
         by_hubs = {p.path for tube, _, others in self.hubs() for p in (tube, *others)}
@@ -213,28 +223,43 @@ class Chapter:
             for m in step.moves if not is_block(m) and m.name not in by_hubs
             for tag in sorted(m.parts[0].tags) if tag.startswith(HELD)
         ]  # fmt: skip
-        return [*out, *dict.fromkeys(held), *self._hub_screws(step), *self._why_now(step)]
+        return [*out, *dict.fromkeys(held), *self._covered(step), *self._not_fastened(step)]
 
     # What goes where
 
     def _on_the_bench(self, step: Step) -> Iterator[str]:
-        """What goes into the pieces before they go on: rivet nuts, and the endcaps of a tube."""
+        """What goes into the pieces before they go on: rivet nuts, loose sleeves and endcaps."""
         first: Counter[tuple[str, str, str]] = Counter()
         for m in step.moves:
-            caps = {p.path for cap in m.first for p in cap.parts}
-            inserts = _counted(p.part.description for p in m.parts[1:] if p.path not in caps)
-            if inserts and not is_block(m):
-                first[f"First set {_words(inserts)} in", self.book.label(m), ""] += 1
-            if m.first:
-                names = _words(_counted(self.book.label(cap.parts[0]) for cap in m.first))
-                ends = [f"from the {side(cap.way)}" for cap in m.first if cap.way]
+            inserts = self.inserts(m)
+            for path in dict.fromkeys(path for path, _ in inserts):
+                names = _words(_counted(p.part.description for into, p in inserts if into == path))
+                first[f"First set {names} in", self._part_label(self.placed[path]), ""] += 1
+            caps = [x for x in m.first if isinstance(x.parts[0].part, TubePlug)]
+            if sleeves := [self.book.label(x) for x in m.first if x not in caps]:
+                how = ", in line with the holes. Nothing holds them there yet"
+                first[f"On the bench, put {_words(_counted(sleeves))} inside", self.book.label(m), how] += 1
+            if caps:
+                names = _words(_counted(map(self.book.label, caps)))
+                ends = [f"from the {side(cap.way)}" for cap in caps if cap.way]
                 ends = ends if len(ends) == 1 else [f"one {end}" for end in sorted(ends)]
                 first[f"On the bench, push {names} into", self.book.label(m), f", {_words(ends)}"] += 1
         for (do, label, how), n in first.items():
             yield f"{do} {f'each of the {_times(n, label)}' if n > 1 else label}{how}."
         yield from self._screws(f for m in step.moves for cap in m.first for f in cap.fasteners)
 
-    def _put(self, where: str, after: str, row: list[Move]) -> str:
+    def inserts(self, m: Move) -> list[tuple[str, Placed]]:
+        """The rivet nuts and the like to set in a piece first, each with the path of the part it goes into.
+
+        Those that belong to a subassembly are on its own pages.
+        """
+        own = f"{m.name}/" if is_block(m) else None
+        found = [
+            p for p in m.parts if isinstance(p.part, PRESSED_IN) and not (own and p.path.startswith(own))
+        ]
+        return [(into, p) for p in found if (into := put_on(p))]
+
+    def _put(self, where: str, row: list[Move]) -> str:
         """One sentence for pieces that go to the same place, one after the other."""
         names = [self.book.label(m) for m in row]
         words = _words(_counted(names)) if len(set(names)) < 3 else ", ".join(names)
@@ -245,43 +270,40 @@ class Chapter:
         if where.startswith("onto") and len(set(names)) > 1:
             return f"Slide {where}, in this order: {', '.join(names)}."
         verb = "Start with" if row[0] is self.moves[0] else "Slide" if where.startswith(SLIDES) else "Put"
-        return f"{verb} {words} {where}".rstrip(" ,") + "." + after
+        return f"{verb} {words} {where}".rstrip(" ,") + "."
 
-    def _places(self, m: Move, step: Step) -> Iterator[tuple[str, str]]:
-        """The place of a piece, from what is there when it goes on, and a sentence for after it.
-
-        The first one is the best. Each of them is true.
-        """
+    def _places(self, m: Move) -> Iterator[str]:
+        """The place of a piece, from what is there when it goes on. The first one is the best."""
         book, part = self.book, m.parts[0]
         if m is self.moves[0]:
-            yield "", ""
+            yield ""
         before = self.moves[: self.moves.index(m)]
         there = {x.name for x in before}
         if isinstance(part.part, LoopPart):
-            yield self._around(part, there), ""
+            yield self._around(part, there)
         if isinstance(part.part, Wire):
-            yield self._along(part, there), ""
+            yield self._along(part, there)
         if isinstance(part.part, WoundRope) and (drum := self._shaft(m)) in self.placed:
-            yield f"around {book.label(self.placed[drum])}", ""
+            yield f"around {book.label(self.placed[drum])}"
         way = np.array(m.way or (0, 0, 0))
         along = _axis(part)
         if along is not None and abs(float(along @ way)) > 0.99:
             for on in _under(m, self.placed):
                 if self.owner[on].name in there:
-                    yield f"onto {book.label(self.placed[on])} from the {side(m.way or (0, 0, 0))}", ""
+                    yield f"onto {book.label(self.placed[on])} from the {side(m.way or (0, 0, 0))}"
         through = [x for x in before if self._shaft(x) == part.path]
         axis = _axis(through[0].parts[0]) if through else None
         if axis is not None and abs(float(axis @ way)) > 0.99:
             names = _words(_counted(map(book.label, through)))
-            inside = "into" if self._size(m.name) < self._size(through[0].name) else "through"
-            yield f"{inside} {names} from the {side(m.way or (0, 0, 0))}", ""
+            inside = "into" if self._size(m) < self._size(through[0]) else "through"
+            yield f"{inside} {names} from the {side(m.way or (0, 0, 0))}"
         screw = next((f for f in self.order.fasteners if f.path == self._shaft(m)), None)
         if screw and (words := self._between(m, screw, there)):
-            yield words, ""
+            yield words
         near = _counted(sorted(book.label(x) for x in before if self._touches(m, x)))
         if 0 < len(near) < 4:
-            yield f"against {_words(near)}", ""
-        yield AS_SHOWN, "" if near else self._floats(m, step)
+            yield f"against {_words(near)}"
+        yield AS_SHOWN
 
     def _around(self, loop: Placed, there: set[str]) -> str:
         """A belt goes round what is there. The pulley that it comes off with goes into it afterwards."""
@@ -348,27 +370,6 @@ class Chapter:
         solids = [self.book.study.scene._manifold(p) for p in other.parts]
         return strap is not None and any(s is not None and strap.min_gap(s, 1.0) < TOUCH for s in solids)
 
-    def _floats(self, m: Move, step: Step) -> str:
-        """What to say of a piece that touches nothing yet: when a row of parts leads to it from the first."""
-        touching = self.order.touching
-        for i in range(self.moves.index(m) + 1, len(self.moves)):
-            there = {x.name for x in self.moves[: i + 1]}
-            seen, todo = {m.name}, [m.name]
-            while todo:
-                new = (touching.get(todo.pop(), frozenset()) & there) - seen
-                seen |= new
-                todo += new
-            if self.moves[0].name in seen:
-                when = self.when[self.moves[i].name]
-                if when == step.number:
-                    return ""
-                last = self.book.label(self.moves[i])
-                return (
-                    " It touches nothing that is there. "
-                    f"Ask a mentor how to hold it until step {when}, when {last} goes on."
-                )
-        return " It touches nothing that is there. Ask a mentor how this goes together."
-
     # What holds it
 
     def _screws(self, fasteners: Iterable[_Fastener]) -> list[str]:
@@ -379,7 +380,7 @@ class Chapter:
         on: list[tuple[float, float, str, str]] = []  # from and to where, what it is, and its name
         for n in gripped(f):
             p, m = n.placed, self.owner.get(n.placed.path)
-            who = m.name if m and _is_bought(m) else p.path
+            who = m.name if m and is_bought(m) else p.path
             walls = [(a, b) for a, b in n.walls if min(b, f.tip) - max(a, 0.0) > 0.05]
             on += [(round(a, 1), b, who, self._part_label(p)) for a, b in walls]
         on += [(round(a, 1), b, p.path, "washer") for p, (a, b) in f.washers]
@@ -405,81 +406,88 @@ class Chapter:
     def _part_label(self, p: Placed) -> str:
         """A part inside a subassembly has its own number. A bought unit goes by the name of the whole."""
         m = self.owner.get(p.path)
-        return self.book.label(m if m and _is_bought(m) else p)
+        return self.book.label(m if m and is_bought(m) else p)
 
     def _shaft(self, m: Move) -> str | None:
         return on_shaft(m.parts[0]) if not is_block(m) else None
 
-    def _hub_screws(self, step: Step) -> Iterator[str]:
-        """The screws of a tube's hubs, in the step where the last thing that they hold goes on."""
+    def _hub_screws(self, m: Move) -> Iterator[str]:
+        """The screws of a tube's hubs, right after the last thing that they hold: a sleeve may cover them."""
         for tube, hubs, others in self.hubs():
-            if max(self.when[self.owner[p.path].name] for p in (tube, *hubs, *others)) == step.number:
+            last = max((self.owner[p.path] for p in (tube, *hubs, *others)), key=self.moves.index)
+            if last is m:
                 also = f" They hold {_words([self.book.label(p) for p in others])} too." if others else ""
                 where = f"{self.book.label(hubs[0])} of {self.book.label(tube)}"
                 yield f"In each {where}: {hub_screws(hub_of(hubs[0])).words}.{also}"
 
-    # Why it is done in this step
-
-    def _why_now(self, step: Step) -> Iterator[str]:
-        """What goes wrong for whoever does a later step first, as the search for the order found out."""
-        covers = [n for m in step.moves for n in m.covered_by if self.when.get(n, 0) > step.number]
+    def _covered(self, step: Step) -> Iterator[str]:
+        """What will be in the way of these fasteners for whoever leaves them for later."""
+        covers = {n for m in step.moves for n in m.covered_by if self.when.get(n, 0) > step.number}
         if covers:
             first = min(self.when[n] for n in covers)
-            soon = self._named({n for n in covers if self.when[n] == first})
-            yield f"Tighten these before step {first}: {soon} will be in the way."
-        shut: dict[int, list[tuple[Move, str]]] = {}
-        loose: dict[int, list[Move]] = {}
-        same = {m.name: m for m in step.moves}
-        for m in step.moves:
-            by = m.shut_in_by
-            while by in same and self.book.label(same[by]) == self.book.label(m):
-                by = same[
-                    by
-                ].shut_in_by  # one sleeve after another goes into a tube, and then a rail closes it
-            if self.when.get(by, 0) > step.number and self._line(by) != self._line(m.name) and (
-                self._size(by) >= self._size(m.name)  # what is smaller goes on it, and does not shut it in
-            ):  # fmt: skip
-                shut.setdefault(self.when[by], []).append((m, by))
-            if (when := self._held_later(m)) > step.number:
-                loose.setdefault(when, []).append(m)
-        for when, pieces in sorted(shut.items()):
-            it, them = ("is", "it") if len(pieces) == 1 else ("are", "them")
-            walls = self._named({by for m, by in pieces})
-            names = self._all(m for m, _ in pieces)
-            yield f"Check that {names} {it} in before step {when}: {walls} will shut {them} in."
-        for when, pieces in sorted(loose.items()):
-            yield f"{self._all(pieces)} {'stays' if len(pieces) == 1 else 'stay'} loose until step {when}."
+            soon = [self.book.label(m) for m in self.moves if m.name in covers and self.when[m.name] == first]
+            yield f"Tighten these before step {first}: {_words(_counted(soon))} will be in the way."
 
-    def _all(self, pieces: Iterable[Move]) -> str:
-        return _words(_counted(map(self.book.label, pieces)))
+    def _not_fastened(self, step: Step) -> Iterator[str]:
+        """What no fastener joins to the rest after this step, by the biggest piece of each group.
 
-    def _named(self, names: Iterable[str]) -> str:
-        moves = {m.name: m for m in self.moves}
-        return self._all(moves[n] for n in sorted(names))
+        The rest is what most of it hangs on in the end. Named is what fasteners join to that later, and what
+        nothing touches that leads to the first piece. So a crank that sits on its pivot is not named, and
+        neither is a part on a shaft, nor one of which the design says what holds it.
+        """
+        now, main = self._fastened(step.number), max(self._fastened(len(self.steps)), key=len)
+        reached, todo = {self.moves[0].name}, [self.moves[0].name]
+        there = {m.name for m in self.moves if self.when[m.name] <= step.number}
+        while todo:
+            new = (self.order.touching.get(todo.pop(), frozenset()) & there) - reached
+            reached |= new
+            todo += new
+        names, several = [], False
+        for group in now:
+            piece = max(group, key=self._size)
+            part = piece.parts[0]
+            if isinstance(part.part, BENDS) or any(t.startswith(HELD) for t in part.tags):
+                continue
+            in_the_air = reached.isdisjoint(self.owner[m.parts[0].path].name for m in group)
+            if (piece in main and main[0] not in group) or (
+                in_the_air and self._shaft(piece) not in self.owner
+            ):
+                names.append(self.book.label(piece))
+                several |= len(group) > 1
+        if names:
+            it = "it" if len(names) == 1 else "them"
+            on = f", with what is on {it}" if several else ""
+            yield f"Not fastened to the rest: {_words(_counted(names))}{on}. Hold or support {it}."
 
-    def _size(self, name: str) -> float:
+    def _fastened(self, number: int) -> list[list[Move]]:
+        """The pieces that are there after a step, in groups that fasteners join. All in their order."""
+        moves = [m for m in self.moves if self.when[m.name] <= number]
+        pieces = [x for m in moves for x in (m, *m.first)]
+        joined = [holds(f) for m in moves for f in m.screws]
+        for tube, hubs, others in self.hubs():
+            paths = {p.path for p in (tube, *hubs, *others)}
+            joined += [paths] if all(self.owner[p] in moves for p in paths) else []
+        groups = [[m] for m in pieces]
+        for paths in joined:
+            hit = [g for g in groups if any(self._own(m) & paths for m in g)]
+            whole = [m for m in pieces if any(m in g for g in hit)]
+            groups = [whole if g is hit[0] else g for g in groups if g not in hit[1:]]
+        return groups
+
+    def _own(self, m: Move) -> set[str]:
+        """The parts of a piece, without what went into it on the bench."""
+        return {p.path for p in m.parts} - {p.path for x in m.first for p in x.parts}
+
+    def _size(self, m: Move) -> float:
         """The diagonal of a piece."""
-        parts = next(m.parts for m in self.moves if m.name == name)
-        boxes = self.book.study.scene.boxes(list(parts))
+        boxes = self.book.study.scene.boxes(list(m.parts))
         return float(np.linalg.norm(boxes[:, 3:].max(axis=0) - boxes[:, :3].min(axis=0)))
-
-    def _line(self, name: str) -> str:
-        """The shaft that a piece is on, or is."""
-        return self._shaft(next(m for m in self.moves if m.name == name)) or name
-
-    def _held_later(self, m: Move) -> int:
-        """The first step whose fasteners hold a piece, or 0."""
-        paths = {p.path for p in m.parts}
-        for step in self.steps:
-            for f in (f for other in step.moves for f in other.fasteners):
-                if paths & {p.path for p in (*(n.placed for n in gripped(f)), *between(f))}:
-                    return step.number
-        return 0
 
 
 def hub_of(p: Placed) -> RollerHub:
-    assert isinstance(p.part, RollerHub)
-    return p.part
+    hub = real(p)
+    assert isinstance(hub, RollerHub)
+    return hub
 
 
 def _axis(p: Placed) -> Any:
@@ -522,4 +530,4 @@ def _under(m: Move, placed: Mapping[str, Placed]) -> list[str]:
     return out
 
 
-__all__ = ["AS_SHOWN", "HELD", "LABEL", "Book", "Chapter", "Step", "hub_of", "is_block", "side"]
+__all__ = ["AS_SHOWN", "HELD", "LABEL", "Book", "Chapter", "Step", "hub_of", "is_block", "is_bought", "side"]

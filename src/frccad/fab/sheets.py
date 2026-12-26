@@ -253,6 +253,7 @@ class Sheet:
         for items in rows:
             body = cells(items, bold=False)
             if y - height(body) < floor:
+                self.text(x, y - 4, "This list goes on on the next page.", size=7.5, color=GREY)
                 self.next_page()
                 y = row(self.top - 12, head, bold=True)
             y = row(y, body, bold=False)

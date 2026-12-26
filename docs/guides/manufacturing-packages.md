@@ -39,8 +39,11 @@ Run it inside the repository, so that the team profile is found.
   a part slides on, what a part touches when it goes on. Left, right, front and back are those of the robot.
   Where the software cannot know, the sheet says "ask a mentor". A test measures every sentence of every
   demonstration again.
-- A sentence proves that the parts fit that way, not that the way is easy. The plugs of a tube are put in on the
-  bench. What stays loose, and until which step, is said where it is put on.
+- A sentence proves that the parts fit that way, not that the way is easy. Loose sleeves and the plugs of a tube
+  are put into it on the bench, before it goes on.
+- "Not fastened to the rest" at the end of a step lists what no screw or rivet joins to the main piece yet. Hold it
+  or put something under it. The list is only about that step: it does not say when the part gets its screws. What
+  never gets one, such as a wheel on its shaft or an arm on its axle, is not on the list, and can still slide off.
 - The order knows rigid parts only. A belt or a wire that you must bend, and a tool that must reach a screw, are
   yours to think about.
 - Changed settings, such as `length=12in`, are printed on the cards, on both papers and on every list.
