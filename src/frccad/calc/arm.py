@@ -16,8 +16,8 @@ arm's own X (out along the arm) and Z (up) at angle 0, measured from the pivot i
 
 The arm is rigid here. Backlash and flexible chain make a real arm much less stiff than its plates suggest,
 and hitting a hard stop can load the shaft more than any holding torque. To see how much, give the ``Drive``
-its ``rotor_inertia_kg_m2`` and pass :meth:`Arm.energy_j` to :func:`stop_force_n`. Count on full speed, in case
-the code fails: ``6 * drive.top_rpm()`` degrees a second.
+its ``rotor_inertia_kg_m2`` and pass :meth:`Arm.energy_j` to :func:`stop_force_n`. Count on full
+speed, in case the code fails: ``6 * drive.top_rpm()`` degrees a second.
 """
 
 from __future__ import annotations

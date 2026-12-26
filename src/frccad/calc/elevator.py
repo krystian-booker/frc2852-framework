@@ -69,7 +69,7 @@ class Elevator:
 
     ``pulls_down`` is True for a closed belt or chain loop, or when a second rope pulls the carriage down. A
     single lifting rope cannot push, so only gravity slows the carriage on the way up. In a cascade each stage
-    hangs on its own rope, and the highest one is the first to float.
+    hangs on its own rope, and none of these ropes may go slack.
     """
 
     stages: tuple[Stage, ...]
