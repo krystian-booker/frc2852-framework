@@ -8,6 +8,8 @@ check follows everything that does hold, and names the part that nothing holds::
 When something that is not drawn holds a part, the design says so with a tag, and the report repeats it::
 
     robot.add(radio, "radio", tags={"retained: two cable ties round the mast"})
+
+The tag speaks for that part and what it was put on, and for nothing else. The mast still needs its screws.
 """
 
 from __future__ import annotations
@@ -19,9 +21,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from frccad.checks.context import Context
-from frccad.checks.fastening import BLOCKED_VOLUME, _held, _short, _Study, _study
-from frccad.checks.findings import Finding, Method, check, error, info, unresolved
-from frccad.checks.geometry import End, end_of, is_bearing
+from frccad.checks.fastening import BLOCKED_VOLUME, _Fastener, _held, _Layer, _short, _Study, _study
+from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
+from frccad.checks.geometry import RETAINED, End, Kept, category_of, end_of, is_bearing, kept_by_tags
 from frccad.checks.structure import joins_of
 from frccad.core.assembly import Assembly, Join, Placed
 from frccad.core.frames import Frame, Vec3
@@ -42,7 +44,7 @@ Parts = Mapping[str, Placed]
 
 # A unit built round one of these is held together by its kit's own screws, which are not drawn.
 KITS = (PlanetaryBase, MK4iBody, VortexBack)
-RETAINED = "retained"  # the tag, alone or with what holds the part: "retained: glued"
+DRIVES = frozenset({"motor", "motor_controller", "gearbox", "gear_stage", "swerve_module"})  # in the catalog
 LEAVES = 3.0  # mm: a part that can move this far off the line of its joint is not guided by anything
 
 
@@ -88,10 +90,12 @@ class _Loose:
     assumes=[
         "a screw, rivet, thread, press fit, bearing in its hole, or hub on a shaft holds what it joins",
         "the screws of its own kit hold a gearbox, a Vortex or a swerve module together. They are not drawn",
-        f"what a tag such as '{RETAINED}: two cable ties' says is true. The report lists them",
+        f"what a tag such as '{RETAINED}: two cable ties' says is true, of that part and what it was put on. "
+        "The report lists them",
     ],
     limits=[
-        "one screw is enough here: it does not judge whether the part can turn on it, or how strong it is",
+        "one screw is enough, except for a motor or gearbox: it does not judge whether any other part can "
+        "turn on it, or how strong it is",
         "sliding along a shaft is judged by power.retention, and a screw without a thread by "
         "fastening.engagement",
         "does not look at wires, screws, nuts and washers",
@@ -107,38 +111,37 @@ def held(ctx: Context) -> Iterator[Finding]:
     joins = [j for j in joins if j[2].path in parts and j[3].path in parts]
     for _ in ctx.examine(p for p in parts.values() if not isinstance(p.part, HARDWARE)):
         pass
-    said = {path: words for path, p in parts.items() if (words := _says(p)) is not None}
-    firm, ties = _firm(study, joins, parts), _firm(study, joins, parts)
-    _turning(study, joins, parts, ties)
-    loose = [x for x in _apart(ctx.assembly, parts, ties) if not said.keys() & {x.path, *x.along}]
+    said = kept_by_tags(ctx.assembly)
+    firm, ties = _firm(study, joins, parts, said), _firm(study, joins, parts, said)
+    _turning(study, joins, parts, ties, said)
+    loose = _apart(ctx.assembly, parts, ties)
     screwed = _screwed(joins)
     names = {path for x in loose for path in (x.path, x.on)}
     loose += [
-        _Loose(path, on)
-        for path, on in screwed.items()
-        if not firm.tied(path, on) and path not in said and not names & {path, on}
+        _Loose(path, on) for path, on in screwed.items() if not firm.tied(path, on) and not names & {path, on}
     ]  # its shaft holds it up, and it turns with the shaft
-    yield from _report(loose, parts, screwed)
+    yield from _report(loose, parts, screwed, {k.path: k.by for k in said if k.on is None})
+    tagged = {k.path for k in said}
+    yield from _one_screw(study, parts, {p: on for p, on in screwed.items() if p not in tagged})
     if said:
         ways: dict[str, list[str]] = defaultdict(list)
-        for path, words in said.items():
-            ways[words or "the design does not say by what"].append(path)
+        for k in said:
+            ways[k.by or "the design does not say by what"].append(k.path)
         yield info(
             f"{_count(len(said), 'is', 'are')} held by something that is not drawn, so look at the robot: "
             + "; ".join(f"{_short(paths)} ({words})" for words, paths in ways.items()),
-            *said,
+            *tagged,
         )
 
 
 # What holds --------------------------------------------------------------------------------------------
 
 
-def _firm(study: _Study, joins: Joined, parts: Parts) -> _Ties:
+def _firm(study: _Study, joins: Joined, parts: Parts, said: list[Kept]) -> _Ties:
     """Parts that hold together and do not turn on each other."""
     out = _Ties(parts)
     for f in study.fasteners:
-        through = {n.placed.path for n in f.layers if f.falls_through(n)}
-        for path in (_held(f) - through) | {h.path for h in f.holders} | f.own:
+        for path in _grips(f):
             out.tie(f.path, path)
     hung = set()
     for _, join, a, b in joins:
@@ -154,7 +157,21 @@ def _firm(study: _Study, joins: Joined, parts: Parts) -> _Ties:
             out.tie(a.path, b.path)
     for a, b in _undrawn(study, parts):
         out.tie(a, b)
+    for k in said:
+        if k.on is not None and not k.turns:
+            out.tie(k.path, k.on)
     return out
+
+
+def _grips(f: _Fastener) -> set[str]:
+    """What a screw or rivet holds together, with its own nut and washers."""
+    through = {n.placed.path for n in f.layers if f.falls_through(n) or _runs_into(f, n)}
+    return (_held(f) - through) | {h.path for h in f.holders} | f.own
+
+
+def _runs_into(f: _Fastener, n: _Layer) -> bool:
+    """Whether there is no hole here at all: the parts only stand in each other's way, and nobody drilled."""
+    return n.hole is None and any(min(b, f.tip) - max(a, 0.0) > 0.2 for a, b in n.solid)
 
 
 def _undrawn(study: _Study, parts: Parts) -> Iterator[tuple[str, str]]:
@@ -171,8 +188,11 @@ def _undrawn(study: _Study, parts: Parts) -> Iterator[tuple[str, str]]:
                 yield from ((p.path, q.path) for q in bought)
 
 
-def _turning(study: _Study, joins: Joined, parts: Parts, ties: _Ties) -> None:
+def _turning(study: _Study, joins: Joined, parts: Parts, ties: _Ties, said: list[Kept]) -> None:
     """Add what holds a part and lets it turn or slide: bearings, and joints that something guides."""
+    for k in said:
+        if k.on is not None:
+            ties.tie(k.path, k.on)
     for _, join, a, b in joins:
         if join.contact != "clear" and (is_bearing(a.part) or is_bearing(b.part)):
             ties.tie(a.path, b.path)
@@ -213,12 +233,6 @@ def _guided(study: _Study, moving: list[Placed], still: list[Placed], axis: Vec3
         return any((a.translate(way) ^ b).volume() > before + BLOCKED_VOLUME for a, b, before in pairs)
 
     return all(stopped(x, y) for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-
-
-def _says(p: Placed) -> str | None:
-    """What the design says holds this part. Empty when it says only that something does."""
-    said = [tag.partition(":")[2].strip() for tag in p.tags if tag.partition(":")[0] == RETAINED]
-    return max(said, key=len) if said else None
 
 
 # What does not -----------------------------------------------------------------------------------------
@@ -276,13 +290,41 @@ def _screwed(joins: Joined) -> dict[str, str]:
     return out
 
 
+def _one_screw(study: _Study, parts: Parts, screwed: Mapping[str, str]) -> Iterator[Finding]:
+    """Motors and gearboxes on a single screw. The mount has to take all their torque, and they turn on it."""
+    kit = _Ties(parts)
+    for a, b in _undrawn(study, parts):
+        kit.tie(a, b)
+    for path, on in screwed.items():
+        if category_of(parts[path].part) not in DRIVES or kit.tied(path, on):
+            continue
+        mine = {p for p in parts if kit.tied(path, p)}
+        rest = {p for p in parts if not isinstance(parts[p].part, HARDWARE)} - mine
+        screws = [f for f in study.fasteners if _grips(f) & mine and _grips(f) & rest]
+        if len(screws) == 1:
+            yield warning(
+                f"a single screw, {screws[0].path}, holds {path} to {on}. Only the friction under its head "
+                "keeps the housing from turning round it when the motor pulls",
+                path, on, screws[0].path, at=screws[0].at,
+                fix="fasten() it through every hole of its mount, and through two at the very least",
+            )  # fmt: skip
+
+
 SAY_SO = f'say so with a tag: add(..., tags={{"{RETAINED}: two cable ties"}})'
 
 
-def _report(loose: list[_Loose], parts: Parts, screwed: Mapping[str, str]) -> Iterator[Finding]:
-    """One finding for each loose part. Bought parts of one kind, and copies of one made part, share one."""
+def _report(
+    loose: list[_Loose], parts: Parts, screwed: Mapping[str, str], lost: Mapping[str, str]
+) -> Iterator[Finding]:
+    """One finding for each loose part. Bought parts of one kind, and copies of one made part, share one.
+
+    ``lost`` are the tags of parts, or of whole subassemblies, that were never put on anything.
+    """
     kinds: dict[tuple[str, str], list[_Loose]] = defaultdict(list)
     for x in loose:
+        if tag := next((t for t in lost if f"{x.path}/".startswith(f"{t}/")), None):
+            yield _held_to_what(x, tag, lost[tag], parts)
+            continue
         part = parts[x.path].part
         seat = screw_seat(part)
         ours = any(parts[p].part.origin is not Origin.BOUGHT for p in (x.path, *x.along))
@@ -294,6 +336,15 @@ def _report(loose: list[_Loose], parts: Parts, screwed: Mapping[str, str]) -> It
         kinds[kind, part.key if ours else type(part).__name__].append(x)
     for (kind, _), same in kinds.items():
         yield _finding(kind, same, parts)
+
+
+def _held_to_what(x: _Loose, tagged: str, by: str, parts: Parts) -> Finding:
+    return unresolved(
+        f"{tagged} has the tag {RETAINED + (by and f': {by}')!r}, and nothing says what that holds it to, "
+        "because it was placed by numbers",
+        x.path, *x.along, at=parts[x.path].frame.origin,
+        fix="mount() it on the part that it is held to, in place of add(..., at=...)",
+    )  # fmt: skip
 
 
 def _finding(kind: str, same: list[_Loose], parts: Parts) -> Finding:
