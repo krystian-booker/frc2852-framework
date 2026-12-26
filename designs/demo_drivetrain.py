@@ -9,8 +9,9 @@ The panel puts the plug, breaker and hub level with the tops of the crossmembers
 over them, and it can be wired on a bench before it goes in. Nothing is above the battery: pull the plug, take
 its leads off, open the strap and lift.
 
-Not drawn: CAN wires, the wires of the CANcoders, the fuses, and the cloth of the bumpers. Each motor's power
-lead is drawn as far as the hub, and the notes say which ones need an extension.
+Not drawn: the network cable from the radio to Systemcore, the CAN wires, the wires of the CANcoders, the
+fuses, and the cloth of the bumpers. Each motor's power lead is drawn as far as the hub, and the notes say
+which ones need an extension.
 
 All positions here are in inches on the robot: +X forward, +Y left, Z up from the floor.
 """
@@ -80,7 +81,8 @@ def design(
     _motor_leads(base, panel, front, back)
     _small_wires(base, panel, brain, front)
     base.notes.append(
-        "Not drawn: the CAN wires, the wires of the CANcoders, and the fuses. Leave room for them. Tie every "
+        "Not drawn, and not in the lists: the network cable from the radio to Systemcore, the CAN wires, the "
+        "wires of the CANcoders, and the fuses. Leave room for them. Tie every "
         "wire down so that it cannot reach a wheel, a sharp edge or the way the battery comes out."
     )
     _number(base)
