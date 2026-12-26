@@ -78,7 +78,7 @@ from frccad.parts.spacers import CrushBlock
 from frccad.parts.sprockets import Sprocket
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd
 from frccad.select.gearbox import GearboxOption, Move, NoGearboxError
-from frccad.select.transmission import Availability, DriveChoice, DriveOption, select_drive
+from frccad.select.transmission import Availability, DriveChoice, DriveOption, WheelChoice, select_drive
 from frccad.units import inch
 
 WIDE, DEEP = inch(1), inch(2)  # of the tube, seen from above: across the robot, and fore and aft
@@ -348,21 +348,21 @@ def chain_tab(
     for label, way in (("low", -1), ("high", 1)):
         along: Vec3 = (0, 0, way)
         link = frame.add(ConnectingLink(), f"{name}_{label}_link")
-        _on_pin(frame, link["pin"], plate[f"{label}_pin"], x_to=along)
+        on_pin(frame, link["pin"], plate[f"{label}_pin"], x_to=along)
         riders.append(link)
         if way == turnbuckle:
             near, far = ("low_pin", "high_pin") if way > 0 else ("high_pin", "low_pin")
             turn = frame.add(Turnbuckle(), f"{name}_turnbuckle")
-            _on_pin(frame, turn[near], link["far_pin"], x_to=up)
+            on_pin(frame, turn[near], link["far_pin"], x_to=up)
             last = frame.add(ConnectingLink(), f"{name}_end_link")
-            _on_pin(frame, last["pin"], turn[far], x_to=along)
+            on_pin(frame, last["pin"], turn[far], x_to=along)
             riders += [turn, last]
     for node in riders:
         frame.expose(node.name, node["links"])
     return [node.name for node in riders]
 
 
-def _on_pin(frame: Stage, moving: Ref, onto: Ref, *, x_to: Vec3) -> None:
+def on_pin(frame: Assembly, moving: Ref, onto: Ref, *, x_to: Vec3) -> None:
     """Put a pin in a hole, or a hole on a pin, middle to middle, with its X axis pointing along ``x_to``."""
     here, there = moving.interface.spec, onto.interface.spec
     assert isinstance(here, (Bore, Shaft))
@@ -700,18 +700,16 @@ def _drive(
     line = fixed.locate(axis.node) @ axis.frame
     x, y, _ = line.inverse().point((0, made.loop, made.legs + GEARBOX_AT))
 
+    def same(wheel: WheelChoice) -> bool:
+        return wheel.adapter is None and wheel.part().key == made.wheel.key
+
     def links(torque_nm: float) -> tuple[DriveChoice, list[DriveOption]]:
         found = select_drive(
             (x, y), (0.0, 0.0), ratio=1.0, torque_nm=torque_nm, speed_rpm=2 * turned / 6 / seconds,
             kinds=["chain"], driver_bore=HALF_HEX, driven_bore=HALF_HEX, availability=availability,
-            limit=2000,
+            driver_ok=same, driven_ok=same, limit=2000,
         )  # fmt: skip
-        wheels = made.wheel.key
-        same = [
-            o for o in found.options
-            if all(w.adapter is None and w.part().key == wheels for w in (o.driver, o.driven))
-        ]  # fmt: skip
-        return found, same
+        return found, list(found.options)
 
     def attempt(seconds: float, share: float, amps: float | None) -> tuple[GearboxOption, DriveOption]:
         """For this time, this share of the weight and this current limit."""
@@ -795,10 +793,10 @@ def _hangs_low(fixed: Stage) -> Iterator[str]:
     assert isinstance(node.item, Plate)
     assert node.item.size is not None
     low = fixed.locate(node).origin[2] - node.item.size[1] / 2
-    if low < 0:
+    if low < -0.01:
         yield (
-            f"the gearbox plate reaches {-low:.0f} mm below the lower end of the uprights: keep that place "
-            "clear, or make legs that much longer"
+            f"the gearbox plate reaches {math.ceil(-low - 0.01)} mm below the lower end of the uprights: "
+            "keep that place clear, or make legs that much longer"
         )
 
 
@@ -835,6 +833,7 @@ __all__ = [
     "chain_tab",
     "elevator",
     "idler",
+    "on_pin",
     "rear_bar",
     "ride",
     "slide",

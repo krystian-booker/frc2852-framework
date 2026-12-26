@@ -10,6 +10,7 @@ from frccad.core.assembly import Assembly, Joint, Node
 from frccad.core.frames import Frame
 from frccad.core.geometry import mesh
 from frccad.generators.pivots import (
+    SIDE_GAP,
     SPROCKET_GAP,
     Pivot,
     PivotDrive,
@@ -150,6 +151,52 @@ def test_uprights_too_close_for_the_chain_are_refused() -> None:
             robot, arm, start=right["top"], end=left["bottom"], arm_start="pivot_right", arm_end="pivot_left",
             joint=Joint("deploy", "revolute", 0, 90),
         )  # fmt: skip
+
+
+def an_arm_with_a_screw_head_outside() -> tuple[Assembly, Node, Node, Node]:
+    """The heads of the tie's screws stand out of the arm, near the axis, where they pass the upright."""
+    robot, arm, right, left = a_stand(uprights_apart(WIDE, 9))
+    assert isinstance(arm.item, Assembly)
+    inner = arm.item.nodes
+    brace(arm.item, inner["right"]["top"].shifted(x=-30), inner["left"]["bottom"], name="near_tie")
+    return robot, arm, right, left
+
+
+@pytest.mark.parametrize(("gap", "hits"), [(SIDE_GAP, True), (9.0, False)])
+def test_a_screw_head_on_the_arm_needs_more_room_than_the_usual_gap(gap: float, hits: bool) -> None:
+    robot, arm, right, left = an_arm_with_a_screw_head_outside()
+    turning = pivot(
+        robot, arm, start=right["top"], end=left["bottom"], arm_start="pivot_right", arm_end="pivot_left",
+        joint=Joint("deploy", "revolute", 0, 90), start_gap=gap,
+    )  # fmt: skip
+    assert turning.arm_from == gap
+    found = validate(robot, only=["geometry.interference", "motion.travel"]).findings(Severity.ERROR)
+    assert any("right and arm/near_tie" in f.message for f in found) is hits
+    assert bool(found) is hits
+
+
+def test_too_little_room_for_a_wider_gap_is_refused() -> None:
+    robot, arm, right, left = a_stand(uprights_apart(WIDE))
+    with pytest.raises(ValueError, match=r"at least 327\.\d mm apart to leave room"):
+        pivot(
+            robot, arm, start=right["top"], end=left["bottom"], arm_start="pivot_right", arm_end="pivot_left",
+            joint=Joint("deploy", "revolute", 0, 90), start_gap=9,
+        )  # fmt: skip
+
+
+def test_a_stop_can_stand_on_the_end_upright() -> None:
+    robot, turning, left = hung()
+    stop_block(robot, turning, angle=91, edge=(85, 40), facing=90, on=left["bottom"], name="down_stop")
+    stop_block(robot, turning, angle=-1, edge=(85, -40), facing=-90, on=left["bottom"], name="up_stop")
+    report = validate(robot, only=["motion.hard-stops", "geometry.interference", "structure.contact"])
+    assert [str(f) for f in report.findings(Severity.ERROR)] == []
+    stopped = next(f for f in report.findings() if f.check == "motion.hard-stops")
+    assert "meets up_stop at -1 " in stopped.message
+    assert "arm/left" in stopped.message
+    block = next(p for p in robot.parts() if p.path == "down_stop")
+    ends = block.frame.points(mesh(block.part).vertices)[:, 1]
+    inside = robot.locate(left).origin[1]
+    assert (ends.min(), ends.max()) == pytest.approx((WIDE / 2 - THICK, inside), abs=1e-3)
 
 
 def test_wrong_arm_faces_are_refused() -> None:

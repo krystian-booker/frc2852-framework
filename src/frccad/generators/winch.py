@@ -59,7 +59,7 @@ from frccad.parts.planetary import OUTPUT_SHAFT
 from frccad.parts.rollers import RollerHub
 from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import Plate
-from frccad.select.gearbox import SHAFT_MATERIAL, GearboxOption, Move, select_gearbox
+from frccad.select.gearbox import AFTER, SHAFT_MATERIAL, GearboxOption, Move, select_gearbox
 from frccad.units import STANDARD_GRAVITY, inch, to_inch
 from frccad.values import Sourced
 
@@ -347,6 +347,7 @@ class WinchPlan:
         assert breaks.value is not None
         lines = [
             f"{self.gearbox.gearbox.title}, limit {self.gearbox.current_limit_a:g} A",
+            self.limit_note,
             f"load {self.load_n:.0f} N; at the current limit the winch pulls {self.pull_at_limit_n:.0f} N",
             f"{self.rope.name}, {self.rope.diameter:g} mm: with a good knot it breaks at about "
             f"{breaks.value:.0f} N, {breaks.value / self.load_n:.1f} times the load ({breaks.status.value})",
@@ -361,6 +362,11 @@ class WinchPlan:
         return "\n".join([*lines, *self.problems])
 
     # Building
+
+    @property
+    def limit_note(self) -> str:
+        """What to set in the motor controller, and why."""
+        return self.gearbox.limit_note.replace(AFTER, "rope")
 
     def install(
         self,
@@ -380,15 +386,29 @@ class WinchPlan:
         ``near`` is the point on the **outside** face of the first plate where the shaft goes, and ``far``
         names the **inside** face of the other. ``to`` is where the rope goes, a hook or a pulley, in the x
         and y of the ``near`` face, and ``wound`` the way it goes round the drum as seen there. When ``to`` is
-        a pulley, give ``beyond``: the rope from there to the load. ``drawn_in`` is how much of the travel is
+        a pulley, give ``beyond``: the rope from there to the load. Either way the load has to be further off
+        than what the winch still draws in. ``drawn_in`` is how much of the travel is
         wound in, in the drawing. ``turn`` spins the gearbox.
 
         ``name`` starts the name of every part. Give each winch in one robot its own.
         """
-        if 0 < beyond < self.travel - drawn_in:
+        # Seen along the shaft, the near face's y and its sense of turning are the other way round.
+        cord = WoundRope(
+            component_id=self.rope_id[0], part_number=self.rope_id[1], drum=self.drum,
+            turns=self.turns_at(drawn_in), to=(to[0], -to[1]), wound="cw" if wound == "ccw" else "ccw",
+            beyond=beyond,
+        )  # fmt: skip
+        run, more = math.hypot(*cord.run), self.travel - drawn_in
+        if 0 < beyond < more:
             raise ValueError(
-                f"the load is {beyond:.0f} mm from the pulley and the winch still draws in "
-                f"{self.travel - drawn_in:.0f} mm, so it would pull the load into the pulley"
+                f"the load is {beyond:.0f} mm from the pulley and the winch still draws in {more:.0f} mm, so "
+                "it would pull the load into the pulley"
+            )
+        if not beyond and run < more:
+            raise ValueError(
+                f"the rope ends {run:.0f} mm from the drum and the winch still draws in {more:.0f} mm. If a "
+                "pulley is there, give beyond: the rope from the pulley to the load. If the load is there, "
+                "start with it further away"
             )
         plate, axis_at = near.node.item, near.local.origin
         if not isinstance(plate, Plate):
@@ -407,8 +427,9 @@ class WinchPlan:
         first = thick + HEAD_ROOM + (gap - self.gap) / 2  # where the drum starts, with its near hub
 
         drillable(near).drill(near.name, axis_at[0], axis_at[1], SHAFT_HOLE, reason=f"{name} shaft")
-        option = _with_shaft(self.gearbox, end - flange + bearing.width)
-        box = assembly.add(option.assembly(), f"{name}_gearbox")
+        unit = _with_shaft(self.gearbox, end - flange + bearing.width).assembly()
+        unit.notes.insert(0, self.limit_note)
+        box = assembly.add(unit, f"{name}_gearbox")
         mount_and_fasten(assembly, box["mount"], near, turn=turn, reason=f"{name} gearbox")
 
         def put(part: Part, label: str, z: float, *, flip: bool = False) -> Node:
@@ -426,22 +447,16 @@ class WinchPlan:
         seat = put(bearing, "bearing", end - flange + bearing.width, flip=True)
         assembly.mount(seat["mount"], across)
 
-        # Seen along the shaft, the near face's y and its sense of turning are the other way round.
-        cord = WoundRope(
-            component_id=self.rope_id[0], part_number=self.rope_id[1], drum=self.drum,
-            turns=self.turns_at(drawn_in), to=(to[0], -to[1]), wound="cw" if wound == "ccw" else "ccw",
-            beyond=beyond,
-        )  # fmt: skip
         rope = assembly.add(cord, f"{name}_rope", tags={"retained: a knot at the drum"})
         plane = assembly.locate(near.node) @ near.frame
         barrel = assembly.locate(tube) @ tube["axis"].frame
         ax, ay, _ = barrel.inverse().direction(plane.x_axis)
         assembly.on_shaft(rope["drum"], tube["axis"], at=self._end, turn=math.degrees(math.atan2(ay, ax)))
         self._declare(assembly, rope, cord, name)
-        assembly.notes += [f"{name}: {note}" for note in (*self.problems, *self._notes(cord))]
+        assembly.notes += [f"{name}: {note}" for note in (*self.problems, *self._notes(cord, drawn_in))]
         return rope
 
-    def _notes(self, cord: WoundRope) -> Iterator[str]:
+    def _notes(self, cord: WoundRope, drawn_in: float) -> Iterator[str]:
         run, most = math.hypot(*cord.run), math.floor(to_inch(DrumHub().longest_screw) * 16)
         yield f"cut the rope {cord.cut_to} long, and longer by what the knots at both ends take"
         if cord.beyond:
@@ -451,11 +466,18 @@ class WinchPlan:
                 f"that is up to the point {run:.0f} mm from the drum where the drawing ends. If a pulley is "
                 "there, and not the hook, add the rope from the pulley to the load"
             )
+        left, place = (cord.beyond or run) - (self.travel - drawn_in), "pulley" if cord.beyond else "drum"
+        yield f"with all {self.travel:.0f} mm wound in, the load is {left:.0f} mm from the {place}"
         yield f"at both ends of the rope, {self.knots}"
         yield (
             f"{DrumHub().fitting}. Drill the collar of the printed flange at the same places, so wide that "
             "the head of a screw goes through and sits on the tube. No screw may be between the flanges, "
             "because the rope lies there"
+        )
+        yield (
+            "the rope starts through the notch in the near flange, and its knot lies in the wide slot in the "
+            "collar of that flange. Turn the flange so that no hub screw is in that slot before you drill "
+            "the collar"
         )
         yield f"use 10-32 screws no longer than {Fraction(most, 16)} in for the hubs, or they reach the shaft"
         yield (
@@ -473,7 +495,7 @@ class WinchPlan:
         body, hub, _ = RollerDrum(
             length=self._over_hubs, tube=TUBE, outside_diameter=BARREL, inside_diameter=INSIDE, hub=DrumHub
         ).build()
-        body.name = f"{title} drum"
+        body.name = f"{title} drum (drill it from its hubs)"  # its job card shows a tube without holes
         near = put(hub, "near_hub", first)
         held = f"retained: {near.item.held_by}"
         tube = assembly.add(body, f"{name}_drum", tags={"load", held})

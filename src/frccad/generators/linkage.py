@@ -56,13 +56,13 @@ from frccad.generators.pivots import (
     PLAY,
     SPROCKET_GAP,
     TAP_DEPTH,
+    Cam,
     Pivot,
     PivotDrive,
     plan_pivot_drive,
 )
 from frccad.generators.structure import brace
 from frccad.parts.bearings import half_hex_bearing
-from frccad.parts.chain import chain_around
 from frccad.parts.fasteners import thread
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd
 from frccad.units import STANDARD_GRAVITY, inch
@@ -467,7 +467,7 @@ def bars(
         if stock != "plate":
             raise ValueError("brace_at is for plates; tubes are held apart by the axles and the coupler")
         inner = [_through(unit, side) for side in sides]
-        brace(unit, inner[0].shifted(x=brace_at), inner[1], name="brace")
+        brace(unit, inner[0].shifted(x=brace_at), inner[1], title=f"{name} brace tube", name="brace")
     expose_corners(unit, sides[0], sides[1], (length, 0))
     return unit
 
@@ -900,12 +900,16 @@ def plan_linkage_drive(
 
 
 def drive_linkage(
-    assembly: Assembly, made: Linkage, drive: PivotDrive, *, turn: float = 0.0, name: str = "linkage_drive"
-) -> None:
+    assembly: Assembly, made: Linkage, drive: PivotDrive, *, turn: float = 0.0, cam: Cam = 0,
+    name: str = "linkage_drive",
+) -> None:  # fmt: skip
     """Bolt a sprocket to the crank and the gearbox to the frame's end side, and run the chain between them.
 
     A plate takes all six of the sprocket's screws. A 1x2 tube on edge takes the four that stay clear of its
     edges, and a 1x1 tube has room for none: see :func:`bars`.
+
+    ``cam`` adds a printed cam that sets how tight the chain is: 1 when the weight turns the crank towards
+    positive angles, and -1 when towards negative. See :meth:`~frccad.generators.pivots.PivotDrive.install`.
     """
     gap, need = made.crank.span - made.crank.arm_to, SPROCKET_GAP + CHAIN_ROOM
     if gap < need - SAME:
@@ -939,9 +943,9 @@ def drive_linkage(
     plate = height_above(assembly, axis, made.motor_face)
     way = 1 if plate > made.crank_at else -1
     middle = made.crank_at + way * (SPROCKET_GAP + along_shaft(driven) / 2)
+    drive = drive.closer() if cam else drive  # so that the chain is slack, and the cam takes it up
     first = drive.bolt_on(assembly, axis, made.motor_face, middle=abs(plate - middle), turn=turn, name=name)
-    assert drive.link.loop_teeth is not None
-    chain_around(
-        assembly, "ansi.25-chain", links=drive.link.loop_teeth,
-        on=[first, made.crank.arm[f"{name}_teeth"]], name=f"{name}_chain",
+    drive.run_chain(
+        assembly, axis, made.motor_face.node, first, made.crank.arm[f"{name}_teeth"], middle=middle, cam=cam,
+        name=f"{name}_chain",
     )  # fmt: skip

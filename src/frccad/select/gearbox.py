@@ -64,6 +64,7 @@ SHAFT_SAFETY_FACTOR = Sourced.estimated(
 )
 COMFORTABLE_MARGIN = 1.25  # an assumption: below this an option is marked tight
 SHAFT_MATERIAL = "aluminum-7075-t6"  # REV's 1/2 in hex shaft
+AFTER = "chain, belt or rope after the gearbox"  # the name of the weakest part when it is one of these
 
 
 class NoGearboxError(LookupError):
@@ -86,6 +87,10 @@ class Move:
     travel_deg: float
     seconds: float
     load_torque_nm: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not self.seconds > 0:
+            raise ValueError("a move needs seconds above zero")
 
     @classmethod
     def arm(
@@ -137,6 +142,25 @@ class GearboxOption:
         limit = self.gearbox.current_limit_a
         assert limit is not None
         return limit
+
+    @property
+    def limit_note(self) -> str:
+        """What to set in the motor controller, and why not more."""
+        motor, limit = self.gearbox.motor, self.current_limit_a
+        idle = MotorCurve.from_catalog(motor).free_current_a
+        most = math.floor(idle + (limit - idle) / self.strength_used)
+        says = f"set the current limit in the motor controller to {limit:g} A"
+        try:
+            low, high = suggested_current_limit(motor)
+        except MissingDataError:
+            return f"{says}: above {most} A a jam overloads the {self.weakest_part}"
+        if low <= limit:
+            says += ", as REV suggests"
+        else:
+            says += f", and not to the {low:g} A that REV suggests"
+        if most < high:
+            return f"{says}: above {most} A a jam overloads the {self.weakest_part}"
+        return says if low <= limit else f"{says}: the design was sized for {limit:g} A"
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,7 +283,7 @@ def safe_motor_torque(
             factor = SHAFT_SAFETY_FACTOR.require("shaft safety factor")
             rows.append((twist.value / factor / gearbox.ratio, f"1/2 in hex shaft ({shaft_material})"))
     if max_output_nm is not None:
-        rows.append((max_output_nm / gearbox.ratio, "chain, belt or rope after the gearbox"))
+        rows.append((max_output_nm / gearbox.ratio, AFTER))
     return min(rows)
 
 
@@ -336,8 +360,6 @@ def select_gearbox(
         raise ValueError("give either torque_nm and speed_rpm together, or move=Move(...)")
     if move is None and (torque_nm is None or speed_rpm is None or min(torque_nm, speed_rpm) <= 0):
         raise ValueError("torque_nm and speed_rpm must both be given, and both be more than zero")
-    if move is not None and move.seconds <= 0:
-        raise ValueError("a move needs seconds above zero")
     if hold_torque_nm is not None and not 0 <= hold_torque_nm < math.inf:
         raise ValueError(
             f"hold_torque_nm={hold_torque_nm} must be zero or more: give its size, not its direction"
@@ -454,7 +476,7 @@ class _Judge:
     """Tries one gearbox against the job, collecting reasons and warnings on the way."""
 
     def __init__(self, gearbox: MaxPlanetary, curve: MotorCurve, limit: float, job: _Job) -> None:
-        self.gearbox, self.curve, self.job = gearbox, curve, job
+        self.gearbox, self.curve, self.given, self.job = gearbox, curve, limit, job
         self.efficiency = train_efficiency(gearbox, job.stage_efficiency)
         self.reasons: list[str] = []
         self.warnings: list[str] = []
@@ -510,7 +532,12 @@ class _Judge:
         wanted = self.job.same_direction
         if wanted is not None and self.gearbox.turns_same_way != wanted:
             raise _Refused("turn the wrong way", _direction(self.gearbox))
-        if self.limit <= self.curve.free_current_a:
+        idle = self.curve.free_current_a
+        if self.given <= idle:
+            name = component(self.gearbox.motor).name
+            detail = f"{self.given:g} A is less than the {name} takes with no load, which is {idle:g} A"
+            raise _Refused("cannot be used", detail)
+        if self.limit <= idle:
             raise _Refused("cannot be used", f"the {self.weakest} allows no useful current")
         if self.gearbox.rating()[0] is Rating.ALLOWED:
             self.reasons.append("REV's chart allows this stack")

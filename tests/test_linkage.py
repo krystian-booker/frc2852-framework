@@ -5,6 +5,7 @@ import math
 import textwrap
 from dataclasses import replace
 from itertools import pairwise
+from typing import Literal
 
 import pytest
 
@@ -396,6 +397,22 @@ def test_a_plate_crank_has_room_for_the_sprockets_screws(width: float, end: floa
     drive_linkage(robot, made, plan_linkage_drive(SQUARE, [Mass(3, 300, 0)], -15, 45, seconds=1.5,
                                                   motor_at=(-120, -60)))  # fmt: skip
     assert errors(robot, "manufacturing.hole-edge") == []
+
+
+@pytest.mark.parametrize("cam", [1, -1])
+def test_a_cam_can_set_how_tight_the_chain_is(cam: Literal[1, -1]) -> None:
+    """The weight turns this crank towards negative angles, so -1 puts it on the loose run. Both have room."""
+    robot, made = built("plate", size=(420, 420))
+    drive = plan_linkage_drive(SQUARE, [Mass(3, 300, 0)], -15, 45, seconds=1.5, motor_at=(-120, -60))
+    drive_linkage(robot, made, drive, cam=cam)
+    assert errors(robot, "power", "structure.claims", "geometry", "motion.travel", "manufacturing") == []
+    crank, motor, disc = (
+        robot.locate(robot.nodes[n]).origin
+        for n in ("crank", "linkage_drive_driver", "linkage_drive_chain_cam")
+    )
+    line = motor[2] + (crank[2] - motor[2]) * (disc[0] - motor[0]) / (crank[0] - motor[0])
+    # The crank points forward and the gearbox is behind it. The weight pulls the upper run tight.
+    assert (disc[2] < line) is (cam == -1)
 
 
 def test_a_crank_of_1x1_tube_cannot_carry_the_sprocket() -> None:

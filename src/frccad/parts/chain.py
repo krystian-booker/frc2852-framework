@@ -15,15 +15,19 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 from frccad.calc.transmission import Wheel, chain_clearance_diameter, chain_length, even_links
 from frccad.core.assembly import Assembly, AssemblyError, Node, Ref
-from frccad.core.interfaces import Interface, Shaft
+from frccad.core.features import MadePart, Process
+from frccad.core.frames import Frame
+from frccad.core.interfaces import Face, Interface, Profile, Shaft
+from frccad.core.part import LOD, Origin
 from frccad.parts.belts import LoopPart, band, loop_wheels, place_loop
 from frccad.parts.bought import BoughtPart
 from frccad.parts.collars import disc
 from frccad.parts.sprockets import chain_size, chain_standard
+from frccad.parts.stock import drill_all
 from frccad.values import Sourced
 
 if TYPE_CHECKING:
@@ -142,6 +146,7 @@ def chain_around(
     outside: Sequence[Node | Ref] = (),
     name: str = "chain",
     half_link: bool = False,
+    carried_by: Node | None = None,
 ) -> Node:
     """Run a chain round sprockets that are already on their shafts, and return its node.
 
@@ -151,7 +156,8 @@ def chain_around(
     round face.
 
     The chain is carried by the *first* wheel. If one of the wheels turns when you pose the robot, such as
-    the big sprocket of an arm, list a wheel that does not turn first.
+    the big sprocket of an arm, list a wheel that does not turn first. A chain that runs along an arm swings
+    with it: give the arm's node as ``carried_by``, and see :func:`~frccad.parts.belts.place_loop`.
     """
     plain = Chain(component_id=chain, links=links, half_link=half_link)
     if not plain.closes:
@@ -163,6 +169,16 @@ def chain_around(
             else f"{odd}: inner and outer links alternate, so the count is even; {near}, or half_link=True"
         )
 
+    refs, wheels = chain_wheels(assembly, plain, on, outside)
+    part = Chain(component_id=chain, links=links, half_link=half_link, wheels=wheels)
+    return place_loop(assembly, part, refs, name, carried_by)
+
+
+def chain_wheels(
+    assembly: Assembly, plain: Chain, on: Sequence[Node | Ref], outside: Sequence[Node | Ref] = ()
+) -> tuple[list[Ref], tuple[Wheel, ...]]:
+    """The faces that a chain runs on, and the wheels they make: see :func:`chain_around`."""
+
     def running(spec: Shaft, back: bool) -> tuple[float, float | None]:
         del back  # chain has teeth space on both sides
         radius = spec.size / 2
@@ -171,9 +187,58 @@ def chain_around(
         teeth = round(math.pi / math.asin(min(1.0, plain.pitch / spec.size)))
         return radius, teeth * plain.pitch / (2 * math.pi)
 
-    refs, wheels = loop_wheels(assembly, on, outside, running)
-    part = Chain(component_id=chain, links=links, half_link=half_link, wheels=wheels)
-    return place_loop(assembly, part, refs, name)
+    return loop_wheels(assembly, on, outside, running)
 
 
-__all__ = ["Chain", "chain_around", "chain_length", "even_links"]
+# Adjuster -------------------------------------------------------------------------------------------------
+
+
+@dataclass(eq=False, kw_only=True)
+class ChainCam(MadePart):
+    """A printed disc with its screw off-centre, for the back of a chain. Turn it and it presses in further.
+
+    It stands on z=0, on the plate that carries it, and ``middle`` is how far the middle of the chain is from
+    there. The disc's axis is Z. Its screw comes through that plate into a heat-set insert, ``OFF`` mm along
+    X. The chain slides on the ``rim``.
+    """
+
+    middle: float
+    material: str = "PETG"
+
+    default_origin: ClassVar[Origin] = Origin.PRINTED
+
+    DIAMETER: ClassVar[float] = 36.0  # mm: leaves two diameters of the insert's hole round its middle
+    OFF: ClassVar[float] = 5.0  # mm: half of how far the rim moves in half a turn
+    PAST: ClassVar[float] = 3.5  # mm from the middle of #25 chain to just past the outside of its plates
+
+    @property
+    def height(self) -> float:
+        return self.middle + self.PAST
+
+    @property
+    def description(self) -> str:
+        return self.name or f"Printed chain cam, {self.height:.1f} mm high"
+
+    def faces(self) -> Mapping[str, Frame]:
+        return {"top": Frame.at(z=self.height), "base": Frame.looking((0, 0, 0), "-Z", "+X")}
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        wide = chain_standard("#25").get("overall_width_over_pin")
+        out = {n: Interface(n, f, Face(self.DIAMETER, self.DIAMETER)) for n, f in self.faces().items()}
+        rim = Shaft(Profile.ROUND, self.DIAMETER, wide)
+        out["rim"] = Interface("rim", Frame.at(z=self.middle - wide / 2), rim, "where the chain slides")
+        return out
+
+    def stock(self) -> dict[str, str | float]:
+        return {"form": "print", "material": self.material, "length": self.height}
+
+    def processes(self) -> set[Process]:
+        return (super().processes() - {Process.DRILL, Process.LARGE_HOLE}) | {Process.PRINT_3D}
+
+    def build(self, lod: LOD) -> Body:
+        body = disc(self.DIAMETER, 0, self.height)
+        depth = {"wall": self.height, "all": self.height}
+        return drill_all(body, self.faces(), self.holes, dict.fromkeys(self.faces(), depth))
+
+
+__all__ = ["Chain", "ChainCam", "chain_around", "chain_length", "chain_wheels", "even_links"]

@@ -287,9 +287,21 @@ def test_an_elevator_without_legs_says_how_far_its_gearbox_hangs_down() -> None:
     plate = next(p for p in robot.parts() if p.path == "elevator_fixed/gearbox_plate")
     low = min(plate.frame.point(tuple(v))[2] for v in mesh(plate.part).vertices) - inch(2)
     assert low < -10
-    assert f"the gearbox plate reaches {-low:.0f} mm below the lower end of the uprights" in " ".join(
+    assert f"the gearbox plate reaches {math.ceil(-low)} mm below the lower end of the uprights" in " ".join(
         lift.notes
     )
+
+
+@pytest.mark.parametrize(("stages", "travel"), [(1, 500), (2, 800)])
+def test_legs_that_are_longer_by_what_the_note_says_are_long_enough(stages: int, travel: float) -> None:
+    def said(legs: float) -> list[str]:
+        robot = Assembly("lift")
+        elevator(robot, width=508, travel=travel, carried_kg=5, seconds=1.2, stages=stages, legs=legs)
+        return re.findall(r"gearbox plate reaches (\d+) mm below", " ".join(robot.notes))
+
+    (short,) = said(0)
+    assert said(int(short) - 1) == ["1"]
+    assert said(int(short)) == []
 
 
 def test_two_elevators_that_differ_share_no_name() -> None:

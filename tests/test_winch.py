@@ -32,9 +32,8 @@ def between_plates(plan: WinchPlan, spare: float = 0.0, **settings) -> tuple[Ass
         part = Plate(thickness=THICK, size=(150, 120), material="6061-T6", name=name)
         plates.append(robot.add(part, name, at=Frame.looking((0, y, 200), "-Y", "+X")))
     near, far = plates
-    rope = plan.install(
-        robot, near=near["top"], far=far["top"], **{"to": (plan.drum.diameter_at(1) / 2, 400.0), **settings}
-    )
+    settings = {"to": (plan.drum.diameter_at(1) / 2, plan.travel + 100), **settings}
+    rope = plan.install(robot, near=near["top"], far=far["top"], **settings)
     return robot, near, far, rope
 
 
@@ -187,6 +186,8 @@ def test_the_screws_of_the_hubs_are_asked_for_and_not_called_checked(climb: Winc
     found = validate(robot, only=["robot.representation", "fastening.held"]).findings()
     unknown = " ".join(f.message for f in found if f.severity.value == "unresolved")
     assert "threaded holes: not drawn; mark them from the hub itself" in unknown
+    # The job card of the tube shows no hole. It has the part's name on top of every page.
+    assert robot.nodes["winch_drum"].item.name == "Winch drum (drill it from its hubs)"
     held = " ".join(f.message for f in found if f.check == "fastening.held")
     assert "winch_drum, winch_near_flange, winch_far_flange (two 10-32 x 3/8 in button head screws" in held
 
@@ -197,6 +198,8 @@ def test_the_rope_starts_through_the_near_flange_and_its_knot_has_a_place(climb:
         next(p for p in robot.parts() if p.path == f"winch_{end}_flange").part.shape()
         for end in ("near", "far")
     )
+    (told,) = [n for n in robot.notes if "starts through the notch in the near flange" in n]
+    assert "no hub screw is in that slot before you drill the collar" in told
     rope = climb.rope.diameter
     # On the tube, where the rope lies: through the disc of the near flange, and into the slot behind it.
     on_tube = 31.75 / 2 + rope / 2 + 0.2
@@ -242,6 +245,17 @@ def test_rope_past_a_pulley_is_counted(climb: WinchPlan) -> None:
     between_plates(climb, to=(34.75 / 2, 200), beyond=450, drawn_in=100)
 
 
+def test_a_rope_shorter_than_what_the_winch_winds_in_is_refused(climb: WinchPlan) -> None:
+    """The parts list said to cut 1073 mm, and the drum winds in 1373."""
+    with pytest.raises(ValueError, match="ends 200 mm from the drum and the winch still draws in 500 mm"):
+        between_plates(climb, to=(34.75 / 2, 200))
+    for drawn_in in (0.0, 300.0):
+        robot, *_, rope = between_plates(climb, to=(34.75 / 2, 501 - drawn_in), drawn_in=drawn_in)
+        assert isinstance(rope.item, WoundRope)
+        assert rope.item.nominal_length == pytest.approx(climb.on_drum + 1)
+        assert any("with all 500 mm wound in, the load is 1 mm from the drum" in n for n in robot.notes)
+
+
 def test_the_length_of_a_rope_counts_each_layer_at_its_own_diameter() -> None:
     drum = plan_winch(mass_kg=20, travel=2500, seconds=5, layers=2).drum
     turns = drum.turns_per_layer + 2.5
@@ -262,7 +276,8 @@ def test_two_winches_that_differ_share_no_name() -> None:
             part = Plate(thickness=THICK, size=(150, 120), material="6061-T6", name=f"{name} {side} plate")
             frame = Frame.looking((0, at, 200), "-Y", "+X")
             plates.append(robot.add(part, f"{name}_{side}", at=frame)["top"])
-        plan.install(robot, near=plates[0], far=plates[1], to=(plan.drum.barrel, 400), name=f"{name}_winch")
+        to = (plan.drum.barrel, travel + 100)
+        plan.install(robot, near=plates[0], far=plates[1], to=to, name=f"{name}_winch")
     assert errors(robot, "manufacturing.part-names") == []
     names = {p.part.description for p in robot.parts()}
     assert {"Left winch flange, near", "Right winch flange, near", "Right winch drum core"} <= names
@@ -271,9 +286,9 @@ def test_two_winches_that_differ_share_no_name() -> None:
 @pytest.mark.parametrize("wound", ["ccw", "cw"])
 def test_the_rope_goes_where_it_was_sent(climb: WinchPlan, wound) -> None:
     """``to`` and ``wound`` are as seen from outside the near plate, which here looks along -Y."""
-    robot, _, _, rope = between_plates(climb, to=(-60, 300), wound=wound)
+    robot, _, _, rope = between_plates(climb, to=(-60, 600), wound=wound)
     end = robot.locate(rope) @ rope["load"].frame
-    assert (end.origin[0], end.origin[2]) == pytest.approx((-60, 200 + 300))
+    assert (end.origin[0], end.origin[2]) == pytest.approx((-60, 200 + 600))
     cord = rope.item
     assert isinstance(cord, WoundRope)
     (x, y), z = cord.leaves
@@ -346,4 +361,4 @@ def test_a_tube_cannot_be_the_near_plate(climb: WinchPlan) -> None:
     tube = robot.add(RectTube(length=200), "tube")
     far = robot.add(Plate(thickness=THICK, size=(150, 120), material="6061-T6"), "far", at=Frame.at(z=100))
     with pytest.raises(TypeError, match="face of a Plate"):
-        climb.install(robot, near=tube["top"].shifted(x=100), far=far["bottom"], to=(0, 300))
+        climb.install(robot, near=tube["top"].shifted(x=100), far=far["bottom"], to=(0, 600))

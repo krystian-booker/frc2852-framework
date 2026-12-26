@@ -97,6 +97,15 @@ def test_a_brace_is_as_long_as_the_gap_and_screwed_at_both_ends() -> None:
         assert sum(p[1] for p in spots) / 3 == pytest.approx(10)
 
 
+def test_a_brace_with_a_title_is_called_that_on_its_drawing() -> None:
+    a, low, high = between_plates(300)
+    named = brace(a, low["top"].shifted(x=-40), high["bottom"], title="Arm tie tube", name="tie")
+    plain = brace(a, low["top"].shifted(x=40), high["bottom"], name="other")
+    names = {n.name: n.item.description for n in (named, plain)}  # type: ignore[union-attr]
+    assert names["tie"] == "Arm tie tube"
+    assert names["other"].startswith("1 x 2 x 0.125 in tube, 11.811 in")
+
+
 @pytest.mark.parametrize("material", ["6061-T6", "polycarbonate"])
 def test_the_screws_of_a_brace_are_locked_or_reported(material) -> None:
     """Threadlocker holds them in aluminium. It cracks polycarbonate, and no nut fits behind a plug."""

@@ -12,13 +12,16 @@ from frccad.calc.transmission import (
     pulley_pitch_diameter,
 )
 from frccad.catalog.registry import CatalogError, component
+from frccad.checks.findings import Severity
 from frccad.checks.interference import find_overlaps, intended_contacts
-from frccad.core.assembly import Assembly, AssemblyError, Node
+from frccad.checks.suite import validate
+from frccad.core.assembly import Assembly, AssemblyError, Joint, Node
 from frccad.core.frames import Frame
+from frccad.core.geometry import mesh
 from frccad.core.interfaces import Shaft
 from frccad.core.part import Part
 from frccad.export.bom import build_bom
-from frccad.parts.bearings import Bearing
+from frccad.parts.bearings import Bearing, half_hex_bearing
 from frccad.parts.belts import Belt, belt_around
 from frccad.parts.chain import Chain, chain_around
 from frccad.parts.collars import Spacer
@@ -388,3 +391,76 @@ def test_every_catalog_wheel_that_can_be_modelled_has_teeth_over_its_pitch_line_
             checked += 1
     assert checked > 60
     assert pulley_pitch_diameter(12, 6.35) == pytest.approx(24.25, abs=0.01)  # REV-21-2200 drawing
+
+
+# Along an arm ---------------------------------------------------------------------------------------------
+
+
+def along_an_arm(kind: str, *, carried: bool, far: str = "arm") -> tuple[Assembly, Node, Node]:
+    """An arm that swings on a fixed shaft, with a wheel on that shaft and an equal one at its other end.
+
+    The second wheel is a part of the arm, or with ``far="robot"`` one that only turns on it.
+    """
+    part = (lambda: sprocket(24)) if kind == "chain" else (lambda: htd(24))
+    apart = 20 * inch(0.25) if kind == "chain" else chosen_belt()[1]
+    robot, arm = Assembly("robot"), Assembly("arm")
+    shaft = robot.add(HexShaft(length=60), "shaft", at=Frame.identity())
+    still = robot.add(part(), "still")
+    robot.on_shaft(still["bore"], shaft["axis"], at=20)
+    arm.add(half_hex_bearing(), "hub", at=Frame.identity())
+    axle = arm.add(HexShaft(length=60), "axle", at=Frame.at(x=apart))
+    arm.expose("hub", arm.nodes["hub"]["bore"])
+    arm.expose("axle", axle["axis"])
+    swinging = robot.add(arm, "arm")
+    robot.on_shaft(swinging["hub"], shaft["axis"], joint=Joint("swing", "revolute", 0, 90))
+    if far == "arm":
+        node = arm.add(part(), "wheel")
+        arm.on_shaft(node["bore"], axle["axis"], at=20)
+        arm.expose("teeth", node["pitch"])
+        ref = swinging["teeth"]
+    else:
+        node = robot.add(part(), "wheel")
+        robot.on_shaft(node["bore"], swinging["axle"], at=20)
+        ref = node["pitch"]
+    by = swinging if carried else None
+    if kind == "chain":
+        loop = chain_around(robot, "ansi.25-chain", links=64, on=[still, ref], carried_by=by)
+    else:
+        teeth = chosen_belt()[0]
+        loop = belt_around(robot, "wcp.htd-5m-belt-15mm", teeth=teeth, on=[still, ref], carried_by=by)
+    robot.configure("up", swing=90)
+    return robot, swinging, loop
+
+
+def chosen_belt() -> tuple[int, float]:
+    """A belt that is sold, and how far apart two 24-tooth pulleys are on it."""
+    teeth = 90
+    return teeth, belt_center_distance(24, 24, teeth, 5.0)
+
+
+@pytest.mark.parametrize("far", ["arm", "robot"])
+@pytest.mark.parametrize("kind", ["chain", "belt"])
+def test_a_loop_along_an_arm_swings_with_it(kind: str, far: str) -> None:
+    checks = ["structure.claims", "power.coplanar", f"power.{kind}-length"]
+    robot, arm, loop = along_an_arm(kind, carried=True, far=far)
+    assert loop.parent is arm.item
+    assert [str(f) for f in validate(robot, only=checks).findings(Severity.ERROR)] == []
+    # Its far end is up there with the wheel, and not where the arm was.
+    wheel = next(p for p in robot.parts("up") if p.path.endswith("wheel"))
+    drawn = next(p for p in robot.parts("up") if p.path == f"arm/{kind}")
+    ends = drawn.frame.points(mesh(drawn.part).vertices)
+    assert ends[:, 1].max() > wheel.frame.origin[1] > 100
+    assert ends[:, 0].max() < 30
+
+
+@pytest.mark.parametrize("kind", ["chain", "belt"])
+def test_a_loop_that_nobody_carries_stays_behind_and_is_reported(kind: str) -> None:
+    robot, *_ = along_an_arm(kind, carried=False)
+    said = [f.message for f in validate(robot, only=["structure.claims"]).findings(Severity.ERROR)]
+    assert any(kind in m and "pose up" in m for m in said), said
+
+
+def test_only_an_assembly_can_carry_a_loop() -> None:
+    a, wheels = on_shafts((sprocket(24), 0, 0), (sprocket(24), 20 * inch(0.25), 0))
+    with pytest.raises(AssemblyError, match="give the subassembly that moves"):
+        chain_around(a, links=64, on=wheels, carried_by=a.nodes["shaft1"])
