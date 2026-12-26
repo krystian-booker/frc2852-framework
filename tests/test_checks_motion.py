@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pytest
@@ -14,11 +15,16 @@ from frccad.checks import motion  # noqa: F401 - registers the checks
 from frccad.checks.context import Context
 from frccad.checks.findings import CheckResult, Severity, run_checks
 from frccad.checks.geometry import Model, parts_at
+from frccad.checks.interference import find_overlaps
 from frccad.checks.motion import Kinematics, Searcher
+from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Joint
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Face, Hole, Interface
-from frccad.parts.stock import Plate
+from frccad.core.interfaces import Bore, Face, Hole, Interface, Profile
+from frccad.core.part import LOD, Part
+from frccad.parts.bearings import half_hex_bearing
+from frccad.parts.planetary import MaxPlanetary
+from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.team.profile import load_profile
 from frccad.units import inch
 
@@ -145,3 +151,174 @@ def test_round_faces_of_one_size_turn_without_a_clash(shaft: float) -> None:
     a.mount(disc["under"], ring["top"], joint=Joint("turn", "revolute", -180, 180, home=3), contact="clear")
     report = run_checks(Context(a), ["motion.travel", "geometry.interference"])
     assert bool(report.findings(ERROR)) is (shaft > inch(4))
+
+
+# Shafts that turn in their bearings -------------------------------------------------------------------------
+
+
+@dataclass(eq=False, kw_only=True)
+class HexArm(Part):
+    """A bar along +X with a 1/2 in hex bore at its origin."""
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        bore = Bore(Profile.HEX, inch(0.5), 20, drives=True)
+        return {"bore": Interface("bore", Frame.identity(), bore)}
+
+    def build(self, lod: LOD) -> Any:
+        from build123d import Box, Pos, RegularPolygon, extrude
+
+        hole = extrude(RegularPolygon(inch(0.25), 6, major_radius=False, rotation=30), 22)
+        return Pos(80, 0, 10) * Box(220, 40, 20) - Pos(0, 0, -1) * hole
+
+
+def hex_pivot(contact: Any = "touch", *, off: float = 0.0, post: float | None = None) -> Assembly:
+    """A 1/2 in hex shaft along Y at z = 300 in two hex-bore bearings, with an arm on it. It turns 0 to 90."""
+    a, b = Assembly("pivot"), half_hex_bearing()
+    bearings = []
+    for name, y, way, x in (("left", 50, "+Y", 0.0), ("right", -50, "-Y", off)):
+        plate = Plate(thickness=6.35, size=(120, 80))
+        plate.drill("top", x, 0, b.housing_hole(), reason="bearing")
+        held = a.add(plate, name, at=Frame.looking((0, y, 300), way, "+X"))
+        bearings.append(a.add(half_hex_bearing(), f"bearing_{name}"))
+        a.mount(bearings[-1]["mount"], held["top"].shifted(x=x))
+    shaft = a.add(HexShaft(length=132.7), "shaft")
+    turn = Joint("arm", "revolute", 0, 90)
+    a.on_shaft(shaft["axis"], bearings[0]["bore"], at=-116.35, joint=turn, contact=contact)
+    a.on_shaft(shaft["axis"], bearings[1]["bore"], contact=contact)
+    a.on_shaft(a.add(HexArm(), "arm")["bore"], shaft["axis"], at=56)
+    if post is not None:
+        a.add(Block(size=(20, 20, 20)), "post", at=Frame.at(post, 0, 200))
+    a.configure("half way", arm=37)
+    return a
+
+
+def test_a_hex_shaft_turns_with_the_inner_race_of_its_bearings() -> None:
+    """Drawn without its race, the hex bore stands still, and every corner of the shaft would hit it."""
+    report = validate(hex_pivot(), only=["motion.travel", "geometry"])
+    assert not report.findings("error", "warning", "unresolved")
+
+
+def test_other_clashes_of_a_shaft_in_bearings_are_still_found() -> None:
+    [hit] = [f for f in run(hex_pivot(post=80)).findings if f.severity is ERROR]
+    assert set(hit.parts) == {"arm", "post"}
+
+
+def test_a_shaft_beside_the_line_of_its_bearing_is_not_excused() -> None:
+    """The right bearing is 0.5 mm off the shaft's line, so the shaft does not go in, at any angle."""
+    report = validate(hex_pivot(off=0.5), only=["motion.travel", "geometry.interference"])
+    assert {p for f in report.findings("error") for p in f.parts} == {"shaft", "bearing_right"}
+
+
+def test_a_hex_bore_that_turns_on_a_fixed_hex_shaft_jams() -> None:
+    a = Assembly("dead axle")
+    axle = a.add(HexShaft(length=100), "axle", at=Frame.identity())
+    turn = Joint("arm", "revolute", 0, 90)
+    a.on_shaft(a.add(HexArm(), "arm")["bore"], axle["axis"], at=30, joint=turn)
+    [jam] = [f for f in run(a).findings if f.severity is ERROR]
+    assert set(jam.parts) == {"axle", "arm"}
+    assert "between the shaft and its bearing" in jam.fix
+
+
+def test_a_shaft_in_the_socket_of_a_gearbox_turns() -> None:
+    a = Assembly("drive")
+    box = MaxPlanetary(motor="rev.neo-v1-1", stages=(5, 5)).assembly()
+    socket = a.add(box, "gearbox", at=Frame.at(z=200))["output"]
+    shaft = a.add(HexShaft(length=150), "shaft")
+    a.on_shaft(shaft["axis"], socket, joint=Joint("arm", "revolute", 0, 90))
+    a.configure("half way", arm=40)
+    report = validate(a, only=["motion.travel", "geometry.interference"])
+    assert not [f for f in report.findings("error") if "shaft" in f.parts]
+
+
+# Turrets ----------------------------------------------------------------------------------------------------
+
+
+def turret(low: float, high: float) -> Assembly:
+    """A tube 250 mm long that tilts on a turret. Turned back and level, it goes through the mast."""
+    a = Assembly("turret")
+    base = a.add(Plate(thickness=12.7, size=(600, 80)), "base", at=Frame.at(z=100))
+    head = a.add(RectTube(length=60), "head")
+    tube = a.add(RectTube(length=250, width=25.4, height=25.4), "launcher")
+    a.mount(head["bottom"].shifted(x=30), base["top"], joint=Joint("turret", "revolute", low, high))
+    tilt = Joint("tilt", "revolute", -90, 0, home=-90)
+    a.mount(tube["left"].shifted(x=15), head["left"].shifted(x=30, y=-12), joint=tilt)
+    a.add(RectTube(length=120), "mast", at=Frame.looking((-200, 0, 112.7), "+X", "+Z"))
+    return a
+
+
+@pytest.mark.parametrize("span", [170, 180, 270, 720])
+def test_a_turret_is_searched_together_with_what_it_carries(span: float) -> None:
+    """Turned to 170 and level, the launcher is in the mast. Straight up, as at home, it clears everything."""
+    design = turret(-span, span)
+    parts = {p.path: p for p in design.parts({"turret": 170, "tilt": 0})}
+    assert find_overlaps([parts["launcher"], parts["mast"]])
+    [hit] = [f for f in run(design, "motion.two-joints").findings if f.severity is WARNING]
+    assert set(hit.parts) == {"launcher", "mast"}
+    assert not [f for f in run(design).findings if f.severity is ERROR]
+
+
+def test_what_is_said_about_the_stops_of_a_turret() -> None:
+    """Under a full circle a stop is needed. At one it may turn for ever. Over one, contact cannot tell."""
+
+    def said(low: float, high: float) -> list[Severity]:
+        found = run(turret(low, high), "motion.hard-stops").findings
+        return [f.severity for f in found if "turret" in f.message and "tilt" not in f.message]
+
+    assert said(-170, 170) == [ERROR, ERROR]
+    assert said(-180, 180) == [INFO]
+    assert said(-270, 270) == [Severity.UNRESOLVED]
+
+
+def test_a_round_roller_is_left_out_and_named() -> None:
+    a = turret(-170, 170)
+    a.mount(a.add(Disc(), "roller")["under"], a.nodes["mast"]["end"], joint=Joint("roll", "revolute", 0, 360))
+    found = run(a, "motion.two-joints").findings
+    assert [f for f in found if f.severity is INFO and f.message.endswith("its own axis: roll")]
+    assert not [f for f in run(a, "motion.hard-stops").findings if "roll" in f.message]
+
+
+# The nearest approach ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_nearest_approach_agrees_with_brute_force(seed: int) -> None:
+    """A bar turns near three posts. The gap to each is measured at every half degree."""
+    rng = np.random.default_rng(seed)
+    a = Assembly("arm")
+    base = a.add(Plate(thickness=12.7, size=(60, 60)), "base", at=Frame.at(z=100))
+    arm = a.add(RectTube(length=float(rng.uniform(150, 350))), "arm")
+    low = float(rng.uniform(-150, 60))
+    high = low + float(rng.uniform(40, 90))
+    a.mount(arm["bottom"].shifted(x=10), base["top"], joint=Joint("pivot", "revolute", low, high, home=low))
+    for n in range(3):
+        out, way = rng.uniform(80, 400), rng.uniform(0, 2 * np.pi)
+        at = (out * np.cos(way), out * np.sin(way), 0)
+        a.add(RectTube(length=200), f"post{n}", at=Frame.looking(at, "+X", "+Z"))
+    model = Model(Context(a))
+    searcher = Searcher(model, 2.5)
+    result = searcher.search(("pivot",), 0.25, set())
+    hit = {path for pair in (*result.clashes, *searcher.home_clashes()) for path in pair}
+    parts = {p.path: p for p in model.at("home")}
+    best = np.inf
+    for post in (p for path, p in parts.items() if path.startswith("post") and path not in hit):
+        poses = [searcher.moves.values({"pivot": float(v)}) for v in np.arange(low, high + 0.25, 0.5)]
+        gaps = [model.distance(searcher.moves.place(parts["arm"], pose), post) for pose in poses]
+        if min(gaps[0], gaps[-1]) > 0.5 and max(gaps) - min(gaps) > 3:  # else a stop, or always beside it
+            best = min(best, *gaps)
+    found = searcher.closest(result)
+    assert (np.inf if found is None else found[0]) == pytest.approx(best, abs=0.6)
+
+
+def test_nearest_approach_in_the_middle_of_travel_is_reported() -> None:
+    """A bar whose tip is 290 mm from its pivot passes a 40 mm post that stands 340 mm away, at 45 degrees."""
+    a = Assembly("arm")
+    base = a.add(Plate(thickness=12.7, size=(60, 60)), "base", at=Frame.at(z=100))
+    arm = a.add(Plate(thickness=10, size=(300, 20)), "arm")
+    a.mount(arm["bottom"].shifted(x=-140), base["top"], joint=Joint("pivot", "revolute", 0, 90))
+    way = np.radians(45)
+    x, y = 340 * np.cos(way), 340 * np.sin(way)
+    a.add(Rod(length=200, diameter=40), "post", at=Frame.at(float(x), float(y), 0))
+    [said] = [f.message for f in run(a).findings if f.severity is INFO and "closest approach" in f.message]
+    number = re.search(r"closest approach is ([\d.]+) mm", said)
+    assert number is not None
+    assert float(number[1]) == pytest.approx(340 - 20 - 290, abs=0.2)  # the middle of the tip faces the post

@@ -4,7 +4,8 @@ Three stages, each cheaper than the next and each passing on only what it cannot
 
 1. **Envelope**: world bounding boxes that do not overlap cannot collide.
 2. **Mesh**: triangle meshes are intersected. Two parts that merely touch give a sliver no thicker than
-   the mesh error, because a faceted shaft never matches a faceted bore. Such slivers are contact.
+   the mesh error, because a faceted shaft never matches a faceted bore. Such slivers are contact. A long
+   round fit has many of them, so any thicker place among them is looked for and judged on its own.
 3. **Confirm**: anything thicker is measured on the true solids. If those report no overlap, a much finer
    mesh decides, because the kernel's boolean can return zero for solids that really do intersect (seen on
    threaded screws in vendor CAD). A zero from the kernel never clears a pair on its own.
@@ -31,12 +32,14 @@ MESH_TOLERANCE = 0.05  # mm between a mesh and the true surface
 CONTACT_DEPTH = 0.03  # mm: a thinner mesh overlap is two faces touching; thicker ones are confirmed
 FINE_TOLERANCE = 0.01  # mm: the mesh used to confirm; a seated shaft then overlaps by about 0.002
 CONFIRMED_DEPTH = 0.02  # mm: a thinner confirmed overlap is rounding, not material
+LUMP = 3.0  # times the mesh tolerance: a place this thick cannot be a sliver between two facets
 INTENDED = frozenset({"press", "thread", "mesh", "compress"})
 
 
 @dataclass(frozen=True, slots=True)
 class Overlap:
-    """Two parts sharing space. ``depth`` is the mean thickness of the shared volume."""
+    """Two parts sharing space. ``depth`` is the mean thickness of the shared volume, or of its thick part
+    when the rest is only the sliver of a round fit."""
 
     a: str
     b: str
@@ -116,8 +119,29 @@ class Scene:
         volume, area = both.volume(), both.surface_area()
         if volume <= 0 or area <= 0:
             return 0.0, 0.0, (0.0, 0.0, 0.0)
+        depth = 2 * volume / area
+        if depth < CONTACT_DEPTH and (lump := thick_part(both, LUMP * self.tolerance)) is not None:
+            both, depth = lump, 2 * lump.volume() / lump.surface_area()
         x0, y0, z0, x1, y1, z1 = both.bounding_box()
-        return volume, 2 * volume / area, ((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
+        return volume, depth, ((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
+
+
+def thick_part(solid: Any, width: float) -> Any:
+    """The largest place where a mesh solid is more than ``width`` thick in every direction, or None.
+
+    Only points whose neighbours half a width away along X, Y and Z are all inside survive, so a sheet or
+    shell thinner than ``width / 1.74`` leaves nothing, whichever way it faces.
+    """
+    import manifold3d
+
+    h = width / 2
+    steps = [(h, 0, 0), (-h, 0, 0), (0, h, 0), (0, -h, 0), (0, 0, h), (0, 0, -h)]
+    core = manifold3d.Manifold.batch_boolean([solid.translate(s) for s in steps], manifold3d.OpType.Intersect)
+    if core.volume() <= 1e-6:
+        return None
+    x0, y0, z0, x1, y1, z1 = max(core.decompose(), key=lambda m: m.volume()).bounding_box()
+    around = manifold3d.Manifold.cube((x1 - x0 + width, y1 - y0 + width, z1 - z0 + width))
+    return solid ^ around.translate((x0 - h, y0 - h, z0 - h))
 
 
 def near_pairs(boxes: NDArray[np.float64], margin: float = 0.0) -> Iterator[tuple[int, int]]:
@@ -135,7 +159,7 @@ def near_pairs(boxes: NDArray[np.float64], margin: float = 0.0) -> Iterator[tupl
 
 
 def exact_overlap(a: Placed, b: Placed) -> tuple[float, float, tuple[float, float, float]]:
-    """(volume, mean depth, centre) of the overlap between the true solids."""
+    """(volume, mean depth, centre) of the overlap between the true solids. The deepest piece decides."""
     first = a.part.shape().moved(a.frame.to_location())
     second = b.part.shape().moved(b.frame.to_location())
     common = first & second
@@ -143,9 +167,9 @@ def exact_overlap(a: Placed, b: Placed) -> tuple[float, float, tuple[float, floa
     volume = sum(s.volume for s in solids)
     if volume <= 0:
         return 0.0, 0.0, (0.0, 0.0, 0.0)
-    biggest = max(solids, key=lambda s: s.volume)
-    c = biggest.center()
-    return volume, 2 * volume / sum(s.area for s in solids), (c.X, c.Y, c.Z)
+    deepest = max(solids, key=lambda s: s.volume / s.area)
+    c = deepest.center()
+    return volume, 2 * deepest.volume / deepest.area, (c.X, c.Y, c.Z)
 
 
 def find_overlaps(

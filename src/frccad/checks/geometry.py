@@ -10,18 +10,23 @@ every pose and remembers each answer, so the same two parts in the same relation
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
+from functools import cached_property
+from itertools import product
 from typing import Any
 from weakref import WeakKeyDictionary
 
 import numpy as np
 from numpy.typing import NDArray
 
+from frccad.catalog.registry import catalog
 from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
 from frccad.checks.interference import (
+    LUMP,
     MESH_TOLERANCE,
     Overlap,
     Scene,
@@ -29,11 +34,12 @@ from frccad.checks.interference import (
     find_overlaps,
     intended_contacts,
     near_pairs,
+    thick_part,
 )
 from frccad.core import geometry
 from frccad.core.assembly import Assembly, Placed, Ref
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Interface
+from frccad.core.interfaces import Bore, Interface, Profile, Shaft
 from frccad.core.part import LOD, Origin, Part
 from frccad.values import MissingDataError
 
@@ -43,6 +49,11 @@ TOUCH = 2 * MESH_TOLERANCE  # mm: closer than this, two meshes cannot be told fr
 # press fit is hundredths of a millimetre, the coarsest allowed thread (3/8-16) is about 1 mm deep, and
 # gear teeth and soft wheels go deeper. The limits only have to separate a real fit from a crash.
 DEEPEST_INTENDED = {"press": 0.25, "thread": 1.2, "mesh": 4.0, "compress": 25.0}
+SHEET = 1.75  # times that depth: a place this thick in every direction is not part of an even layer
+
+ON_AXIS = 1.5  # mm: a shaft this close to a bore's centre line is meant to run in it
+SAME_AXIS = 0.05  # mm: joins in CAD are exact, so anything above rounding error is another line
+SOCKETS = frozenset({"motor", "gearbox", "gear_stage"})  # catalog categories with bores that turn inside
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +73,47 @@ def end_of(prefix: str, ref: Ref) -> End:
         inner = ref.node.item.exposed[ref.name]
         path, local, ref = f"{path}/{inner.node.name}", inner.local @ local, inner
     return End(path, ref.node.item, ref.interface.frame @ local, ref.interface)
+
+
+def category_of(part: Part) -> str:
+    """The catalog category of a bought part, or empty."""
+    found = catalog().get(part.catalog_id or "")
+    return "" if found is None else found.category
+
+
+def is_bearing(part: Part) -> bool:
+    """A bearing or bushing: the catalog says so, or it has a round ``seat`` round a ``bore``."""
+    if category_of(part) == "bearing":
+        return True
+    ends = part.interfaces()
+    return all(n in ends and isinstance(ends[n].spec, kind) for n, kind in (("seat", Shaft), ("bore", Bore)))
+
+
+def engagement(shaft_at: Frame, shaft: Shaft, bore_at: Frame, bore: Bore) -> float:
+    """Length of a shaft that lies inside a bore on the same line, in mm. Zero when they are apart."""
+    local = shaft_at.inverse() @ bore_at
+    start = local.origin[2]
+    low, high = sorted((start, start + math.copysign(bore.length, local.z_axis[2])))
+    return max(0.0, min(shaft.length, high) - max(0.0, low))
+
+
+@dataclass(frozen=True, slots=True)
+class Profiled:
+    """The hex, splined and keyed bores and shafts of one part."""
+
+    bores: list[tuple[Frame, Bore]]
+    shafts: list[tuple[Frame, Shaft]]
+    turning: bool  # whether the bores turn inside the part
+
+
+@dataclass(frozen=True, slots=True)
+class Spin:
+    """A shaft in a bore that turns with it: a bearing's inner race, or the socket of a gearbox or motor."""
+
+    axis: Frame  # the bore, in world coordinates
+    turn: float  # degrees from the bore's X axis to the shaft's
+    who: int  # which of the two parts is round outside the fit, so that turning it changes nothing: 0 or 1
+    centred: bool
 
 
 def parts_at(assembly: Assembly, pose: Mapping[str, float]) -> list[Placed]:
@@ -105,6 +157,7 @@ class Model:
         self._bodies: dict[str, Any] = {}
         self._overlaps: dict[Any, Any] = {}
         self._touching: dict[Any, bool] = {}
+        self._profiles: dict[str, Profiled] = {}
         self.distinct: dict[str, Placed] = {}
         for p in context.parts:
             self.distinct.setdefault(self.key(p.part), p)
@@ -167,13 +220,84 @@ class Model:
             out[i, :3], out[i, 3:] = v.min(axis=0), v.max(axis=0)
         return out
 
+    def _profiled(self, part: Part) -> Profiled:
+        """A part's bores and shafts that are not round. Round ones need no turning to suit each other."""
+        key = self.key(part)
+        if key not in self._profiles:
+            try:
+                specs = [(i.frame, i.spec) for i in part.interfaces().values()]
+                turning = is_bearing(part) or category_of(part) in SOCKETS
+            except MissingDataError:  # the power checks report a part whose bore is not known
+                specs, turning = [], False
+            self._profiles[key] = Profiled(
+                [(f, s) for f, s in specs if isinstance(s, Bore) and s.profile != Profile.ROUND],
+                [(f, s) for f, s in specs if isinstance(s, Shaft) and s.profile != Profile.ROUND],
+                turning,
+            )
+        return self._profiles[key]
+
+    def spin(self, a: Placed, b: Placed) -> Spin | None:
+        """How one of two parts turns with the other in it, or None when neither can."""
+        return self._spin(a, b, self._live_shafts)
+
+    def interlocked(self, a: Placed, b: Placed) -> bool:
+        """Whether one part's hex or splined shaft is in the other's bore, so that they turn as one."""
+        return self._spin(a, b, frozenset((a.path, b.path))) is not None
+
+    @cached_property
+    def _live_shafts(self) -> frozenset[str]:
+        """Shafts that a bearing or socket lets turn, in a design that gives the joint to what is on them."""
+        parts, out = self.at("home"), set()
+        for i, j in near_pairs(self.boxes(parts)):
+            a, b = parts[i], parts[j]
+            if a.moves_with == b.moves_with and self._spin(a, b, frozenset()):
+                out |= {p.path for p in (a, b) if self._profiled(p.part).shafts}
+        return frozenset(out)
+
+    def _spin(self, a: Placed, b: Placed, live: frozenset[str]) -> Spin | None:
+        for n, (outer, inner) in enumerate(((a, b), (b, a))):
+            holder = self._profiled(outer.part)
+            if not holder.bores or not (holder.turning or inner.path in live):
+                continue
+            for (local, bore), (start, shaft) in product(holder.bores, self._profiled(inner.part).shafts):
+                axis, own = outer.frame @ local, inner.frame @ start
+                off, tilt = axis.axis_offset(own)
+                if off > ON_AXIS or tilt > 2 or engagement(own, shaft, axis, bore) <= 0:
+                    continue
+                who = n
+                if not (holder.turning and is_bearing(outer.part)):
+                    # The rest of this part is not round, so only a shaft with nothing on it may turn.
+                    points = own.inverse().points(inner.frame.points(self.outline(inner.part)))
+                    if np.hypot(points[:, 0], points[:, 1]).max() > shaft.size / 3**0.5 + 0.1:
+                        continue
+                    who = 1 - n
+                x, y, _ = axis.inverse().direction(own.x_axis)
+                turn = float(np.degrees(np.arctan2(y, x)))
+                return Spin(axis, turn if who == n else -turn, who, off <= SAME_AXIS)
+        return None
+
+    def _lined_up(self, a: Placed, b: Placed) -> tuple[Placed, Placed]:
+        """The two parts with a turning bore brought round to suit the shaft in it."""
+        spin = self.spin(a, b)
+        if spin is None:
+            return a, b
+        about = spin.axis.turned(spin.turn) @ spin.axis.inverse()
+        pair = [a, b]
+        pair[spin.who] = replace(pair[spin.who], frame=about @ pair[spin.who].frame)
+        return pair[0], pair[1]
+
     def _relation(self, a: Placed, b: Placed) -> tuple[Any, ...]:
         """The same for any two parts of the same kinds in the same relative position."""
         return self.key(a.part), self.key(b.part), (a.frame.inverse() @ b.frame).rounded(4)
 
     def overlap(self, a: Placed, b: Placed, reason: str = "", exact: bool = True) -> Overlap | None:
-        """The space two parts share, or None. Raises ``UncheckedPairError`` when it cannot be told."""
-        key = (*self._relation(a, b), bool(reason), exact)
+        """The space two parts share, or None. Raises ``UncheckedPairError`` when it cannot be told.
+
+        ``depth`` of a declared overlap is that of its thickest place when it is no even layer: a key that
+        runs into the wall beside a press fit, for example.
+        """
+        a, b = self._lined_up(a, b)
+        key = (*self._relation(a, b), reason, exact)
         if key not in self._overlaps:
             pair = [replace(a, path="a"), replace(b, path="b")]
             told: dict[frozenset[str], str] = {frozenset(("a", "b")): reason} if reason else {}
@@ -182,6 +306,12 @@ class Model:
                 hit = found[0] if found else None
                 if hit and exact and not reason and not hit.exact and hit.depth < TOUCH:
                     hit = None  # facets of two round faces of one size, which the exact solids do not confirm
+                if (
+                    hit
+                    and reason
+                    and (lump := self._lump(pair[0], pair[1], SHEET * DEEPEST_INTENDED[reason]))
+                ):
+                    hit = replace(hit, depth=max(hit.depth, lump))
                 self._overlaps[key] = hit and replace(hit, at=a.frame.inverse().point(hit.at))
             except UncheckedPairError as problem:
                 self._overlaps[key] = problem
@@ -190,8 +320,15 @@ class Model:
             raise UncheckedPairError(a.path, b.path)
         return stored and replace(stored, a=a.path, b=b.path, at=a.frame.point(stored.at), intended=reason)
 
+    def _lump(self, a: Placed, b: Placed, width: float) -> float:
+        """The mean depth of the largest place where two parts overlap by more than ``width`` all round."""
+        first, second = self.scene._manifold(a), self.scene._manifold(b)
+        lump = None if first is None or second is None else thick_part(first ^ second, width)
+        return 0.0 if lump is None else 2 * lump.volume() / lump.surface_area()
+
     def shared_region(self, a: Placed, b: Placed) -> tuple[float, float, float] | None:
         """The size in X, Y and Z of the space two parts share, which shows how far one has to move."""
+        a, b = self._lined_up(a, b)
         first, second = self.scene._manifold(a), self.scene._manifold(b)
         if first is None or second is None:
             return None
@@ -376,6 +513,7 @@ def duplicates(ctx: Context) -> Iterator[Finding]:
         "looks only at home and the named poses; the motion checks look between them",
         "simplified parts can hide a clash with detail that they leave out",
         f"where the exact solids give no answer, an overlap under {TOUCH:g} mm deep counts as contact",
+        f"where one part also fits in the other, a clash under {LUMP * MESH_TOLERANCE:g} mm thick is missed",
         "clashes with reference parts, such as game pieces, are listed but not judged",
     ],
 )
