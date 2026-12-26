@@ -30,6 +30,7 @@ from frccad.fab.sheets import (
     spread,
 )
 from frccad.fab.shop import Datum, HoleRow, datum, hole_table, is_shaped, stamp, tag_words
+from frccad.parts.curved_sheet import FlatSheet
 from frccad.parts.rollers import SiliconeSleeve
 from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube
@@ -55,7 +56,7 @@ def drawing(
     team: TeamProfile | None = None,
 ) -> Path:
     """Write the drawing. ``revision`` is the letter from the part package, when there is one."""
-    team = team or load_profile()
+    team, part = team or load_profile(), part.as_cut()
     rows = hole_table(part)
     label = part.part_id or part.description
     sheet = Sheet(path, f"{label} drawing, {stamp(part)}", landscape=True, foot="Break all sharp edges.")
@@ -326,6 +327,8 @@ def stock_lines(part: MadePart) -> list[tuple[str, str]]:
     elif form == "sheet":
         out.append(("Stock", f"{to_inch(float(s['thickness'])):g} in sheet, {part.material}"))
         out.append(("Blank size", f"{both(length)} x {both(float(s['width']))}"))
+        if isinstance(part, FlatSheet):
+            out.append(("Keep it flat", part.how_it_curves))
         if isinstance(part, Plate) and part.corner_radius:
             out.append(("Corners", f"rounded to a radius of {both(part.corner_radius)}"))
     elif isinstance(part, TurnedSpacer):

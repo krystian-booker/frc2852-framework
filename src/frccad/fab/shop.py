@@ -235,6 +235,7 @@ def _seen_from_top(part: MadePart, h: DrilledHole) -> DrilledHole:
 
 def hole_table(part: MadePart) -> list[HoleRow]:
     """Every drilled hole with its label, in the order it is marked out."""
+    part = part.as_cut()
     order = list(part.faces())
     holes = [_seen_from_top(part, h) for h in part.holes]
     holes.sort(key=lambda h: (order.index(h.face), round(h.x, 2), round(h.y, 2)))

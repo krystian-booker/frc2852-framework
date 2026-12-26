@@ -71,6 +71,7 @@ def paper_template(
 
     Holes through both walls appear on both faces.
     """
+    part = part.as_cut()
     marks = _marks(part)
     if unknown := set(faces or ()) - set(part.faces()):
         raise FabError(f"no face named {', '.join(sorted(unknown))}; use {', '.join(part.faces())}")

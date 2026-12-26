@@ -109,7 +109,7 @@ def drill_guides(
     A hole through both walls of a tube is drilled in one go when a normal drill reaches the far wall. If it
     does not, or the hole is large, each wall gets a bushing of its own.
     """
-    team = team or load_profile()
+    team, part = team or load_profile(), part.as_cut()
     printer = max(team.printers, key=lambda p: math.prod(p.build_mm))
     form = str(part.stock().get("form", ""))
     if material not in printer.materials:

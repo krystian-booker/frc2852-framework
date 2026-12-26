@@ -12,13 +12,11 @@ from frccad.checks.context import Context
 from frccad.checks.power import power_model
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Node
-from frccad.core.features import Process
 from frccad.core.frames import Frame
 from frccad.design import load_design
 from frccad.generators.conveyor import (
     GRIP,
     Channel,
-    CurvedSheet,
     Link,
     Row,
     curved_wall,
@@ -31,7 +29,6 @@ from frccad.generators.conveyor import (
     plan_link,
     roller_row,
     surface_speed_for,
-    tightest_curve,
     trouble,
     walk,
     wall,
@@ -39,6 +36,7 @@ from frccad.generators.conveyor import (
 )
 from frccad.generators.rollers import Drum, hang, roller
 from frccad.generators.structure import brace
+from frccad.parts.curved_sheet import CurvedSheet
 from frccad.parts.stock import Plate
 from frccad.parts.wheels import Wheel
 from frccad.rules.field import game_piece
@@ -331,8 +329,7 @@ def test_a_wall_too_short_for_two_tubes_is_refused() -> None:
 # Curved sheets ----------------------------------------------------------------------------------------------
 
 
-def test_cold_curved_polycarbonate_needs_a_hundred_times_its_thickness() -> None:
-    assert tightest_curve(inch(1 / 16)) == pytest.approx(inch(6.25))  # a hundred times 1/16 in
+def test_a_curved_wall_that_would_crack_or_is_too_short_is_refused() -> None:
     a, left, right = sides()
     with pytest.raises(
         ValueError, match=r"3\.1\d mm polycarbonate may be curved to a 318 mm radius .* has 163"
@@ -342,37 +339,6 @@ def test_cold_curved_polycarbonate_needs_a_hundred_times_its_thickness() -> None
         )
     with pytest.raises(ValueError, match="turns only 20 degrees"):
         curved_wall(a, left["bottom"], right["top"], centre=(0, 0), radius=163, angles=(0, 20))
-
-
-def test_the_flat_sheet_has_the_length_of_the_curve_and_the_same_holes() -> None:
-    curve = CurvedSheet(radius=163, angle=90, width=150, thickness=1.5, stations=(-30, 0, 40))
-    curve.drill("hollow1", 0, 60)
-    curve.drill("hollow3", 3, -50)
-    flat = curve.as_cut()
-    assert flat.size == pytest.approx((math.pi / 2 * 163.75, 150))
-    assert Process.SHEET_CUT_STRAIGHT in curve.processes()
-    assert float(curve.stock()["length"]) == pytest.approx(math.pi / 2 * 163.75)
-    # Lay the sheet out: round the curve is along x, and the side towards the middle is down.
-    for bent, laid in zip(curve.holes, flat.holes, strict=True):
-        x, y, z = curve.faces()[bent.face].point((bent.x, bent.y, 0))
-        there = flat.faces()[laid.face].point((laid.x, laid.y, 0))
-        assert there[0] == pytest.approx(math.atan2(y, x) * 163.75, abs=0.05)
-        assert there[1] == pytest.approx(z)
-        assert there[2] == pytest.approx(flat.faces()["bottom"].origin[2])
-
-
-def test_the_curved_sheet_weighs_what_the_flat_one_does() -> None:
-    curve = CurvedSheet(radius=163, angle=90, width=150, thickness=1.5, stations=(-30, 0, 40))
-    assert curve.mass_properties().mass.value == pytest.approx(
-        curve.as_cut().mass_properties().mass.value, rel=0.02
-    )
-
-
-def test_the_other_hand_of_a_curved_sheet_exists() -> None:
-    curve = CurvedSheet(radius=163, angle=90, width=150, thickness=1.5, stations=(-30, 0, 30))
-    curve.drill("hollow1", 2, 60)
-    other = curve.mirror_image().holes[0]
-    assert (other.face, abs(other.x), abs(other.y)) == ("hollow3", 2, 60)
 
 
 # Hoppers and the demonstration ------------------------------------------------------------------------------

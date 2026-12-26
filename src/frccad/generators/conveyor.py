@@ -25,39 +25,29 @@ always touches it.
 
 from __future__ import annotations
 
-import hashlib
 import math
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
-from functools import cache
+from collections.abc import Sequence
+from dataclasses import dataclass
 from itertools import combinations, groupby, pairwise
-from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import Literal
 
 from frccad.calc.beams import PointLoad, bend, flat_bar
 from frccad.calc.rollers import piece_speed_m_s, piece_spin_rpm
-from frccad.catalog.registry import component
 from frccad.checks.interference import Scene, find_overlaps
 from frccad.core.assembly import Assembly, Node, Placed, Ref
-from frccad.core.features import MadePart, Process
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Face, Interface
-from frccad.core.part import LOD, Origin, Part
+from frccad.core.part import Origin, Part
 from frccad.generators.drives import SHIM, THIN, along_shaft, hex_spacer, pick_link
 from frccad.generators.fastening import fasten
 from frccad.generators.rollers import Drum, Roller, RollerDrive, hang, roller
 from frccad.generators.structure import brace
 from frccad.parts.collars import HALF_HEX
-from frccad.parts.stock import Plate, drill_all
+from frccad.parts.curved_sheet import Bend, CurvedSheet
+from frccad.parts.stock import Plate
 from frccad.parts.wheels import Wheel
 from frccad.select.transmission import Availability, DriveOption, Kind, select_drive
 from frccad.units import inch
 from frccad.values import Sourced
-
-if TYPE_CHECKING:
-    from build123d.topology import Compound, Solid
-
-    Body = Solid | Compound
 
 Point = tuple[float, float]
 Side = Literal["left", "right"]
@@ -480,104 +470,6 @@ def _line_of(a: Point, b: Point, step: float) -> list[Point]:
 # Walls -----------------------------------------------------------------------------------------------------
 
 
-@dataclass(eq=False, kw_only=True)
-class CurvedSheet(MadePart):
-    """A flat polycarbonate rectangle that its screws hold in a curve. Nothing is bent on a machine.
-
-    The curve runs round +Z through ``angle`` degrees, half on each side of +X, with ``radius`` on the hollow
-    side. The sheet is ``width`` long in Z, half on each side of zero. ``stations`` are the angles from its
-    middle where it lies on something, and there it is flat for 1 in. Each one gives two faces: ``hollow1``
-    looks at the middle of the curve and ``back1`` away from it. **Make it from** :meth:`as_cut`, the flat
-    sheet to saw and drill.
-    """
-
-    radius: float
-    angle: float
-    width: float
-    thickness: float
-    stations: tuple[float, ...]
-    material: str = "polycarbonate"
-
-    default_origin: ClassVar[Origin] = Origin.MADE
-
-    def __post_init__(self) -> None:
-        if not 0 < self.angle <= 180 or min(self.radius, self.width, self.thickness) <= 0:
-            raise ValueError("a curved sheet needs a radius, a width, a thickness and an angle up to 180")
-        end = math.degrees(FLAT / 2 / self.radius)
-        if any(abs(s) > self.angle / 2 - end for s in self.stations):
-            raise ValueError(f"every station must be {FLAT / 2:.1f} mm or more from the ends of the sheet")
-
-    @property
-    def description(self) -> str:
-        return self.name or f"Curved sheet {self.material}, {self.radius:.0f} mm radius"
-
-    @property
-    def flat_length(self) -> float:
-        """Along the curve before bending, at the middle of the thickness, which does not stretch."""
-        return math.radians(self.angle) * (self.radius + self.thickness / 2)
-
-    def faces(self) -> Mapping[str, Frame]:
-        out = {}
-        for i, station in enumerate(self.stations, 1):
-            c, s = math.cos(math.radians(station)), math.sin(math.radians(station))
-            r = self.radius + self.thickness
-            out[f"hollow{i}"] = Frame.looking((self.radius * c, self.radius * s, 0), (-c, -s, 0), (-s, c, 0))
-            out[f"back{i}"] = Frame.looking((r * c, r * s, 0), (c, s, 0), (-s, c, 0))
-        return out
-
-    def interfaces(self) -> Mapping[str, Interface]:
-        return {n: Interface(n, f, Face(None, self.width)) for n, f in self.faces().items()}
-
-    def stock(self) -> dict[str, str | float]:
-        sizes = sorted((self.flat_length, self.width))
-        return {
-            "form": "sheet", "material": self.material, "thickness": self.thickness, "length": sizes[1],
-            "width": sizes[0],
-        }  # fmt: skip
-
-    def processes(self) -> set[Process]:
-        return super().processes() | {Process.SHEET_CUT_STRAIGHT}
-
-    def as_cut(self) -> Plate:
-        """The part as it lies on the bench: a flat plate, with ``top`` the side that will be the back."""
-        holes = []
-        for h in self.holes:
-            side, station = ("top", h.face[4:]) if h.face.startswith("back") else ("bottom", h.face[6:])
-            along = math.radians(self.stations[int(station) - 1]) * (self.radius + self.thickness / 2)
-            holes.append(replace(h, face=side, x=round(along + h.x, 6)))
-        return Plate(
-            thickness=self.thickness, size=(self.flat_length, self.width), material=self.material,
-            name=self.description, part_id=self.part_id, holes=holes,
-        )  # fmt: skip
-
-    def geometry_inputs(self) -> str:
-        return _this_file()
-
-    def build(self, lod: LOD) -> Body:
-        from build123d import Align, Box, Cylinder, Rot
-
-        place = (Align.NONE, Align.NONE, Align.CENTER)  # a part of a cylinder would be centred on its box
-        full = Cylinder(self.radius + self.thickness, self.width, arc_size=self.angle, align=place)
-        ring = Rot(0, 0, -self.angle / 2) * full - Cylinder(self.radius, self.width + 2)
-        for i in range(1, len(self.stations) + 1):  # flat where it lies on something
-            at, box = self.faces()[f"hollow{i}"].to_location(), (FLAT, self.width, self.thickness)
-            ring -= Box(*box, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(at)
-            ring += Box(*box, align=(Align.CENTER, Align.CENTER, Align.MAX)).moved(at)
-        depth = {"wall": self.thickness, "all": self.thickness}
-        return drill_all(ring, self.faces(), self.holes, dict.fromkeys(self.faces(), depth))
-
-
-@cache
-def _this_file() -> str:
-    """Changes with this file. The cache of shapes watches ``parts``, but not ``generators``."""
-    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:16]
-
-
-def tightest_curve(thickness: float) -> float:
-    """The smallest radius that cold polycarbonate may be held in, from a sheet supplier's guide."""
-    return thickness * component("plaskolite.tuffak-gp-polycarbonate").get("cold_curve_radius_min")
-
-
 def flat_wall(
     assembly: Assembly,
     start: Ref,
@@ -627,28 +519,25 @@ def curved_wall(
 
     ``centre`` is in the x and y of ``start``, and ``radius`` runs from it to the hollow side. ``angles`` are
     where the sheet begins and ends, the smaller one first. A thick sheet cannot take a tight curve:
-    see :func:`tightest_curve`. How round the sheet is between two tubes is not calculated.
+    see :func:`~frccad.parts.curved_sheet.tightest_curve`. How round the sheet is between two tubes is not
+    calculated. Make it from ``as_cut()``, the flat sheet.
     """
-    least, arc = tightest_curve(thickness), angles[1] - angles[0]
-    if radius < least:
-        raise ValueError(
-            f"{thickness:.2f} mm polycarbonate may be curved to a {least:.0f} mm radius without heat, and "
-            f"{name} has {radius:.0f} mm: use a thinner sheet or a wider curve"
-        )
+    arc = angles[1] - angles[0]
     margin, shortest = (math.degrees(mm / radius) for mm in (SHEET_END, 2 * SHEET_END + TUBES_APART))
     if arc < shortest:
         raise ValueError(f"{name} turns only {arc:.0f} degrees; it needs {shortest:.0f} for two tubes")
     n = math.ceil((arc - 2 * margin) / CURVE_STEP - 1e-9)
-    stations = tuple((arc - 2 * margin) * (i / n - 0.5) for i in range(n + 1))
-    width = _between(assembly, start, end) - SHEET_ROOM
+    stations = [margin + (arc - 2 * margin) * i / n for i in range(n + 1)]  # degrees from its first end
     sheet = CurvedSheet(
-        radius=radius, angle=arc, width=width, thickness=thickness, stations=stations, name=_title(name)
-    )
+        stretches=(Bend(radius, arc),), thickness=thickness, flat=FLAT / 2,
+        rows=tuple(math.radians(s) * (radius + thickness / 2) for s in stations),
+        width=_between(assembly, start, end) - SHEET_ROOM, name=_title(name),
+    )  # fmt: skip
     seats = []
     for i, station in enumerate(stations, 1):
-        a = math.radians(sum(angles) / 2 + station)
+        a = math.radians(angles[0] + station)
         spot = centre[0] + radius * math.cos(a), centre[1] + radius * math.sin(a)
-        seats.append(_Seat(f"back{i}", 0.0, spot, sum(angles) / 2 + station + 90))
+        seats.append(_Seat(f"back{i}", 0.0, spot, angles[0] + station + 90))
     return _hold(assembly, start, end, sheet, seats, name)
 
 

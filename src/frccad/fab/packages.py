@@ -159,6 +159,7 @@ def part_packages(
             failed[p.path] = str(missing)
             continue
         if part is not None and part.origin is not Origin.PRINTED:
+            part = part.as_cut()
             counts.setdefault((part.part_id, part.key), [part, 0])[1] += 1
     folders = [_clean(part.part_id or part.description) for part, _ in counts.values()]
     out = []
@@ -176,7 +177,7 @@ def part_packages(
 
 
 def _shop_part(part: Part) -> MadePart:
-    """The part to make: a mirrored part becomes the real part of the other hand."""
+    """The part to make, as it lies on the bench. A mirrored part becomes the real part of the other hand."""
     try:
         out = made(part)
     except MissingDataError as missing:
@@ -185,7 +186,7 @@ def _shop_part(part: Part) -> MadePart:
         raise FabError(f"{part.description} is bought, not made, so it has no package")
     if out.origin is Origin.PRINTED:
         raise FabError(f"{part.description} is printed; write its STL file with: frc-cad export --to stl")
-    return out
+    return out.as_cut()
 
 
 # Versions ---------------------------------------------------------------------------------------------

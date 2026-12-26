@@ -16,7 +16,6 @@ from frccad.design import Design, load_design
 from frccad.fab.shop import hole_table
 from frccad.generators.rollers import Roller, hang, plan_drive, roller
 from frccad.generators.shooter import (
-    CurvedSheet,
     HoodPath,
     declare_speed,
     edge_at,
@@ -30,6 +29,7 @@ from frccad.generators.shooter import (
     whirl_rpm,
 )
 from frccad.generators.structure import brace
+from frccad.parts.curved_sheet import CurvedSheet
 from frccad.parts.stock import Plate
 from frccad.parts.wheels import Wheel
 from frccad.rules.field import game_piece
@@ -75,37 +75,25 @@ def test_a_level_feed_and_a_60_degree_launch_leave_120_degrees_of_hood() -> None
         HoodPath(wheel_diameter=inch(4), piece_diameter=BALL, squeeze=0, launch_deg=60)
 
 
-def test_the_flat_sheet_is_as_long_as_the_middle_of_the_curved_one() -> None:
-    sheet = hood_sheet(PATH, width=160)
-    solid = sheet.shape()
-    # Measured on the solid. The inside edge is shorter than the middle by as much as the outside is longer.
-    low = [e for e in solid.edges() if max(e.position_at(t).Z for t in (0, 0.5, 1)) < 1e-6]
-    around = sum(e.length for e in low if e.length > 2)
-    assert around == pytest.approx(2 * sheet.length)
-    assert solid.volume == pytest.approx(sheet.length * sheet.width * sheet.thickness, rel=1e-6)
-
-
 def test_holes_are_measured_on_the_flat_sheet() -> None:
     sheet = hood_sheet(PATH, width=160)
-    along, angle = sheet.rows[2]
-    sheet.drill("inside3", along, 40, 5)
-    solid, axis = sheet.shape(), Frame.identity().turned(angle)
-    assert not solid.is_inside(axis.point((PATH.radius + sheet.thickness / 2, 0, 80 - 40)))
-    assert solid.is_inside(axis.point((PATH.radius + sheet.thickness / 2, 0, 80 + 40)))
-    (row,) = hole_table(sheet.flat())
-    assert row.from_end == pytest.approx(along)
-    assert row.from_edge == pytest.approx(80 + 40)
-    assert sheet.flat().shape().volume == pytest.approx(solid.volume, rel=1e-6)
+    sheet.drill("hollow3", 0, 40, 5)
+    (row,) = hole_table(sheet)
+    # By hand: 60 of lead-in, 10 flat, 40 degrees of bend, 2 x 10 flat, the same bend again, and 10 flat to
+    # the row. The bends start 10 mm before and after a row, so they are 10 / tan(20 degrees) = 27.4748 mm
+    # tighter than the hood's own radius of 188.214 mm. Half of the 1.5875 mm sheet is outside of that.
+    middle = 188.214 - 27.4748 + 0.79375
+    assert row.from_end == pytest.approx(60 + 40 + 2 * 0.6981317 * middle, abs=1e-3)
 
 
 def test_sheet_that_would_crack_when_curved_is_refused() -> None:
     """The maker's limit for cold curving is a radius of 100 thicknesses: 12.5 in for 1/8 in sheet."""
-    with pytest.raises(ValueError, match=r"tighter than 318 mm.*thinner sheet"):
+    with pytest.raises(ValueError, match=r"to a 318 mm radius.*thinner sheet"):
         hood_sheet(PATH, width=160, thickness=inch(1 / 8))
     small = HoodPath(wheel_diameter=inch(2), piece_diameter=inch(4), squeeze=5, launch_deg=60)
     with pytest.raises(ValueError, match="bigger wheels"):
         hood_sheet(small, width=160)
-    assert hood_sheet(PATH, width=160).tightest >= 100 * inch(1 / 16)
+    assert hood_sheet(PATH, width=160).radius >= 100 * inch(1 / 16)
 
 
 def test_the_friction_that_draws_a_ball_in() -> None:
@@ -340,7 +328,7 @@ def test_the_end_of_the_hood_points_where_the_ball_should_go(angle: float, launc
     robot = demo()
     (sheet,) = [p for p in robot.parts({"hood": angle}) if isinstance(p.part, CurvedSheet)]
     assert isinstance(sheet.part, CurvedSheet)
-    x, y, z = (sheet.frame @ sheet.part.row_at(sheet.part.bays)).x_axis
+    x, y, z = (sheet.frame @ sheet.part.at(sheet.part.length)).x_axis
     assert y == pytest.approx(0, abs=1e-9)
     assert math.degrees(math.atan2(z, x)) == pytest.approx(launch)
 

@@ -168,6 +168,7 @@ def check_guides(
     The report is OK only when each guide fits, matches the part it is given, and can be printed.
     """
     guides = [guides] if isinstance(guides, (DrillGuide, MarkingTool)) else list(guides)
+    part = part.as_cut()
     bench = Assembly(part.part_id or part.description)
     lo, hi = part.bounds()
     pitch = math.dist(lo[1:], hi[1:]) + 200

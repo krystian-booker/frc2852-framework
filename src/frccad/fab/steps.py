@@ -21,6 +21,7 @@ from frccad.fab.planning import drilled_by, not_drilled
 from frccad.fab.sheets import both, inches
 from frccad.fab.shop import HoleRow, datum, hole_table, is_drilled_with_guide, is_shaped
 from frccad.fab.templates import has_template
+from frccad.parts.curved_sheet import FlatSheet
 from frccad.parts.rollers import SiliconeSleeve
 from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd, TurnedEnd
@@ -75,6 +76,12 @@ def plan_work(
         inside = ", inside the tube too where you can reach" if _form(part).endswith("tube") else ""
         words = f"File or deburr every edge{holes}{inside}. Blow or brush the chips out."
         steps.append(Step("Take off the sharp edges", words))
+    if isinstance(part, FlatSheet):
+        words = (
+            f"{part.how_it_curves} Put the screws in one row at a time, from one end to the other. Have a "
+        )
+        words += "second person hold the free end, because it springs back."
+        steps.append(Step("Leave it flat until it goes on the robot", words))
     steps.append(Step("Check it", "Go through the checklist. Write the part number and version on the part."))
     threads = {r.hole.hole.thread for r in rows if r.hole.hole.thread}
     end_taps = [t for t in (part.start_tap, part.end_tap) if t] if isinstance(part, HexShaft) else []
@@ -156,6 +163,8 @@ def _mark(part: MadePart, rows: Sequence[HoleRow]) -> list[Step]:
             f"Pick the good face and write TOP on it. Write {d.end.upper()} and {d.edge.upper()} on the two "
             "square edges that match the drawing. Everything is measured from those two edges."
         )
+        if isinstance(part, FlatSheet):
+            words += " TOP will be the inside of the curve."
         return [Step("Mark the edges", words)]
     if form == "rectangular tube":
         words = (
