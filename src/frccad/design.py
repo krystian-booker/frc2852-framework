@@ -17,6 +17,7 @@ A function may also return the bare :class:`Assembly`. Every ``frc-cad`` command
 from __future__ import annotations
 
 import contextlib
+import difflib
 import importlib
 import importlib.util
 import inspect
@@ -26,7 +27,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, get_type_hints
+from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin, get_type_hints
 
 from frccad.core.assembly import Assembly
 from frccad.units import inch
@@ -87,8 +88,17 @@ def load_design(target: str, settings: Mapping[str, str] | None = None) -> Desig
 
     Setting values are text, as typed on a command line: ``400``, ``16in``, ``true``, ``L2``.
     """
-    function = find_function(target)
-    made = function(**arguments(function, settings or {}))
+    if not target:
+        raise DesignError(f"say which design{_known(project_root())}")
+    function, settings = find_function(target), settings or {}
+    given = arguments(function, settings)
+    try:
+        made = function(**given)
+    except ValueError as problem:
+        for name, text in settings.items():
+            if isinstance(given[name], float) and re.fullmatch(r"[\d.]+", text):
+                problem.add_note(f"{name}={text} is mm. For inches, write {name}={text}in")
+        raise
     if isinstance(made, Assembly):
         made = Design(made)
     if not isinstance(made, Design):
@@ -167,17 +177,25 @@ def _path_of(where: str) -> Path | None:
         if path.is_dir() and (path / f"{DEFAULT_FUNCTION}.py").is_file():
             return (path / f"{DEFAULT_FUNCTION}.py").resolve()
     if where.endswith(".py") or "/" in where:
-        raise DesignError(f"there is no file {where}{_known(root)}")
+        raise DesignError(f"there is no file {where}{_known(root, Path(where).stem)}")
     return None
 
 
-def _known(root: Path) -> str:
+def how_to_start(root: Path) -> str:
+    """What to do in a folder without designs."""
+    if (root / "designs").is_dir() or (root / "team").is_dir():
+        return f"There are no designs in {root / 'designs'}. Start one with frc-cad new <name>"
+    return f"{root} is not in the repository: it has no designs folder. Go to the repository first"
+
+
+def _known(root: Path, wanted: str = "") -> str:
+    """The end of a message about a design that is not there."""
     names = [n for n in available(root) if not n.startswith(FAULTY)] if (root / "designs").is_dir() else []
-    if names:
-        return f". Designs here: {', '.join(names)}. frc-cad new <name> starts another"
-    return (
-        f". There are none in {root / 'designs'}: go to the repository, or start one with frc-cad new <name>"
-    )
+    if not names:
+        return f". {how_to_start(root)}"
+    near = difflib.get_close_matches(wanted, names, n=1)
+    guess = f"; did you mean {near[0]}?" if near else "."
+    return f"{guess} Designs here: {', '.join(names)}. frc-cad new <name> starts another"
 
 
 def _import_file(path: Path) -> ModuleType:
@@ -231,7 +249,7 @@ def _import_name(name: str) -> ModuleType:
         return importlib.import_module(name)
     except ModuleNotFoundError as problem:
         if problem.name and name.startswith(problem.name):
-            raise DesignError(f"there is no design named {name}{_known(project_root())}") from None
+            raise DesignError(f"there is no design named {name}{_known(project_root(), name)}") from None
         raise  # the design exists, and something it imports does not
 
 
@@ -252,6 +270,11 @@ def arguments(function: Callable[..., Any], settings: Mapping[str, str]) -> dict
     for name, text in settings.items():
         default = accepted[name].default
         kind = hints.get(name, type(default) if default not in (inspect.Parameter.empty, None) else None)
+        if get_origin(kind) is Literal:
+            choices = [str(c) for c in get_args(kind)]
+            if text not in choices:
+                raise DesignError(f"{name} is one of {', '.join(choices)}, not {text!r}")
+            kind = type(get_args(kind)[0])
         out[name] = _value(name, text, kind)
     return out
 

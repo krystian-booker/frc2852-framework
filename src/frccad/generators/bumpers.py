@@ -308,7 +308,7 @@ def bumpers(
     both = Assembly("bumpers")
     if rules.estimates:
         both.notes.append(
-            "Bumpers: PLANNING ESTIMATE, NOT A RULE. Do not cut boards or order foam from this design. These "
+            "PLANNING ESTIMATE, NOT A RULE. Do not cut boards or order foam from this design. These "
             f"numbers are not from a game manual: {', '.join(rules.estimates)}."
         )
     for name, turn in (("front", 0), ("back", 180)):
@@ -317,12 +317,10 @@ def bumpers(
         for bolt in node.item.exposed:
             both.expose(f"{name}_{bolt}", node[bolt])
     both.notes.append(
-        "Bumpers: press a tee nut into the outer side of each board, over its hole, before the foam goes on. "
+        "Press a tee nut into the outer side of each board, over its hole, before the foam goes on. "
         "The screws go in from inside the frame. Take them out and each half slides straight off."
     )
-    both.notes.append(
-        "Bumpers: glue and screw the boards together at the corners, and cover both halves with cloth."
-    )
+    both.notes.append("Glue and screw the boards together at the corners, and cover both halves with cloth.")
     return both
 
 

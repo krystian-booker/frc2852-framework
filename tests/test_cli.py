@@ -15,6 +15,8 @@ from frccad.design import DesignError, arguments, available, load_design, output
 
 SHELF = '''
 """A shelf."""
+from typing import Literal
+
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.design import Design
@@ -43,6 +45,12 @@ def broken():
 
 def nothing():
     return Assembly("empty")
+
+
+def narrow(width: float = 300.0, kind: Literal["low", "high"] = "low"):
+    if width < 100:
+        raise ValueError("too narrow")
+    return design(width)
 
 
 def number():
@@ -129,6 +137,13 @@ def test_an_unknown_check_is_a_bad_request_and_not_a_pass(project) -> None:
     ("words", "says"),
     [
         (["build", "nosuch"], "Designs here: test-shelf"),
+        (["build"], "say which design. Designs here: test-shelf"),
+        (["validate", "testshelf"], "did you mean test-shelf?"),
+        (["validate", "designs/test_shelf.py"], "did you mean test-shelf?"),
+        (["build", "test-shelf:narrow", "--set", "kind=tall"], "kind is one of low, high, not 'tall'"),
+        (["build", "test-shelf:narrow", "--set", "width=16"], "For inches, write width=16in"),
+        (["build", "test-shelf", "--out", "designs/test-shelf.py/x"], "Choose another --out"),
+        (["test"], "there is no tests folder"),
         (["build", "test-shelf", "--set", "widht=3"], "this design has: width, gap"),
         (["build", "test-shelf", "--set", "width"], "write --set width=value"),
         (["build", "test-shelf", "--set", "width=wide"], "width is a number"),

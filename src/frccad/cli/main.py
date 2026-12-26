@@ -79,10 +79,13 @@ def _numbers(option: str, pairs: Sequence[str] | None, how: str) -> dict[str, fl
 
 
 def _folder(out: Path | None, target: str) -> Path:
-    from frccad.design import output_folder
+    from frccad.design import DesignError, output_folder
 
     folder = out or output_folder(target)
-    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as problem:
+        raise DesignError(f"cannot write to {folder}: {problem.strerror}. Choose another --out") from None
     return folder
 
 
@@ -96,7 +99,7 @@ def designs(as_json: Json = False) -> None:
     def work() -> Answer:
         import inspect
 
-        from frccad.design import FAULTY, available, find_function, project_root
+        from frccad.design import FAULTY, available, find_function, how_to_start, project_root
 
         rows = []
         for name in available():
@@ -120,8 +123,7 @@ def designs(as_json: Json = False) -> None:
         faulty = [r for r in rows if r not in good]
         lines = [f"{r['name']}{r['parameters']}\n    {r['about']}" for r in good]
         if not good:
-            where = project_root() / "designs"
-            lines = [f"There are no designs in {where}. frc-cad new <name> starts one there."]
+            lines = [how_to_start(project_root())]
         if faulty:
             lines += ["", "Wrong on purpose, to test the checks. Do not build or copy these:"]
             lines += [f"  {r['name']}: {r['about']}" for r in faulty]
@@ -153,7 +155,7 @@ def new(
 
 
 @app.command()
-def build(target: Target, settings: Settings = None, out: Out = None, as_json: Json = False) -> None:
+def build(target: Target = "", settings: Settings = None, out: Out = None, as_json: Json = False) -> None:
     """Make every part's geometry and a model for the viewer. Only parts that changed are made again."""
 
     def work() -> Answer:
@@ -192,7 +194,7 @@ def build(target: Target, settings: Settings = None, out: Out = None, as_json: J
 
 @app.command()
 def validate(
-    target: Target,
+    target: Target = "",
     settings: Settings = None,
     only: Annotated[
         list[str] | None, typer.Option("--only", help="a check id or category; repeatable")
@@ -230,7 +232,7 @@ def validate(
 
 @app.command()
 def render(
-    target: Target,
+    target: Target = "",
     settings: Settings = None,
     view: Annotated[
         list[str] | None, typer.Option("--view", help="iso, iso_back, front, back, left, right, top, bottom")
@@ -285,7 +287,7 @@ def render(
 
 @app.command()
 def inspect(
-    target: Target,
+    target: Target = "",
     part: Annotated[str | None, typer.Argument(help="a part's path, or enough of it")] = None,
     to: Annotated[str | None, typer.Option("--to", help="measure the gap to this part")] = None,
     settings: Settings = None,
@@ -307,7 +309,7 @@ def inspect(
 
 @app.command()
 def viewer(
-    target: Target,
+    target: Target = "",
     settings: Settings = None,
     port: Annotated[int, typer.Option("--port")] = 2852,
     browser: Annotated[bool, typer.Option("--browser/--no-browser", help="open a browser window")] = True,
@@ -337,7 +339,7 @@ def viewer(
 
 @app.command()
 def simulate(
-    target: Target,
+    target: Target = "",
     settings: Settings = None,
     pose: Pose = None,
     speed: Annotated[
@@ -374,7 +376,7 @@ def simulate(
 
 @app.command()
 def export(
-    target: Target,
+    target: Target = "",
     to: Annotated[str, typer.Option("--to", help="any of step, glb, parts, stl, 3mf, dxf")] = "step",
     settings: Settings = None,
     pose: Pose = None,
@@ -420,7 +422,7 @@ def export(
 
 @app.command()
 def bom(
-    target: Target,
+    target: Target = "",
     settings: Settings = None,
     robots: Annotated[int, typer.Option("--robots", help="how many to build")] = 1,
     out: Out = None,
@@ -443,7 +445,7 @@ def bom(
 
 @app.command()
 def package(
-    target: Target,
+    target: Target = "",
     settings: Settings = None,
     url: Annotated[
         str, typer.Option("--url", help="where the folder will be reachable, for the QR codes")
@@ -493,8 +495,10 @@ def run_tests(context: typer.Context, as_json: Json = False) -> None:
     """Run the automated tests in parallel. Anything extra is passed on to pytest."""
 
     def work() -> Answer:
-        from frccad.design import project_root
+        from frccad.design import DesignError, project_root
 
+        if not (project_root() / "tests").is_dir():
+            raise DesignError(f"there is no tests folder in {project_root()}. Go to the repository first")
         fast = ["-n", "auto", "--maxprocesses=6"] if importlib.util.find_spec("xdist") else []
         command = [sys.executable, "-m", "pytest", *fast, *context.args]
         done = subprocess.run(command, cwd=project_root(), capture_output=as_json, text=True, check=False)
@@ -622,7 +626,10 @@ def search_components(
                 for r in rows
             ]
         )
-        return Answer({"components": rows}, text or "nothing matches all of those words")
+        return Answer(
+            {"components": rows},
+            text or "Nothing matches all of those words. Use fewer, or none to see the categories.",
+        )
 
     respond(as_json, work)
 

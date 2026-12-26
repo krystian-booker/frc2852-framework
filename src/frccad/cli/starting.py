@@ -5,7 +5,7 @@ from __future__ import annotations
 import keyword
 from pathlib import Path
 
-from frccad.design import DEFAULT_FUNCTION, FAULTY, DesignError, project_root
+from frccad.design import DEFAULT_FUNCTION, FAULTY, DesignError, how_to_start, project_root
 
 START = '''"""{title}: write here what it has to do, and what you only assume."""
 
@@ -52,7 +52,7 @@ def start_design(name: str) -> Path:
     root = project_root()
     folder = root / "designs"
     if not folder.is_dir() and not (root / "team").is_dir():
-        raise DesignError(f"there is no designs folder in {root} or above it. Go to the repository first")
+        raise DesignError(how_to_start(root))
     path = folder / f"{name}.py"
     if path.exists():
         raise DesignError(f"{path} is there already. Choose another name, or change that file")

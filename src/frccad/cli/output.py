@@ -66,6 +66,7 @@ def explain(problem: Exception) -> tuple[str, str]:
     if os.environ.get("FRCCAD_TRACEBACK"):
         traceback.print_exception(problem, file=sys.stderr)
     text = str(problem.args[0]) if isinstance(problem, KeyError) and problem.args else str(problem)
+    text = "\n  ".join([text, *getattr(problem, "__notes__", ())])
     if fix := getattr(problem, "fix", ""):
         text += f"\n  Fix: {fix}"
     framework = Path(__file__).resolve().parent.parent

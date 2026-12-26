@@ -182,7 +182,8 @@ class SwerveDrivetrain(Assembly):
     def describe(self) -> str:
         """Where to mount other mechanisms, and what to keep clear of. Inches, in drivetrain coordinates."""
         lines = [
-            f"Frame {_inches(self.length, self.width)} in. Front is +X, left is +Y, z=0 is the floor.",
+            f"Frame {_inches(self.length, self.width)}. All sizes are in inches. Front is +X, left is +Y, "
+            "and z=0 is the floor.",
             "Faces to mount on, by the name they are exposed as. Free stretches are measured along the face,",
             "from where it starts, for .shifted(x=...). They have 1 in of room above and 1/2 in in the tube.",
         ]
