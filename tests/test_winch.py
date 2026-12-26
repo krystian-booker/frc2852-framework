@@ -150,6 +150,15 @@ def test_the_rope_stays_between_the_flanges(climb: WinchPlan, drawn_in: float) -
     assert rope[1] - rope[0] == pytest.approx(climb.turns_at(drawn_in) * 3, abs=0.01)
 
 
+@pytest.mark.parametrize("drawn_in", [0.0, 500.0])
+def test_it_says_how_much_rope_to_cut(climb: WinchPlan, drawn_in: float) -> None:
+    """The same rope whichever moment is drawn: eight turns, half a metre, and 100 mm up to the hook."""
+    height = 100 + 500 - drawn_in
+    robot, *_ = between_plates(climb, to=(34.75 / 2, height), drawn_in=drawn_in)
+    length = 8 * math.pi * 34.75 + 500 + 100
+    assert any(f"cut the rope {length:.0f} mm long" in note for note in robot.notes)
+
+
 @pytest.mark.parametrize("wound", ["ccw", "cw"])
 def test_the_rope_goes_where_it_was_sent(climb: WinchPlan, wound) -> None:
     """``to`` and ``wound`` are as seen from outside the near plate, which here looks along -Y."""

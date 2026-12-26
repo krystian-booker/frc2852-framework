@@ -362,7 +362,10 @@ class WinchPlan:
             rope["drum"], tube["axis"], at=-self._hub_flange, turn=math.degrees(math.atan2(ay, ax))
         )
         self._declare(assembly, rope, cord, name)
+        whole = self.on_drum - self.travel + drawn_in + math.hypot(*cord.run)
         assembly.notes += [
+            *(f"{name}: {problem}" for problem in self.problems),
+            f"{name}: cut the rope {whole:.0f} mm long, and longer by what the knots at both ends take",
             f"{name}: hold both hubs in the drum's tube with radial 10-32 screws; they are not modelled, "
             "because the maker does not publish where they go",
             f"{name}: keep {self.spare_turns:g} turns on the drum at all times, and stop the winch in "

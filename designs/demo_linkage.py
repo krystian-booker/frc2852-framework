@@ -189,7 +189,6 @@ def winch(
     """
     plan = plan_winch(mass_kg=mass_kg, travel=travel, seconds=seconds)
     robot = Assembly("winch demo")
-    robot.notes += plan.problems
     long, half = 380.0, inch(0.5)
     cross = RectTube(length=500, name="Frame tube", part_id="DMF-001")
     front = robot.add(cross, "front_tube", at=Frame.at(long / 2 + half, -250, RAIL).turned(90))
