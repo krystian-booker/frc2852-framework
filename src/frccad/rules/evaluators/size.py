@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 
@@ -11,7 +12,7 @@ from frccad.checks.findings import Finding, Method, Severity, error, info, unres
 from frccad.core.assembly import Placed
 from frccad.rules.limits import Limit, at_most
 from frccad.rules.registry import evaluator
-from frccad.rules.robot import Reach, RobotView, hull_points, is_fastener, mass_of, points
+from frccad.rules.robot import Reach, RobotView, hull_points, is_fastener, mass_of, points, turns_for_ever
 from frccad.units import to_inch
 from frccad.values import Status
 
@@ -332,16 +333,16 @@ def _on_the_way(robot: RobotView, reach: Reach) -> Reach | None:
     """How far a body gets between its named poses, or None when it need not go that way.
 
     One joint passes every value between its lowest and its highest named one. Two joints can go round, and so
-    can a joint that turns a full circle.
+    can a joint that turns for ever.
     """
     name, *others = reach.joints
     joint, named = robot.assembly.joints()[name], [pose[name] for pose in robot.match_poses.values()]
-    if others or min(named) == max(named) or (joint.kind == "revolute" and joint.upper - joint.lower >= 360):
+    if others or min(named) == max(named) or turns_for_ever(joint):
         return None
     lead = reach.parts[0]
     cloud = hull_points(np.vstack([lead.frame.inverse().points(points(p)) for p in reach.parts]))
     way = []
-    for value in np.linspace(min(named), max(named), WAY_STEPS):
+    for value in np.linspace(min(named), max(named), max(WAY_STEPS, math.ceil(max(named) - min(named)) + 1)):
         pose = robot.assembly.pose({name: float(value)})
         xyz = robot.frame_of(lead.path, pose).points(cloud)
         out = float(robot.perimeter.out(xyz[:, :2]).max())

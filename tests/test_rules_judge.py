@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from test_rules_robots import Block, Pin, StandIn, build, circuits, provisional, put
 
@@ -239,15 +241,27 @@ def test_a_place_that_the_arm_must_pass_between_two_named_poses_is_an_error():
     assert "Software cannot" in found.fix
 
 
+@pytest.mark.parametrize("limits", [(-200, 200), (0, 400), (-1000, 130)])
+def test_a_joint_with_more_than_a_turn_of_travel_still_has_ends(limits):
+    """It cannot go round, so it passes the bad place, and the angle named is one that it can have."""
+    [found] = errors(one(swinging(45, 120, limits=limits), 2026, "R105"))
+    assert "It has to pass here between 'starting' and 'low'" in found.message
+    result = one(swinging(45, 60, limits=limits), 2026, "R105")
+    warned = result.first(Severity.WARNING)
+    assert "only software prevents it" in warned.message
+    assert limits[0] <= warned.pose["arm"] <= limits[1]
+
+
 @pytest.mark.parametrize(
     "robot",
     [
         lambda: swinging(45, 60),  # no named pose is beyond the bad place
         lambda: swinging(45, 45),  # it never moves
         lambda: swinging(45, 120, limits=(-180, 180)),  # it can turn the other way round
+        lambda: swinging(45, 120, limits=(-math.inf, math.inf)),
         lambda: swinging(45, 120, sliding=True),  # a second joint moves it as well
     ],
-    ids=["short of it", "one pose", "full circle", "two joints"],
+    ids=["short of it", "one pose", "full circle", "no limits", "two joints"],
 )
 def test_a_place_that_the_arm_need_not_pass_stays_a_warning(robot):
     result = one(robot(), 2026, "R105")

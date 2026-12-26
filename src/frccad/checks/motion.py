@@ -157,12 +157,20 @@ class Kinematics:
                 raise RuntimeError(f"the motion model puts {p.path} in the wrong place; report this as a bug")
 
 
-def _travel(joint: Joint) -> tuple[float, float]:
-    """The range to search. A joint that turns a full circle or more is searched for one turn."""
-    if is_continuous(joint):
+def _travel(joints: Mapping[str, Joint], name: str) -> tuple[float, float]:
+    """The range to search: one turn of a joint that goes round, unless another joint follows it further."""
+    joint = joints[name]
+    leads = any(j.follows and path.removesuffix(j.name) + j.follows == name for path, j in joints.items())
+    if is_continuous(joint) and (turns_for_ever(joint) or not leads):
         start = joint.lower if math.isfinite(joint.lower) else joint.home
         return start, start + FULL_TURN
     return joint.lower, joint.upper
+
+
+def turns_for_ever(joint: Joint) -> bool:
+    """It has no ends: no limits, or a full circle and no more. One of 400 degrees has two ends."""
+    turn = joint.upper - joint.lower
+    return joint.kind == "revolute" and (abs(turn - FULL_TURN) <= 1e-6 or math.isinf(turn))
 
 
 def is_continuous(joint: Joint) -> bool:
@@ -397,7 +405,7 @@ class Searcher:
         if not used:
             return self.home_boxes[i]
         if (i, used) not in self._swept:
-            ranges = [_travel(self.moves.joints[f]) for f in used]
+            ranges = [_travel(self.moves.joints, f) for f in used]
             half = [(high - low) / 2 / SWEPT_STEPS for low, high in ranges]
             size = {
                 j: sum(abs(self.moves.slopes[f][j]) * h for f, h in zip(used, half, strict=True))
@@ -429,7 +437,7 @@ class Searcher:
             return result
         groups = self._group(pairs)
         crowded = any(len(driven & {*own}) > 1 for g in groups for own in (g.own_a, g.own_b))
-        ranges = [_travel(self.moves.joints[f]) for f in joints]
+        ranges = [_travel(self.moves.joints, f) for f in joints]
         middle = self.moves.values({f: (r[0] + r[1]) / 2 for f, r in zip(joints, ranges, strict=True)})
         whole, counts = [(high - low) / 2 for low, high in ranges], []
         for k in range(len(joints)):
@@ -625,7 +633,7 @@ class Searcher:
         ]
         if not seen:
             return []
-        ranges = np.array([_travel(self.moves.joints[j]) for j in result.joints])
+        ranges = np.array([_travel(self.moves.joints, j) for j in result.joints])
         at, half = np.array([v for v, _, _ in seen]), np.array([h for _, h, _ in seen])
         finest = 2 * np.array(result.half)
         near = (np.abs(at[:, None] - at[None]) <= half[:, None] + half[None] + finest + 1e-9).all(axis=2)
@@ -757,7 +765,7 @@ class Searcher:
         if (joint, i, j) not in self._looks:
             poses = [
                 self.moves.values({joint: float(v)})
-                for v in np.linspace(*_travel(self.moves.joints[joint]), LOOKS)
+                for v in np.linspace(*_travel(self.moves.joints, joint), LOOKS)
             ]
             self._looks[joint, i, j] = [
                 self.model.distance(self.moves.place(self.parts[i], p), self.moves.place(self.parts[j], p))
@@ -810,7 +818,7 @@ class Searcher:
         out are pairs that collide, hard stops, and pairs whose gap stays the same, as in ``near_misses``.
         """
         [joint] = result.joints
-        low, high = _travel(self.moves.joints[joint])
+        low, high = _travel(self.moves.joints, joint)
         out = {*result.clashes, *self.home_clashes()}.union(*self._hard_stops(joint).values())
         pairs = self.moving_pairs(self.driven(joint))
         pairs = pairs[
@@ -918,7 +926,7 @@ def _movable(ctx: Context) -> tuple[list[str], list[str]]:
     good, endless = [], []
     for name, j in joints.items():
         if j.follows is None and j.upper > j.lower:
-            low, high = _travel(j)
+            low, high = _travel(joints, name)
             (good if math.isfinite(low) and math.isfinite(high) else endless).append(name)
     return good, endless
 
@@ -955,7 +963,7 @@ def limits(ctx: Context) -> Iterator[Finding]:
         leader = name
         while (follows := joints[leader].follows) is not None:
             leader = leader[: len(leader) - len(joints[leader].name)] + follows
-        if leader == name or not all(math.isfinite(v) for v in _travel(joints[leader])):
+        if leader == name or not all(math.isfinite(v) for v in _travel(joints, leader)):
             continue
         base = {k: v for k, v in ctx.assembly.pose().items() if joints[k].follows is None}
         for end in (joints[leader].lower, joints[leader].upper):
@@ -1073,7 +1081,7 @@ def _doubt_findings(searcher: Searcher, result: Search) -> Iterator[Finding]:
     assumes=[
         "the other joints stay at home",
         "parts are rigid; belts, wires and soft parts do not move out of the way",
-        "a joint that turns 360 degrees or more is searched for one turn",
+        "a joint that turns 360 degrees or more is searched for one turn, unless another joint follows it",
     ],
     limits=[
         "a very shallow or brief touch between the last samples can be missed; the finding states how deep",
@@ -1102,7 +1110,7 @@ def travel(ctx: Context) -> Iterator[Finding]:
         result = searcher.single(name)
         yield from _clash_findings(searcher, result)
         yield from _doubt_findings(searcher, result)
-        low, high = _travel(j)
+        low, high = _travel(searcher.moves.joints, name)
         ranges.append(f"{name} from {low:g} to {high:g} {_unit(j)} ({counted(result.pairs, 'pair')})")
         hidden, sliding = max(hidden, result.blind), max(sliding, result.blind_sliding)
         if closest := searcher.closest(result):
@@ -1269,10 +1277,11 @@ def _endless(searcher: Searcher, names: list[str]) -> Iterator[Finding]:
     """What to say about joints that turn a full circle or more and carry something that is not round."""
     endless = []
     for name in names:
-        turn = searcher.moves.joints[name].upper - searcher.moves.joints[name].lower
-        if turn <= FULL_TURN + 1e-6 or math.isinf(turn):
+        joint = searcher.moves.joints[name]
+        if turns_for_ever(joint):
             endless.append(name)
             continue
+        turn = joint.upper - joint.lower
         yield unresolved(
             f"{name} turns {turn:g} degrees, which is more than a full circle but has an end. Whether "
             "something stops it there cannot be seen from contact between parts",
