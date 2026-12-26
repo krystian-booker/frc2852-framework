@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
@@ -237,7 +237,7 @@ class ProcurementReport:
                     out.append(
                         f"      buy {line.missing} for {cost}{', if it can be had' if line.supply else ''}"
                     )
-                if line.supply:
+                if line.supply and need is not Need.AVAILABLE:
                     out.append(f"      may not be for sale, so find a source first: {line.supply}")
                 out += [f"      may be replaced by {s.describe()}" for s in line.substitutes]
             out.append("")
@@ -284,8 +284,11 @@ def procurement_report(
     wanted += _raw_stock(bom, team, inventory, robots, currency, assumptions)
     used: Counter[int] = Counter()  # pieces that other lines have taken, by inventory row
     out = []
-    for one in sorted(wanted, key=lambda one: not one["stock"].exact):  # whoever names its row goes first
-        one["stock"], taken = _share(one["stock"], one["needed"], used)
+    wanted.sort(key=lambda one: not one["stock"].exact)  # whoever names its row goes first
+    last = {id(row): n for n, one in enumerate(wanted) for row in one["stock"].rows}
+    for n, one in enumerate(wanted):
+        final = {row for row, use in last.items() if use == n}
+        one["stock"], taken = _share(one["stock"], one["needed"], used, final)
         if taken:
             one["notes"].append(f"{taken} more in stock, but other lines of this report use them")
         out.append(_decide(**one, inventory=inventory))
@@ -343,12 +346,17 @@ def _bought_parts(
     return out
 
 
-def _share(stock: Stock, needed: int | None, used: Counter[int]) -> tuple[Stock, int]:
-    """(what other lines leave on the shelf for this one, pieces they took), so none is promised twice."""
+def _share(stock: Stock, needed: int | None, used: Counter[int], final: Collection[int]) -> tuple[Stock, int]:
+    """(what other lines leave on the shelf for this one, pieces they took), so none is promised twice.
+
+    ``final`` has the rows that no later line uses. Only then is it clear how many spares are left of a count.
+    """
     left: list[Item] = []
     still, before = needed or 0, sum(used[id(row)] for row in stock.rows)
     for row in stock.rows:
-        left.append(row.model_copy(update={"reserved": row.reserved + used[id(row)]}))
+        spares = row.min_spares if row.quantity is None or id(row) in final else None
+        taken_before = {"reserved": row.reserved + used[id(row)], "min_spares": spares}
+        left.append(row.model_copy(update=taken_before))
         taken = min(still, left[-1].free or 0)
         used[id(row)] += taken
         still -= taken

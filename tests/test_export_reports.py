@@ -267,6 +267,13 @@ def test_a_number_filed_under_two_components_is_counted_once():
     assert {line.need for line in lines} == {Need.AVAILABLE, Need.SHORT}
 
 
+def test_spares_of_one_box_are_suggested_once():
+    # 7 on the shelf and 6 on the robot leave 1. The row asks for 3, so 2 more.
+    own = shelf("in_stock_verified_quantity", 7, "test.packed", part_number="P-2", min_spares=3)
+    parts = [Thing(component_id=c, part_number="P-2") for c in ("test.packed", "test.packed-again")] * 3
+    assert [line.spares for line in procurement_report(design(*parts), inventory=own).spares] == [2]
+
+
 # Counts that need care --------------------------------------------------------------------------------
 
 

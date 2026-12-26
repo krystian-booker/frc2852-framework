@@ -28,8 +28,8 @@ Nothing here buys, reserves or changes stock. The reports are advice.
 **Count pieces, not packs.** A full 4-pack of wheels is 4. A raw bar or sheet is 1, and so is a roll of wire.
 
 **Say which size you counted.** Many catalog entries hold several sizes. Give the `part_number`. If the part has
-none, copy the size that the procurement report prints in square brackets into `variants`: `10-32 x 1 in` for a
-screw, or `ratio L2, ...` for a swerve module. `10-32 x 1/2 in`, `10-32x0.5"` and `10-32 x 12.7 mm` are the same size.
+none, copy the size from the `variant` column of `procurement.csv` into `variants`: `10-32 x 1 in` for a screw, or
+`ratio L2, ...` for a swerve module. `10-32 x 1/2 in`, `10-32x0.5"` and `10-32 x 12.7 mm` are the same size.
 A row with only `10-32` covers every length, so use it without a quantity. Spreadsheets like to turn `10-32` into a
 date: format the column as text first.
 
