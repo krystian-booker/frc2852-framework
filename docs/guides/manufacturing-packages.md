@@ -80,8 +80,8 @@ files are replaced, and files that you added yourself are left alone. A guide th
 written: a note says which check, and the card tells the student to mark those holes by hand. If the part itself
 has a fault, the card says "Do not make this part yet" at the top, and why. `frc-cad package` prints the same after
 `DO NOT MAKE` and ends with exit code 1, `--json` and `package.json` have it under `stop`, and `READ-FIRST.pdf` names
-the part. Packages of parts that the design no longer has are moved to `OLD-DO-NOT-MAKE`. Give each part a number that it keeps: when numbers move from
-one part to another, printed cards in the shop become wrong.
+the part. Packages of parts that the design no longer has are moved to `OLD-DO-NOT-MAKE`. Give each part a number
+that it keeps: when numbers move from one part to another, printed cards in the shop become wrong.
 
 The QR code holds a relative path unless you pass `base_url="https://..."`. A phone can show a relative path but
 cannot open it.
@@ -142,9 +142,9 @@ hole may be off by the gap round its screw, which is half of what the hole and t
 
 The shafts of a belt may be 0.08 mm too far apart or 0.51 mm too close, and those of a chain 0.46 or 1.52 mm: these are
 the limits of `power.belt-length` and `power.chain-length`. One guide can put two holes 0.6 mm from their distance, or
-0.7 mm where the guide starts from a hole. Two hand marks can be 1.6 mm off. So for every belt and chain between two fixed shafts, the software compares the
-two. Both shafts come from one guide where one can be printed. If the loop does not fit even with the worst holes,
-the first page says "Do not make this part yet", with the numbers. The cure is an adjuster: see
+0.7 mm where the guide starts from a hole. Two hand marks can be 1.6 mm off. So the software compares the two for every
+belt and chain between two fixed shafts, and drills both shafts with one guide where one can be printed. If the worst
+holes would not fit, the first page says "Do not make this part yet", with the numbers. The cure is an adjuster: see
 [mechanisms.md](mechanisms.md#every-chain-needs-an-adjuster). The checklist also gives the distance to measure.
 
 ### Two lengths for the lathe
@@ -237,7 +237,7 @@ guide only when the guide does better, in the worst case:
 | Paper template | 0.80 mm |
 | Guide moved along twice, so it is not used | 1.10 mm |
 | Guide marked LINE, each hole beside the others | 0.35 mm |
-| Guide marked LINE, all of them together, on a plate 21 in wide | about 0.9 mm |
+| Guide marked LINE, all of them together: more for a longer guide | 0.8 to 1.4 mm |
 
 A guide on the far end of a tube is right to 0.30 mm from *that* end. From the start end it is also off by the
 error in the cut length, so the card asks you to measure the tube first. Every step on the card says how far off
