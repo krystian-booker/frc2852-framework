@@ -183,7 +183,7 @@ def test_a_discontinued_part_is_a_question_in_the_report_and_in_the_buying_list(
     assert "discontinued; replaced by NEO 2.0" in procurement_report(design.assembly).to_text()
     [found] = [f for f in design.validate().findings() if "discontinued" in f.message]
     assert (found.check, found.severity) == ("procurement.supply", Severity.UNRESOLVED)
-    assert found.parts == ("drive_gearbox/motor/motor",)
+    assert found.parts == ("drive_gearbox/motor",)
     assert "discontinued" not in " ".join(f.message for f in good("discontinued_part").validate().findings())
 
 

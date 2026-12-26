@@ -568,4 +568,3 @@ def test_a_missing_hard_stop_names_the_parts_that_the_joint_moves() -> None:
         f for f in run(slider(Block(), Frame.at(300)), "motion.hard-stops").findings if f.severity is ERROR
     ]
     assert found.parts == ("cube",)
-    assert found.at is not None

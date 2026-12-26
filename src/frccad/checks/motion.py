@@ -1237,7 +1237,6 @@ def hard_stops(ctx: Context) -> Iterator[Finding]:
                     fix="add a hard stop on the frame that the moving part meets just past the limit",
                     limit=limit,
                     unit=_unit(j),
-                    at=searcher.moves.axes[name].origin,
                     pose=searcher.moves.values({name: limit}),
                 )
             elif any(searcher.can_stop(pair) for pair in stop.pairs):
