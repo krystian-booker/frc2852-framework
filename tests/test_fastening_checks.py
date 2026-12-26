@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from frccad.checks import fastening  # noqa: F401 - registers the checks
@@ -202,8 +204,8 @@ def test_head_that_pulls_through() -> None:
     base = a.add(Plate(thickness=6, size=(60, 60)), "base", at=Frame.identity())
     lid = a.add(Plate(thickness=6, size=(60, 60)), "lid")
     a.mount(lid["bottom"], base["top"])
-    lid.item.drill("top", 0, 0, Hole(7.5, for_fastener="10-32"))
-    fasten(a, lid["top"], [base], washers="none")
+    fasten(a, lid["top"], [base])
+    lid.item.holes = [replace(lid.item.holes[0], hole=Hole(7.5, for_fastener="10-32"))]
     (f,) = found(a, "holes", E)
     assert "pull through the 7.5 mm hole" in f.message
 

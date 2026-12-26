@@ -322,6 +322,11 @@ class Screw(BoughtPart):
         return self._shape_value("head_dia_max", "head_dia_max_theoretical", "head_dia")
 
     @property
+    def bearing_diameter(self) -> float:
+        """The width that rests on the part whichever way the head is turned."""
+        return self.key_size if self.head == "hex" else self.head_diameter
+
+    @property
     def head_height(self) -> float:
         if self.head == "shaft_end":
             known = self.component.value(f"{str(self.row['version']).lower()}_head_height")
@@ -350,12 +355,21 @@ class Screw(BoughtPart):
 
     @property
     def thread_start(self) -> float:
-        """Where the full thread begins, below the head. Short screws are threaded all the way."""
-        try:
-            threaded = self._shape_value("thread_length")
-        except MissingDataError:
-            return 0.0  # the maker's table does not say; short screws are fully threaded
-        return max(0.0, self.length - threaded)
+        """Where the full thread begins, below the head. Short screws are threaded all the way.
+
+        Raises ``MissingDataError`` when the maker does not say.
+        """
+        row = self._shape_row
+        for suffix, unit in (("_in", "in"), ("_mm", "mm")):
+            full = row.get("threaded_to_head_up_to" + suffix)
+            if full is not None and self.length <= to_internal(full, unit) + LENGTH_TOLERANCE:
+                return 0.0
+        return max(0.0, self.length - self._shape_value("thread_length"))
+
+    @property
+    def shank_end(self) -> float:
+        """How far below the head a plain shank as thick as the thread reaches. No thread passes it."""
+        return 0.0 if "neck_dia_mm" in self.row else self.thread_start
 
     @property
     def shank_diameter(self) -> float:
@@ -564,12 +578,20 @@ class ShoulderScrew(BoughtPart):
         return self.length
 
     @property
+    def shank_end(self) -> float:
+        return self.length
+
+    @property
     def tip(self) -> float:
         return self.length + self.thread_length
 
     @property
     def head_diameter(self) -> float:
         return self._value("head_dia_max", "head_dia")
+
+    @property
+    def bearing_diameter(self) -> float:
+        return self.head_diameter
 
     @property
     def head_height(self) -> float:
@@ -915,7 +937,7 @@ class BlindRivet(BoughtPart):
 class RivetNut(BoughtPart):
     """A threaded rivet set in a wall ``stack`` mm thick. Its flange sits outside, on z=0.
 
-    Choose one with ``frccad.select.fasteners.choose_rivet_nut("10-32", wall)``.
+    Choose one with ``frccad.select.fasteners.choose_rivet_nut(wall, thread="10-32")``.
     """
 
     component_id: str = "mcmaster.rivet-nut-10-32"

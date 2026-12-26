@@ -35,13 +35,20 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import NDArray
 
-from frccad.calc.fasteners import THREADS_MINIMUM, THREADS_WANTED, is_plastic, is_polycarbonate
+from frccad.calc.fasteners import (
+    OVERLAP,
+    THREADS_MINIMUM,
+    THREADS_WANTED,
+    is_polycarbonate,
+    material_kind,
+)
 from frccad.core import geometry
 from frccad.core.assembly import Assembly, Contact, Node, Placed, Ref
 from frccad.core.features import DrilledHole, MadePart, Through
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Hole, HolePattern
 from frccad.core.part import LOD, Mirrored, Origin, Part
+from frccad.parts.electrical import Device, _is_mount, interface_value
 from frccad.parts.fasteners import (
     HARDWARE,
     BlindRivet,
@@ -67,12 +74,13 @@ from frccad.select.fasteners import (
     screw_for_thread,
 )
 from frccad.units import inch, to_inch
-from frccad.values import MissingDataError
+from frccad.values import MissingDataError, Sourced
 
 Into = Literal["auto", "nut", "tapped", "rivet_nut", "insert"]
 Washers = Literal["auto", "none", "head", "nut", "both"]
 Interval = tuple[float, float]
 
+SAME_HOLE = 0.02  # mm between two drilled holes that are one hole
 ALIGNED = 0.15  # mm between a hole axis and an existing hole that count as the same hole
 NEAR_MISS = 4.0  # mm: closer than this, an existing hole was probably meant to line up
 GAP_IGNORED = 0.5  # mm of air that tightening closes without harm
@@ -82,6 +90,9 @@ SQUARE = 0.3  # mm that a surface may vary across the hole and still count as fl
 MESH_TOLERANCE = 0.05
 BLOCK_MARGIN = 2.6  # diameters of crush block beyond the outermost hole; plastic needs 2.5
 _ANGLES = np.radians([7, 53, 98, 141, 188, 232, 277, 324])  # uneven, so rays miss mesh edges
+
+
+NOTHING_ELSE = "name the other parts to fasten: through=[node, ...]"
 
 
 class FastenError(ValueError):
@@ -230,6 +241,32 @@ def undrilled(part: Part) -> Part:
     return clone
 
 
+def kind_of(part: Part) -> str | None:
+    """ "metal", "plastic", "wood" or "composite". "" is a bought part that does not say, None not known."""
+    if part.origin is Origin.PRINTED:
+        return "plastic"
+    name = _material(part)
+    return material_kind(name) if name or _made(part) else ""
+
+
+def screw_seat(part: Part) -> Sourced | None:
+    """How high above its mounting face a boxed device holds the head of a screw. None for other parts.
+
+    A :class:`Device` is drawn as a full box, so its shape does not show the thin ears of the real one.
+    """
+    base = part.base if isinstance(part, Mirrored) else part
+    if not isinstance(base, Device):
+        return None
+    record = next((i for i in base.component.record.interfaces if _is_mount(i.kind)), None)
+    return record and interface_value(base.component, record.name, "screw_seat_height")
+
+
+def ear(seat: float, point: Vec3, direction: Vec3) -> Interval:
+    """The material a screw goes through in a boxed device, along a line in the device's coordinates."""
+    a, b = ((z - point[2]) / direction[2] for z in (0.0, seat))
+    return min(a, b), max(a, b)
+
+
 # One part on one hole axis -----------------------------------------------------------------------------
 
 
@@ -322,7 +359,10 @@ def _declared_holes(part: Part) -> Iterator[tuple[Frame, tuple[tuple[float, floa
 
 
 def _look(leaf: Placed, axis: Frame, clearance: float, hole_name: str) -> _Crossing | None:
-    """What the part has along the axis, or None when the axis misses it."""
+    """What the part has along the axis, or None when the axis misses it.
+
+    ``clearance`` is the width that has to be solid all round, at least the hole for the screw.
+    """
     inverse = leaf.frame.inverse()
     point, direction = inverse.point(axis.origin), inverse.direction(axis.z_axis)
     shape = undrilled(leaf.part)
@@ -370,6 +410,16 @@ def _look(leaf: Placed, axis: Frame, clearance: float, hole_name: str) -> _Cross
             f"{hole_name} would cut into an existing hole of {leaf.path} that is {found:.2f} mm away. Line "
             f"the two up exactly, or move one by at least {2.5 * clearance:.0f} mm"
         )
+    seat = screw_seat(leaf.part)
+    if seat is not None:
+        if seat.value is None:
+            raise FastenError(
+                f"nobody says how thick {leaf.path} is under its screw heads, so no screw length can be "
+                f"chosen. Measure from its mounting face to where the head rests, and add that as "
+                f"screw_seat_height to the mount of {getattr(leaf.part, 'component_id', leaf.path)} in the "
+                f"catalog"
+            )
+        walls = [ear(seat.value, point, direction)]
     return _Crossing(leaf, walls, hole, face_at, opens)
 
 
@@ -427,6 +477,7 @@ class _Plan:
     target: _Crossing | None  # what holds the thread, or None for a nut or rivet
     thread_length: float = 0.0
     blind: bool = False
+    room: float = math.inf  # from the bearing surface to the next wall that no hole goes through
 
     def seat(self, raised: float = 0.0) -> Frame:
         """The bearing surface, Z pointing out towards the head."""
@@ -443,6 +494,7 @@ class _Request:
     near_wall: bool
     own: Node
     own_has_holes: bool
+    head: Head = "socket"
 
 
 def _belongs(crossing: _Crossing, node: Node) -> bool:
@@ -479,7 +531,7 @@ def _head_side(chosen: list[tuple[_Crossing, Interval]], found: list[_Crossing],
     spare = [w for f in found for w in f.walls if (id(f), w) not in used]
     inside_high = any(w[0] > high[1][1] for w in spare)
     inside_low = any(w[1] < low[1][0] for w in spare)
-    if inside_high and inside_low:
+    if inside_high and inside_low and (want.near_wall or want.into in {"auto", "nut"}):
         raise FastenError(
             f"both ends of the stack {' - '.join(c[0].name for c in chosen)} are inside a hollow part, so no "
             f"tool can reach the fastener. Drop near_wall, or fasten from the outside"
@@ -505,6 +557,8 @@ def _plan(index: int, axis: Frame, found: list[_Crossing], want: _Request) -> _P
         raise FastenError(f"{names} are both threaded here; one screw cannot hold two threads together")
     if threaded:
         return _plan_threaded(index, axis, found, threaded[0], want)
+    if want.head == "shaft_end":
+        raise FastenError("a shaft end screw needs a tapped shaft end. Give the shaft an end_tap")
     if want.near_wall or want.into not in {"auto", "nut"}:
         chosen = _nearest_walls(found, own)
     else:
@@ -512,13 +566,23 @@ def _plan(index: int, axis: Frame, found: list[_Crossing], want: _Request) -> _P
     side = _head_side(chosen, found, want)
     if want.into in {"tapped", "rivet_nut", "insert"}:
         target, wall = chosen[0] if side > 0 else chosen[-1]
+        start = wall[1] if side > 0 else wall[0]
         clamped = [c for c in chosen if c[0] is not target]
+        if (
+            not want.near_wall
+        ):  # the head goes on the outside, so the screw passes every wall up to the thread
+            clamped = [(f, w) for f in found if f is not target for w in _outside(f, start, side)]
+            clamped.sort(key=lambda c: c[1])
         if not clamped:
             raise FastenError(f"a {want.into} hole needs a second part for the head to clamp")
-        start = wall[1] if side > 0 else wall[0]
         return _layered(index, axis, side, clamped, start, target, wall[1] - wall[0], blind=False)
     end = chosen[0][1][0] if side > 0 else chosen[-1][1][1]
     return _layered(index, axis, side, chosen, end, None, 0.0, blind=False)
+
+
+def _outside(crossing: _Crossing, start: float, side: int) -> list[Interval]:
+    """The walls of a part on the head's side of where a thread starts."""
+    return [w for w in crossing.walls if (w[0] - start if side > 0 else start - w[1]) > -0.1]
 
 
 def _plan_threaded(
@@ -543,15 +607,26 @@ def _plan_threaded(
     start = wall[1] if side > 0 else wall[0]
     clamped = []
     for f in others:
-        reach = [w for w in f.walls if (w[0] - start if side > 0 else start - w[1]) > -0.1]
-        if not reach:
+        reach = _outside(f, start, side)
+        if want.head == "shaft_end":
+            reach = _on_shaft_end(f, start, side)
+        elif not reach:
             raise FastenError(
                 f"{f.name} is not on the open side of the threaded hole in {target.name}. Mount it against "
                 f"that face"
             )
-        if want.near_wall:
+        if want.near_wall and reach:
             reach = [min(reach, key=lambda w: abs(sum(w) / 2 - start))]
         clamped += [(f, w) for w in reach]
+    if want.head == "shaft_end" and not clamped:
+        if others:
+            raise FastenError(
+                f"{' and '.join(f.name for f in others)} end{'s' if len(others) == 1 else ''} below the end of "
+                f"{target.name}, so the head of "
+                f"the screw would hold only the shaft. Move the hub outwards, shorten the shaft, or name a "
+                f"spacer that stands on the hub in through"
+            )
+        clamped = [(target, (start, start))]  # the head sits on the shaft itself
     plan = _layered(index, axis, side, sorted(clamped, key=lambda c: c[1]), start, target,
                     wall[1] - wall[0], blind=hole.depth is not None)  # fmt: skip
     if want.head_on is not None and not _belongs(plan.clamped[0][0], want.head_on):
@@ -560,6 +635,13 @@ def _plan_threaded(
             f"{want.head_on.name}"
         )
     return plan
+
+
+def _on_shaft_end(hub: _Crossing, start: float, side: int) -> list[Interval]:
+    """What a part round a shaft puts between the shaft's end, at ``start``, and a head that covers both."""
+    if side > 0:
+        return [(max(a, start), max(b, start)) for a, b in hub.walls if b > start - SQUARE]
+    return [(min(a, start), min(b, start)) for a, b in hub.walls if a < start + SQUARE]
 
 
 def _layered(
@@ -585,6 +667,20 @@ def _layered(
             )
         reach, before = max(reach, b), crossing
     return _Plan(index, axis, side, top, layers, gaps, abs(end - top), target, thread_length, blind)
+
+
+def _room_behind(plan: _Plan, found: list[_Crossing], width: float) -> float:
+    """How far below the bearing surface the screw first meets a wall that has no hole for it."""
+    used = {(id(c), w) for c, w in plan.clamped}
+    end = plan.grip + plan.thread_length
+    out = math.inf
+    for crossing in found:
+        for wall in crossing.walls:
+            near, _ = _from_head(wall, plan.top, plan.side)
+            behind = (id(crossing), wall) not in used and near > max(end - SQUARE, plan.grip + SQUARE)
+            if behind and _solid(crossing, [wall], plan, width):
+                out = min(out, near)
+    return out
 
 
 def _from_head(wall: Interval, top: float, side: int) -> Interval:
@@ -694,8 +790,6 @@ def _gather(assembly: Assembly, pattern: Ref, through: Sequence[Node]) -> list[P
             f"{pattern} is inside {pattern.node.parent.name}, not {assembly.name}. Expose it there and use "
             f"the exposed name here"
         )
-    if not through:
-        raise FastenError("name the other parts to fasten: through=[node, ...]")
     own_path = _leaf_path(pattern)
     own = next(p for p in _leaves(assembly, pattern.node) if p.path == own_path)
     out = [own]
@@ -849,20 +943,49 @@ class _Builder:
                 )
 
 
-def _washer_for(crossing: _Crossing, screw_thread: str, room: float) -> Washer | None:
-    """A washer where plastic or an oversized hole needs one, no wider than ``room``."""
-    size = thread(screw_thread)
-    washer = choose_washer(screw_thread, _material(crossing.leaf.part))
-    oversized = crossing.hole is not None and crossing.hole.diameter > size.major + 0.9
-    if washer is None and not oversized:
+def _washer(
+    crossing: _Crossing, screw_thread: str, room: float, bearing: float, washers: Washers, side: str
+) -> Washer | None:
+    """The washer between a part and a head or nut whose own bearing face is ``bearing`` wide.
+
+    Soft parts and oversized holes get one, wider than the hole and no wider than ``room``. None when the
+    part can take the head or nut directly.
+    """
+    size, part = thread(screw_thread), crossing.leaf.part
+    hole = crossing.hole.diameter if crossing.hole else 0.0
+    small = bearing < hole + OVERLAP
+    if washers == "auto" or washers in {side, "both"}:
+        kind = kind_of(part)
+        wide = None if kind in {"metal", ""} else choose_washer(screw_thread, kind or "unknown")
+        if wide is None and washers == "auto" and not small and hole <= size.major + 0.9:
+            return None
+        options = [wide] if wide else []
+        for style in ("standard", "small", "large"):
+            try:
+                options.append(Washer(thread=screw_thread, style=style))
+            except MissingDataError:
+                continue
+        fits = [w for w in options if hole + OVERLAP <= w.outer_diameter <= room]
+        if fits or (washers == "auto" and not small):
+            return fits[0] if fits else None
+        advice = (
+            "No listed washer covers it and leaves room for the next one. Make the hole smaller, use a "
+            "bigger screw, move the holes apart, or name a plate that covers it in through"
+        )
+    elif not small:
         return None
-    options = [washer] if washer else []
-    for style in ("standard", "small"):
-        try:
-            options.append(Washer(thread=screw_thread, style=style))
-        except MissingDataError:
-            continue
-    return next((w for w in options if w.outer_diameter <= room), options[-1])
+    else:
+        advice = "Pass washers='auto'"
+    why = "pulls through" if small else "gets a washer over"
+    raise FastenError(
+        f"the {side} for {screw_thread} is {bearing:.1f} mm wide and {why} the {hole:.1f} mm hole in "
+        f"{crossing.name}. {advice}"
+    )
+
+
+def _head_width(screw_thread: str, head: Head) -> float:
+    lengths = Screw.lengths(screw_thread, head) or (inch(1),)
+    return Screw(thread=screw_thread, length=lengths[0], head=head).bearing_diameter
 
 
 def _material(part: Part) -> str:
@@ -899,6 +1022,8 @@ def fasten(
 
     ``pattern`` is a hole pattern (``gearbox["mount"]``) or a face with ``points`` in the face's own x and y.
     A face without ``points`` gives one hole at the ref. ``through`` names every **other** part in the stack.
+    With ``head="shaft_end"`` the pattern is a tapped shaft end, and ``through`` names the hubs and spacers
+    that the wide head holds on, if any.
 
     ``into`` says what holds the thread. "auto" uses a threaded hole when one of the parts has it, and
     otherwise a locknut. "tapped", "rivet_nut" and "insert" prepare the part at the far end from the head.
@@ -906,7 +1031,8 @@ def fasten(
     the pattern's part when that already has holes or ``pattern`` is an outside face of the stack. Point at
     a face between the parts, such as ``tube["top"]`` under a plate, and that part gets the thread.
 
-    ``near_wall=True`` goes through only the closest wall of a tube. ``crush`` fills the hollow of a tube that
+    A screw goes through every wall between its head and its thread. ``near_wall=True`` takes only the closest
+    wall of a tube. ``crush`` fills the hollow of a tube that
     is bolted right through: "sleeve" adds a metal spacer on each screw, "block" a printed block. Without it
     the result lists the holes in ``needs_crush_support``.
 
@@ -921,6 +1047,8 @@ def fasten(
         )
     if head == "shaft_end" and into not in {"auto", "tapped"}:
         raise FastenError("the shaft end screw is only for the tapped end of a shaft")
+    if not through and head != "shaft_end":
+        raise FastenError(NOTHING_ELSE)
     with _all_or_nothing(assembly, [pattern.node, *through]):
         return _fasten(
             assembly, pattern, list(through), _points(pattern, points), only, thread, head, into, head_on,
@@ -959,9 +1087,12 @@ def _part_nodes(node: Node) -> Iterator[Node]:
 
 def _survey(
     assembly: Assembly, pattern: Ref, through: list[Node], holes: HolePattern, only: Iterable[int] | None,
-    clearance: float, notes: list[str],
+    clearance: float, notes: list[str], rim: float | None = None,
 ) -> list[tuple[int, Frame, list[_Crossing]]]:  # fmt: skip
-    """What lies on the axis of each hole. Only a gusset may have holes that nothing uses."""
+    """What lies on the axis of each hole. Only a gusset may have holes that nothing uses.
+
+    ``rim`` is the width of a shaft end screw's head, which reaches parts that the shaft goes through.
+    """
     parts = _gather(assembly, pattern, through)
     base = assembly.locate(pattern.node) @ pattern.frame
     count = len(holes.points)
@@ -980,14 +1111,18 @@ def _survey(
                 raise FastenError(
                     f"{label} is not on {parts[0].path}. Check the sign and the origin of the points"
                 )
-            others = [_look(leaf, axis, clearance, label) for leaf in parts[1:]]
+            others = [
+                (_look(leaf, axis, rim - OVERLAP - 2 * PROBE_OUTSIDE, label) if rim else None)
+                or _look(leaf, axis, clearance, label)
+                for leaf in parts[1:]
+            ]
         except _EdgeError:
             if not spare_allowed:
                 raise
             empty.append(i)
             continue
         found = [own, *(s for s in others if s is not None)]
-        if len(found) == 1:
+        if len(found) == 1 and parts[1:]:
             empty.append(i)
             continue
         hit |= {f.name for f in found}
@@ -1023,12 +1158,20 @@ def _fasten(
 ) -> Fastening:  # fmt: skip
     result = Fastening()
     only = None if only is None else list(only)
-    want = _Request(into, head_on, near_wall, pattern.node, isinstance(pattern.interface.spec, HolePattern))
+    own_has_holes = isinstance(pattern.interface.spec, HolePattern)
+    want = _Request(into, head_on, near_wall, pattern.node, own_has_holes, head)
+    rim = _head_width("10-32", head) if head == "shaft_end" else None
     guess = thread(asked_thread or _primary_thread()).hole("close").diameter
 
     def survey() -> list[tuple[int, Frame, list[_Crossing]]]:
         result.notes.clear()
-        return _survey(assembly, pattern, through, holes, only, guess, result.notes)
+        return _survey(assembly, pattern, through, holes, only, guess, result.notes, rim)
+
+    def planned() -> list[_Plan]:
+        plans = [(_plan(i, axis, found, want), found) for i, axis, found in surveyed]
+        for plan, found in plans:
+            plan.room = _room_behind(plan, found, size.major)
+        return [plan for plan, _ in plans]
 
     if only_here:
         for leaf in _gather(assembly, pattern, through):
@@ -1039,21 +1182,23 @@ def _fasten(
     if size.hole("close").diameter > guess + 0.1:  # look again, further out, for a bigger screw
         guess = size.hole("close").diameter
         surveyed = survey()
-    plans = [_plan(i, axis, found, want) for i, axis, found in surveyed]
+    plans = planned()
     if crush == "block":
         margin = BLOCK_MARGIN * size.major
         blocks = _add_blocks(assembly, plans, name or f"{pattern.node.name}_{pattern.name}", margin)
         if blocks:
             through += blocks
             result.supports += blocks
-            plans = [_plan(i, axis, found, want) for i, axis, found in survey()]
+            surveyed = survey()
+            plans = planned()
     room = _room(holes)
     cuts: list[_Cut] = []
     jobs = []
     for plan in plans:
-        job = _choose(plan, want, chosen, head, nut_style, washers, length, room, reason or why)
+        job = _choose(plan, want, chosen, nut_style, washers, length, room, reason or why)
         jobs.append(job)
         cuts += _screw_cuts(plan, job, chosen, fit)
+    _merge(cuts)
     _refuse_clashes(cuts)
     _apply(assembly, cuts, result)
     builder = _Builder(assembly, pattern, name, result)
@@ -1081,49 +1226,85 @@ class _Job:
 
 
 def _choose(
-    plan: _Plan, want: _Request, screw_thread: str, head: Head, nut_style: NutStyle, washers: Washers,
+    plan: _Plan, want: _Request, screw_thread: str, nut_style: NutStyle, washers: Washers,
     length: float | None, room: float, reason: str,
 ) -> _Job:  # fmt: skip
     """The hardware for one hole."""
-    first, last = plan.clamped[0][0], plan.clamped[-1][0]
-    nutted = plan.target is None
-    top = _wanted_washer(first, screw_thread, room, washers, washers in {"head", "both"})
-    under = _wanted_washer(last, screw_thread, room, washers, washers in {"nut", "both"}) if nutted else None
-    grip = plan.grip + (top.thickness if top else 0) + (under.thickness if under else 0)
-    if nutted:
-        nut = Nut(thread=screw_thread, style=nut_style)
-        screw = (
-            screw_for_nut(grip, thread=screw_thread, head=head, nut=nut, reason=reason)
-            if length is None
-            else Screw(thread=screw_thread, length=length, head=head, reason=reason)
+    top = None
+    if want.head != "shaft_end":
+        width = _head_width(screw_thread, want.head)
+        top = _washer(plan.clamped[0][0], screw_thread, room, width, washers, "head")
+    given = (
+        None if length is None else Screw(thread=screw_thread, length=length, head=want.head, reason=reason)
+    )
+    if plan.target is None:
+        job = _choose_nut(
+            plan, want, Nut(thread=screw_thread, style=nut_style), washers, top, given, room, reason
         )
-        if screw.length < grip + nut.height:
-            raise FastenError(
-                f"a {to_inch(screw.length):g} in screw does not reach through the nut; hole {plan.index} "
-                f"needs at least {to_inch(grip + nut.height):.3f} in"
-            )
-        return _Job(screw, top, under, nut, None, nut.height)
+    else:
+        job = _choose_threaded(plan, want, screw_thread, washers, top, given, room, reason)
+    raised = job.head_washer.thickness if job.head_washer else 0.0
+    if job.screw.length - raised > plan.room - GAP_IGNORED:
+        raise FastenError(
+            f"a {to_inch(job.screw.length):g} in screw at hole {plan.index} runs into the wall "
+            f"{to_inch(plan.room):.3f} in below its head. Use a shorter screw, or drop near_wall and go "
+            f"through both walls"
+        )
+    return job
+
+
+def _choose_nut(
+    plan: _Plan, want: _Request, nut: Nut, washers: Washers, top: Washer | None, given: Screw | None,
+    room: float, reason: str,
+) -> _Job:  # fmt: skip
+    under = _washer(plan.clamped[-1][0], nut.thread, room, nut.bearing_diameter, washers, "nut")
+    grip = plan.grip + (top.thickness if top else 0) + (under.thickness if under else 0)
+    try:
+        screw = given or screw_for_nut(grip, thread=nut.thread, head=want.head, nut=nut, reason=reason)
+    except MissingDataError as missing:
+        raise _no_list(nut.thread, want.head, grip + nut.height + 2 * nut.info.pitch) from missing
+    if screw.length < grip + nut.height:
+        raise FastenError(
+            f"a {to_inch(screw.length):g} in screw does not reach through the nut; hole {plan.index} "
+            f"needs at least {to_inch(grip + nut.height):.3f} in"
+        )
+    _thread_start(plan, screw, grip)
+    return _Job(screw, top, under, nut, None, nut.height)
+
+
+def _choose_threaded(
+    plan: _Plan, want: _Request, screw_thread: str, washers: Washers, top: Washer | None,
+    given: Screw | None, room: float, reason: str,
+) -> _Job:  # fmt: skip
+    assert plan.target is not None
+    grip = plan.grip + (top.thickness if top else 0)
     insert = _insert_for(plan, want.into, screw_thread)
     available = insert.length if insert else plan.thread_length
     bottom = _bottom(plan, insert, screw_thread)
     five = THREADS_WANTED * thread(screw_thread).pitch
-    unsure = plan.target is not None and plan.target.depth_unknown
+    engagement = min(five, available) if plan.target.depth_unknown else None
 
     def pick(under_head: float) -> Screw | NoFastenerError:
-        try:
+        def best(deepest: float | None) -> Screw:
             return screw_for_thread(
-                under_head, available, thread=screw_thread, head=head, bottom=bottom, reason=reason,
-                engagement=min(five, available) if unsure else None,
+                under_head, available, thread=screw_thread, head=want.head, bottom=deepest,
+                engagement=engagement, reason=reason,
             )  # fmt: skip
+
+        try:
+            found = best(bottom)
+            spare = plan.room - plan.grip - GAP_IGNORED  # behind the start of the thread
+            return found if found.length - under_head <= spare else best(min(spare, bottom or spare))
         except NoFastenerError as nothing:
             return nothing
+        except MissingDataError as missing:
+            raise _no_list(screw_thread, want.head, under_head + min(five, available)) from missing
 
-    if length is not None:
-        screw = Screw(thread=screw_thread, length=length, head=head, reason=reason)
-    else:
+    screw = given
+    if screw is None:
         found = pick(grip)
         short = isinstance(found, NoFastenerError) or found.length - grip < five - 0.05
-        if short and top is None and washers == "auto" and available >= five:
+        if short and top is None and want.head != "shaft_end" and washers == "auto" and available >= five:
             # Listed lengths come in steps. A washer often lets the next one up fit without bottoming.
             extra = Washer(thread=screw_thread)
             longer = pick(grip + extra.thickness)
@@ -1139,7 +1320,32 @@ def _choose(
             f"a {to_inch(screw.length):g} in screw hits the bottom of hole {plan.index}; "
             f"the longest that fits is {to_inch(grip + bottom):.3f} in"
         )
-    return _Job(screw, top, None, None, insert, min(screw.length - grip, available))
+    start = _thread_start(plan, screw, grip)
+    engaged = min(screw.length, grip + available) - max(grip, start)
+    return _Job(screw, top, None, None, insert, engaged)
+
+
+def _no_list(screw_thread: str, head: str, needed: float) -> FastenError:
+    return FastenError(
+        f"no source lists the lengths of {screw_thread} {head} head screws, so none can be chosen. This hole "
+        f"needs at least {to_inch(needed):.3f} in ({needed:.1f} mm). Find one your supplier sells and pass "
+        f"length=, or use head='socket'"
+    )
+
+
+def _thread_start(plan: _Plan, screw: Screw, grip: float) -> float:
+    """Where the thread starts. A plain shank must not reach the nut or thread, or the joint stays loose."""
+    try:
+        start, shank = screw.thread_start, screw.shank_end
+    except MissingDataError:
+        return 0.0  # the engagement check reports it
+    if shank > grip + screw.info.pitch:
+        raise FastenError(
+            f"a {to_inch(screw.length):.3f} in ({screw.length:g} mm) screw is not threaded for the first "
+            f"{shank:.1f} mm, but at hole {plan.index} the thread starts {grip:.1f} mm below the head. Use a "
+            f"shorter screw"
+        )
+    return start
 
 
 def _bottom(plan: _Plan, insert: RivetNut | HeatSetInsert | None, screw_thread: str) -> float | None:
@@ -1152,25 +1358,22 @@ def _bottom(plan: _Plan, insert: RivetNut | HeatSetInsert | None, screw_thread: 
     return plan.thread_length - spare if plan.blind else None
 
 
-def _wanted_washer(
-    crossing: _Crossing, screw_thread: str, room: float, washers: Washers, forced: bool
-) -> Washer | None:
-    if washers == "auto":
-        return _washer_for(crossing, screw_thread, room)
-    if not forced:
-        return None
-    return _washer_for(crossing, screw_thread, room) or Washer(thread=screw_thread)
-
-
 def _insert_for(plan: _Plan, into: str, screw_thread: str) -> RivetNut | HeatSetInsert | None:
     target = plan.target
     assert target is not None
     if target.threaded:
         return None
+    material, kind = _material(target.leaf.part), kind_of(target.leaf.part)
     if into == "tapped":
-        four, material = THREADS_MINIMUM * thread(screw_thread).pitch, _material(target.leaf.part)
-        if is_plastic(material):
-            raise FastenError(f"threads cut in {material} strip; use into='insert' or into='nut'")
+        four = THREADS_MINIMUM * thread(screw_thread).pitch
+        if kind in {"plastic", "wood", "composite"}:
+            other = "into='insert' or into='nut'" if kind == "plastic" else "into='nut'"
+            raise FastenError(f"threads cut in {material or kind} strip; use {other}")
+        if kind is None:
+            raise FastenError(
+                f"nothing says what {material!r}, the material of {target.name}, is, and threads cut in "
+                f"plastic strip. Name it as the catalog does, such as '6061-T6', or use into='nut'"
+            )
         if plan.thread_length < four - 0.05:
             raise FastenError(
                 f"{target.name} is only {plan.thread_length:.1f} mm thick at hole {plan.index}, which gives "
@@ -1179,10 +1382,9 @@ def _insert_for(plan: _Plan, into: str, screw_thread: str) -> RivetNut | HeatSet
             )
         return None
     if into == "insert":
-        if not is_plastic(_material(target.leaf.part)):
-            raise FastenError(
-                f"heat-set inserts need plastic, and {target.name} is {_material(target.leaf.part)}"
-            )
+        if kind != "plastic":
+            what = f"is {material}" if kind else f"is of {material!r}, which nothing says is plastic"
+            raise FastenError(f"heat-set inserts need plastic, and {target.name} {what}")
         return choose_insert(plan.thread_length, thread=screw_thread)
     fitted = choose_rivet_nut(plan.thread_length, thread=screw_thread)
     last = _from_head(plan.clamped[-1][1], plan.top, plan.side)[1]
@@ -1200,7 +1402,7 @@ def _screw_cuts(plan: _Plan, job: _Job, screw_thread: str, fit: str) -> list[_Cu
     """Holes for one screw: clearance in everything it clamps, and the thread in the last part."""
     size = thread(screw_thread)
     out: list[_Cut] = []
-    crossings_ = list({id(c): c for c, _ in plan.clamped}.values())
+    crossings_ = list({id(c): c for c, _ in plan.clamped if c is not plan.target}.values())
     for crossing in crossings_:
         if crossing.hole is not None:
             _accept(crossing, size.major, screw_thread, plan.index)
@@ -1238,10 +1440,18 @@ def _undrilled_walls(crossing: _Crossing, walls: list[Interval], plan: _Plan) ->
     made = _made(crossing.leaf.part)
     if made is None or crossing.hole is None or len(crossing.walls) == 1:
         return []
+    return _solid(crossing, walls, plan)
+
+
+def _solid(crossing: _Crossing, walls: list[Interval], plan: _Plan, width: float = 0.0) -> list[Interval]:
+    """The walls with material in the way of something ``width`` wide on the axis of the hole."""
     inverse = crossing.leaf.frame.inverse()
     point, direction = inverse.point(plan.axis.origin), inverse.direction(plan.axis.z_axis)
-    solid = crossings(_mesh(crossing.leaf.part), np.array([point]), direction)[0]
-    return [w for w in walls if any(a < sum(w) / 2 < b for a, b in solid)]
+    part = crossing.leaf.part
+    rays = crossings(_mesh(part), np.array([point]), direction)
+    if width:
+        rays += walls_around(part, point, direction, 0.48 * width)
+    return [w for w in walls if any(a < sum(w) / 2 < b for ray in rays for a, b in ray)]
 
 
 def _accept(crossing: _Crossing, major: float, screw_thread: str, index: int) -> None:
@@ -1260,36 +1470,45 @@ def _line(made: MadePart, face: str, x: float, y: float) -> Frame:
     return Frame.looking(seat.point((x, y, 0.0)), seat.z_axis)
 
 
+def _merge(cuts: list[_Cut]) -> None:
+    """A hole right through a part is one hole, whichever side each copy of the part is drilled from."""
+    for i, cut in enumerate(cuts):
+        made = _made(cut.leaf.part)
+        assert made is not None
+        for other in cuts[:i]:
+            if _made(other.leaf.part) is not made or not cut.through == other.through == "all":
+                continue
+            line = _line(made, other.face, other.x, other.y)
+            offset, tilt = _line(made, cut.face, cut.x, cut.y).axis_offset(line)
+            if offset < SAME_HOLE and tilt < 0.1 and cut.hole == other.hole:
+                cut.face, cut.x, cut.y = other.face, other.x, other.y
+                break
+
+
 def _refuse_clashes(cuts: list[_Cut]) -> None:
     """Two new holes, or a new and an old one, may not run into each other."""
+    planned: dict[int, list[tuple[str, float, float, Hole, Through]]] = {}
     for cut in cuts:
         made = _made(cut.leaf.part)
         assert made is not None
         line = _line(made, cut.face, cut.x, cut.y)
-        for h in made.holes:
-            if h.face == cut.face or (cut.through == "wall" and h.through == "wall"):
+        there = planned.setdefault(id(made), [(h.face, h.x, h.y, h.hole, h.through) for h in made.holes])
+        for face, x, y, hole, through in there:
+            if face != cut.face and "all" not in {through, cut.through}:
+                continue  # each goes through its own wall
+            offset, tilt = line.axis_offset(_line(made, face, x, y))
+            same = (hole.diameter, hole.thread) == (cut.hole.diameter, cut.hole.thread)
+            if tilt > 1 or offset >= (hole.diameter + cut.hole.diameter) / 2 or (same and offset < SAME_HOLE):
                 continue
-            offset, tilt = line.axis_offset(_line(made, h.face, h.x, h.y))
-            differ = abs(h.hole.diameter - cut.hole.diameter) > 1e-6 or h.hole.thread != cut.hole.thread
-            if differ and min(tilt, 180 - tilt) < 1 and offset < h.hole.diameter / 2:
-                raise FastenError(
-                    f"a {cut.hole.diameter:.2f} mm hole right through {cut.leaf.path} would meet the "
-                    f"{h.hole.diameter:.2f} mm {'threaded ' if h.hole.thread else ''}hole on its {h.face} at "
-                    f"x={h.x:.1f}, y={h.y:.1f}. Move one of them"
-                )
-    planned: dict[int, list[tuple[str, float, float, Hole]]] = {}
-    for cut in cuts:
-        made = _made(cut.leaf.part)
-        assert made is not None
-        there = planned.setdefault(id(made), [(h.face, h.x, h.y, h.hole) for h in made.holes])
-        for face, x, y, hole in there:
-            apart = math.hypot(x - cut.x, y - cut.y)
-            if face == cut.face and 0.01 < apart < (hole.diameter + cut.hole.diameter) / 2:
-                raise FastenError(
-                    f"a {cut.hole.diameter:.1f} mm hole at x={cut.x:.1f}, y={cut.y:.1f} on the {face} of "
-                    f"{cut.leaf.path} would run into the {hole.diameter:.1f} mm hole {apart:.1f} mm away"
-                )
-        there.append((cut.face, cut.x, cut.y, cut.hole))
+            new, old = (
+                f"{h.diameter:.2f} mm {'threaded ' if h.thread else ''}hole" for h in (cut.hole, hole)
+            )
+            raise FastenError(
+                f"a {new} at x={cut.x:.1f}, y={cut.y:.1f} on the {cut.face} of {cut.leaf.path} would run "
+                f"into the {old} on its {face} at x={x:.1f}, y={y:.1f}, {offset:.1f} mm away. Move one of "
+                f"them. If they are for two places that use the same part, pass only_here=True"
+            )
+        there.append((cut.face, cut.x, cut.y, cut.hole, cut.through))
 
 
 def _apply(assembly: Assembly, cuts: list[_Cut], result: Fastening) -> None:
@@ -1335,7 +1554,9 @@ def _build_screw(builder: _Builder, plan: _Plan, job: _Job, sleeve: bool, thread
     end = raised + plan.grip
     screw = builder.add(job.screw, "screw", plan.index)
     held = target.leaf if target and not job.insert else None
-    builder.seat_on_stack(screw, plan, plan.seat(raised), held, touching=job.head_washer is None)
+    first, _ = plan.clamped[0]
+    flush = any(abs((w[1] if plan.side > 0 else w[0]) - plan.top) < 0.05 for w in first.walls)
+    builder.seat_on_stack(screw, plan, plan.seat(raised), held, touching=flush and job.head_washer is None)
     result.fasteners.append(screw)
     if job.head_washer:
         result.washers.append(builder.slide(job.head_washer, "washer", plan.index, screw, 0.0))
@@ -1348,15 +1569,36 @@ def _build_screw(builder: _Builder, plan: _Plan, job: _Job, sleeve: bool, thread
         result.nuts.append(_build_insert(builder, plan, job.insert, target.leaf))
         builder.assembly.on_shaft(result.nuts[-1]["bore"], screw["axis"], at=end, contact="thread")
     gaps = plan.gaps
-    if isinstance(job.insert, RivetNut):  # its flange fills the gap in front of it
-        gaps = [replace(g, filled=abs(g.start + g.length - plan.grip) < 0.01) for g in gaps]
+    if isinstance(job.insert, RivetNut):  # its flange fills part of the gap in front of it
+        rest = [g.length - job.insert.flange_thickness for g in gaps]
+        gaps = [
+            g if abs(g.start + g.length - plan.grip) > 0.01
+            else replace(g, filled=True) if left <= GAP_IGNORED
+            else replace(g, length=left)
+            for g, left in zip(gaps, rest, strict=True)
+        ]  # fmt: skip
     if sleeve:
         for gap in (g for g in gaps if not g.filled):
             tube = spacer(gap.length, job.screw.thread)
             result.supports.append(builder.slide(tube, "sleeve", plan.index, screw, raised + gap.start))
         gaps = [replace(g, filled=True) for g in gaps]
+    for crossing, _ in plan.clamped:
+        _claim_block(builder, plan, crossing.leaf, screw)
     holder = "nut" if job.nut else (job.insert.description if job.insert else target.name if target else "")
     result.stacks.append(_stack(plan, gaps, job.engagement, holder))
+
+
+def _claim_block(builder: _Builder, plan: _Plan, leaf: Placed, screw: Node) -> None:
+    """Say that a crush block hangs on this screw. It slides in its tube, so nothing else holds it."""
+    if not isinstance(leaf.part, CrushBlock) or "/" in leaf.path:
+        return
+    for name, i in leaf.part.interfaces().items():
+        if name.startswith("bore_") and plan.axis.axis_offset(leaf.frame @ i.frame)[0] < ALIGNED:
+            node = builder.assembly.nodes[leaf.path]
+            builder.assembly.on_shaft(
+                node[name], screw["axis"], contact="compress", note="squeezed by the bolt"
+            )
+            return
 
 
 def _build_insert(builder: _Builder, plan: _Plan, insert: RivetNut | HeatSetInsert, leaf: Placed) -> Node:
@@ -1373,19 +1615,33 @@ def _build_insert(builder: _Builder, plan: _Plan, insert: RivetNut | HeatSetInse
 
 def _lock(plan: _Plan, job: _Job, asked: bool | None, result: Fastening) -> None:
     """Decide on threadlocker. A nylon locknut locks itself; a thread in metal needs help."""
-    materials = [_material(c.leaf.part) for c, _ in plan.clamped]
-    held = _material(plan.target.leaf.part) if plan.target else ""
-    near_pc = any(is_polycarbonate(m) for m in [*materials, held])
+    parts = [c.leaf for c, _ in plan.clamped] + ([plan.target.leaf] if plan.target else [])
+    near_pc = any(is_polycarbonate(_material(leaf.part)) for leaf in parts)
+    unknown = [leaf for leaf in parts if kind_of(leaf.part) is None]
+    held = kind_of(plan.target.leaf.part) if plan.target else ""
     if asked is None:
-        job.screw.threadlocker = job.nut is None and not near_pc and not is_plastic(held)
+        job.screw.threadlocker = job.nut is None and not near_pc and not unknown and held in {"metal", ""}
     else:
         job.screw.threadlocker = asked
     if near_pc and (job.nut is None or asked):
+        _note(result, f"polycarbonate is in this joint and threadlocker cracks it. {_without_locker(plan)}")
+    for leaf in unknown:
         _note(
-            result, "polycarbonate is in this joint and threadlocker cracks it. Use a nylon locknut instead"
+            result,
+            f"nothing says what {_material(leaf.part)!r}, the material of {leaf.path}, is. It is treated as "
+            f"plastic: a wide washer and no threadlocker. Name it as the catalog does, such as '6061-T6'",
         )
     if job.nut and job.nut.style == "plain" and not job.screw.threadlocker:
         _note(result, "a plain nut shakes loose on a robot; use nut='nylon', or add a second jam nut")
+
+
+def _without_locker(plan: _Plan) -> str:
+    if plan.target is None or not plan.target.threaded:
+        return "Use a nylon locknut instead"
+    return (
+        f"The thread is in {plan.target.name}, so no locknut fits: put lock washers under the heads, or make "
+        f"the polycarbonate part from aluminium"
+    )
 
 
 def _note(result: Fastening, text: str) -> None:
@@ -1452,7 +1708,8 @@ def _add_blocks(assembly: Assembly, plans: list[_Plan], base: str, margin: float
             block = CrushBlock.inside(tube, length=round(stop - start, 2))
             node = assembly.add(block, _free_name(assembly, f"{base}_block"))
             # The tube's start face looks out along -X, so going into the tube is a negative shift.
-            assembly.mount(node["end"], assembly.nodes[path]["start"].shifted(z=-(start + block.length)))
+            inwards = assembly.nodes[path]["start"].shifted(z=-(start + block.length))
+            assembly.mount(node["end"], inwards, contact="clear")
             out.append(node)
     return out
 
@@ -1492,6 +1749,8 @@ def rivet(
     Works like :func:`fasten`, with blind rivets chosen by grip range. The formed end goes inside the tube.
     Made parts are drilled for the rivet; bought gussets must have a hole the rivet fits.
     """
+    if not through:
+        raise FastenError(NOTHING_ELSE)
     with _all_or_nothing(assembly, [pattern.node, *through]):
         nodes, chosen = list(through), _points(pattern, points)
         result = Fastening()
@@ -1516,6 +1775,7 @@ def rivet(
                     cuts += _cuts(plan, crossing, [wall], _rivet_hole(item), f"{diameter} rivet")
                 else:
                     _accept_rivet(crossing, item, plan.index)
+        _merge(cuts)
         _refuse_clashes(cuts)
         _apply(assembly, cuts, result)
         builder = _Builder(assembly, pattern, name, result)
