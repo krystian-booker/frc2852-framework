@@ -37,7 +37,7 @@ from frccad.sim.scene import Measured
 JAM = 1.0  # s: to stand still longer, or to need longer for its own size, costs a piece time. Our choice
 SAME_MOMENT = 0.05  # s: pieces that come out this close together came side by side
 FEW = 5  # pieces: fewer than this say nothing about a rate
-AGAIN = 1.5  # a stand up to this many times as long as one that cleared before may clear as well
+AGAIN = 1.5  # a stand up to this many times as long as one that cleared at the same place may clear as well
 MOST = 3.0  # stops are still the verdict when they cost this many times as much as all the rest. Our choice
 SAME_PLACE = 75.0  # mm: two pieces that stood closer than this stood at the same place
 CREPT = 20.0  # mm: a piece that moved further than this while it "stood" crept on
@@ -174,7 +174,7 @@ class Count:
 
     @property
     def jammed(self) -> bool:
-        """The run ended with pieces left, none of them got on, and no stand as long had cleared before."""
+        """The run ended with pieces left, none got on, and no stand as long had cleared there before."""
         return self.verdict == "JAMMED"
 
     def __str__(self) -> str:
@@ -234,9 +234,24 @@ class Count:
             return f"{first}{came}, and then nothing for the last {self.stopped_s:.1f} s. {rate}"
         return f"{first}{came} when the {self.seconds:g} s were over. {rate}. Run it for longer"
 
+    def _slow(self) -> str:
+        who = "1 piece was" if len(self.slow) == 1 else f"{len(self.slow)} pieces were"
+        text = (
+            f"{who} slow with nothing before them, at {self.open_m_s:.2f} m/s. So each row of them gives at "
+            f"most one every {self.step_s:.1f} s. Look at the speed and the grip of the rollers"
+        )
+        if self.verdict == "STOPS AND STARTS":
+            return text + ". But the stops cost far more time, so start there"
+        if self.verdict != "SLOW BUT STEADY":
+            return text
+        none = "" if self.caught_up else f": none stood still for {JAM:g} s with nothing before it"
+        return text + ", not for an arch" + none
+
     def _why(self) -> list[str]:
         """What the pieces did that cost time."""
         lines = list[str]()
+        if self.verdict in ("JAMMED", "NOT CLEAR") and not self.passed:
+            lines.append("nothing ever came out: look at the direction of the rollers and of the exit first")
         if self.verdict == "NOT CLEAR":
             lines.append("no one word fits. This is all that cost time, so look at each of them:")
         for stop in self.stuck[:SHOWN]:
@@ -257,17 +272,7 @@ class Count:
             )
             lines += _by_place(self.stops)
         if self.slow:
-            steady = self.verdict == "SLOW BUT STEADY"
-            who = "1 piece was" if len(self.slow) == 1 else f"{len(self.slow)} pieces were"
-            lines.append(
-                f"{who} slow with nothing before them, at {self.open_m_s:.2f} m/s. So each row of them gives "
-                f"at most one every {self.step_s:.1f} s. Look at the speed and the grip of the rollers"
-                f"{', not for an arch' if steady else ''}"
-            )
-            if steady and not self.caught_up:
-                lines[-1] += f": none stood still for {JAM:g} s with nothing before it"
-            if self.verdict == "STOPS AND STARTS":
-                lines[-1] += ". But the stops cost far more time, so start there"
+            lines.append(self._slow())
         if self.brief_s >= JAM:
             lines.append(
                 f"other pieces stood still for less than {JAM:g} s each with nothing before them, but for "
@@ -300,11 +305,15 @@ def _times(number: int) -> str:
     return "once" if number == 1 else f"{number} times"
 
 
+def _together(one: Stop, other: Stop) -> bool:
+    return math.dist(one.at, other.at) < SAME_PLACE
+
+
 def _by_place(stops: Sequence[Stop]) -> list[str]:
     """The longest stop at each place, and how many more there were."""
     places = list[list[Stop]]()
     for stop in sorted(stops, key=lambda s: -s.stood_s):
-        near = (p for p in places if math.dist(p[0].at, stop.at) < SAME_PLACE)
+        near = (p for p in places if _together(p[0], stop))
         if (place := next(near, None)) is None:
             places.append(place := [])
         place.append(stop)
@@ -380,7 +389,7 @@ def _stands(
     run: Run, each: dict[int, Journey], inside: Sequence[int], stopped: float
 ) -> tuple[list[Stop], list[Stop], bool]:
     """The stops that cleared, the pieces that stood still at the end, and whether that is a jam."""
-    stops, now, going = list[Stop](), list[Stop](), False
+    stops, still, held, going = list[Stop](), list[Stop](), list[Stop](), False
     for i, j in each.items():
         last = j.still_since if i in inside else len(j.times)
         own = j.stands(j.open, last)
@@ -388,23 +397,23 @@ def _stands(
             stops += [_stop(run, j, a, b) for a, b in own]
     for i in inside:
         j = each[i]
-        if (len(j.times) - j.still_since) * TICK >= JAM:
-            now.append(_stop(run, j, j.still_since, len(j.times)))
-        elif not j.waits[-1]:
-            going = True
-    if not now:
-        return stops, [], False
-    cleared = AGAIN * max((s.stood_s for s in stops), default=0.0)
-    if not going and stopped >= JAM:
-        if min(now[0].stood_s, stopped) > cleared:
-            return stops, now, True
-        return [*stops, now[0]], [], False
-    held = [s for s in now if not each[s.piece].waits[-1]]
-    return (
-        [*stops, *(s for s in held if s.stood_s <= cleared)],
-        [s for s in held if s.stood_s > cleared],
-        False,
-    )
+        if (len(j.times) - j.still_since) * TICK < JAM:
+            going |= not j.waits[-1]
+            continue
+        free = max(j.still_since, j.open)  # what it waited behind others before that is not its own
+        if (len(j.times) - free) * TICK >= JAM:
+            held.append(_stop(run, j, free, len(j.times)))
+            still.append(held[-1])
+        else:
+            still.append(_stop(run, j, j.still_since, len(j.times)))
+    # One that has not stood much longer than others did at the same place may come loose as they did.
+    new = [
+        s for s in held
+        if s.stood_s > AGAIN * max((o.stood_s for o in stops if _together(o, s)), default=0.0)
+    ]  # fmt: skip
+    if new and not going and stopped >= JAM:
+        return stops, still, True
+    return [*stops, *(s for s in held if s not in new)], new, False
 
 
 def _verdict(

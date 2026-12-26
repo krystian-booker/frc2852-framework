@@ -239,7 +239,9 @@ def test_a_jam_is_the_first_word_and_the_rate_is_over_the_whole_run() -> None:
 
 
 def test_nothing_at_all_is_a_jam_and_a_run_that_was_too_short_is_not() -> None:
-    assert str(gated([math.nan] * 3)).startswith("JAMMED: 0 of 3 pieces came through in 6 s")
+    none = str(gated([math.nan] * 3))
+    assert none.startswith("JAMMED: 0 of 3 pieces came through in 6 s")
+    assert "look at the direction of the rollers and of the exit first" in none
     short = gated([*(0.5 * i for i in range(1, 11)), math.nan], seconds=5.5)
     assert not short.jammed
     assert str(short).startswith("NOT FINISHED: 10 of 11 pieces came through when the 5.5 s were over.")
@@ -548,9 +550,19 @@ def test_a_ball_that_stays_for_good_where_the_others_only_waited_is_jammed() -> 
     found = count(driven(500, seconds=20, stops={**waits, (0, 5): (300, EVER)}))
     assert found.jammed, str(found)
     assert "before that, 5 of the 6 pieces stood still with nothing before them" in str(found)
-    # Cut off when the last one has stood for as long as the others did, it may still go on.
-    again = count(driven(500, seconds=12, stops={**waits, (0, 5): (300, EVER)}))
+    # Cut off when the last one has stood 1.4 times as long as the others did, it may still go on.
+    again = count(driven(500, seconds=11.8, stops={**waits, (0, 5): (300, EVER)}))
     assert again.verdict == "STOPS AND STARTS", str(again)
+    # That others came loose somewhere else says nothing about this place.
+    other = count(driven(500, seconds=12, stops={**waits, (0, 5): (500, EVER)}))
+    assert other.jammed, str(other)
+
+
+def test_a_ball_that_waited_until_just_now_is_not_blamed_at_the_end() -> None:
+    """The first ball stands for 4 s. The one behind waits for it, and then lies there a moment longer."""
+    found = count(driven(500, seconds=5.7, stops={(0, 0): (500, 4), (0, 1): (350, 4.8)}))
+    assert [(s.piece, round(s.stood_s)) for s in found.stops] == [(0, 4)], str(found)
+    assert found.stuck == ()
 
 
 @pytest.mark.parametrize("long", [3, EVER])

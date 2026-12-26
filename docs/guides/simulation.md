@@ -270,6 +270,8 @@ or when stops cost more than three times as much as the rest, you get that one w
 What it cannot tell:
 
 - An even flow of less than one ball in 10 s counts as standing still.
+- A ball that still stands when the time is over may come loose later. It counts as jammed only when it stood more than
+  1.5 times as long as the balls that came loose at the same place before it. In doubt, give `simulate` more seconds.
 - Read how many balls it names. One ball of 32 that hung for 1 s is a warning about that place. It is not the reason why
   an indexer gives one ball every 2 s.
 - It was tried with balls only. Long pieces that lie side by side may count as being in each other's way.
@@ -338,7 +340,7 @@ Other words to look for:
 
 | It says | It means |
 |---|---|
-| `JAMMED: 0 of 16` | Nothing ever came out. Look at the direction of the rollers and of `exit` first |
+| `nothing ever came out` | Look at the direction of the rollers and of `exit` first. If those are right, go to the places in the list |
 | `15 of 16` | The last ball has nothing behind it to push it. Look for a place where no roller touches it |
 | `once a piece stood still for 1 s or longer, but caught up` | It hung somewhere, mostly in the hopper, but the balls before it were still there when it came. Look at that place if you make the rest quicker |
 | `from 3.0 to 5.1 s nothing came out, and the next one ... does not show why` | The balls moved, but did not get on. They may go round and round before the entrance. Look at pictures of that time |
