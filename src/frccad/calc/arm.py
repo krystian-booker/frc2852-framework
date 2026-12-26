@@ -154,4 +154,5 @@ def stop_force_n(energy_j: Number, *, stop_distance: float) -> float:
     """
     if stop_distance <= 0:
         raise ValueError("a stop that does not give at all sees an endless force; add rubber or a spring")
-    return 2 * known(energy_j, "the energy to stop") / (stop_distance / 1000)
+    energy = known(energy_j, "the energy to stop (give the Drive its rotor_inertia_kg_m2)")
+    return 2 * energy / (stop_distance / 1000)

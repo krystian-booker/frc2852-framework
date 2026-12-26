@@ -308,7 +308,7 @@ class ShaftDuty:
     """The worst steady load on one shaft, declared by the design so that validation can check it::
 
         declare(roller, ShaftDuty(
-            shaft="shaft", speed_rpm=1800,
+            shaft="shaft", speed_rpm=1800, max_deflection_mm=0.5,
             loads=(PartLoad("pulley", force=(0, 0, 210), torque_nm=4.0),
                    PartLoad("roller", force=(-60, 0, 0), torque_nm=-4.0)),
         ))
@@ -318,8 +318,10 @@ class ShaftDuty:
     ``supports`` when something else carries the shaft, such as the two plates that hold a dead axle.
 
     ``safety_factor`` is the least allowed yield / stress. 1.5 is rule SHF-02 in docs/research/07; use 3 where
-    a failure drops a mechanism. ``bearing_ratings_from`` names a catalog bearing of the same size whose
-    ratings stand in when the real one publishes none. ``section`` is needed only for unusual shafts.
+    a failure drops a mechanism. ``max_deflection_mm`` is how far the shaft may bend before something rubs or
+    loses its grip; there is no general rule for it, so without one the bending is reported as unresolved.
+    ``bearing_ratings_from`` names a catalog bearing of the same size whose ratings stand in when the real one
+    publishes none. ``section`` is needed only for unusual shafts: give the weakest one, less any holes.
     """
 
     shaft: str

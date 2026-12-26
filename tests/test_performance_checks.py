@@ -1,5 +1,7 @@
 """Performance checks: each one finds a planted fault and leaves a good design alone."""
 
+import math
+
 import pytest
 
 from frccad.calc.flywheel import SpinDuty
@@ -9,11 +11,15 @@ from frccad.checks import performance  # noqa: F401 - registers the checks
 from frccad.checks.context import Context
 from frccad.checks.findings import CheckResult, Severity, run_checks
 from frccad.core.assembly import Assembly, Joint
+from frccad.core.features import MadePart
 from frccad.core.frames import Frame
+from frccad.core.part import Mirrored
 from frccad.parts.bearings import Bearing
 from frccad.parts.planetary import MaxPlanetary
-from frccad.parts.stock import HexShaft, Plate
+from frccad.parts.rollers import RollerTube
+from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.parts.wheels import Wheel, WheelHub
+from frccad.units import inch
 
 FR8 = "andymark.fr8zz-hexhd"
 ALLOY = "aluminum-6061-t6"
@@ -28,10 +34,12 @@ def said(result: CheckResult, severity: Severity) -> str:
     return " | ".join(f.message for f in result.findings if f.severity is severity)
 
 
-def roller(bearings: tuple[float, ...] = (20, 180), wheel_at: float = 94, name: str = "roller") -> Assembly:
+def roller(
+    bearings: tuple[float, ...] = (20, 180), wheel_at: float = 94, shaft: MadePart | None = None
+) -> Assembly:
     """A 200 mm hex shaft along +Z with a 2 in wheel. The numbers are the middles of the parts."""
-    a = Assembly(name)
-    s = a.add(HexShaft(length=200, material=ALLOY), "shaft", at=Frame.identity())
+    a = Assembly("roller")
+    s = a.add(shaft or HexShaft(length=200, material=ALLOY), "shaft", at=Frame.identity())
     part = Bearing(component_id="rev.bearing", part_number="REV-21-1915-PK4")
     for i, middle in enumerate(bearings):
         a.on_shaft(a.add(part, f"bearing_{i}")["bore"], s["axis"], at=middle - part.width / 2)
@@ -41,7 +49,10 @@ def roller(bearings: tuple[float, ...] = (20, 180), wheel_at: float = 94, name: 
 
 
 def duty(force: float = 40, **more) -> ShaftDuty:
-    settings = {"shaft": "shaft", "speed_rpm": 1000, "loads": (PartLoad("wheel", force=(force, 0, 0)),)}
+    settings = {
+        "shaft": "shaft", "speed_rpm": 1000, "loads": (PartLoad("wheel", force=(force, 0, 0)),),
+        "max_deflection_mm": 1.0,
+    }  # fmt: skip
     return ShaftDuty(**{**settings, **more})
 
 
@@ -50,7 +61,7 @@ def duty(force: float = 40, **more) -> ShaftDuty:
 
 def test_a_lightly_loaded_shaft_passes_and_reports_its_margin():
     a = roller(wheel_at=100)
-    declare(a, duty(max_deflection_mm=0.5))
+    declare(a, duty())
     r = run(a, "shaft-strength")
     assert r.outcome == "pass"
     assert r.examined == 1
@@ -75,6 +86,68 @@ def test_a_floppy_shaft_is_an_error_only_against_its_own_limit():
     b = roller()
     declare(b, duty(force=300))
     assert run(b, "shaft-strength").outcome == "pass"
+
+
+def test_a_shaft_without_a_bending_limit_is_not_called_stiff_enough():
+    """250 N in the middle of 680 mm of 7075 hex: F L^3 / 48 E I = 14.6 mm."""
+    a = roller((20, 700), wheel_at=360, shaft=HexShaft(length=720))
+    declare(a, duty(force=250, max_deflection_mm=None))
+    r = run(a, "shaft-strength")
+    assert r.outcome == "unresolved"
+    (gap,) = [f for f in r.findings if f.severity is Severity.UNRESOLVED]
+    assert "bends 14.60 mm at 360 mm" in gap.message
+    assert "max_deflection_mm" in gap.fix
+    assert gap.measured == pytest.approx(250 * 680**3 / (48 * 71_705 * 1564.5), rel=1e-3)
+    assert "bends 14.60 mm" in said(r, Severity.INFO)
+
+
+def drilled(at: float, shaft: MadePart | None = None, face: str = "flat0") -> Assembly:
+    shaft = shaft or HexShaft(length=200)
+    shaft.drill(face, at, 0, inch(0.196), reason="cross bolt")
+    return roller(wheel_at=100, shaft=shaft)
+
+
+def test_a_hole_across_a_shaft_at_its_largest_load_is_an_error():
+    """1500 N in the middle of 160 mm gives 281 MPa in the whole hex and 555 MPa beside a #10 hole.
+
+    The sum is in test_calc_beams_shafts. 7075-T6 yields at 482.6 MPa.
+    """
+    whole = roller(wheel_at=100, shaft=HexShaft(length=200))
+    declare(whole, duty(force=1500, max_deflection_mm=2))
+    assert run(whole, "shaft-strength").outcome == "pass"
+    a = drilled(100)
+    declare(a, duty(force=1500, max_deflection_mm=2))
+    r = run(a, "shaft-strength")
+    (broken,) = [f for f in r.findings if f.severity is Severity.ERROR]
+    assert broken.measured == pytest.approx(482.6 / 555, rel=0.005)
+    assert "hole is drilled across it" in broken.message
+    assert "move the hole" in broken.fix
+
+
+def test_a_hole_near_the_end_of_a_shaft_is_fine():
+    a = drilled(190)  # outside the bearings, where nothing bends
+    declare(a, duty(force=1500, max_deflection_mm=2))
+    r = run(a, "shaft-strength")
+    assert r.outcome == "pass"
+    assert "drilled" not in said(r, Severity.INFO)
+
+
+def test_a_shaft_drilled_right_through_is_an_error():
+    a = roller()
+    a.nodes["shaft"].item.drill("flat0", 60, 0, 15)
+    declare(a, duty())
+    assert "leave almost nothing" in said(run(a, "shaft-strength"), Severity.ERROR)
+
+
+@pytest.mark.parametrize("loads", [(), (PartLoad("wheel"),)])
+def test_a_duty_without_loads_leaves_the_strength_unresolved(loads):
+    a = roller()
+    declare(a, duty(loads=loads, speed_rpm=90_000, bearing_ratings_from=FR8, life_hours=100))
+    r = run(a, "shaft-strength")
+    assert r.outcome == "unresolved"
+    assert "without any load" in said(r, Severity.UNRESOLVED)
+    assert "inf" not in " ".join(f.message for f in r.findings)
+    assert "faster than" in said(run(a, "bearing-life"), Severity.ERROR)  # the speed is still judged
 
 
 def test_unknown_alloy_is_unresolved():
@@ -110,9 +183,13 @@ def test_a_part_beside_the_shaft_cannot_load_it():
 
 
 def test_shafts_without_declared_loads_are_named():
-    r = run(roller(), "shaft-strength")
+    a = roller()
+    a.add(RollerTube(stock_id="rev.dead-axle-tube", length=600), "axle", at=Frame.at(x=100))
+    a.add(Mirrored(base=HexShaft(length=100)), "other_hand", at=Frame.at(x=200))
+    r = run(a, "shaft-strength")
     assert r.outcome == "not_applicable"
-    assert "shaft" in said(r, Severity.INFO)
+    (note,) = r.findings
+    assert note.parts == ("shaft", "axle", "other_hand")
 
 
 def test_duties_inside_a_turned_subassembly_keep_their_directions():
@@ -287,6 +364,62 @@ def test_tipping_depends_on_the_pose():
     assert warned[0].measured == pytest.approx(0.4, abs=0.001)
     assert run(tower(poses=("low",)), "tipping").outcome == "pass"
     assert run(tower(grip=0.3), "tipping").outcome == "pass"
+
+
+def test_joints_are_moved_when_no_pose_is_named():
+    """The same tower, 0.4 g with its lift up, whether or not anybody named that pose."""
+    a = tower()
+    a.configurations.clear()
+    (warned,) = [f for f in run(a, "tipping").findings if f.severity is Severity.WARNING]
+    assert warned.measured == pytest.approx(0.4, abs=0.001)
+    assert warned.pose == {"lift": 900}
+    assert "at lift=900" in warned.message
+    assert "Stance(poses=" in warned.fix
+
+
+def lifted_arm(lift: float = 900.0) -> Assembly:
+    """A plate, a crossbar that slides up from it, and an arm that swings 80 degrees each way from level."""
+    a = Assembly("arm")
+    base = a.add(Plate(size=(200, 200), thickness=10, material=ALLOY), "base", at=Frame.at(z=190))
+    bar = RectTube(length=600, width=50, height=20, wall=5, material=ALLOY)
+    slide = Joint("lift", "prismatic", 0, lift)
+    a.mount(a.add(bar, "crossbar")["bottom"].shifted(x=300), base["top"], joint=slide)
+    swing = Joint("pivot", "revolute", -80, 80, home=80)
+    a.mount(a.add(bar, "arm")["right"], a.nodes["crossbar"]["left"].shifted(x=300), joint=swing)
+    declare(a, Stance.rectangle(length=500, width=700, grip=1.1))
+    return a
+
+
+def test_the_worst_place_is_found_part_way_round_and_with_two_joints_at_once():
+    """Weighed by hand: 400 cm^3 of plate at z = 195, and two bars of 360 cm^3, one reaching 300 mm out."""
+
+    def limit(up: float, swing: float) -> float:
+        bar, out, over = 210 + up, 300 * math.cos(swing), 300 * math.sin(swing)
+        x = 360 * out / 1120
+        z = (400 * 195 + 360 * bar + 360 * (bar + over)) / 1120
+        return (250 - x) / z
+
+    angles = [math.radians(t) for t in range(-80, 81)]
+    worst = min(limit(900, t) for t in angles)
+    assert worst < 0.85 * min(limit(900, angles[0]), limit(900, angles[-1]))  # the ends are not enough
+    assert worst < 0.85 * min(limit(0, t) for t in angles)  # nor is the arm alone
+    (warned,) = [f for f in run(lifted_arm(), "tipping").findings if f.severity is Severity.WARNING]
+    assert warned.measured == pytest.approx(worst, rel=0.02)
+    assert warned.pose["lift"] == 900
+    assert abs(warned.pose["pivot"]) < 30
+
+
+def test_a_joint_without_an_end_leaves_tipping_unresolved():
+    assert "no end: lift" in said(run(lifted_arm(math.inf), "tipping"), Severity.UNRESOLVED)
+
+
+def test_a_stance_that_lists_poses_is_judged_in_those_only():
+    a = lifted_arm()
+    a.configure("tucked", lift=0, pivot=80)
+    a.duties[:] = [Stance.rectangle(length=500, width=700, grip=0.9, poses=("tucked",))]
+    r = run(a, "tipping")
+    assert r.outcome == "pass"
+    assert r.examined == len(r.findings) == 1
 
 
 def test_a_robot_that_falls_over_is_an_error():

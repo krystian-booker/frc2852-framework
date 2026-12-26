@@ -67,6 +67,31 @@ def test_constant_force_and_gas_springs():
         strut.force_at(190)
 
 
+@pytest.mark.parametrize(
+    ("spring", "inside", "outside"),
+    [
+        (ExtensionSpring(rate=1.5, free_length=100, initial_tension_n=8, max_length=230), 230, 231),
+        (ConstantForceSpring(Sourced.calculated(26, "test"), Sourced.calculated(700, "test")), 700, 701),
+        (CompressionSpring(rate=2, free_length=60, solid_length=25, max_load_n=50), 35, 34),  # 52 N
+        (CompressionSpring(rate=2, free_length=60, solid_length=25), 25, 24),
+        (GasSpring(extended_length=300, stroke=100, force_extended_n=100, force_compressed_n=140), 200, 199),
+    ],
+)
+def test_no_spring_gives_a_force_or_an_energy_past_its_limit(spring, inside, outside):
+    assert spring.force_at(inside) != 0
+    spring.energy_j(inside)
+    for ask in (spring.force_at, spring.energy_j):
+        with pytest.raises(ValueError, match=r"limit|solid length|range"):
+            ask(outside)
+
+
+def test_a_preload_past_the_spring_limit_is_refused():
+    s = ExtensionSpring(rate=1.5, free_length=100, initial_tension_n=8, max_length=230)
+    assert s.length_for(8 + 1.5 * 130) == pytest.approx(230)
+    with pytest.raises(ValueError, match="past its limit"):
+        s.length_for(300)
+
+
 # Rope -------------------------------------------------------------------------------------------------
 
 

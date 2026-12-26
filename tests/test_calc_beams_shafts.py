@@ -2,10 +2,12 @@
 
 import math
 
+import numpy as np
 import pytest
 
 from frccad.calc.beams import (
     PointLoad,
+    Section,
     SpreadLoad,
     Strength,
     bend,
@@ -23,6 +25,8 @@ from frccad.calc.shafts import (
     spans_of,
     yield_torque_nm,
 )
+from frccad.core.features import MadePart
+from frccad.core.interfaces import Hole
 from frccad.parts.rollers import RollerTube
 from frccad.parts.stock import Groove, HexShaft, TappedEnd, TurnedEnd
 from frccad.units import inch, lbf, lbf_in, psi
@@ -91,6 +95,43 @@ def test_spread_load_and_three_supports_match_the_textbook():
     three = bend(bar, length=1000, material=ALLOY, loads=[SpreadLoad(0, 1000, 200)], supports=(0, 500, 1000))
     assert three.support_loads[1][1] == pytest.approx(1.25 * 100, rel=2e-3)
     assert sum(n for _, n in three.support_loads) == pytest.approx(200, rel=1e-6)
+
+
+@pytest.mark.parametrize(("start", "end"), [(600, 0), (300, 300), (300, math.nan)])
+def test_a_spread_load_must_end_after_it_starts(start, end):
+    with pytest.raises(ValueError, match="use PointLoad"):
+        SpreadLoad(start, end, 100)
+
+
+@pytest.mark.parametrize("wide", [0.0004, 0.02, 2.0])
+def test_a_short_spread_load_acts_like_a_point_load(wide):
+    """100 N at 300 mm along a cantilever: 30 N-m at the clamp, which carries all 100 N."""
+    load = SpreadLoad(300 - wide / 2, 300 + wide / 2, 100)
+    r = bend(round_bar(12.7), length=600, material=ALLOY, loads=[load], fixed_at=0)
+    assert r.moment_nm == pytest.approx(30, rel=1e-3)
+    assert r.support_loads[0][1] == pytest.approx(100)
+
+
+@pytest.mark.parametrize("apart", [0.0006, 0.001, 0.002, 0.01, 0.1])
+def test_places_that_are_almost_the_same_do_not_spoil_the_answer(apart):
+    """250 N in the middle of 680 mm: F L / 4 = 42.5 N-m, and F L^3 / 48 E I of sag."""
+    bar = round_bar(12.7)
+    r = bend(
+        bar,
+        length=720 + apart,
+        material=ALLOY,
+        loads=[PointLoad(360, 125), PointLoad(360 + apart, 125), PointLoad(20 + apart, 0)],
+        supports=(20, 700),
+    )
+    assert r.moment_nm == pytest.approx(42.5, rel=1e-3)
+    sag = 250 * 680**3 / (48 * psi(10_000_000) * bar.i_height)
+    assert r.deflection_mm.require("d") == pytest.approx(sag, rel=1e-3)
+    assert [n for _, n in r.support_loads] == pytest.approx([125, 125], rel=1e-3)
+
+
+def test_two_supports_in_one_place_are_refused():
+    with pytest.raises(ValueError, match="same place"):
+        bend(round_bar(10), length=100, material=ALLOY, loads=[PointLoad(50, 10)], supports=(0, 0, 100))
 
 
 def test_unknown_material_strength_gives_an_unknown_margin():
@@ -165,6 +206,86 @@ def test_turned_ends_grooves_and_taps_change_the_section():
     assert groove.section.area == pytest.approx(math.pi / 4 * 121)
     tapped = spans[-1].section
     assert tapped.area == pytest.approx(spans[1].section.area - math.pi / 4 * 5.1**2, rel=1e-6)
+
+
+def section_at(part: MadePart, z: float) -> Section:
+    return next(s.section for s in spans_of(part) if s.start <= z <= s.end)
+
+
+def test_a_cross_drilled_hex_loses_the_strip_that_the_drill_takes():
+    """A #10 hole flat to flat takes d F^3 / 12 one way and F d^3 / 12 the other.
+
+    60 N-m then puts 555 MPa on the corners beside the drilled flat, in the worst direction, and 533 MPa on
+    that flat when the load lines up with the hole. The undrilled shaft sees 281 MPa.
+    """
+    f, d, moment = 12.7, inch(0.196), 60_000
+    whole = 5 * math.sqrt(3) / 144 * f**4
+    along, across = whole - d * f**3 / 12, whole - f * d**3 / 12
+    assert moment * (f / 2) / along == pytest.approx(533, abs=0.5)
+    worst = moment * math.hypot(f / 2 / along, f / 2 / math.sqrt(3) / across)
+
+    shaft = HexShaft(length=200)
+    shaft.drill("flat0", 100, 0, d)
+    r = analyse_shaft(
+        spans_of(shaft), material="7075-T6", bearings=[20, 180], loads=[ShaftLoad(100, fx=1500)]
+    )
+    assert r.stress_mpa.require("s") == pytest.approx(worst, rel=1e-3)
+    assert worst == pytest.approx(555, abs=0.5)
+    assert r.stress_at == pytest.approx(100, abs=d / 2)
+    # Any flat is as bad as any other, and away from the hole the shaft is whole.
+    assert section_at(shaft, 50).i_height == pytest.approx(whole)
+    other = HexShaft(length=200)
+    other.drill("flat4", 100, 0, d)
+    assert section_at(other, 100).i_height == pytest.approx(along, rel=1e-6)
+
+
+def test_a_cross_drilled_round_bar_matches_the_published_net_section():
+    """Shigley, table A-15: pi D^3 / 32 - d D^2 / 6 in bending, and pi D^3 / 16 - d D^2 / 6 in twist."""
+    shaft = HexShaft(length=100, start_turn=TurnedEnd(diameter=12, length=60))
+    shaft.drill("flat1", 30, 0, 1.2)
+    s = section_at(shaft, 30)
+    assert s.i_height / s.c_height == pytest.approx(math.pi * 12**3 / 32 - 1.2 * 12**2 / 6, rel=0.01)
+    assert s.torsion_modulus == pytest.approx(math.pi * 12**3 / 16 - 1.2 * 12**2 / 6, rel=0.01)
+
+
+def off_centre_blind_hole() -> MadePart:
+    shaft = HexShaft(length=100, corner_diameter=13.75, end_tap=TappedEnd("10-32", 4.0, 25))
+    shaft.drill("flat1", 85, 1.5, Hole(5, depth=4))
+    return shaft
+
+
+def tube_with_one_wall_drilled() -> MadePart:
+    tube = RollerTube(stock_id="ttb.polycarbonate-tube", length=100)
+    tube.drill("side0", 85, 0, 5, through="wall")
+    return tube
+
+
+def tube_drilled_through_twice() -> MadePart:
+    tube = RollerTube(stock_id="ttb.polycarbonate-tube", length=100)
+    tube.drill("side0", 85, 0, 5)
+    tube.drill("side1", 85, 2, 5)
+    return tube
+
+
+@pytest.mark.parametrize(
+    "make", [off_centre_blind_hole, tube_with_one_wall_drilled, tube_drilled_through_twice]
+)
+def test_net_sections_match_a_slice_of_the_solid_part(make):
+    from build123d import Box, Pos
+
+    part, thin = make(), 0.02
+    slab = part.shape() & Pos(0, 0, 85) * Box(60, 60, thin)
+    turning = np.array(slab.matrix_of_inertia)[:2, :2] / thin  # about X and Y: the second moments
+    s = section_at(part, 85)
+    assert s.area == pytest.approx(slab.volume / thin, rel=1e-3)
+    assert s.i_height == pytest.approx(np.linalg.eigvalsh(turning)[0], rel=1e-3)
+
+
+def test_a_hole_as_wide_as_the_shaft_is_refused():
+    shaft = HexShaft(length=100)
+    shaft.drill("flat0", 50, 0, 15)
+    with pytest.raises(ValueError, match="leave almost nothing"):
+        spans_of(shaft)
 
 
 def test_roller_tube_is_a_hollow_shaft():

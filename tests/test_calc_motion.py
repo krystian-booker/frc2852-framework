@@ -5,7 +5,7 @@ import math
 import pytest
 
 from frccad.calc.arm import Arm, ArmMass, Assist, stop_force_n
-from frccad.calc.elevator import Elevator, Stage, lift, trapezoid_seconds, travel_time
+from frccad.calc.elevator import Elevator, Stage, fastest, lift, trapezoid_seconds, travel_time
 from frccad.calc.flywheel import (
     Drive,
     energy_j,
@@ -33,7 +33,7 @@ from frccad.calc.rollers import (
 from frccad.calc.springs import ConstantForceSpring, ExtensionSpring
 from frccad.parts.stock import HexShaft
 from frccad.units import inch, rpm_to_rad_s
-from frccad.values import Sourced, Status
+from frccad.values import MissingDataError, Sourced, Status
 
 G = 9.80665
 
@@ -137,6 +137,79 @@ def test_springs_take_load_off_the_motor():
     assert plain.drum_torque_nm == pytest.approx(5 * G * 0.02)
 
 
+def cascade(*stages: tuple[float, float], pulls_down: bool = False) -> Elevator:
+    """Stages of 600 mm, each given as (kg, N of spring)."""
+    return Elevator(
+        tuple(Stage(kg, 600, spring) for kg, spring in stages), "cascade", 38.1, pulls_down=pulls_down
+    )
+
+
+ONE_NEO = Drive(neo(), ratio=12, efficiency=0.85, current_limit_a=40, rotor_inertia_kg_m2=0.0)
+
+
+def test_springs_stronger_than_the_weight_must_be_held_down():
+    """4 kg under a 73.4 N spring: 34.17 N upwards at a 19.05 mm radius is 0.651 N-m, or 4.33 A in a NEO."""
+    r = lift(cascade((4, 73.4), pulls_down=True), ONE_NEO)
+    assert r.drum_torque_nm == pytest.approx(-(73.4 - 4 * G) * 0.01905)
+    assert r.hold_amps_each == pytest.approx(1.8 + 0.6510 / (12 * 0.85) / (2.6 / (105 - 1.8)), abs=0.01)
+    assert r.force_margin == pytest.approx(r.stall_rope_force_n / 34.17, rel=1e-3)
+    (note,) = r.notes
+    assert "34 N" in note
+    assert "must hold it down" in note
+    assert "cannot hold it down" in lift(cascade((4, 73.4)), ONE_NEO).notes[0]
+
+
+def test_every_part_that_rises_by_itself_is_named():
+    # The whole weighs more than the springs lift, but the carriage on its own rope does not.
+    (note,) = lift(cascade((8, 0), (4, 60)), ONE_NEO).notes
+    assert "21 N (carriage)" in note
+    assert lift(cascade((8, 0), (4, 60), pulls_down=True), ONE_NEO).notes == ()  # tied to the stage below
+    # One rope through every stage: the carriage goes first, and it is lighter than its spring.
+    stages = (Stage(8, 600), Stage(4, 600, spring_n=60))
+    r = lift(Elevator(stages, "continuous", 38.1), ONE_NEO)
+    assert "21 N (carriage)" in r.notes[0]
+    assert r.drum_torque_nm == pytest.approx(12 * G * 0.01905)  # and this is still the most to hold
+
+
+def test_a_lift_without_rotor_inertia_says_so():
+    drive = Drive(MotorCurve.from_catalog("rev.neo-vortex"), ratio=6, efficiency=0.85, current_limit_a=40)
+    assert lift(cascade((4, 0)), drive).notes == drive.rotor_at_output()[1]
+
+
+@pytest.mark.parametrize(
+    ("stages", "braking"),
+    [
+        # Two stages: the carriage slows twice as fast as the rope, and gravity gives it no more than g.
+        ([(5, 0), (3, 0)], G / 2),
+        ([(2.5, 26), (6, 26)], (G - 26 / 6) / 2),
+        # Here stage 2 and the carriage above it float first: (1 g - 5 + 2 x 3 g) / (1 x 2 + 2 x 3 x 3).
+        ([(4, 0), (1, 5), (3, 0)], (7 * G - 5) / 20),
+    ],
+)
+def test_a_cascade_brakes_no_harder_than_its_slack_ropes_allow(stages, braking):
+    """With endless torque only the braking takes time: t = sqrt(2 x rope travel / braking)."""
+    strong = MotorCurve("strong", "test", 1e6, 1, 1e5, 1e5)
+    drive = Drive(strong, ratio=1, efficiency=1, current_limit_a=9e4, rotor_inertia_kg_m2=0.0)
+    seconds = travel_time(cascade(*stages), drive).seconds
+    assert seconds == pytest.approx(math.sqrt(2 * 0.6 / braking), rel=0.02)
+
+
+def test_springs_do_not_drive_a_motor_far_past_its_free_speed():
+    """34.17 N of lift is 0.651 N-m. After friction the motor must brake 0.0461 N-m: 1.8 % over free speed."""
+    m = travel_time(cascade((4, 73.4), pulls_down=True), ONE_NEO)
+    assert m.peak_speed_rpm * 12 == pytest.approx(5676 * (1 + 0.6510 * 0.85 / 12 / 2.6), rel=1e-3)
+    assert m.seconds > 0.6 / (5676 / 12 * math.pi / 30 * 0.01905 * 1.018)
+    speed = lift(cascade((4, 73.4), pulls_down=True), ONE_NEO).top_speed_m_s
+    assert speed == pytest.approx(rpm_to_rad_s(m.peak_speed_rpm) * 0.01905, rel=1e-3)
+
+
+def test_a_distance_of_nothing_takes_no_time_and_a_negative_one_is_refused():
+    assert fastest(0.0, lambda s, v: 1.0, lambda s: 1.0) == (0, 0)
+    for wrong in (-1.0, math.nan):
+        with pytest.raises(ValueError, match="zero or more"):
+            fastest(wrong, lambda s, v: 1.0, lambda s: 1.0)
+
+
 def test_a_drive_that_cannot_lift_says_so():
     weak = Drive(neo(), ratio=1, efficiency=0.8, current_limit_a=10, rotor_inertia_kg_m2=0.0)
     with pytest.raises(ValueError, match="stalls"):
@@ -199,6 +272,88 @@ def test_swing_time_of_a_balanced_arm_is_bang_bang():
     expected = 2 * math.sqrt(math.pi / 2 * arm.inertia_kg_m2() / drive.torque_nm())
     assert arm.swing_time(drive, 0, 90).seconds == pytest.approx(expected, rel=0.02)
     assert arm.swing_time(drive, 90, 0).seconds == pytest.approx(expected, rel=0.02)
+
+
+def stepped_swing(ratio: float, start: float, end: float) -> tuple[float, float]:
+    """(seconds, peak motor rpm) of 4 kg at 0.5 m on a NEO, stepped through time from the motor's own line.
+
+    Full power until the energy left for braking (at the current limit, 80 % efficient) just runs out.
+    """
+    way = 1 if end > start else -1
+    limit = 2.6 * (40 - 1.8) / (105 - 1.8)
+    angle, last, speed, seconds, peak, step = math.radians(start), math.radians(end), 0.0, 0.0, 0.0, 2e-5
+    while way * (last - angle) > 0:
+        rpm = speed * ratio * 30 / math.pi
+        peak = max(peak, rpm)
+        gravity = -way * 4 * G * 0.5 * math.cos(angle)  # helps when positive
+        to_stop = limit * ratio * 0.8 * way * (last - angle)
+        lifted = 4 * G * 0.5 * (math.sin(last) - math.sin(angle))
+        if speed**2 / 2 >= to_stop + lifted:
+            torque = -limit * ratio * 0.8
+        else:
+            line = min(limit, 2.6 * (1 - rpm / 5676))
+            torque = line * ratio * (0.8 if line > 0 else 1 / 0.8)  # friction helps to brake
+        speed += (torque + gravity) * step  # the inertia is 1 kg-m^2
+        if speed <= 0:
+            break
+        angle += way * speed * step
+        seconds += step
+    return seconds, peak
+
+
+@pytest.mark.parametrize("ratio", [100, 200])
+@pytest.mark.parametrize(("start", "end"), [(-20, 90), (90, -20)])
+def test_swings_match_a_step_by_step_simulation_both_ways(ratio, start, end):
+    drive = Drive(neo(), ratio=ratio, efficiency=0.8, current_limit_a=40, rotor_inertia_kg_m2=0.0)
+    m = Arm((ArmMass(4, x=500),)).swing_time(drive, start, end)
+    seconds, peak = stepped_swing(ratio, start, end)
+    assert m.seconds == pytest.approx(seconds, rel=0.005)
+    assert m.peak_speed_rpm * ratio == pytest.approx(peak, rel=0.005)
+
+
+@pytest.mark.parametrize("ratio", [500, 3000])
+@pytest.mark.parametrize(("start", "end"), [(-20, 90), (90, -20)])
+def test_a_high_ratio_swing_takes_its_free_speed_time(ratio, start, end):
+    drive = Drive(neo(), ratio=ratio, efficiency=0.8, current_limit_a=40, rotor_inertia_kg_m2=0.0)
+    m = Arm((ArmMass(4, x=500),)).swing_time(drive, start, end)
+    assert m.seconds == pytest.approx(110 / (5676 / ratio * 6), rel=0.02)
+    assert m.peak_speed_rpm * ratio == pytest.approx(5676, rel=0.02)
+
+
+def test_a_swing_to_the_same_angle_takes_no_time():
+    drive = Drive(MotorCurve.from_catalog("rev.neo-v1-1"), ratio=100, efficiency=0.8, current_limit_a=40)
+    m = Arm((ArmMass(4, x=500),)).swing_time(drive, 30, 30)
+    assert (m.seconds, m.peak_speed_rpm) == (0, 0)
+    assert m.notes == drive.rotor_at_output()[1]
+
+
+def test_impact_energy_includes_the_rotor():
+    """1 kg-m^2 of arm and 100^2 x 5e-5 = 0.5 of rotor at 180 deg/s, pi rad/s: 1.5 x pi^2 / 2 = 7.40 J."""
+    arm = Arm((ArmMass(4, x=500),))
+    known = Drive(neo(), ratio=100, efficiency=0.8, current_limit_a=40, rotor_inertia_kg_m2=5e-5)
+    energy = arm.energy_j(known, 180)
+    assert energy.require("energy") == pytest.approx(7.40, abs=0.01)
+    assert stop_force_n(energy, stop_distance=5) == pytest.approx(2961, abs=1)
+    both = Drive(neo(2), ratio=100, efficiency=0.8, current_limit_a=40, rotor_inertia_kg_m2=5e-5)
+    assert arm.energy_j(both, 180).require("energy") == pytest.approx(math.pi**2)
+    blank = Drive(MotorCurve.from_catalog("rev.neo-v1-1"), ratio=100, efficiency=0.8, current_limit_a=40)
+    if blank.rotor_at_output()[1]:
+        assert not arm.energy_j(blank, 180).known
+        with pytest.raises(MissingDataError, match="rotor_inertia"):
+            stop_force_n(arm.energy_j(blank, 180), stop_distance=5)
+
+
+def test_an_arm_refuses_to_stretch_a_spring_past_its_limit():
+    """With the hook at (150, 0) and the anchor at (-60, 200) the spring is hypot(210, 200) = 290 mm long."""
+    spring = ExtensionSpring(rate=1.5, free_length=100, initial_tension_n=8, max_length=230)
+    arm = Arm((ArmMass(4, x=500),), (Assist(spring, anchor=(-60, 200), hook=(150, 0)),))
+    for ask in (lambda: arm.torque_nm(0), lambda: arm.worst_torque_nm(-45, 90)):
+        with pytest.raises(ValueError, match="past its limit of 230"):
+            ask()
+    ((shortest, longest),) = arm.spring_lengths(0, 90)
+    assert longest == pytest.approx(290)
+    assert shortest == pytest.approx(math.hypot(60, 50))  # the hook is at (0, 150) at 90 degrees
+    assert math.isfinite(arm.torque_nm(90))
 
 
 def test_stop_force():
