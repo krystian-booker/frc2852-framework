@@ -24,10 +24,12 @@ from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from functools import partial
+from typing import Literal
 
 from frccad.core.assembly import Assembly, Joint, Node, Ref
 from frccad.core.frames import Frame
 from frccad.core.part import Part
+from frccad.generators.cams import chain_cam
 from frccad.generators.drives import (
     HEAD_ROOM,
     LIGHT,
@@ -47,7 +49,7 @@ from frccad.generators.drives import (
 )
 from frccad.generators.fastening import fasten, mount_and_fasten
 from frccad.parts.bearings import half_hex_bearing
-from frccad.parts.chain import chain_around
+from frccad.parts.chain import Chain, chain_around
 from frccad.parts.collars import HALF_HEX
 from frccad.parts.fasteners import thread as thread_of
 from frccad.parts.spacers import CrushBlock
@@ -67,7 +69,11 @@ GEARBOX_EDGE = 36.0  # mm from a gearbox's shaft to the edge of a plate of its o
 STOP_SCREWS = 18.0  # mm between the two screws of a stop block
 USUAL_RATIO = 4.0  # of the chain: the smallest sprocket that carries much, and the largest that bolts on
 SAME_RATIO, ANY_RATIO = 0.05, 9.0  # how far off a chain's ratio may be, as a share of the one wanted
+CHAIN = "ansi.25-chain"
+NEARER = 1.0  # mm: how much closer the gearbox stands to the axis when a cam takes up the slack
 WITH = "#25 chain with a bolt-on plate sprocket"
+
+type Cam = Literal[-1, 0, 1]
 
 
 @dataclass(frozen=True)
@@ -226,14 +232,21 @@ class PivotDrive(GearedDrive):
     """A gearbox, a chain and a plate sprocket for a pivot. Coordinates are the axle's own."""
 
     def install(
-        self, assembly: Assembly, turning: Pivot, plate: Ref, *, turn: float = 0.0, name: str = "arm_drive"
-    ) -> None:
+        self, assembly: Assembly, turning: Pivot, plate: Ref, *, turn: float = 0.0, cam: Cam = 0,
+        name: str = "arm_drive",
+    ) -> None:  # fmt: skip
         """Bolt the sprocket to the arm, and the gearbox to the end upright.
 
         ``plate`` is the upright's outside face. When nothing may stick out there, give its inside face: the
         gearbox then stands inside, on a small plate held off the upright by posts, and the upright holds the
         far end of its shaft. That plate is where the arm's own plate swings, so keep the arm clear of it.
+
+        ``cam`` adds a printed cam on the end upright that sets how tight the chain is. Drilled holes are
+        never exact, so this team wants one on every chain. Give 1 when the arm's weight turns it towards
+        positive angles, and -1 when towards negative: the cam then presses on the run that the weight leaves
+        loose. The gearbox moves a millimetre closer for it.
         """
+        drive = self.closer() if cam else self  # so that the chain is slack, and the cam takes it up
         driven, arm = self.link.driven.part(), turning.arm.item
         assert isinstance(arm, Assembly)
         sprocket = arm.add(driven, f"{name}_sprocket")  # bolted to the arm, so it is part of the arm
@@ -243,25 +256,52 @@ class PivotDrive(GearedDrive):
         )  # fmt: skip
         arm.expose(f"{name}_teeth", sprocket["pitch"])
 
-        axis, far_plate = turning.axle["axis"], None
+        axis, far_plate, upright = turning.axle["axis"], None, plate.node
         middle = turning.arm_to + SPROCKET_GAP + along_shaft(driven) / 2
         if _looks_back(assembly, axis, plate):
-            spot, far_plate = crossing(assembly, axis, plate, *self.motor_at), plate
+            spot, far_plate = crossing(assembly, axis, plate, *drive.motor_at), plate
             chain = middle - self.link.width / 2  # its side that looks at the gearbox's screws
-            held = self.plate_on_posts(
+            held = drive.plate_on_posts(
                 assembly, axis, spot, gap=turning.span - chain + HEAD_ROOM, edge=GEARBOX_EDGE,
                 name=f"{name}_plate",
             )  # fmt: skip
             plate = held["bottom"]
-        first = self.bolt_on(
+        first = drive.bolt_on(
             assembly, axis, plate, middle=abs(height_above(assembly, axis, plate) - middle), turn=turn,
             name=name, far_plate=far_plate,
         )  # fmt: skip
-        assert self.link.loop_teeth is not None
-        chain_around(  # carried by the gearbox's sprocket, which stays still when the arm swings
-            assembly, "ansi.25-chain", links=self.link.loop_teeth,
-            on=[first, turning.arm[f"{name}_teeth"]], name=f"{name}_chain",
+        drive.run_chain(  # carried by the gearbox's sprocket, which stays still when the arm swings
+            assembly, axis, upright, first, turning.arm[f"{name}_teeth"], middle=middle, cam=cam,
+            name=f"{name}_chain",
         )  # fmt: skip
+
+    def closer(self) -> PivotDrive:
+        """The same drive with its gearbox a little nearer to the axis than its chain needs."""
+        share = 1 - NEARER / math.hypot(*self.motor_at)
+        return replace(self, motor_at=(self.motor_at[0] * share, self.motor_at[1] * share))
+
+    def run_chain(
+        self, assembly: Assembly, line: Ref, plate: Node, driver: Node, driven: Ref, *, middle: float,
+        cam: Cam, name: str,
+    ) -> None:  # fmt: skip
+        """Run the chain, over a cam on ``plate`` when ``cam`` is 1 or -1: see ``install``.
+
+        ``middle`` is where the middle of the chain is along ``line``, the driven axis.
+        """
+        assert self.link.loop_teeth is not None
+        links, on, outside = self.link.loop_teeth, [driver, driven], []
+        if cam:
+            rim = chain_cam(
+                assembly, Chain(component_id=CHAIN, links=links), line=line, plate=plate, driver=driver,
+                driven=driven, middle=middle, side=cam, name=name,
+            )  # fmt: skip
+            on, outside = [driver, rim, driven], [rim]
+        else:
+            assembly.notes.append(
+                f"{name}: nothing adjusts this chain, so it is only as tight as its holes are true. Give "
+                "cam=1 or cam=-1 for a printed cam that takes up the slack"
+            )
+        chain_around(assembly, CHAIN, links=links, on=on, outside=outside, name=name)
 
 
 def _looks_back(assembly: Assembly, line: Ref, face: Ref) -> bool:
