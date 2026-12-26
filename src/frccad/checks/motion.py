@@ -28,20 +28,26 @@ from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
 from frccad.checks.geometry import (
     SAME_AXIS,
+    TOUCH,
     Model,
     category_of,
     counted,
     end_of,
+    is_bearing,
     listed,
     mesh_tree,
     model_of,
     parts_at,
 )
 from frccad.checks.interference import UncheckedPairError, intended_contacts, near_pairs
+from frccad.checks.structure import clusters, joins_of, plain
 from frccad.core.assembly import Assembly, Joint, Placed
 from frccad.core.frames import Frame
 from frccad.core.part import Origin
+from frccad.parts.rollers import TubeSpacer
+from frccad.parts.spacers import TurnedSpacer
 from frccad.team.profile import Accuracy, TeamProfile
+from frccad.values import MissingDataError
 
 SIMPLIFY = 0.25  # mm by which the meshes used for measuring gaps may differ from the real surface
 REAL_CLASH = 0.5  # mm of mean depth at which a mesh overlap is certain enough to stop searching a stretch
@@ -58,6 +64,16 @@ ROUND = (
 )
 SWEPT_STEPS = 8  # positions of each joint used to bound the space that a part sweeps
 STOP_GAP = 0.5  # mm: a stop this close at the end of travel counts as touching
+RUBS = 1.0  # mm: parts that never get further apart than this will rub once they are made by hand. Estimated.
+ACROSS = 17  # values of one joint tried while the end of a collision is looked for along the other
+LOOKS = 9  # places in the travel of a joint where parts that move side by side are measured
+# Catalog categories of things that are made to run along something else.
+RUNNERS = frozenset(
+    {
+        "bearing", "linear_motion", "wheel", "roller", "flywheel", "swerve_module", "belt", "chain", "rope",
+        "pulley_block", "spacer", "washer",
+    }
+)  # fmt: skip
 OVERTRAVEL = {"revolute": 10.0, "prismatic": 25.0}  # how far past its limit a stop is looked for. Estimated.
 # Catalog categories of things that break, or jam, when an arm lands on them. They are never the hard stop.
 NO_STOP = frozenset(
@@ -164,6 +180,7 @@ class Clash:
     a: str
     b: str
     values: list[tuple[float, ...]] = field(default_factory=list)  # joint values where they overlap
+    around: list[tuple[float, ...]] = field(default_factory=list)  # how far each of these stands for others
     depth: float = 0.0
     worst: tuple[float, ...] = ()
     at: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -174,6 +191,7 @@ class Search:
     """What a search over one joint, or two joints together, found."""
 
     joints: tuple[str, ...]
+    half: tuple[float, ...] = ()  # half of the present step of each joint
     pairs: int = 0
     measured: int = 0
     clashes: dict[tuple[str, str], Clash] = field(default_factory=dict)
@@ -218,6 +236,7 @@ class Searcher:
         self._home_clashes: set[tuple[str, str]] | None = None
         self._index = {p.path: i for i, p in enumerate(self.parts)}
         self._home_gap: dict[tuple[int, int], float] = {}
+        self._looks: dict[tuple[str, int, int], list[float]] = {}
         self._swept: dict[tuple[int, tuple[str, ...]], NDArray[np.float64]] = {}
         self.home_boxes = model.boxes(self.parts)
 
@@ -433,6 +452,7 @@ class Searcher:
             return self._judge(result, pairs, active, centre, pose, drift, last, effort)
 
         # The ends of travel matter most, and the middle of a stretch never lands on them.
+        result.half = tuple(0.0 for _ in joints)
         for corner in product(*ranges):
             visit(corner, everything, np.zeros(len(pairs)), finest)
         steps = [
@@ -440,6 +460,7 @@ class Searcher:
         ]
         cells = {tuple(float(v) for v in at): everything for at in product(*steps)}
         while cells:
+            result.half = tuple(half)
             # Speeds depend on the pose only when two moving joints carry the same part.
             drift = None if crowded else self._speeds(pairs, groups, joints, middle, half)
             left = {c: again for c, active in cells.items() if len(again := visit(c, active, drift, finest))}
@@ -561,6 +582,7 @@ class Searcher:
             return False
         clash = result.clashes.setdefault(name, Clash(*name))
         clash.values.append(centre)
+        clash.around.append(result.half)
         if hit.depth > clash.depth:
             clash.depth, clash.worst, clash.at = hit.depth, centre, hit.at
         return True
@@ -589,6 +611,76 @@ class Searcher:
                         middle = (inside + outside) / 2
                         inside, outside = (middle, outside) if hits(middle) else (inside, middle)
                 clash.values.append((inside,))
+
+    def keep_out(self, result: Search) -> list[tuple[list[tuple[float, float]], list[Clash]]]:
+        """Which values of two joints collide: a range for each joint, and the clashes there, deepest first.
+
+        Places that hang together are one combination. Each end is moved out from the last overlap that was
+        seen to the nearest value where nothing overlaps.
+        """
+        seen = [
+            (np.array(v), np.array(h), clash)
+            for clash in result.clashes.values()
+            for v, h in zip(clash.values, clash.around, strict=True)
+        ]
+        if not seen:
+            return []
+        ranges = np.array([_travel(self.moves.joints[j]) for j in result.joints])
+        at, half = np.array([v for v, _, _ in seen]), np.array([h for _, h, _ in seen])
+        finest = 2 * np.array(result.half)
+        near = (np.abs(at[:, None] - at[None]) <= half[:, None] + half[None] + finest + 1e-9).all(axis=2)
+        out = []
+        for group in clusters(len(seen), [(int(i), int(j)) for i, j in np.argwhere(near)]):
+            clashes = list({id(seen[n][2]): seen[n][2] for n in group}.values())
+            inner = np.array([at[group].min(axis=0), at[group].max(axis=0)]).T
+            outer = np.array(
+                [(at[group] - half[group]).min(axis=0), (at[group] + half[group]).max(axis=0)]
+            ).T + np.outer(finest, (-1, 1))
+            outer = np.clip(outer, ranges[:, :1], ranges[:, 1:])
+            box = []
+            for k in range(2):
+                across = np.linspace(outer[1 - k, 0], outer[1 - k, 1], ACROSS)
+                ends = []
+                for side in range(2):
+                    edge = at[group][np.argmin(np.abs(at[group][:, k] - inner[k, side]))]
+                    ends.append(
+                        self._clear_from(
+                            result.joints, clashes, k, inner[k, side], outer[k, side], [*across, edge[1 - k]]
+                        )
+                    )
+                box.append((float(ends[0]), float(ends[1])))
+            out.append((box, sorted(clashes, key=lambda c: -c.depth)))
+        return sorted(out, key=lambda zone: -zone[1][0].depth)
+
+    def _clear_from(
+        self,
+        joints: tuple[str, ...],
+        clashes: list[Clash],
+        k: int,
+        hit: float,
+        clear: float,
+        across: list[float],
+    ) -> float:
+        """The value of joint ``k`` between ``hit`` and ``clear`` from which nothing overlaps any more."""
+        pairs = np.array([[self._index[c.a], self._index[c.b]] for c in clashes])
+
+        def hits(value: float) -> bool:
+            for other in across:
+                both = (value, other) if k == 0 else (other, value)
+                pose = self.moves.values(dict(zip(joints, map(float, both), strict=True)))
+                frames, room = self._apart_at(pairs, pose)
+                for i, j in pairs[room <= 0].tolist():
+                    a, b = replace(self.parts[i], frame=frames[i]), replace(self.parts[j], frame=frames[j])
+                    if self.model.overlap(a, b, exact=False) is not None:
+                        return True
+            return False
+
+        if hits(clear):
+            return clear
+        for _ in range(8):
+            middle = (hit + clear) / 2
+            hit, clear = (middle, clear) if hits(middle) else (hit, middle)
+        return clear
 
     def single(self, name: str) -> Search:
         """The search over one joint, done once and shared by the checks that need it."""
@@ -640,8 +732,8 @@ class Searcher:
         """Every approach closer than the clearance: (gap, part, part, joint value), on the full meshes.
 
         Pairs that stay close through the whole travel, such as an arm beside its spacer, are left out.
-        Their gap is set by the parts between them, not by where the arm is. So is a hard stop that comes
-        close only at the end of travel, because it is there to be met.
+        Their gap is set by the parts between them, not by where the arm is: see ``rubbing``. So is a hard
+        stop that comes close only at the end of travel, because it is there to be met.
         """
         [name] = result.joints
         stops, out = self._hard_stops(name), []
@@ -649,14 +741,67 @@ class Searcher:
             i, j = self._index[a], self._index[b]
             if (a, b) in result.clashes or (a, b) in stops.get(at[0], ()):
                 continue
+            if gap >= self.clearance + 2 * SIMPLIFY:
+                continue
             farthest = max(result.farthest[a, b], self._gap_at_home(i, j))
-            if gap >= self.clearance + 2 * SIMPLIFY or farthest - gap <= self.clearance:
+            if farthest - gap <= self.clearance and max(self._gaps(name, i, j)) - gap <= self.clearance:
                 continue
             pose = self.moves.values({name: at[0]})
             one, two = self.moves.place(self.parts[i], pose), self.moves.place(self.parts[j], pose)
             if (real := self.model.distance(one, two)) < self.clearance:
                 out.append((real, a, b, at[0]))
         return sorted(out)
+
+    def _gaps(self, joint: str, i: int, j: int) -> list[float]:
+        """The gap between two parts at places all along the travel of a joint, on the full meshes."""
+        if (joint, i, j) not in self._looks:
+            poses = [
+                self.moves.values({joint: float(v)})
+                for v in np.linspace(*_travel(self.moves.joints[joint]), LOOKS)
+            ]
+            self._looks[joint, i, j] = [
+                self.model.distance(self.moves.place(self.parts[i], p), self.moves.place(self.parts[j], p))
+                for p in poses
+            ]
+        return self._looks[joint, i, j]
+
+    def rubbing(self, result: Search) -> list[tuple[float, str, str]]:
+        """Pairs that run side by side through the whole travel with next to no gap: (gap, moving, other).
+
+        Left out are parts that are made to run along others, such as bearings, two parts with a join between
+        them, and two parts on the line that the joint turns about, such as a hub and the shaft end in it.
+        """
+        [name] = result.joints
+        pairs = self.moving_pairs(self.driven(name))
+        if not len(pairs):
+            return []
+        joined = {frozenset((a.path, b.path)) for _, _, a, b in joins_of(self.model.assembly)}
+        room, out = self._apart_at(pairs, self.moves.home)[1], []
+        for i, j in pairs[room <= RUBS + self.clearance].tolist():
+            a, b = self.parts[i], self.parts[j]
+            clash = (a.path, b.path) in result.clashes or (a.path, b.path) in self.home_clashes()
+            if clash or frozenset((a.path, b.path)) in joined or self._made_to_run(a, b):
+                continue
+            if self._gap_at_home(i, j) <= RUBS + self.clearance:
+                gaps = self._gaps(name, i, j)
+                if min(gaps) <= RUBS and max(gaps) - min(gaps) <= self.clearance:
+                    ends = (a.path, b.path) if self.driven(name) & {*a.moves_with} else (b.path, a.path)
+                    out.append((min(gaps), *ends))
+        return sorted(out)
+
+    def _made_to_run(self, a: Placed, b: Placed) -> bool:
+        parts = [plain(p.part) for p in (a, b)]
+        if any(category_of(p) in RUNNERS or isinstance(p, (TurnedSpacer, TubeSpacer)) for p in parts):
+            return True
+        apart = _apart_flat(a.moves_with, b.moves_with)
+        try:
+            return any(map(is_bearing, parts)) or all(
+                self.moves.joints[k].kind == "revolute" and _on_line(p, self.moves.axes[k])
+                for k in apart
+                for p in (a, b)
+            )
+        except MissingDataError:  # the power checks report a part whose bore is not known
+            return False
 
     def closest(self, result: Search) -> tuple[float, str, str, float] | None:
         """The nearest approach over the travel of one joint: (gap, part, part, joint value).
@@ -737,6 +882,12 @@ def _apart(one: tuple[str, ...], two: tuple[str, ...]) -> tuple[tuple[str, ...],
 def _one_line(a: Frame, b: Frame) -> bool:
     off, tilt = a.axis_offset(b)
     return off <= SAME_AXIS and tilt <= 0.1
+
+
+def _on_line(p: Placed, axis: Frame) -> bool:
+    """Whether a part has a shaft, a bore or its own axis on this line."""
+    ends = [i for i in p.part.interfaces().values() if i.is_axial or i.name == "axis"]
+    return any(_one_line(axis, p.frame @ i.frame) for i in ends)
 
 
 def _apart_flat(one: tuple[str, ...], two: tuple[str, ...]) -> tuple[str, ...]:
@@ -820,50 +971,82 @@ def limits(ctx: Context) -> Iterator[Finding]:
                 )
 
 
+JAMMED = (
+    "a hex or splined shaft cannot turn in this bore. Put the joint between the shaft and its bearing, and "
+    "join this part to the shaft so that they turn together"
+)
+
+
 def _clash_findings(searcher: Searcher, result: Search) -> Iterator[Finding]:
+    """What collides while one joint moves, deepest first."""
     ordered = sorted(result.clashes.values(), key=lambda c: -c.depth)
-    single = len(result.joints) == 1
-    report = error if single else warning
-    joints = [searcher.moves.joints[j] for j in result.joints]
+    [name] = result.joints
     for clash in ordered[:5]:
-        pose = searcher.moves.values(dict(zip(result.joints, clash.worst, strict=True)))
-        spans = []
-        for k, (name, j) in enumerate(zip(result.joints, joints, strict=True)):
-            values = [v[k] for v in clash.values]
-            spans.append(f"{name} {min(values):.1f} to {max(values):.1f} {_unit(j)}")
-        where = " and ".join(spans)
-        worst = ", ".join(f"{name}={v:.1f}" for name, v in zip(result.joints, clash.worst, strict=True))
-        fix = "keep these joints apart with a rule in the robot's code, or move one part"
-        if searcher.jams(clash.a, clash.b):
-            fix = (
-                "a hex or splined shaft cannot turn in this bore. Put the joint between the shaft and its "
-                "bearing, and join this part to the shaft so that they turn together"
-            )
-        elif single:
-            fix = (
-                "shorten the travel, move or trim one part, or, if another joint must move first, say so in "
-                "the robot's code and check that order"
-            )
-        yield report(
-            f"{clash.a} hits {clash.b} during travel ({where}); worst at {worst}, "
+        values = [v for (v,) in clash.values]
+        yield error(
+            f"{clash.a} hits {clash.b} during travel ({name} {min(values):.1f} to {max(values):.1f} "
+            f"{_unit(searcher.moves.joints[name])}); worst at {name}={clash.worst[0]:.1f}, "
             f"{clash.depth:.1f} mm deep on average",
             clash.a,
             clash.b,
-            fix=fix,
+            fix=JAMMED
+            if searcher.jams(clash.a, clash.b)
+            else "shorten the travel, move or trim one part, or, if "
+            "another joint must move first, say so in the robot's code and check that order",
             measured=clash.depth,
             limit=0.0,
             unit="mm",
             at=clash.at,
-            pose=pose,
-            data={"joints": list(result.joints), "overlaps_at": sorted(set(clash.values))},
+            pose=searcher.moves.values({name: clash.worst[0]}),
+            data={"joints": [name], "overlaps_at": sorted(set(clash.values))},
         )
     if len(ordered) > 5:
         rest = ordered[5:]
-        yield report(
-            f"{len(rest)} more pairs also collide while {' and '.join(result.joints)} moves: "
+        yield error(
+            f"{len(rest)} more pairs also collide while {name} moves: "
             f"{listed([f'{c.a} with {c.b}' for c in rest])}",
             *sorted({p for c in rest for p in (c.a, c.b)}),
             fix="fix the collisions above first; they are deeper",
+        )
+
+
+def _interlock_findings(searcher: Searcher, result: Search) -> Iterator[Finding]:
+    """One warning for each combination of two joints that must not happen, with the limits of both."""
+    alone = "" if len(searcher.moves.free) == 2 else ", with the other joints at home"
+    for box, clashes in searcher.keep_out(result):
+        deepest, where, outside = clashes[0], [], []
+        for name, (low, high) in zip(result.joints, box, strict=True):
+            j = searcher.moves.joints[name]
+            low, high = max(math.floor(low), j.lower), min(math.ceil(high), j.upper)  # noqa: PLW2901
+            where.append(f"{name} is from {low:g} to {high:g} {_unit(j)}")
+            sides = [f"below {low:g}"] * (low > j.lower) + [f"above {high:g}"] * (high < j.upper)
+            outside.append(" or ".join(sides))
+        first, second = result.joints
+        rule = "these are their whole ranges, so move one part"
+        if outside[1]:
+            rule = f"while {where[0]}, keep {second} {outside[1]}"
+        elif outside[0]:
+            rule = f"keep {first} {outside[0]}, or move one part"
+        more = [f"{c.a} with {c.b}" for c in clashes[1:]]
+        yield warning(
+            f"{deepest.a} can hit {deepest.b} while {' and '.join(where)}{alone}"
+            + (f". So can {counted(len(more), 'more pair')}: {listed(more)}" if more else "")
+            + f". Worst at {first}={deepest.worst[0]:.1f}, {second}={deepest.worst[1]:.1f}, "
+            f"{deepest.depth:.1f} mm deep on average",
+            *dict.fromkeys(path for c in clashes for path in (c.a, c.b)),
+            fix=JAMMED
+            if searcher.jams(deepest.a, deepest.b)
+            else f"write this into the robot's code: {rule}. Leave room for play and for stopping",
+            measured=deepest.depth,
+            limit=0.0,
+            unit="mm",
+            at=deepest.at,
+            pose=searcher.moves.values(dict(zip(result.joints, deepest.worst, strict=True))),
+            data={
+                "joints": [first, second],
+                "keep_out": [list(span) for span in box],
+                "overlaps_at": sorted({v for c in clashes for v in c.values}),
+            },
         )
 
 
@@ -897,6 +1080,8 @@ def _doubt_findings(searcher: Searcher, result: Search) -> Iterator[Finding]:
         "pairs whose join declares an overlap, and reference parts such as game pieces, are not followed",
         "wires, hoses and game piece paths are not followed unless they are modelled as parts",
         "a hard stop that is nearest at its own end of travel is not named, even if it is close before that",
+        f"parts side by side are named if their gap stays under {RUBS:g} mm and no join holds them together",
+        "bearings, wheels, spacers, washers, belts and chain are taken to be made to run along other parts",
     ],
 )
 def travel(ctx: Context) -> Iterator[Finding]:
@@ -937,6 +1122,21 @@ def travel(ctx: Context) -> Iterator[Finding]:
                 pose=searcher.moves.values({name: value}),
                 data={"near_misses": [[one, two, round(d, 2), v] for d, one, two, v in tight]},
             )
+        if rubbing := searcher.rubbing(result):
+            gap, a, b = rubbing[0]
+            rest = [f"{one} along {two} ({d:.1f} mm)" for d, one, two in rubbing[1:]]
+            yield warning(
+                f"{a} runs along {b} through the whole travel of {name}, "
+                + (f"only {gap:.1f} mm from it" if gap > TOUCH else "touching it")
+                + (f". So does {listed(rest, 6)}" if rest else ""),
+                *dict.fromkeys(path for _, one, two in rubbing for path in (one, two)),
+                fix="trim one of them or move them apart. If one is there to guide the other, put a bearing "
+                "or a spacer between them, or join the two",
+                measured=gap,
+                limit=RUBS,
+                unit="mm",
+                data={"rubbing": [[one, two, round(d, 2)] for d, one, two in rubbing]},
+            )
     text = f"searched {listed(ranges, 12)}. An overlap up to {hidden:.2f} mm deep could hide between samples"
     if sliding > hidden:
         text += f", or {sliding:.1f} mm for parts that run close together the whole way"
@@ -954,6 +1154,7 @@ def travel(ctx: Context) -> Iterator[Finding]:
     limits=[
         f"steps are coarser than for one joint: an overlap up to about {FINEST_TWO:g} mm deep can be missed",
         "three or more joints moving at once are looked at only in the named poses",
+        "the ranges in a finding are a box round the collision, so some values inside them may be safe",
         f"what turns full circles and is round to within {ROUND:g} mm is left out: its angle changes nothing",
     ],
 )
@@ -979,7 +1180,7 @@ def two_joints(ctx: Context) -> Iterator[Finding]:
     }
     for pair in related[:MOST_JOINT_PAIRS]:
         result = searcher.search(pair, FINEST_TWO, alone)
-        yield from _clash_findings(searcher, result)
+        yield from _interlock_findings(searcher, result)
         yield from _doubt_findings(searcher, result)
         if result.pairs:
             yield info(
@@ -1025,15 +1226,18 @@ def hard_stops(ctx: Context) -> Iterator[Finding]:
     yield from _endless(searcher, [n for n in turning if not searcher.is_round(n)])
     for name in ctx.examine(n for n in movable if n not in turning):
         j, good = joints[name], {}
+        driven = searcher.driven(name)
         for which, stop in searcher.stops(name).items():
             limit = j.lower if which == "lower" else j.upper
             if stop is None:
                 yield error(
                     f"nothing stops {name} at its {which} limit of {limit:g} {_unit(j)}, or in the next "
                     f"{OVERTRAVEL[j.kind]:g} {_unit(j)}. A motor that overruns will break the mechanism",
+                    *(p.path for p in searcher.parts if driven & {*p.moves_with}),
                     fix="add a hard stop on the frame that the moving part meets just past the limit",
                     limit=limit,
                     unit=_unit(j),
+                    at=searcher.moves.axes[name].origin,
                     pose=searcher.moves.values({name: limit}),
                 )
             elif any(searcher.can_stop(pair) for pair in stop.pairs):
