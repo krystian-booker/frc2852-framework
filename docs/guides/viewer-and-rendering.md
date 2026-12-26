@@ -88,12 +88,22 @@ The server answers only this computer, and the page needs no internet.
 **Measuring** takes what you see, on the face that you click:
 
 - Click on a face, and it snaps to a corner or a hole centre **in that face**.
-- Click inside a hole whose middle is in the picture, and it takes the centre of the hole's near edge, at any zoom.
-- That is so for a wide opening too. To measure what you see through it, hide the part with the opening, or zoom in
-  until the middle is outside the picture. A see-through part still takes the click.
-- Click on the flat floor of a hole, and it takes the centre of the floor. So for the depth of a counterbore, a
-  bearing seat or a hole that does not go through, click beside the hole, then on its floor, and read
-  `Between faces`. A smaller hole in the floor is a hole of its own.
+- Click in a hole, and it takes **the middle of the hole**: at the edge that is nearest to you, or on the flat floor
+  when you click on that. The middle must be in the picture.
+- So for the depth of a counterbore, a bearing seat or a hole that does not go through, click beside the hole, then
+  on its floor, and read `Between faces`. A smaller hole in the floor is a hole of its own.
+- A screw, a bearing or a shaft in the hole does not change its middle, but can end at another height. For the
+  spacing of two such holes, read `Along the faces` when the page shows it.
+- A screw head that lies on a plate covers its hole, and a click on the head can take a corner of its socket. Isolate
+  the plate, and click in the holes.
+- Of holes behind each other, as for one screw through two plates, it takes the nearest one. The lines under the
+  number say which part that is.
+- Through an opening more than three times as wide as the hole behind it, click in that hole when you see its whole
+  edge. When part of the edge is hidden, and the two are not in line, the page takes nothing and says that it cannot
+  tell which hole you mean.
+- A click beside that hole takes the centre of the opening. To measure anything else behind an opening, hide the part
+  with the opening, or zoom in until the middle of the opening is outside the picture. A see-through part still takes
+  the click.
 - **Read the lines under the number.** They name both places, such as `hole centre, Ø 0.201 in (5.11 mm), in the
   top face of front_rail (faces up, at Z = 3.750 in (95.25 mm))`. If a line names another hole or face than you
   meant, zoom in and click again.
