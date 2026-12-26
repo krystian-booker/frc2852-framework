@@ -180,7 +180,7 @@ def test_the_word_for_the_use_always_picks_a_rule():
     box = partial(MaxPlanetary, motor=NEO, stages=(5,), brake="motor_end")
     for word in ("launcher", "Shooter", "flywheel ", "wrist", "Four-Bar", "pivot"):
         assert [p.severity for p in box(use=word).problems()] == ["error"], word
-    for word in ("lift", "Climber", "winch"):
+    for word in ("lift", "Climber", "climb", "winch"):
         assert not box(use=word).problems(), word
     assert [p.severity for p in box(use="other").problems()] == ["unresolved"]
     for word in ("turret", "", "arms and legs", 3):

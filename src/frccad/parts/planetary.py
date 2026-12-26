@@ -75,7 +75,7 @@ NO_BRAKE_USES = ("arm", "flywheel")  # REV: not for long lever arms, flywheels o
 USE_WORDS = {
     "launcher": "flywheel", "shooter": "flywheel",
     "wrist": "arm", "pivot": "arm", "shoulder": "arm", "elbow": "arm", "four_bar": "arm", "linkage": "arm",
-    "lift": "elevator", "hanger": "climber", "winch": "climber",
+    "lift": "elevator", "climb": "climber", "hanger": "climber", "winch": "climber",
     "feeder": "roller", "indexer": "roller", "conveyor": "roller",
 }  # fmt: skip
 BRAKE_WORDS = {
