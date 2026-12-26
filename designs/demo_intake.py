@@ -109,7 +109,7 @@ def intake(frame_width: float = inch(27.5), surface_speed_m_s: float = 3.2) -> A
         spot, facing = _edge(corner, share)
         stop_block(robot, turning, angle=angle, edge=spot, facing=facing, name=name)
     robot.configure("starting", deploy=0)
-    robot.configure("driving", deploy=TRAVEL - 4)  # the ramp is off the floor, and no ball can roll out
+    robot.configure("driving", deploy=TRAVEL - 3)  # the ramp is off the floor, and no ball can roll out
     robot.configure("extended", deploy=TRAVEL)
     up, ahead = TAB[1] - PIVOT[1], TAB[0] - PIVOT[0]
     robot.expose("mount_right", right["bottom"].shifted(x=up, y=-ahead))
