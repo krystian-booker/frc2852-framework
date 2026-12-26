@@ -15,27 +15,30 @@ then checked again by running the reviewer's own example.
 | 2 Catalog and makers' CAD | Done, and never complete: more parts can always be added | Partly: transmission parts, fasteners, motors and batteries |
 | 3 Structure and fasteners | Done: Demonstration A | Yes |
 | 4 Motors, bearings, power transmission | Done | Yes |
-| 5 Interfaces and generators | Demonstrations B and C work, and so do an indexer, a shooter, an elevator, a linkage and a winch. The intake cannot get a ball over the bumper yet: being fixed | **Being reviewed now** |
-| 6 Checks and calculations | Done. `designs/defects/` has 20 designs with a planted fault: 18 are caught. The other 2, and variants of 2 more, are gaps that are being closed | Yes |
+| 5 Interfaces and generators | Done: Demonstrations B and C, an indexer, a shooter, an elevator, a linkage, a winch and a level arm | Yes |
+| 6 Checks and calculations | Done: 106 checks, and 20 designs with a planted fault in `designs/defects/` | Yes |
 | 7 Viewer and pictures | Done | Used daily, but **not reviewed** on its own |
-| 8 Electrical and drivetrain | Demonstration D is built | The first version yes, the finished one is **being reviewed now** |
-| 9 Shop documents and exports | Done | Yes, except guides for plates larger than the printer, added on 2026-12-26 |
-| 10 Whole robot | **Being built now** | |
+| 8 Electrical and drivetrain | Done: Demonstration D. Smaller frames are **being added now** | Yes, except the smaller frames |
+| 9 Shop documents and exports | Done. Assembly sheets, and holes that meet threaded plugs, are **being repaired now** | Yes, except those two repairs |
+| 10 Whole robot | Done: Demonstration E | Yes |
 | 11 Speed and regression tests | `frc-cad benchmark` times the main work and compares it with saved times from the same computer | **Not yet** |
-| 12 Simulation | The groundwork is done: `docs/guides/simulation.md`. No result has been compared with a real robot | **Being reviewed now** |
-| 13 Documents and readiness | Guides written. The test with a new agent is **not done** | |
+| 12 Simulation | Works with invented grip. The words that explain slow flow are **being repaired now**. No result has been compared with a real robot | Yes, except that repair |
+| 13 Documents and readiness | Done. Two agents without background went from a manual to a robot | The two rehearsals were the review |
 
-## Being worked on now
+## The two rehearsals
 
-Five pieces of work, each on its own branch `fix/<name>`: fastening, shop documents, checks, wiring and command line, and
-the whole robot with a better intake. At the same time, three reviewers test the new generators.
+An agent that had never seen this project got an invented game and worked alone.
+
+1. **STOCKROOM**, given as text: a lift that puts crates on two shelves. It is on the branch `rehearse/kickoff`.
+2. **RINGWORKS**, given as a PDF: an arm that hangs hoops on pegs. It is on the branch `rehearse/kickoff-2`.
+
+Both reached a robot without errors, with a test that carries the game piece all the way, and all shop papers. What would
+have led to a wrong part was fixed, or is being fixed now. The rest is in `KNOWN_ISSUES.md`.
 
 ## Still to do before Kickoff
 
-1. Merge those five, and look at pictures of every design and pose.
-2. Fix what the reviewers find.
-3. Give the repository to an agent that knows nothing about it, and fix whatever stops it.
-4. Put the work on `main`, push it, and make the repository public **before January 9, 2027 at noon Eastern** (rule R303).
+1. Merge the repairs that the table calls "now", and run every test again.
+2. Put the work on `main`, push it, and make the repository public **before January 9, 2027 at noon Eastern** (rule R303).
 
 ## Waiting for a person
 

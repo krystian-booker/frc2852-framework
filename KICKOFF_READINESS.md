@@ -1,34 +1,35 @@
 # Kickoff readiness
 
-**Answer today, 2026-12-26: not ready yet.** Most of it works, but the whole robot and the test with a new agent are missing.
+**Answer today, 2026-12-26: ready to design with. Not yet proven in the shop.** Twice an agent that knew nothing about
+this project got an invented game as a manual. Both times it designed a new mechanism on the team's drivetrain, checked
+it, and wrote the shop papers. No part has been cut from those papers yet, so a mentor must read them before a student does.
 
-The brief says that the framework is ready when an agent that knows nothing about this project can do everything in the
-first table. A row is *shown* only when a new agent has really done it. *Works* means that our own tests or demonstrations
+A row in the first table is *shown* when one of those agents did it. *Works* means that our own tests or demonstrations
 do it, which is less.
 
 ## Must work at Kickoff
 
 | An agent must be able to | State | How we know |
 |---|---|---|
-| Understand what this team can make | Works | `team/profile.yaml`, `docs/guides/designing.md`, and checks that refuse other methods |
-| Find real parts | Works | `frc-cad components search`; 335 components, each number with source and status |
-| Make a complete MK4i drivetrain | Partly | `drive_base` works. Demonstration D is being finished |
-| Design a new powered mechanism | Works | `demo_roller` and `demo_intake`. More examples are being written |
-| Join the mechanism to the drivetrain | **Not shown** | Demonstration E is not started |
-| Look at the robot | Works | `frc-cad render`, `frc-cad viewer` |
-| Check it, and learn something from the result | Works | 97 checks. 90 of them find a planted fault in our tests. The other 7 only give information, or list what a person must judge |
-| Correct what the checks find | Works | Done many times while the demonstrations were made |
-| Write a complete list of parts to buy and cut | Works for one mechanism | `frc-cad bom` |
-| Write the shop documents | Works for one mechanism | `frc-cad package`: job card, drawing, template, drill guides |
-| Export STEP | Works | `frc-cad export`; the file is read back and compared |
-| Open the robot in the viewer | Works for one mechanism | `frc-cad viewer` |
-| Load a new season's rules and field | Works for 2025 and 2026 | `docs/guides/season-updates.md`. A person has not compared them with the manual |
+| Understand what this team can make | Shown | It used only the team's motors, stock and tools. Checks refuse other methods |
+| Find real parts | Shown | `frc-cad components search`; 337 components, each number with source and status |
+| Make a complete MK4i drivetrain | Shown | `drive_base`, and `demo_drivetrain` with battery, wiring and bumpers |
+| Design a new powered mechanism | Shown | An arm with a driven claw that hangs hoops on two heights of peg, from no example of its kind |
+| Join the mechanism to the drivetrain | Shown | The same robot, with a contract between arm and drivetrain. Also `demo_robot` |
+| Look at the robot | Shown | `frc-cad render`, `frc-cad viewer` |
+| Check it, and learn something from the result | Shown | 106 checks. `designs/defects/` has 20 designs with a planted fault |
+| Correct what the checks find | Shown | Its robot ended with 0 errors, and it explained each warning |
+| Write a complete list of parts to buy and cut | Shown | `frc-cad bom` |
+| Write the shop documents | Shown | `frc-cad package`: job cards, drawings, templates, drill guides, assembly sheets |
+| Export STEP | Shown | `frc-cad export`; the file is read back and compared |
+| Open the robot in the viewer | Shown | `frc-cad viewer` |
+| Load a new season's rules and field | Shown with invented games | `docs/guides/season-updates.md`. The real manual will be longer and less tidy |
 
 ## Also needed at Kickoff, from section 25 of the brief
 
 | What | State |
 |---|---|
-| Choose parts with the team's inventory in mind | Works |
+| Choose parts with the team's inventory in mind | Works. The inventory file holds only what the team has told us |
 | Set up a MAXPlanetary, with its load limits | Works |
 | Choose belts and pulleys | Works |
 | Choose fasteners | Works |
