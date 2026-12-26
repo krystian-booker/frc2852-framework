@@ -1,0 +1,402 @@
+"""In which order an assembly goes together, found by taking it apart.
+
+A part comes off when no fastener that is still in holds it, a tool gets to those fasteners, and it can move
+away in a straight line. The last part to come off is the first to put down. :func:`build_orders` gives an
+order for each subassembly, and one for the whole at the end::
+
+    for order in build_orders(Context(robot)):
+        for move in order.moves:
+            print(move.name, [f.path for f in move.fasteners])
+
+A subassembly is built apart when it comes off as one piece. A roller whose shaft runs through two side plates
+does not, so its parts are put in one by one. What does not come apart is left in ``together``: nobody has
+found an order for it, and the sheet says so.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from frccad.checks.context import Context
+from frccad.checks.fastening import BLOCKED_VOLUME, _Fastener, _head, _in_the_way, _no_tool, _study
+from frccad.core.assembly import Assembly, Placed
+from frccad.core.frames import Vec3
+from frccad.core.part import Origin
+from frccad.parts.battery import BatteryStrap
+from frccad.parts.belts import Belt
+from frccad.parts.chain import Chain
+from frccad.parts.electrical import Wire
+from frccad.parts.fasteners import HARDWARE, HeatSetInsert, RivetNut, TeeNut
+from frccad.parts.pulleys import Pulley
+
+PRESSED_IN = (HeatSetInsert, RivetNut, TeeNut)  # these are in their part before anything is bolted to it
+OPENS = (Chain, BatteryStrap, Wire)  # at a master link, a buckle or a connector, so nothing holds them in
+SMALL = (
+    30  # parts, without hardware. A larger subassembly is always built apart: it is too much for one sheet
+)
+BENDS = (*OPENS, Belt)  # out of the way of a rigid part
+
+
+@dataclass(frozen=True, slots=True)
+class Move:
+    """One piece that goes on, with what fastens it to the pieces that are already there."""
+
+    name: str  # path of the part or subassembly
+    parts: tuple[Placed, ...]
+    group: str  # what the piece belongs to: a plate, for the sleeves and screws that are there for the plate
+    way: Vec3 | None = None  # it comes off this way, so it comes in along the opposite. None: it bends in
+    fasteners: tuple[_Fastener, ...] = ()
+    covered_by: tuple[str, ...] = ()  # pieces that go on later and cover its fasteners
+    shut_in_by: tuple[str, ...] = ()  # and those that leave no way in for the piece itself
+
+
+@dataclass(frozen=True, slots=True)
+class Order:
+    path: str  # of the subassembly, or "" for the whole
+    moves: tuple[Move, ...]
+    together: tuple[Move, ...] = ()  # what did not come apart: these go on at the same time, before the moves
+
+    @property
+    def parts(self) -> list[Placed]:
+        return [p for m in (*self.together, *self.moves) for p in m.parts]
+
+    @property
+    def fasteners(self) -> list[_Fastener]:
+        return [f for m in (*self.together, *self.moves) for f in m.fasteners]
+
+
+@dataclass(eq=False, slots=True)
+class _Piece:
+    name: str
+    parts: list[Placed]
+    rank: int  # its place in the design, where the author named the main things first
+    group: str
+    solid: Any = None  # of its rigid parts
+    box: Any = None  # and the box round them. None for what bends out of the way
+    thin: float = 0.0  # the least size of its thinnest part, so that a step never jumps over it
+    ways: list[Any] = field(default_factory=list)
+    away: Any = None  # from the face or along the shaft that it was put on
+    on: set[str] = field(default_factory=set)  # the pulleys of a belt
+    carries: set[str] = field(default_factory=set)  # what sits on it, when it is a shaft
+    held_by: set[str] = field(default_factory=set)
+    stops: set[str] = field(default_factory=set)  # what stopped it when it was last tried
+    stops_slanting: set[str] = field(default_factory=set)  # and in the directions between its own
+
+
+def build_orders(ctx: Context) -> list[Order]:
+    """The order in which each subassembly goes together, and at the end the whole."""
+    return list(_orders(_study(ctx), ctx.assembly, "", frozenset()))
+
+
+def _orders(study: Any, root: Assembly, path: str, extra: frozenset[str]) -> Iterator[Order]:
+    """``extra`` are paths from outside the subassembly that only go in while it is built."""
+    blocks = _inside(root, path)
+    whole = {b for b in blocks if _is_bought(root, b)}
+    joins_in: dict[str, set[str]] = {}
+    best: tuple[Order, frozenset[str], dict[str, set[str]]] | None = None
+    while True:
+        order, stuck = _take_apart(study, root, path, extra, blocks, joins_in)
+        if best is None or not stuck:  # taking blocks apart is only worth it when everything comes off
+            best = order, blocks, dict(joins_in)
+        shut = [p for p in stuck if p.name in blocks - whole]
+        loose = {p.name for p in stuck} - {p.name for p in shut}
+        if not shut:
+            break
+        if len(shut) == 1 and not order.together[-1].fasteners and loose.isdisjoint(blocks):
+            joins_in[shut[0].name] = joins_in.get(shut[0].name, set()) | loose  # it is built round them
+            continue
+        small = [p for p in shut if sum(not isinstance(q.part, HARDWARE) for q in p.parts) <= SMALL]
+        if not small:
+            break
+        for p in small:
+            blocks = (blocks - {p.name}) | _inside(root, p.name)
+        whole |= {b for b in blocks if _is_bought(root, b)}
+    order, blocks, joins_in = best
+    for block in sorted(blocks - whole):
+        yield from _orders(study, root, block, frozenset(joins_in.get(block, ())))
+    yield order
+
+
+def _inside(root: Assembly, path: str) -> frozenset[str]:
+    home = root.find(path).item if path else root
+    assert isinstance(home, Assembly)
+    return frozenset(
+        f"{path}/{n.name}".lstrip("/") for n in home.nodes.values() if isinstance(n.item, Assembly)
+    )
+
+
+def _is_bought(root: Assembly, path: str) -> bool:
+    """A motor on its gearbox goes together as its maker says, so it is one piece here."""
+    item = root.find(path).item
+    return isinstance(item, Assembly) and all(p.part.origin is Origin.BOUGHT for p in item.parts())
+
+
+def _take_apart(
+    study: Any, root: Assembly, path: str, extra: frozenset[str], blocks: frozenset[str],
+    joins_in: Mapping[str, set[str]],
+) -> tuple[Order, list[_Piece]]:  # fmt: skip
+    """The order for one level, and the pieces that did not come apart."""
+    owner = _owners(study, path, extra, blocks, joins_in)
+    fasteners = {f.path: f for f in study.fasteners if owner.get(f.path) == f.path}
+    pieces = _pieces(study, root, path, owner, fasteners)
+    for piece in pieces.values():
+        _measure(study, piece)
+        piece.away = _away(piece)
+        if isinstance(piece.parts[0].part, Belt):
+            piece.on = _pulleys(study, piece.parts[0], pieces.values())
+    for p in study.parts:
+        under, name = owner.get(on_shaft(p) or ""), owner.get(p.path)
+        if under in pieces and name in pieces and name != under:
+            pieces[under].carries.add(name)
+    waits: dict[str, set[str]] = {}
+    for f in fasteners.values():
+        held = {owner[q] for q in _holds(f) if q in owner} & pieces.keys()
+        for name in held:
+            pieces[name].held_by.add(f.path)
+        waits[f.path] = {owner[q] for q in _covers(study, f) if q in owner} & pieces.keys() - held
+    return _come_off(path, pieces, fasteners, waits)
+
+
+def _owners(
+    study: Any, path: str, extra: frozenset[str], blocks: frozenset[str], joins_in: Mapping[str, set[str]]
+) -> dict[str, str]:
+    """By the path of each part at this level, the piece that it is in."""
+    adopted = {name: block for block, names in joins_in.items() for name in names}
+    owner: dict[str, str] = {}
+    for p in study.parts:
+        if p.path.startswith(f"{path}/" if path else "") or p.path in extra:
+            inside = next((b for b in blocks if p.path.startswith(f"{b}/")), "")
+            owner[p.path] = inside or adopted.get(p.path) or p.path
+    for p in study.parts:
+        if isinstance(p.part, PRESSED_IN) and owner.get(p.path) == p.path:
+            owner[p.path] = owner.get(put_on(p) or "") or p.path
+    return owner
+
+
+def _pieces(
+    study: Any, root: Assembly, path: str, owner: dict[str, str], fasteners: dict[str, _Fastener]
+) -> dict[str, _Piece]:
+    """Everything but the fasteners, with their own nuts and washers."""
+    paths = {q for f in fasteners.values() for q in (f.path, *f.own)}
+    hardware = {q for q in paths if not isinstance(root.find(q).item, PRESSED_IN)}
+    pieces: dict[str, _Piece] = {}
+    for i, p in enumerate(study.parts):
+        name = owner.get(p.path)
+        if name is None or p.path in hardware:
+            continue
+        if name not in pieces:
+            home = name.rpartition("/")[0]
+            deeper = home != path and home.startswith(path) and name == p.path
+            pieces[name] = _Piece(name, [], i, home if deeper else group_of(root, name))
+        pieces[name].parts.append(p)
+    return pieces
+
+
+def _come_off(
+    path: str, pieces: dict[str, _Piece], fasteners: dict[str, _Fastener], waits: dict[str, set[str]]
+) -> tuple[Order, list[_Piece]]:
+    left, moves, group = dict(pieces), [], ""
+    base = min(p.rank for p in pieces.values())
+
+    def turn(p: _Piece) -> tuple[bool, bool, bool, int]:
+        """Keep what the author put down first, keep a shaft while something is on it, stay with one thing."""
+        return p.rank == base, bool(p.carries & left.keys()), p.group != group, -p.rank
+
+    while len(left) > 1:
+        ready = [
+            p for p in left.values() if not any(waits[f] & left.keys() for f in p.held_by & fasteners.keys())
+        ]
+        ready.sort(key=turn)
+        for piece, slant in [(p, False) for p in ready] + [(p, True) for p in ready]:
+            stops = piece.stops_slanting if slant else piece.stops
+            if stops and stops <= left.keys():
+                continue  # what stopped it is still there
+            way, found = _way_off(piece, [p for p in left.values() if p is not piece], slant)
+            if not found:
+                break
+            stops.clear()
+            stops |= found
+        else:
+            break
+        gone = [fasteners.pop(f) for f in sorted(piece.held_by & fasteners.keys())]
+        covers = {name for f in gone for name in waits[f.path]}
+        moves.append(Move(
+            piece.name, tuple(piece.parts), piece.group, way, tuple(gone), tuple(sorted(covers)),
+            tuple(sorted(piece.stops)),
+        ))  # fmt: skip
+        del left[piece.name]
+        group = piece.group
+    moves.reverse()
+    rest = sorted(left.values(), key=lambda p: p.rank)
+    last = [
+        Move(p.name, tuple(p.parts), p.group, None, tuple(fasteners.values()) if p is rest[-1] else ())
+        for p in rest
+    ]
+    if len(rest) == 1:
+        return Order(path, (*last, *moves)), []
+    return Order(path, tuple(moves), tuple(last)), rest
+
+
+def group_of(root: Assembly, path: str) -> str:
+    """The name that a piece shares with its neighbours: ``drive`` for ``drive_belt`` and ``drive_plate``."""
+    where, _, name = path.rpartition("/")
+    home = root.find(where).item if where else root
+    assert isinstance(home, Assembly)
+    words = name.split("_")
+    for i in range(1, len(words)):
+        start = "_".join(words[:i])
+        if isinstance(getattr(home.nodes.get(start), "item", None), Assembly):
+            continue  # the parts of that subassembly are inside it
+        if any(n != name and n.startswith(f"{start}_") for n in home.nodes):
+            return f"{where}/{start}".lstrip("/")
+    return path
+
+
+def on_shaft(p: Placed) -> str | None:
+    """The path of the part along whose axis a part was put."""
+    join = p.node.placed_by
+    return put_on(p) if join is not None and join.style == "axis" else None
+
+
+def put_on(p: Placed) -> str | None:
+    """The path of the part that a part was put on. It may lie deep in a subassembly."""
+    join = p.node.placed_by
+    if join is None or join.moving.node is not p.node:
+        return None
+    ref, path = join.fixed, p.path.rpartition("/")[0]
+    while True:
+        path = f"{path}/{ref.node.name}".lstrip("/")
+        if not isinstance(ref.node.item, Assembly):
+            return path
+        ref = ref.node.item.exposed[ref.name]
+
+
+def _holds(f: _Fastener) -> set[str]:
+    """Paths of what a fastener goes through or threads into, without its own nut and washers."""
+    return {n.placed.path for n in f.layers if n.walls or n.hole is not None} | {h.path for h in f.holders}
+
+
+def _covers(study: Any, f: _Fastener) -> set[str]:
+    """What has to be off before the fastener goes in and a tool gets to it, as the access check asks."""
+    top, radius = _head(f)
+    covers = {*_in_the_way(study, f, radius, -f.tip - top, -0.02)}
+    problem = _no_tool(study, f, covers)
+    return covers | problem[1] if problem else covers
+
+
+def _measure(study: Any, piece: _Piece) -> None:
+    """Give a piece one solid for all its rigid parts, its box, and the ways to try."""
+    import manifold3d
+
+    rigid = [p for p in piece.parts if not isinstance(p.part, BENDS)]
+    if not rigid:
+        return
+    boxes = study.scene.boxes(rigid)
+    piece.box = np.concatenate([boxes[:, :3].min(axis=0), boxes[:, 3:].max(axis=0)])
+    solids = [study.scene._manifold(p) for p in rigid]
+    if all(s is not None for s in solids):
+        several = len(solids) > 1
+        piece.solid = (
+            manifold3d.Manifold.batch_boolean(solids, manifold3d.OpType.Add) if several else solids[0]
+        )
+    main = [p for p in rigid if not isinstance(p.part, HARDWARE)] or rigid
+    piece.thin = min(min(high - low for low, high in zip(*p.part.bounds(), strict=True)) for p in main)
+    axes = rigid[0].frame.matrix[:3, :3].T
+    piece.ways = [*axes, *(-axes)]
+
+
+def _away(piece: _Piece) -> Any:
+    """The way from the face, or along the shaft, that a piece was put on. None when it has a fixed place."""
+    if len(piece.parts) > 1:
+        return None
+    node, frame = piece.parts[0].node, piece.parts[0].frame
+    join = node.placed_by
+    if join is None or join.moving.node is not node:
+        return None
+    way = np.array((frame @ join.moving.frame).z_axis)
+    return -way if join.style == "face" else way
+
+
+def _pulleys(study: Any, belt: Placed, pieces: Iterable[_Piece]) -> set[str]:
+    low, high = study.scene.boxes([belt])[0].reshape(2, 3)
+    near = {p.path for p in study.near(low, high) if isinstance(p.part, Pulley)}
+    return {q.name for q in pieces if any(p.path in near for p in q.parts)}
+
+
+def _way_off(piece: _Piece, left: Sequence[_Piece], slant: bool) -> tuple[Vec3 | None, set[str]]:
+    """The straight way that a piece comes off, and what stops it. Nothing stops it when a way is free."""
+    if piece.box is None:
+        on = (
+            piece.on if isinstance(piece.parts[0].part, Belt) else set()
+        )  # it comes off with one of its pulleys
+        return None, set(on) if on <= {p.name for p in left} else set()
+    others = [p for p in left if p.box is not None]
+    if not others:
+        return None, set()
+    if piece.solid is None:
+        return None, {p.name for p in others}
+    low, high = piece.box[:3], piece.box[3:]
+    boxes = np.array([p.box for p in others])
+    far, near = np.maximum(high, boxes[:, 3:].max(axis=0)), np.minimum(low, boxes[:, :3].min(axis=0))
+    size = float(np.linalg.norm(far - near))
+    ways, away = [], piece.away
+    for way in _between_axes(piece.ways) if slant else piece.ways:
+        swept = np.minimum(low, low + way * size), np.maximum(high, high + way * size)
+        ahead = np.flatnonzero(np.all((boxes[:, :3] <= swept[1]) & (boxes[:, 3:] >= swept[0]), axis=1))
+        ways.append((ahead.tolist(), way))
+    stops: set[str] = set()
+    inside: dict[int, float] = {}  # what they share where they are: a press fit, or a thread
+
+    def last(w: tuple[list[int], Any]) -> tuple[bool, int]:
+        return away is None or float(w[1] @ away) < 0.99, len(w[0])
+
+    for ahead, way in sorted(ways, key=last):  # straight off what it is on, and then the emptiest way
+        hit = _in_the_path(piece, others, ahead, way, size, inside)
+        if not hit:
+            return (float(way[0]), float(way[1]), float(way[2])), set()
+        stops |= {others[i].name for i in hit}
+    return None, stops
+
+
+def _between_axes(ways: Sequence[Any]) -> list[Any]:
+    """The directions half way between two of these: a corner gearbox comes off two rails like that."""
+    pairs = [a + b for i, a in enumerate(ways) for b in ways[i + 1 :] if abs(float(a @ b)) < 0.5]
+    return [p / np.linalg.norm(p) for p in pairs]
+
+
+def _in_the_path(
+    piece: _Piece, others: Sequence[_Piece], ahead: list[int], way: Any, size: float, inside: dict[int, float]
+) -> set[int]:
+    """What a piece runs into on its way out, in steps that cannot jump over a wall."""
+    solid = piece.solid
+    whole = (solid + solid.translate(tuple(way * size))).hull()  # at least all that it passes through
+    meets = [
+        i for i in ahead if others[i].solid is None or (whole ^ others[i].solid).volume() > BLOCKED_VOLUME
+    ]
+    if not meets:
+        return set()
+    low, high = piece.box[:3], piece.box[3:]
+    boxes = np.array([others[i].box for i in meets])
+    step = max(1.0, min(piece.thin, *(others[i].thin for i in meets)) / 2)
+    for moved in np.arange(step, size, step):
+        shift = way * moved
+        near = np.all((boxes[:, :3] <= high + shift) & (boxes[:, 3:] >= low + shift), axis=1)
+        if not near.any():
+            continue
+        here, hit = solid.translate(tuple(shift)), set()
+        for i in (meets[k] for k in np.flatnonzero(near)):
+            other = others[i].solid
+            if i not in inside:
+                inside[i] = 0.0 if other is None else (solid ^ other).volume()
+            if other is None or (here ^ other).volume() > inside[i] + BLOCKED_VOLUME:
+                hit.add(i)
+        if hit:
+            return hit
+    return set()
+
+
+__all__ = ["Move", "Order", "build_orders", "on_shaft", "put_on"]

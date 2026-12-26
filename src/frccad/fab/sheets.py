@@ -180,6 +180,13 @@ class Sheet:
             str(path), x * MM, y * MM, w * MM, h * MM, preserveAspectRatio=True, anchor="c", mask=None
         )
 
+    def pixels(self, pixels: Any, x: float, y: float, w: float, h: float) -> None:
+        """A picture as rows of (red, green, blue) bytes, stretched to a box of the same shape."""
+        from PIL import Image
+        from reportlab.lib.utils import ImageReader
+
+        self.pdf.drawImage(ImageReader(Image.fromarray(pixels)), x * MM, y * MM, w * MM, h * MM)
+
     def qr(self, data: str, x: float, y: float, size: float) -> None:
         """A QR code with its lower left corner at (x, y), including the quiet border it needs."""
         import segno
@@ -241,11 +248,13 @@ class Sheet:
 
     # Pages --------------------------------------------------------------------------------------------
 
-    def next_page(self) -> None:
+    def next_page(self, heading: str | None = None) -> None:
+        """Go on, on a new page. An empty heading leaves the top of it free."""
         self._foot()
         self.pdf.showPage()
         self.page += 1
-        self.text(MARGIN, self.top - 4, f"{self.title}, continued", size=11, bold=True)
+        words = f"{self.title}, continued" if heading is None else heading
+        self.text(MARGIN, self.top - 4, words, size=11, bold=True)
 
     def save(self) -> Path:
         self._foot()
