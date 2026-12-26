@@ -287,3 +287,23 @@ def test_rounded_hex_is_judged_by_its_real_corners() -> None:
     fit = check_fit(turned, bore)
     assert fit.ok
     assert fit.clearance == pytest.approx(0.05)
+
+
+def test_notes_of_every_level_are_collected_once_and_say_where_they_come_from() -> None:
+    robot = Assembly("robot")
+    robot.notes += ["measure the frame", "drill by hand"]
+    for side in ("left", "right"):
+        wrist = Assembly("wrist")
+        wrist.add(Block(), "block")
+        wrist.notes.append("grease the bearing")
+        arm = Assembly("arm")
+        arm.add(wrist, "wrist")
+        arm.notes.append("drill by hand")
+        robot.add(arm, side)
+    assert [str(n) for n in robot.all_notes()] == [
+        "measure the frame",
+        "drill by hand",  # said by the robot itself, so it needs no place
+        "left/wrist, right/wrist: grease the bearing",
+    ]
+    assert robot.all_notes()[1].said_by == ("", "left", "right")
+    assert robot.notes == ["measure the frame", "drill by hand"]

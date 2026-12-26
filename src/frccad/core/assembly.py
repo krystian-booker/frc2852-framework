@@ -147,8 +147,26 @@ class Placed:
     tags: frozenset[str]
 
 
+@dataclass(frozen=True, slots=True)
+class Note:
+    """Something a person must know, and the assemblies that say it: ``"fl/drive"``, or ``""`` for the top."""
+
+    text: str
+    said_by: tuple[str, ...]
+
+    def __str__(self) -> str:
+        if "" in self.said_by:
+            return self.text
+        more = len(self.said_by) - 3
+        return ", ".join(self.said_by[:3]) + (f" and {more} more" if more > 0 else "") + f": {self.text}"
+
+
 class Assembly:
-    """A named group of parts and other assemblies."""
+    """A named group of parts and other assemblies.
+
+    ``notes`` is for what the person who builds it must know and no check can say. :meth:`all_notes` collects
+    those of the assemblies inside, so there is no need to copy them.
+    """
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -425,6 +443,24 @@ class Assembly:
         for node in self.nodes.values():
             if isinstance(node.item, Assembly):
                 yield from node.item.all_joins(f"{prefix}{node.name}/")
+
+    def describe(self) -> str:
+        """What someone who builds on this has to know, for generators that can tell. Otherwise nothing."""
+        return ""
+
+    def all_notes(self) -> list[Note]:
+        """The notes of this assembly and of every one inside it. Equal ones are listed once."""
+        said: dict[str, list[str]] = {}
+        for path, text in self._notes():
+            if path not in said.setdefault(text, []):
+                said[text].append(path)
+        return [Note(text, tuple(paths)) for text, paths in said.items()]
+
+    def _notes(self, path: str = "") -> Iterator[tuple[str, str]]:
+        yield from ((path, text) for text in self.notes)
+        for node in self.nodes.values():
+            if isinstance(node.item, Assembly):
+                yield from node.item._notes(f"{path}/{node.name}".lstrip("/"))
 
     def claim_error(
         self, join: Join, pose: Mapping[str, float] | None = None, prefix: str = ""

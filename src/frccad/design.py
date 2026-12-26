@@ -17,6 +17,7 @@ A function may also return the bare :class:`Assembly`. Every ``frc-cad`` command
 from __future__ import annotations
 
 import contextlib
+import difflib
 import importlib
 import importlib.util
 import inspect
@@ -26,7 +27,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, get_type_hints
+from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin, get_type_hints
 
 from frccad.core.assembly import Assembly
 from frccad.units import inch
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
     from frccad.team.profile import TeamProfile
 
 DEFAULT_FUNCTION = "design"
+FAULTY = "defects/"  # the names of designs that are wrong on purpose, to test the checks
 
 
 class DesignError(ValueError):
@@ -86,8 +88,17 @@ def load_design(target: str, settings: Mapping[str, str] | None = None) -> Desig
 
     Setting values are text, as typed on a command line: ``400``, ``16in``, ``true``, ``L2``.
     """
-    function = find_function(target)
-    made = function(**arguments(function, settings or {}))
+    if not target:
+        raise DesignError(f"say which design{_known(project_root())}")
+    function, settings = find_function(target), settings or {}
+    given = arguments(function, settings)
+    try:
+        made = function(**given)
+    except ValueError as problem:
+        for name, text in settings.items():
+            if isinstance(given[name], float) and re.fullmatch(r"[\d.]+", text):
+                problem.add_note(f"{name}={text} is mm. For inches, write {name}={text}in")
+        raise
     if isinstance(made, Assembly):
         made = Design(made)
     if not isinstance(made, Design):
@@ -102,7 +113,9 @@ def available(root: Path | None = None) -> dict[str, Path]:
     folder = (root or project_root()) / "designs"
     out = {}
     for path in sorted(folder.rglob("*.py")):
-        if path.name.startswith("_") or not re.search(r"^def design\(", path.read_text(), re.MULTILINE):
+        if path.name.startswith("_") or not re.search(
+            r"^def design\(", path.read_text("utf-8"), re.MULTILINE
+        ):
             continue
         name = path.relative_to(folder).with_suffix("")
         out[str(name.parent if name.name == DEFAULT_FUNCTION else name)] = path
@@ -157,65 +170,78 @@ def _path_of(where: str) -> Path | None:
     root = project_root()
     choices = [Path(where), root / where, root / "designs" / where, root / "designs" / f"{where}.py"]
     choices += [root / "designs" / where / f"{DEFAULT_FUNCTION}.py"]
+    choices += [root / f"{where.replace('.', '/')}.py"]  # designs.roller, as Python writes it
     for path in choices:
         if path.suffix == ".py" and path.is_file():
             return path.resolve()
         if path.is_dir() and (path / f"{DEFAULT_FUNCTION}.py").is_file():
             return (path / f"{DEFAULT_FUNCTION}.py").resolve()
     if where.endswith(".py") or "/" in where:
-        raise DesignError(f"there is no file {where}{_known(root)}")
+        raise DesignError(f"there is no file {where}{_known(root, Path(where).stem)}")
     return None
 
 
-def _known(root: Path) -> str:
-    names = available(root) if (root / "designs").is_dir() else {}
-    return f". Designs here: {', '.join(names)}" if names else ""
+def how_to_start(root: Path) -> str:
+    """What to do in a folder without designs."""
+    if (root / "designs").is_dir() or (root / "team").is_dir():
+        return f"There are no designs in {root / 'designs'}. Start one with frc-cad new <name>"
+    return f"{root} is not in the repository: it has no designs folder. Go to the repository first"
+
+
+def _known(root: Path, wanted: str = "") -> str:
+    """The end of a message about a design that is not there."""
+    names = [n for n in available(root) if not n.startswith(FAULTY)] if (root / "designs").is_dir() else []
+    if not names:
+        return f". {how_to_start(root)}"
+    near = difflib.get_close_matches(wanted, names, n=1)
+    guess = f"; did you mean {near[0]}?" if near else "."
+    return f"{guess} Designs here: {', '.join(names)}. frc-cad new <name> starts another"
 
 
 def _import_file(path: Path) -> ModuleType:
-    """Import by dotted name when the file is inside the project, so that designs can import each other."""
+    """Import by dotted name when the file is in a folder of the project, so designs can import each other.
+
+    A file that stands alone is loaded by its path, because it may be called ``random.py``.
+    """
     root = project_root(path.parent)
     parts = path.relative_to(root).with_suffix("").parts
-    if all(p.isidentifier() for p in parts):
-        if str(root) not in sys.path:
-            sys.path.insert(0, str(root))
-        _forget_other_project(parts[0], root)
+    if str(root) not in sys.path:
+        sys.path.append(str(root))  # last, so that a file here never hides a library
+    if len(parts) > 1 and all(p.isidentifier() for p in parts):
         importlib.invalidate_caches()
-        if len(parts) > 1:
-            _claim(parts[0], root)
+        _claim(parts[0], root)
         return importlib.import_module(".".join(parts))
-    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+    return _load("design_file_" + re.sub(r"\W", "_", path.stem), path)
+
+
+def _load(name: str, path: Path, folder: list[str] | None = None) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path, submodule_search_locations=folder)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
 
-def _forget_other_project(package: str, root: Path) -> None:
-    """Drop a ``designs`` package that was imported from another project's folder."""
+def _claim(package: str, root: Path) -> None:
+    """Make ``package`` mean this project's folder, and drop one that was imported from anywhere else.
+
+    Without this, a ``designs`` that is installed or in another project could hide this one: Python takes the
+    first on its path, and prefers a folder with an ``__init__.py``, wherever it is.
+    """
+    here = str(root / package)
     loaded = sys.modules.get(package)
-    if loaded is None or str(root / package) in map(str, getattr(loaded, "__path__", ())):
+    if loaded is not None and list(getattr(loaded, "__path__", ()))[:1] == [here]:
         return
     for name in [n for n in sys.modules if n == package or n.startswith(f"{package}.")]:
         del sys.modules[name]
-    sys.path.remove(str(root))
-    sys.path.insert(0, str(root))
-
-
-def _claim(package: str, root: Path) -> None:
-    """Make ``package`` mean this project's folder.
-
-    Python prefers a folder with an ``__init__.py``, wherever it is on the path, to one without. So another
-    project's ``designs`` could hide this one.
-    """
-    spec = importlib.util.find_spec(package)
-    if spec is not None and str(root / package) in (spec.submodule_search_locations or ()):
-        return
-    folder = ModuleType(package)
-    folder.__path__ = [str(root / package)]
-    sys.modules[package] = folder
+    start = root / package / "__init__.py"
+    if start.is_file():
+        _load(package, start, [here])
+    else:
+        folder = sys.modules[package] = ModuleType(package)
+        folder.__path__ = [here]
 
 
 def _import_name(name: str) -> ModuleType:
@@ -223,7 +249,7 @@ def _import_name(name: str) -> ModuleType:
         return importlib.import_module(name)
     except ModuleNotFoundError as problem:
         if problem.name and name.startswith(problem.name):
-            raise DesignError(f"there is no design named {name}{_known(project_root())}") from None
+            raise DesignError(f"there is no design named {name}{_known(project_root(), name)}") from None
         raise  # the design exists, and something it imports does not
 
 
@@ -244,6 +270,11 @@ def arguments(function: Callable[..., Any], settings: Mapping[str, str]) -> dict
     for name, text in settings.items():
         default = accepted[name].default
         kind = hints.get(name, type(default) if default not in (inspect.Parameter.empty, None) else None)
+        if get_origin(kind) is Literal:
+            choices = [str(c) for c in get_args(kind)]
+            if text not in choices:
+                raise DesignError(f"{name} is one of {', '.join(choices)}, not {text!r}")
+            kind = type(get_args(kind)[0])
         out[name] = _value(name, text, kind)
     return out
 
@@ -266,5 +297,5 @@ def _value(name: str, text: str, kind: Any) -> Any:
             number = inch(number)
         return int(number) if kind is int or (kind is None and re.fullmatch(r"[-+]?\d+", known)) else number
     if kind in (int, float):
-        raise DesignError(f"{name} is a number such as 400 or 16in, not {text!r}")
+        raise DesignError(f"{name} is a number: 400 is mm, and 16in is inches. {text!r} is neither")
     return text

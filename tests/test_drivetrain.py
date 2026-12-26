@@ -253,6 +253,62 @@ def test_a_bracket_rivets_onto_an_exposed_rail_face():
     assert _clashes(d) == []
 
 
+def _on_a_face(face: str, x: float, length: float, rules: BumperRules) -> list:
+    """Clashes when a 1 in high block is riveted on a face, with its middle at ``x``."""
+    d = swerve_drivetrain(length=SIDE, width=SIDE, ratio="L2", motor=VORTEX, bumper_rules=rules)
+    tube = d.exposed[face].node
+    foot = d.add(Plate(thickness=inch(0.125), size=(length, inch(0.9))), "foot")
+    d.mount(foot["bottom"], d.exposed[face].shifted(x=x))
+    ends = [(-length / 2 + inch(0.3), 0), (length / 2 - inch(0.3), 0)]
+    rivet(d, foot["top"], [tube], points=ends)
+    block = d.add(Plate(thickness=inch(0.7), size=(length, inch(0.9)), cutouts=()), "block")
+    d.mount(block["bottom"], foot["top"], gap=inch(0.17))  # over the heads of the rivets
+    return _clashes(d)
+
+
+def test_free_stretches_of_the_frame_are_free(drive, rules):
+    assert {f"{r}_{f}" for r in ("front", "back", "left", "right") for f in ("top", "inside", "outside")} <= {
+        *drive.faces
+    }
+    for face in ("left_top", "front_inside", "crossmember_front_outside"):
+        for low, high in drive.free(face):
+            assert _on_a_face(face, (low + high) / 2, high - low - 1, rules) == [], face
+    assert drive.free("left_outside") == []  # the bumpers are there
+    # Hand check: the crossmembers are at +-4.78 in and the rail starts at -9.5, so their gussets are around
+    # 4.7 and 14.3 in along it, and the middle is free.
+    [(low, high)] = drive.free("left_top")
+    assert (low + high) / 2 == pytest.approx(inch(9.5), abs=1)
+    assert inch(5) < low < inch(7)
+
+
+def test_a_place_that_is_not_free_really_is_taken(drive, rules):
+    [(low, _)] = drive.free("left_top")
+    clashes = _on_a_face("left_top", low - inch(1), inch(1.5), rules)
+    assert any("gusset" in o.a + o.b for o in clashes)
+
+
+def test_more_room_leaves_less_that_is_free(drive):
+    """A bolt right through the rail meets the bumper sleeves, which a rivet in its top does not."""
+
+    def total(**room) -> float:
+        return sum(b - a for a, b in drive.free("front_top", **room))
+
+    assert total() > total(inside=inch(1.9)) > 0
+    with pytest.raises(ValueError, match="left_top"):
+        drive.free("top_left")
+
+
+def test_the_drivetrain_tells_where_to_mount_things(drive):
+    text = drive.describe()
+    low, high = drive.free("left_top")[0]
+    line = next(row for row in text.splitlines() if row.strip().startswith("left_top"))
+    assert f"{to_inch(low):.2f} to {to_inch(high):.2f}" in line
+    assert "runs +X" in line
+    assert "looks +Z" in line
+    assert all(f"area_{name}" in text for name in drive.areas)
+    assert f"{to_inch(drive.bumper_screws[0][0]):.2f}" in text
+
+
 # Refusals -------------------------------------------------------------------------------------------------
 
 
@@ -418,6 +474,17 @@ def test_the_drivetrain_writes_its_own_motor_circuits(drive):
         neo.circuits()
 
 
+def test_the_drive_base_gives_its_circuits_to_the_rules():
+    """R504 and R505 look at them. A NEO's controller is not on the base, so its wiring stays unjudged."""
+    base = load_design("drive_base", {"season": "2026"})
+    assert base.circuits is not None
+    assert len(base.circuits) == 8
+    results = {r.id: r for r in base.validate(only=["rules.motors", "rules.power"]).results}
+    text = " ".join(f.message for r in results.values() for f in r.findings)
+    assert "nobody has described the wiring" not in text
+    assert load_design("drive_base", {"motor": "rev.neo-v1-1"}).circuits is None
+
+
 def test_the_2026_rules_accept_the_frame_and_the_bumpers(drive):
     """The rule evaluators measure the finished shapes and share no code with the generator."""
     verdict = judge(drive, season=2026)
@@ -499,7 +566,7 @@ def test_the_radio_has_the_free_space_its_maker_asks_for(demo):
     for path, p in parts.items():
         points = p.frame.points(mesh(p.part).vertices)
         in_front = points[points[:, 0] > low[0] + 0.1]
-        if len(in_front) and path not in {"mast_radio", "radio_power"}:
+        if len(in_front) and path not in {"mast_radio", "radio_power", "network_cable"}:
             out = np.maximum(np.maximum(np.array(low) - in_front, in_front - np.array(high)), 0)
             near[path] = np.linalg.norm(out, axis=1).min()
     path = min(near, key=lambda n: near[n])
@@ -509,8 +576,10 @@ def test_the_radio_has_the_free_space_its_maker_asks_for(demo):
 def test_the_signal_light_is_above_everything_else(demo):
     """So it is seen from every side. In 2026 a robot could be 30 in tall at the start."""
     boxes = {p.path: _world_box(p) for p in demo.parts()}
-    bottom, top = boxes["mast_light"][0][2], boxes["mast_light"][1][2]
-    assert [n for n, (_, b) in boxes.items() if b[2] > bottom + 0.1 and n != "mast_light"] == []
+    lamp = demo.nodes["mast_light"]
+    panel = (demo.locate(lamp) @ lamp.item.interface("mount").frame).origin[2]  # it shines above this
+    top = boxes["mast_light"][1][2]
+    assert [n for n, (_, b) in boxes.items() if b[2] > panel + 0.1 and n != "mast_light"] == []
     assert to_inch(top) < 30
 
 
@@ -537,6 +606,47 @@ def test_power_flows_from_the_battery_through_the_breaker_to_the_hub(demo):
     assert ends["battery_positive"][1] == "terminals"
     plus, minus = (demo.nodes[n].item.path[-1] for n in ("breaker_to_hub", "negative_to_hub"))
     assert math.dist(plus, minus) == pytest.approx(15, abs=0.01)  # REV: the hub's terminals are 15 mm apart
+
+
+def test_each_can_bus_passes_through_every_device_of_its_two_modules(demo):
+    """Follow the wires from Systemcore: 4 controllers and 2 CANcoders on each bus, and none twice."""
+    wires = [(n, demo.nodes[n]) for n in demo.nodes if n.startswith("can_")]
+    ends = []
+    for name, node in wires:
+        a, b = (node.item.interface(e).frame.origin for e in ("start", "end"))
+        ends.append((name, demo.locate(node).point(a), demo.locate(node).point(b)))
+    devices = {
+        f"{c}_{d}": demo.interface(f"{c}_{d}_leads").frame.origin
+        for c in ("fl", "fr", "bl", "br") for d in ("drive", "steer", "encoder")
+    }  # fmt: skip
+
+    def nearest(point) -> str:
+        name = min(devices, key=lambda n: math.dist(devices[n], point))
+        return name if math.dist(devices[name], point) < 12 else "systemcore"
+
+    links = [(nearest(a), nearest(b)) for _, a, b in ends]
+    for first in ("fr", "br"):
+        bus, at, last = [], "", "systemcore"
+        start = next(link for link in links if link[0] == last and link[1].startswith(first))
+        left, at = [link for link in links if link != start], start[1]
+        while at:
+            bus.append(at)
+            step = next((link for link in left if at in link), None)
+            if step:
+                left.remove(step)
+            at = "" if step is None else step[0] if step[1] == at else step[1]
+        other = {"fr": "fl", "br": "bl"}[first]
+        assert set(bus) == {f"{c}_{d}" for c in (first, other) for d in ("drive", "steer", "encoder")}
+        assert len(bus) == 6
+
+
+def test_the_network_cable_goes_from_the_rio_socket_to_systemcore(demo):
+    net = demo.nodes["network_cable"].item
+    assert isinstance(net, Wire)
+    assert net.part_number == "CG01100"  # the 600 mm one: the run is about 510 mm
+    ends = {(j.fixed.node.name, j.fixed.name) for j in demo.joins if j.moving.node.name == "network_cable"}
+    assert {("mast_radio", "rio"), ("systemcore", "ethernet")} <= ends
+    assert any("Network cable" in n and "Measure" in n for n in demo.notes)
 
 
 def test_the_notes_say_which_motor_leads_are_too_short(demo):
@@ -641,6 +751,16 @@ def test_a_cable_without_room_to_bend_is_refused():
     robot, start, end = _two_boxes(Frame.looking((-306, 0, 36), "+X"))
     with pytest.raises(ValueError, match="lead: the 90 degree corner"):
         cable(robot, start, end, gauge_awg=6, via=[(0, 0, 36)], straight=10, name="lead")
+
+
+def test_a_ready_made_cable_needs_the_length_of_its_plug():
+    robot, start, end = _two_boxes(Frame.looking((-306, 0, 206), "+X"))
+    lead: dict[str, Any] = {"ready_made": "c2g.cat6-slim-patch-cable", "via": [(0, 0, 206)], "name": "lead"}
+    with pytest.raises(ValueError, match="Measure a real one"):
+        cable(robot, start, end, **lead)
+    wire = cable(robot, start, end, straight=40, **lead).item
+    assert isinstance(wire, Wire)
+    assert wire.length() == pytest.approx(500 - 2 * 15.2 + math.pi * 15.2 / 2, abs=0.5)
 
 
 def test_a_radio_mast_needs_its_wide_side_forward():

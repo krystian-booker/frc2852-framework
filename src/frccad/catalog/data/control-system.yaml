@@ -382,12 +382,20 @@
               unit: mm, status: measured_from_cad, source: s2}, offset_z: {value: 12.6, unit: mm, status: measured_from_cad, source: s2,
               note: 'middle of the jacks, above the base'}, socket_width: {value: 39.65, unit: mm, status: measured_from_cad, source: s2,
               note: 'over both jacks and the power terminal beside them; end B is +X, with the lights up'}, socket_height: {value: 12.6,
-              unit: mm, status: measured_from_cad, source: s2}}, position: opposite short end, cable_exit: lengthwise}], options: [
-        {name: WCP-1538}], unknown: [center_of_mass], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
-        (2027-01-09). FIRST says V1 and V1.5 stay legal outside China (s6). Mount against a metal tube or plate as a heatsink, status
-        lights facing out and visible, never fully enclosed, never facing the floor (s3). Port layout and power options: s4. CAD measured:
-        s2. Needs a printed cradle or tie slots plus cable space at BOTH short ends.'}, {id: vivid.radio-v2, category: electrical, name: Robot
-        Radio V2, manufacturer: Vivid Technologies, product_url: 'https://wcproducts.com/products/frc-radio-v2', sources: {s1: {url: 'https://docs.wcproducts.com/welcome/frc-build-system/electronics-and-pneumatics/miscellaneous',
+              unit: mm, status: measured_from_cad, source: s2}}, position: opposite short end, cable_exit: lengthwise}, {name: rio,
+          kind: rj45, values: {offset_y: {value: 1.7, unit: mm, status: measured_from_cad, source: s2, note: the jacks of end B are
+                one block from -22.0 to 9.6 mm; RIO is the half beside the power terminal (s4)}, offset_z: {value: 12.6, unit: mm, status: measured_from_cad,
+              source: s2}, socket_width: {value: 15.8, unit: mm, status: measured_from_cad, source: s2, note: half of the block}, socket_height: {
+              value: 12.6, unit: mm, status: measured_from_cad, source: s2}}, position: 'end B, in the middle: AUX2, RIO, 12 V from
+            -Y to +Y', cable_exit: lengthwise}, {name: power_in, kind: lever_terminal, values: {offset_y: {value: 13.8, unit: mm, status: measured_from_cad,
+              source: s2}, offset_z: {value: 10.6, unit: mm, status: measured_from_cad, source: s2}, socket_width: {value: 7.7, unit: mm,
+              status: measured_from_cad, source: s2}, socket_height: {value: 8.6, unit: mm, status: measured_from_cad, source: s2}},
+          position: 'end B, beside RIO. The minus wire is on the RIO side (s4)', cable_exit: lengthwise}], options: [{name: WCP-1538}],
+      unknown: [center_of_mass], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). FIRST
+        says V1 and V1.5 stay legal outside China (s6). Mount against a metal tube or plate as a heatsink, status lights facing out
+        and visible, never fully enclosed, never facing the floor (s3). Port layout and power options: s4. CAD measured: s2. Needs a
+        printed cradle or tie slots plus cable space at BOTH short ends.'}, {id: vivid.radio-v2, category: electrical, name: Robot Radio
+        V2, manufacturer: Vivid Technologies, product_url: 'https://wcproducts.com/products/frc-radio-v2', sources: {s1: {url: 'https://docs.wcproducts.com/welcome/frc-build-system/electronics-and-pneumatics/miscellaneous',
           kind: third_party, retrieved: 2026-12-25}, s2: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2',
           kind: third_party, retrieved: 2026-12-25}}, values: {supply_voltage_min: {value: 4.5, unit: V, status: provisional, source: s1},
         supply_voltage_max: {value: 60, unit: V, status: provisional, source: s1}}, interfaces: [{name: tie_notches, kind: strap_notch,
@@ -470,11 +478,14 @@
               source: cadb, note: 'from the box centre, X away from the connector, seen from the lid. The line through the holes is
                 tilted, not parallel to an edge. From the SDS MK4i file; the spacing agrees with the CTRE drawing'}}, count: 2, hole: 3-48
             screw}, {name: locating_pin, kind: pin, values: {diameter: {value: 0.07, unit: in, status: manufacturer_verified, source: s1},
-            position_x: {value: -2.53, unit: mm, status: measured_from_cad, source: cadb}}, count: 1}], options: [{key: standard, part_number: 19-676768,
-          price_usd: 73.49, note: no wires}, {key: wired, part_number: 22-676768, price_usd: 94.49}, {key: Molex SL, part_number: 26-676768,
-          price_usd: 99.79}], unknown: [height, mass, public_step_link, price], notes: '2027 legality PROVISIONAL until the game manual
-        is published at Kickoff (2027-01-09). Used on the SDS MK4i for absolute steering angle. CAN device in the CTRE ecosystem. If
-        the team prefers no CTRE devices, SDS also lists Thrifty and Redux magnetic encoders.'}, {id: ctre.canrange, category: sensor,
+            position_x: {value: -2.53, unit: mm, status: measured_from_cad, source: cadb}}, count: 1}, {name: leads, kind: soldered_wires,
+          values: {wires: {value: '2 x CAN H, 2 x CAN L, V+ and ground', unit: text, status: manufacturer_verified, source: s1, note: 'page
+                10: soldered to the board, two CAN pairs so that the bus passes through'}}, position: 'the middle of the straight edge,
+            which is our -X end (pages 10 and 22)', cable_exit: -X}], options: [{key: standard, part_number: 19-676768, price_usd: 73.49,
+          note: no wires}, {key: wired, part_number: 22-676768, price_usd: 94.49}, {key: Molex SL, part_number: 26-676768, price_usd: 99.79}],
+      unknown: [height, mass, public_step_link, price, height at which the wires leave], notes: '2027 legality PROVISIONAL until the
+        game manual is published at Kickoff (2027-01-09). Used on the SDS MK4i for absolute steering angle. CAN device in the CTRE ecosystem.
+        If the team prefers no CTRE devices, SDS also lists Thrifty and Redux magnetic encoders.'}, {id: ctre.canrange, category: sensor,
       name: CANrange distance sensor, manufacturer: CTR Electronics, datasheet_url: 'https://ctre.download/files/user-manual/CANrange%20User''s%20Guide.pdf',
       sources: {s1: {url: 'https://ctre.download/files/user-manual/CANrange%20User''s%20Guide.pdf', kind: manual, retrieved: 2026-12-25},
         can: {url: 'https://v6.docs.ctr-electronics.com/en/stable/docs/tuner/device-details-page.html', kind: manual, retrieved: 2026-12-25}},

@@ -21,16 +21,21 @@ crushed. The gussets and pan are riveted, and the tray is bolted to the pan.
 rail, into tee nuts in the boards. Take the screws out and each half slides straight off. Keep the inside of
 the rails free at ``bumper_screws``, and 2 in behind it for the screw and a hex key.
 
-**Adding to it.** The pan covers the underside of the rails and crossmembers, so a nut does not go there. Use
-``rivet(...)`` on a rail's top, or bolt through its sides. A rivet nut (``near_wall=True, into="rivet_nut"``)
-also works, if the part is mounted with the small gap that ``fasten`` asks for.
+**Adding to it.** ``print(drive.describe())``, or ``frc-cad inspect`` on the design, lists every face to mount
+on, where it is, and which stretches of it are free. ``drive.free("left_top")`` gives those stretches to a
+design. Holes elsewhere would meet a module screw, a sleeve or a gusset rivet.
+
+The pan covers the underside of the rails and crossmembers, so a nut does not go there. Use ``rivet(...)`` on
+a rail's top, or bolt through its sides. A rivet nut (``near_wall=True, into="rivet_nut"``) also works, if the
+part is mounted with the small gap that ``fasten`` asks for.
 
 **Wiring it.** ``drive.circuits("drive")`` gives the eight motor circuits for ``Design(circuits=...)``, where
 "drive" is the name of the node you added it as. ``fl_drive_leads`` and so on are where the leads leave each
 controller that sits on its motor.
 
 **Exposed interfaces.** ``front_top``, ``front_outside`` and ``front_inside`` for the front rail, and the same
-for ``back``, ``left`` and ``right``; ``crossmember_front_top`` and ``crossmember_back_top``; ``pan_top``;
+for ``back``, ``left`` and ``right``; ``crossmember_front_top``, ``crossmember_front_inside`` (towards the
+battery) and ``crossmember_front_outside``, and the same for ``crossmember_back``; ``pan_top``;
 ``fl_axis``, ``fr_axis``, ``bl_axis`` and ``br_axis`` (the steering axes); ``battery_terminals``; and
 ``area_<name>`` for the middle of each free area of the pan. X of a rail face runs from the rail's start.
 """
@@ -47,7 +52,8 @@ from frccad.catalog.registry import component
 from frccad.core.assembly import Assembly, Node
 from frccad.core.features import Through
 from frccad.core.frames import Frame, Vec3
-from frccad.core.interfaces import Hole, HolePattern
+from frccad.core.geometry import mesh
+from frccad.core.interfaces import Face, Hole, HolePattern
 from frccad.core.part import Origin
 from frccad.generators.bumpers import BumperRules, bumpers
 from frccad.generators.fastening import fasten, rivet
@@ -123,6 +129,90 @@ class SwerveDrivetrain(Assembly):
         return made
 
     @property
+    def faces(self) -> list[str]:
+        """The exposed faces of the rails and crossmembers, to mount other mechanisms on."""
+        return [n for n, ref in self.exposed.items() if isinstance(ref.node.item, RectTube)]
+
+    def free(
+        self, face: str, *, above: float = inch(1), inside: float = inch(0.5)
+    ) -> list[tuple[float, float]]:
+        """The stretches of an exposed face with nothing on them or behind them, in mm along its X axis.
+
+            low, high = drive.free("left_top")[0]
+            robot.mount(bracket["bottom"], drive_node["left_top"].shifted(x=(low + high) / 2))
+
+        ``above`` is the height over the face that must be clear, and ``inside`` the depth under it, near the
+        middle of the tube: 1/2 in does for a rivet, and a bolt through the tube needs all of its width. Only
+        the parts of this drivetrain are looked at, each as a box, and stretches under 1 in are left out.
+        """
+        if face not in self.faces:
+            raise ValueError(f"{face!r} is not a face of the frame; it has: {', '.join(self.faces)}")
+        ref = self.exposed[face]
+        here, length, width = self._face(face)
+        taken = []
+        for part in self.parts():
+            if part.path == ref.node.name:
+                continue
+            points = here.inverse().points(part.frame.points(mesh(part.part).vertices))
+            low, high = points.min(axis=0), points.max(axis=0)
+            on_it = low[2] < above and high[2] > TOUCHING and _crosses(low[1], high[1], width / 2)
+            in_it = low[2] < -TOUCHING and high[2] > -inside and _crosses(low[1], high[1], TUBE[0] / 2)
+            if on_it or in_it:
+                taken.append((low[0], high[0]))
+        for screw in self.bumper_screws:  # which also have to come out
+            x, _, z = here.inverse().point(screw)
+            if 0 <= z < inch(0.5):
+                taken.append((x - BESIDE_BOLT, x + BESIDE_BOLT))
+        out, start = [], 0.0
+        for low, high in [*sorted(taken), (length, length)]:
+            if min(low, length) - start >= inch(1):
+                out.append((float(start), float(min(low, length))))
+            start = max(start, high)
+        return out
+
+    def _face(self, name: str) -> tuple[Frame, float, float]:
+        """Where an exposed face of a tube starts, and its length and width."""
+        ref = self.exposed[name]
+        spec = ref.interface.spec
+        assert isinstance(spec, Face)
+        assert spec.size_x is not None
+        assert spec.size_y is not None
+        return self.locate(ref.node) @ ref.frame, spec.size_x, spec.size_y
+
+    def describe(self) -> str:
+        """Where to mount other mechanisms, and what to keep clear of. Inches, in drivetrain coordinates."""
+        lines = [
+            f"Frame {_inches(self.length, self.width)}. All sizes are in inches. Front is +X, left is +Y, "
+            "and z=0 is the floor.",
+            "Faces to mount on, by the name they are exposed as. Free stretches are measured along the face,",
+            "from where it starts, for .shifted(x=...). They have 1 in of room above and 1/2 in in the tube.",
+        ]
+        for name in self.faces:
+            here, length, _ = self._face(name)
+            free = ", ".join(f"{to_inch(a):.2f} to {to_inch(b):.2f}" for a, b in self.free(name))
+            lines.append(
+                f"  {name}: starts at ({_inches(*here.origin, by=', ')}), runs {_way(here.x_axis)} for "
+                f"{to_inch(length):.2f}, looks {_way(here.z_axis)}. Free: {free or 'nowhere'}"
+            )
+        lines.append("Free belly pan, for things that stand on it:")
+        for name, area in self.areas.items():
+            size, middle = _inches(*area.size), _inches(*area.centre, by=", ")
+            lines.append(f"  area_{name}: {size} around ({middle})")
+        module = max(p.frame.point(p.part.bounds()[1])[2] for p in self.parts() if p.path.startswith("fl/"))
+        cell = self.locate(self.nodes["battery"]) @ self.nodes["battery"].item.interface("removal").frame
+        lines += [
+            "Keep clear:",
+            f"  the modules, which fill each corner up to z = {to_inch(module):.2f}",
+            f"  the way out for the battery: straight up from z = {to_inch(cell.origin[2]):.2f} at "
+            f"({_inches(*cell.origin[:2], by=', ')})",
+            "  the underside of the tubes, which the belly pan covers",
+        ]
+        if self.bumper_screws:
+            places = "; ".join(f"({_inches(*p, by=', ')})" for p in self.bumper_screws)
+            lines.append(f"  {to_inch(BEHIND_BOLT):g} in behind each bumper screw, to take it out: {places}")
+        return "\n".join(lines)
+
+    @property
     def wheel_contacts(self) -> list[tuple[float, float]]:
         """Where the wheels touch the floor, for ``calc.stability``."""
         x, y = self.wheelbase / 2, self.track / 2
@@ -146,6 +236,23 @@ class SwerveDrivetrain(Assembly):
     def ground_clearance(self) -> float:
         """Free height above the floor under everything but the wheels. :attr:`lowest` names what sets it."""
         return self.lowest[1]
+
+
+TOUCHING = 0.05  # mm: parts that only meet a face are not in its way
+
+
+def _crosses(low: float, high: float, half: float) -> bool:
+    return bool(low < half - TOUCHING and high > TOUCHING - half)
+
+
+def _inches(*sizes: float, by: str = " x ") -> str:
+    return by.join(f"{to_inch(s) + 0.0:.2f}" for s in sizes)
+
+
+def _way(axis: Vec3) -> str:
+    """The main direction of an axis, such as +X."""
+    i = max(range(3), key=lambda k: abs(axis[k]))
+    return ("-" if axis[i] < 0 else "+") + "XYZ"[i]
 
 
 def swerve_drivetrain(
@@ -198,12 +305,13 @@ def swerve_drivetrain(
         at = Frame.at(sx * unit.wheelbase / 2, sy * unit.track / 2).turned(turn)
         modules[corner] = unit.add(item, corner, at=at)
         unit.expose(f"{corner}_axis", modules[corner]["axis"])
+        item.expose("encoder_leads", item.nodes["encoder"]["leads"])
+        unit.expose(f"{corner}_encoder_leads", modules[corner]["encoder_leads"])
         for job in ("drive", "steer"):
             motor_node = item.nodes[job]
             if isinstance(motor_node.item, Assembly) and "leads" in motor_node.item.exposed:
                 item.expose(f"{job}_leads", motor_node["leads"])
                 unit.expose(f"{corner}_{job}_leads", modules[corner][f"{job}_leads"])
-    unit.notes.extend(dict.fromkeys(note for m in modules.values() for note in _notes(m)))
 
     rails = _rails(unit, modules, layout, wall)
     cross = _crossmembers(unit, rails, layout, wall)
@@ -216,13 +324,14 @@ def swerve_drivetrain(
         assert isinstance(bolt, Screw)
         heads = Washer(thread=BOLT).thickness + bolt.head_height
     unit.areas = layout.areas(held, heads)
+    unit.notes += [
+        "Rivet holes allow less error than a drill guide has: clamp the gusset or the pan on, and drill "
+        "through its holes. Do the same for the holes of the battery tray.",
+        "Put the screws in the battery tray before the battery, because it covers their heads.",
+    ]
     for area, a in unit.areas.items():
         unit.expose(f"area_{area}", pan["top"].shifted(*a.centre))
     return unit
-
-
-def _notes(node: Node) -> list[str]:
-    return node.item.notes if isinstance(node.item, Assembly) else []
 
 
 class _Layout:
@@ -368,6 +477,11 @@ def _crossmembers(unit: Assembly, rails: dict[str, Node], layout: _Layout, wall:
         tube = RectTube(length=2 * y, width=TUBE[0], height=TUBE[1], wall=wall, name=f"{name} crossmember")
         node = out[name] = unit.add(tube, f"crossmember_{name}", at=Frame.looking((x, y, z), "+Z", "-Y"))
         unit.expose(f"crossmember_{name}_top", node["top"])
+        for face in ("left", "right"):
+            ahead = (unit.locate(node) @ tube.interface(face).frame).z_axis[0] > 0
+            unit.expose(
+                f"crossmember_{name}_{'inside' if ahead == (name == 'back') else 'outside'}", node[face]
+            )
         for side, sign in (("left", 1), ("right", -1)):
             rail = rails[side]
             # The gusset's crossing point is on the rail's centreline; its stem lies on the crossmember.
@@ -530,7 +644,6 @@ def _bumpers(
         bolt_height=height,
     )  # fmt: skip
     node = unit.add(pair, "bumpers", at=Frame.identity())
-    unit.notes.extend(pair.notes)
     unit.bumper_screws = tuple(_bumper_screw(unit, rails, node, name) for name in pair.exposed)
 
 

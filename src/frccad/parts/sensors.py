@@ -28,6 +28,7 @@ from frccad.parts.electrical import (
     Device,
     FromMakersFile,
     bend_radius_min,
+    interface_record,
     interface_value,
     screw_for,
     socket_size,
@@ -174,6 +175,15 @@ class CANcoder(Device):
         if self.included_in:
             return Sourced.calculated(0.0, f"already counted in the mass of {self.included_in}")
         return super().mass()
+
+    def ports(self) -> Iterable[Interface]:
+        """Its wires are soldered on. Two CAN pairs and the power leave the middle of the straight edge."""
+        length, _, height = self.size()
+        wires = str(interface_record(self.component, "leads").values["wires"].value)
+        high = self._or_guess(
+            Sourced.unknown(), height / 2, "how high its wires leave (drawn at half height)"
+        )
+        yield self._port("leads", (-length / 2, 0, high), "-X", wires, wire_awg=CONTROL_WIRE_AWG)
 
     def interfaces(self) -> Mapping[str, Interface]:
         out = dict(super().interfaces())

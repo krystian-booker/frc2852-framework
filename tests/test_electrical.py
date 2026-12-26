@@ -110,6 +110,17 @@ def test_screw_for_a_hole(hole, screw):
     assert screw_for(hole) == screw
 
 
+def test_the_signal_light_fills_its_hole_and_is_wired_from_below():
+    """The data sheet: 48 mm above the panel, and 33 mm below it with the terminal block."""
+    light = SignalLight()
+    box = light.shape().bounding_box()
+    assert (box.min.Z, box.max.Z) == pytest.approx((-33, 48))
+    assert light.shape().is_inside((10, 0, -5))
+    assert not light.shape().is_inside((11.25, 0, -5))  # it goes through a 22.5 mm hole
+    assert light.interface("terminals").frame.origin == pytest.approx((0, 0, -33))
+    assert "drawn" in light.guesses()[0]
+
+
 def test_unknown_sizes_are_asked_for():
     assert SignalLight().shape().is_valid
     assert SignalLight(diameter=70, height=100).shape().bounding_box().size.X == pytest.approx(70)
@@ -193,6 +204,52 @@ def test_bundles_and_thicker_wire_are_wider():
     assert limits == sorted(limits)
     with pytest.raises(ValueError, match="at least two points"):
         Wire(gauge_awg=18, path=((0, 0, 0),))
+
+
+NETWORK = "c2g.cat6-slim-patch-cable"
+
+
+def test_a_ready_made_cable_brings_its_own_size_and_bend():
+    """C2G: 3.8 mm outside and four times that, 15.2 mm, to the inside of the bend."""
+    net = Wire(ready_made=NETWORK, path=((0, 0, 0), (200, 0, 0), (200, 150, 0)))
+    assert net.diameter == pytest.approx(3.8)
+    assert net.radius_wanted == net.smallest_bend.value == pytest.approx(15.2)
+    assert net.shape().bounding_box().size.Z == pytest.approx(3.8, abs=0.01)
+    assert "wire" not in net.description
+    assert net.mass().value is None  # nobody publishes it, so it is not taken for nothing
+
+
+def test_a_ready_made_cable_is_the_shortest_that_reaches():
+    def number(run: float) -> str | None:
+        return Wire(ready_made=NETWORK, path=((0, 0, 0), (run, 0, 0))).part_number
+
+    assert [number(run) for run in (290, 310, 600, 601)] == ["CG01098", "CG01099", "CG01100", "CG01102"]
+    with pytest.raises(ValueError, match="longest listed"):
+        number(4000)
+
+
+@pytest.mark.parametrize(
+    ("asked", "message"),
+    [
+        ({}, "either gauge_awg"),
+        ({"gauge_awg": 22, "ready_made": NETWORK}, "either gauge_awg"),
+        ({"ready_made": NETWORK, "conductors": 2}, "by itself"),
+    ],
+)
+def test_a_wire_is_one_kind_of_thing(asked, message):
+    with pytest.raises(ValueError, match=message):
+        Wire(path=((0, 0, 0), (100, 0, 0)), **asked)
+
+
+def test_the_radio_has_its_rio_socket_beside_the_power_terminal():
+    """The maker's photo of end B shows AUX2, RIO and 12 V in a row, so RIO is the middle one."""
+    radio = Radio()
+    y = {name: radio.interface(name).frame.origin[1] for name in ("ports_end_b", "rio", "power_in")}
+    assert y["rio"] == pytest.approx(1.7)
+    assert y["power_in"] == pytest.approx(13.8)
+    ends = {name: radio.interface(name).frame for name in y}
+    assert len({f.origin[0] for f in ends.values()}) == 1
+    assert all(f.z_axis == pytest.approx((1, 0, 0)) for f in ends.values())
 
 
 # Battery -------------------------------------------------------------------------------------------------
