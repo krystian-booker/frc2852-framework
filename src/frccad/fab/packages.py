@@ -24,7 +24,8 @@ picture, and what the design says to whoever builds it, such as how long to cut 
 goes in each hole, and which holes are drilled through another part.
 
 A package is written again only when the part, the team profile, the catalog or this code has changed. A
-changed part gets the next revision letter, and files of the old revision are removed.
+changed part gets the next revision letter, and files of the old revision are removed. Packages of parts that
+the design no longer has are moved to ``OLD-DO-NOT-MAKE``.
 
 A mirrored part gets a package of its own, with ``-M`` after the id of the part it mirrors. Printed parts get
 none, because there is nothing to cut: ``frc-cad export --to stl`` writes them.
@@ -33,6 +34,7 @@ none, because there is nothing to cut: ``frc-cad export --to stl`` writes them.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import pickle
 import re
@@ -148,6 +150,8 @@ def part_package(
     name = name or part.name or part.description
     label = part.part_id or _slug(part.description)
     home = folder / _slug(label)
+    if not home.exists() and (folder / ASIDE / home.name).exists():
+        (folder / ASIDE / home.name).rename(home)
     digest = _digest(part, name, quantity, team, style, base_url, pictures, about)
     old = _read(home / MANIFEST)
     if not force and old.get("digest") == digest and all((home / f).exists() for f in old["files"]):
@@ -223,6 +227,10 @@ def part_packages(
             out.append(result)
         else:
             refuse(part, result)
+    if old := _set_aside(
+        folder, {_clean(_label(j.part)) for j in jobs if j.part.origin is not Origin.PRINTED}
+    ):
+        told(f"moved to {ASIDE}, because the design no longer has these parts: {', '.join(old)}")
     entries = [
         Entry(j.part, j.quantity, j.about.use if j.about else None, j.picture)
         for j in jobs if _label(j.part) not in failed
@@ -281,7 +289,21 @@ def _jobs(ctx: Context, folder: Path, settings: str) -> tuple[list[_Job], dict[s
     return list(jobs.values()), failed, without
 
 
+ASIDE = "OLD-DO-NOT-MAKE"
 ESTIMATE = "Its size is an estimate, so it has no job card. Settle the size in the design first"
+
+
+def _set_aside(folder: Path, wanted: set[str]) -> list[str]:
+    """Move the packages of parts that the design no longer has, so that nobody makes them.
+
+    They are kept, because a part that comes back goes on with its next revision letter.
+    """
+    old = [f for f in folder.iterdir() if (f / MANIFEST).is_file() and f.name not in wanted]
+    for home in old:
+        (folder / ASIDE).mkdir(exist_ok=True)
+        names = (home.name + "-old" * n for n in itertools.count())  # nothing there is ever written over
+        home.rename(next(to for name in names if not (to := folder / ASIDE / name).exists()))
+    return sorted(home.name for home in old)
 
 
 def _forget(home: Path) -> None:

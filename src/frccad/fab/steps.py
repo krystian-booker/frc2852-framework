@@ -24,7 +24,7 @@ from frccad.checks.manufacturing import (
 )
 from frccad.core.features import MadePart
 from frccad.fab.drawings import miter_words, stock_lines
-from frccad.fab.fits import PartUse, Through, tags_of
+from frccad.fab.fits import PartUse, Seat, Through, tags_of
 from frccad.fab.fixtures import MiterGuide
 from frccad.fab.guides import DrillGuide, PlateGuide, Setup, Station, TubeGuide
 from frccad.fab.planning import drilled_by, far_wall_error, not_drilled, place_error, work_depth
@@ -158,12 +158,13 @@ class DrilledThrough:
     """Holes that get their place from another part, because no guide is good enough for their screws."""
 
     rule: Through
-    places: list[tuple[HoleRow, list[HoleRow]]]  # each time: a hole that is there, and those drilled then
+    # Each time: a hole that is there, those drilled then, and how the other part lies
+    places: list[tuple[HoleRow, list[HoleRow], Seat]]
 
     @property
     def later(self) -> list[str]:
         """The labels of the holes that no guide drills."""
-        return [r.tag for _, rows in self.places for r in rows]
+        return [r.tag for _, rows, _ in self.places for r in rows]
 
 
 def drilled_through(part: MadePart, use: PartUse | None, team: TeamProfile) -> list[DrilledThrough]:
@@ -185,11 +186,12 @@ def drilled_through(part: MadePart, use: PartUse | None, team: TeamProfile) -> l
     out = []
     for t, groups in plan:
         places = []
-        for tags in groups:
+        seats = t.seats or [Seat()] * len(groups)
+        for tags, seat in zip(groups, seats, strict=True):
             rest = [of[x] for x in tags if x not in done]
             done |= set(tags)
             if rest:
-                places.append((of[tags[0]], rest))
+                places.append((of[tags[0]], rest, seat))
         if places:
             out.append(DrilledThrough(t, places))
     return out
@@ -202,7 +204,7 @@ def _pins(through: Sequence[DrilledThrough], by_hand: set[str]) -> dict[str, flo
     """
     out: dict[str, float] = {}
     for x in through:
-        for first, _ in x.places:
+        for first, _, _ in x.places:
             if x.rule.then == "open" and x.rule.hole and first.tag in by_hand:
                 out[first.tag] = min(x.rule.hole, out.get(first.tag, x.rule.hole))
     return out
@@ -592,14 +594,11 @@ def _through(part: MadePart, x: DrilledThrough) -> Step:
     if x.rule.then == "pen":
         return _with_a_pen(part, x)
     other, verb = x.rule.other, "mark" if x.rule.then == "mark" else "drill"
-    where = []
-    for first, rest in x.places:
-        far = max(rest, key=lambda r: math.hypot(r.from_end - first.from_end, r.from_edge - first.from_edge))
-        where.append(
-            f"Pin it at {first.tag}. Turn it until its hole for {far.tag} is {_place(part, far)}. Clamp it, "
-            f"and {verb} {tag_list([r.tag for r in rest])}."
-        )
-    how = "; ".join(dict.fromkeys(r.action for _, rest in x.places for r in rest))
+    where = [
+        f"{_lay(part, seat, first, rest, 'Pin it')} Clamp it, and {verb} {tag_list([r.tag for r in rest])}."
+        for first, rest, seat in x.places
+    ]
+    how = "; ".join(dict.fromkeys(r.action for _, rest, _ in x.places for r in rest))
     words = f"You need {other} for this, with its holes finished. "
     if x.rule.then == "mark":
         words += (
@@ -611,12 +610,40 @@ def _through(part: MadePart, x: DrilledThrough) -> Step:
     else:
         words += f"Its holes guide the drill: {how}. "
         words += "Put a loose screw or rivet in each new hole before you drill the next. "
-    if any(first.hole.hole.thread for first, _ in x.places):
+    if any(first.hole.hole.thread for first, _, _ in x.places):
         words += "To pin it, tap the hole that is here already, and put a screw through it into the thread. "
     else:
         words += "To pin it, put the shank of the drill through its hole and the hole that is here already. "
     verb = "Mark the holes of" if x.rule.then == "mark" else "Drill through"
     return Step(f"{verb} {_short_name(other)}", words + _each(where))
+
+
+def _lay(part: MadePart, seat: Seat, first: HoleRow, rest: Sequence[HoleRow], pin: str) -> str:
+    """How the other part goes on: which side is up, the hole for the pin, one to turn it by, one to check."""
+
+    def apart(a: HoleRow, b: HoleRow) -> tuple[float, float]:
+        return b.from_end - a.from_end, b.from_edge - a.from_edge
+
+    theirs = {r.tag: tag for i, tag in seat.tags for r in (first, *rest) if r.is_for(part, part.holes[i])}
+    far = max(rest, key=lambda r: math.hypot(*apart(first, r)))
+    (ax, ay), long = apart(first, far), math.hypot(*apart(first, far))
+    side = f"Lay it on the {first.face.upper()} FACE with {seat.side}. " if seat.side else ""
+    at = f" with its hole {theirs[first.tag]}" if first.tag in theirs else ""
+    mine = f"its hole {theirs[far.tag]}, for {far.tag}," if far.tag in theirs else f"its hole for {far.tag}"
+    words = f"{side}{pin} at {first.tag}{at}. Turn it until {mine} is {_place(part, far)}."
+
+    def off_line(r: HoleRow) -> float:
+        bx, by = apart(first, r)
+        return abs(ax * by - ay * bx) / long
+
+    if long and (more := [r for r in rest if off_line(r) > 3]):
+        third = max(more, key=off_line)
+        whose = f"its hole {theirs[third.tag]}" if third.tag in theirs else "its next hole"
+        words += (
+            f" Before you go on, measure {whose}, for {third.tag}: it must be {_place(part, third)}. If "
+            "it is not, the part is the wrong way round."
+        )
+    return words
 
 
 def _each(where: Sequence[str]) -> str:
@@ -631,14 +658,12 @@ def _fits(rule: Through) -> str:
 
 def _with_a_pen(part: MadePart, x: DrilledThrough) -> Step:
     """Take the holes over from something that must never lie under a drill."""
-    where = []
-    for first, rest in x.places:
-        far = max(rest, key=lambda r: math.hypot(r.from_end - first.from_end, r.from_edge - first.from_edge))
-        where.append(
-            f"Put a loose screw through its hole into {first.tag}. Turn it until its hole for {far.tag} is "
-            f"{_place(part, far)}. Hold it still and mark {tag_list([r.tag for r in rest])}."
-        )
-    how = "; ".join(dict.fromkeys(r.action for _, rest in x.places for r in rest))
+    where = [
+        f"{_lay(part, seat, first, rest, 'Put a loose screw through it')} Hold it still and mark "
+        f"{tag_list([r.tag for r in rest])}."
+        for first, rest, seat in x.places
+    ]
+    how = "; ".join(dict.fromkeys(r.action for _, rest, _ in x.places for r in rest))
     name = _short_name(x.rule.other)
     words = (
         f"You need {x.rule.other} for this. Never drill through it: the drill would cut its holes larger, "

@@ -1801,7 +1801,8 @@ Dimensioned shop drawings, one PDF per made part.
 What each made part is for on the robot: where it goes, and what goes into each of its holes.
 
 - `HoleUse(words, within=)`: One hole of a part.
-- `Through(how, other, groups, then=, hole=)`: Holes that are drilled through another part, or tried on it, as indexes into `part.holes`.
+- `Seat(side=, tags=)`: How a part with a card of its own lies on this one.
+- `Through(how, other, groups, then=, hole=, seats=)`: Holes that are drilled through another part, or tried on it, as indexes into `part.holes`.
 - `Marked(words, hole)`: Holes that the drawing does not have, because only the part that goes in there shows where they are.
 - `tags_of(part, rows, holes)`: The labels in the hole table of `part`, for indexes into its holes, in the order of the table.
 - `part_key(part)`: Equal for parts that are one package.

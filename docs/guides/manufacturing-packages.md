@@ -74,7 +74,9 @@ Some rules for the parts:
 Calling it again is quick when nothing changed. When the part changes, the revision letter goes up, the old
 files are replaced, and files that you added yourself are left alone. A guide that fails its own checks is never
 written: a note says which check, and the card tells the student to mark those holes by hand. If the part itself
-has a fault, the card says "Do not make this part yet" at the top.
+has a fault, the card says "Do not make this part yet" at the top. Packages of parts that
+the design no longer has are moved to `OLD-DO-NOT-MAKE`. Give each part a number that it keeps: when numbers move from
+one part to another, printed cards in the shop become wrong.
 
 The QR code holds a relative path unless you pass `base_url="https://..."`. A phone can show a relative path but
 cannot open it.

@@ -23,7 +23,7 @@ from test_winch import between_plates
 from frccad.checks.context import Context
 from frccad.checks.findings import Severity
 from frccad.core.assembly import Assembly
-from frccad.core.features import Process, made
+from frccad.core.features import MadePart, Process, made
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole
 from frccad.core.part import LOD, Mirrored, Origin
@@ -34,17 +34,16 @@ from frccad.fab import (
     check_guides,
     drawing,
     drill_guides,
-    hole_table,
     paper_template,
     part_package,
     part_packages,
 )
 from frccad.fab import packages as packages_module
-from frccad.fab.fits import HoleUse, PartUse, Through, find_uses, keeps_drills_away
+from frccad.fab.fits import HoleUse, PartUse, Through, called, find_uses, keeps_drills_away, part_key, whole
 from frccad.fab.guides import PlateGuide
 from frccad.fab.packages import PackagesError, next_letter, on_short_stock
 from frccad.fab.sheets import Sheet, spread, wrap
-from frccad.fab.shop import bushing_choices, datum, is_shaped, place_list, tag_list
+from frccad.fab.shop import bushing_choices, datum, hole_table, is_shaped, place_list, tag_list
 from frccad.fab.steps import plan_work
 from frccad.fab.templates import AIR, TILE, _cuts, _marks, has_template, pieces
 from frccad.generators.fastening import fasten, mount_and_fasten
@@ -708,6 +707,26 @@ def lid():
         del sys.modules["lid_design"]
 
 
+def test_cards_of_parts_that_are_gone_are_moved_out_of_the_way(tmp_path: Path) -> None:
+    """The folder once kept the card of an axle whose number now belonged to a printed spacer."""
+    robot = bolted()
+    part_packages(robot, tmp_path, pictures=False)
+    note = tmp_path / "F-2" / "from-the-shop.txt"
+    note.write_text("keep me")
+    robot.find("top_plate").item.part_id = "F-9"
+    heard: list[str] = []
+    part_packages(robot, tmp_path, pictures=False, told=heard.append)
+    assert not (tmp_path / "F-2").exists()
+    old = tmp_path / "OLD-DO-NOT-MAKE" / "F-2"
+    assert {"F-2.pdf", "from-the-shop.txt"} <= {f.name for f in old.iterdir()}
+    assert any("no longer has these parts: F-2" in words for words in heard)
+    robot.find("top_plate").item.part_id = "F-2"  # it comes back, and is another plate now
+    robot.find("top_plate").item.drill("top", 0, inch(1), 5.0)
+    back = {p.folder.name: p.revision for p in part_packages(robot, tmp_path, pictures=False)}
+    assert back == {"F-1": "A", "F-2": "B"}
+    assert [f.name for f in (tmp_path / "OLD-DO-NOT-MAKE").iterdir()] == ["F-9"]
+
+
 def test_design_change_gets_a_new_revision_and_removes_old_guides(tmp_path: Path) -> None:
     make(small_tube(), tmp_path)
     note = tmp_path / "T-1" / "notes-from-the-shop.txt"
@@ -1094,7 +1113,8 @@ def test_the_plate_is_drilled_first_and_the_tube_through_it(tmp_path: Path) -> N
     rail, plate, *_ = part_packages(bolted(), tmp_path, pictures=False)
     card = words(rail.index)
     assert "Drill through F-2 Top" in card
-    assert "Pin it at A1. Turn it until its hole for A2 is 12.000 in (304.80 mm) from START" in card
+    assert "Lay it on the TOP FACE with its TOP FACE up. Pin it at A1 with its hole A1." in card
+    assert "Turn it until its hole A2, for A2, is 12.000 in (304.80 mm) from START" in card
     assert "Is the part that bolts on already drilled?" not in card
     assert card.count("Drill A1 with #9") == 2  # from the top and from the bottom, and never A2
     other = words(plate.index)
@@ -1288,3 +1308,43 @@ def test_a_part_that_no_other_process_can_read_is_made_here(tmp_path: Path) -> N
     bench.add(RectTube(length=120, part_id="Q-2"), "two", at=Frame.at(y=200))
     made = part_packages(bench, tmp_path, pictures=False, workers=2)
     assert [p.folder.name for p in made] == ["Q-1", "Q-2"]
+
+
+def _lands(here: MadePart, x: Through, there: MadePart) -> list[tuple[float, str]]:
+    """How far each hole of the other part is from its hole here, when it is laid on as the card says.
+
+    Works from the hole tables alone, as a student does: the first and the last hole of a group place it.
+    """
+    theirs = {r.tag: r for r in hole_table(there)}
+    out = []
+    for group, seat in zip(x.groups, x.seats, strict=True):
+        tags, flip = dict(seat.tags), -1 if "FACE down" in seat.side else 1
+        assert seat.side
+        assert set(group) <= set(tags), f"it is not said how {x.other} lies there"
+        mine = {i: next(r for r in hole_table(here) if r.is_for(here, here.holes[i])) for i in group}
+        a = {i: complex(mine[i].hole.x, mine[i].hole.y) for i in group}
+        b = {i: complex(theirs[tags[i]].hole.x, flip * theirs[tags[i]].hole.y) for i in a}
+        first = min(a, key=lambda i: mine[i].tag)
+        far = max(a, key=lambda i: abs(a[i] - a[first]))
+        turn = (a[far] - a[first]) / (b[far] - b[first])
+        out += [(abs(a[first] + turn * (b[i] - b[first]) - a[i]), mine[i].tag) for i in a]
+    return out
+
+
+@pytest.mark.parametrize("name", ["demo_intake", "demo_structure", "demo_elevator", "demo_linkage"])
+def test_a_part_laid_on_as_the_card_says_has_every_hole_where_it_belongs(name: str) -> None:
+    """Flipped, a gearbox plate still met two holes, and the other two were drilled in the wrong place."""
+    uses = find_uses(Context(load_design(name).assembly))
+    parts = {}
+    for p in load_design(name).assembly.parts():
+        if isinstance(part := whole(p.part), MadePart) and part.origin is not Origin.PRINTED:
+            parts[part_key(part)] = part
+    called_so = {called(part): part for part in parts.values()}
+    judged = 0
+    for key, use in uses.items():
+        for x in use.plan:
+            if x.how == "through" and x.other in called_so:
+                for off, tag in _lands(parts[key], x, called_so[x.other]):
+                    assert off < 0.2, f"{key[0]} {tag}: {x.other} is {off:.1f} mm away"
+                    judged += 1
+    assert judged >= 3

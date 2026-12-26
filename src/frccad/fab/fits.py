@@ -13,6 +13,7 @@ always the one that is easier to drill well: a bought part that has its holes, t
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
@@ -24,12 +25,12 @@ from frccad.checks.fastening import _Fastener, _Layer, _made, _study
 from frccad.checks.manufacturing import position_needed
 from frccad.core.assembly import Placed
 from frccad.core.features import MadePart, made
-from frccad.core.frames import Frame
+from frccad.core.frames import Frame, Vec3
 from frccad.core.part import Mirrored, Origin, Part
 from frccad.export.bom import hub_screws
 from frccad.export.step import shop_number
 from frccad.fab.order import PRESSED_IN, gripped, on_shaft, put_on
-from frccad.fab.shop import HoleRow
+from frccad.fab.shop import HoleRow, hole_table
 from frccad.parts.bearings import Bearing
 from frccad.parts.bought import BoughtPart
 from frccad.parts.fasteners import HARDWARE, BlindRivet
@@ -53,6 +54,14 @@ class HoleUse:
 
 
 @dataclass(frozen=True, slots=True)
+class Seat:
+    """How a part with a card of its own lies on this one. Flipped, it would show mirrored holes."""
+
+    side: str = ""  # such as "its TOP FACE up", when the face to drill here is up too
+    tags: tuple[tuple[int, str], ...] = ()  # for a hole here, its own label for the hole that goes on it
+
+
+@dataclass(frozen=True, slots=True)
 class Through:
     """Holes that are drilled through another part, or tried on it, as indexes into ``part.holes``."""
 
@@ -63,6 +72,7 @@ class Through:
     # may come near it, so its holes are marked with a pen and it is taken away.
     then: Literal["", "open", "mark", "pen"] = ""
     hole: float = 0.0  # mm: the size of its holes. 0 when nobody said
+    seats: tuple[Seat, ...] = ()  # one for each group; empty for a part that has no card of its own
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,24 +291,59 @@ def _plan(
     found: dict[tuple[str, str], list[tuple[int, ...]]] = {}
     sizes: dict[tuple[str, str], tuple[float, float]] = {}  # of the other part's holes, and of these
     away: set[str] = set()  # the parts that no drill may come near
+    seats: dict[tuple[str, str], list[Seat]] = defaultdict(list)
     for p in placed:
         groups: dict[tuple[str, str], set[int]] = defaultdict(set)
+        lies: dict[tuple[str, str], tuple[str, dict[int, str]]] = {}
         for i in range(len(base.holes)):
             for f in at_hole.get((p.path, i), []):
                 for how, m in _who_leads(p.path, _mates(f)):
                     groups[how, m.placed.path].add(i)
                     sizes[how, names[m.placed.path]] = m.diameter, base.holes[i].hole.diameter
                     away |= {names[m.placed.path]} if keeps_drills_away(m.placed.part) else set()
+                    if seat := _seat(p, i, f, m.placed):
+                        lies.setdefault((how, m.placed.path), (seat[0], {}))[1].setdefault(i, seat[1])
         for (how, path), holes in groups.items():
             known = found.setdefault((how, names[path]), [])
             if len(holes) > 1 and tuple(sorted(holes)) not in known:
                 known.append(tuple(sorted(holes)))
+                side, tags = lies.get((how, path), ("", {}))
+                seats[how, names[path]].append(Seat(side, tuple(sorted(tags.items()))))
     out = []
     for (how, other), times in sorted(found.items()):
         theirs, ours = sizes[how, other]
         if times:
-            out.append(Through(how, other, tuple(times), _then(how, theirs, ours, other in away), theirs))
+            then = _then(how, theirs, ours, other in away)
+            out.append(Through(how, other, tuple(times), then, theirs, tuple(seats[how, other])))
     return tuple(out)
+
+
+def _seat(here: Placed, i: int, f: _Fastener, there: Placed) -> tuple[str, str] | None:
+    """How a made part has to lie on the face that hole ``i`` is drilled from, and its hole that goes there.
+
+    On the robot it may be on the far side. Then it lies here with its other face up, and its holes still fit.
+    """
+    base = _made(there.part)
+    if base is None or whole(there.part).origin is Origin.PRINTED:
+        return None
+    mine = _shown(here, i)
+    index = next((n for n in range(len(base.holes)) if _on(there, base, n, f.placed.frame)), None)
+    if mine is None or index is None or (theirs := _shown(there, index)) is None:
+        return None
+    up = math.sumprod(mine[1], theirs[1]) > 0
+    return f"its {theirs[0].face.upper()} FACE {'up' if up else 'down'}", theirs[0].tag
+
+
+def _shown(p: Placed, index: int) -> tuple[HoleRow, Vec3] | None:
+    """The row of a hole on the card of its part, and which way the face that it is drilled from looks."""
+    base, card = _made(p.part), whole(p.part)
+    if base is None or not isinstance(card, MadePart):
+        return None
+    row = next((r for r in hole_table(card) if r.is_for(card, card.holes[index])), None)
+    if row is None:
+        return None
+    x, y, z = base.faces()[row.face].z_axis
+    return row, p.frame.direction((x, -y if isinstance(p.part, Mirrored) else y, z))
 
 
 def keeps_drills_away(part: Part) -> bool:
