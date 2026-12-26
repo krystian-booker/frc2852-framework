@@ -5,6 +5,9 @@
     lift = elevator(robot, width=inch(20), travel=1200, carried_kg=5, seconds=1.3)
     robot.mount(gripper["back"], lift.carriage["top_front"])      # it moves with the carriage
 
+The front of the carriage's two cross tubes, ``bottom_front`` and ``top_front``, is for what it carries. Leave
+room round the middle of the lower one, where the nuts of a chain tab stand out.
+
 ``stages=1`` slides the carriage straight in the fixed frame. ``stages=2`` puts a moving frame between them. A
 second chain on that frame then lifts the carriage as far again as the frame itself has gone, so one joint
 drives both: this is a cascade.
@@ -122,6 +125,7 @@ def stage(
     """A frame of 1x2 tube. ``crosses`` names each cross tube and gives the height of its middle.
 
     Each cross tube has a tapped REV plug in both ends. Three screws hold each plug, through the upright.
+    ``right_side`` and ``left_side`` are the outside faces of the uprights, with X up from their lower end.
     """
     frame = Stage(name, outside=outside, length=length)
     if frame.inside < inch(4):
@@ -144,6 +148,8 @@ def stage(
         _put(frame, node["end"], ends[1], x_to=(-1, 0, 0))
         _plugs(frame, node, frame.right, frame.left)
     frame.expose("foot", frame.right["start"].shifted(x=-y))
+    frame.expose("right_side", frame.right["left"])
+    frame.expose("left_side", frame.left["left"])
     return frame
 
 
@@ -406,6 +412,7 @@ def elevator(
     carried_kg: float,
     seconds: float,
     stages: int = 2,
+    legs: float = 0.0,
     motors: Sequence[str] | None = None,
     current_limit_a: float = 40,
     hold_unpowered: bool = False,
@@ -418,6 +425,9 @@ def elevator(
     ``width`` is over the outside of the fixed uprights and ``travel`` how far the carriage rises.
     ``carried_kg`` is everything that will be bolted to the carriage, with the game piece; the weight of the
     moving frames is worked out from their parts. ``seconds`` is the time wanted for the whole travel.
+    ``legs`` is how far the fixed uprights go on below the lowest cross tube, to bolt them to a robot frame by
+    their ``right_side`` and ``left_side``. Rollers run along their front and rear, so hold the top with props
+    on ``right_prop`` and ``left_prop``: the outside of the high side plates, with X forward.
     ``at`` is where the lower end of the fixed uprights stands. ``hold_unpowered`` adds a brake.
 
     ``current_limit_a`` decides how hard the chain is pulled when the elevator jams. At 80 A a NEO Vortex can
@@ -429,9 +439,9 @@ def elevator(
         raise ValueError(
             f"width={width:.0f} mm is too narrow for both chains: use {NARROWEST:.0f} mm or more"
         )
-    if travel <= 0 or carried_kg <= 0:
-        raise ValueError("travel and carried_kg must be more than zero")
-    made = _Layout(width=width, travel=travel, stages=stages)
+    if travel <= 0 or carried_kg <= 0 or legs < 0:
+        raise ValueError("travel and carried_kg must be more than zero, and legs not less")
+    made = _Layout(width=width, travel=travel, stages=stages, legs=legs)
     fixed, moving = made.fixed_frame(), made.moving_stages()
     weights = [_mass_kg(m) for m in moving]
     weights[-1] += carried_kg
@@ -465,6 +475,7 @@ class _Layout:
     width: float
     travel: float
     stages: int
+    legs: float
     wheel: Sprocket = field(
         default_factory=lambda: Sprocket(component_id="rev.25-sprocket", part_number=SPROCKET)
     )
@@ -501,7 +512,11 @@ class _Layout:
     @property
     def rest(self) -> float:
         """Height of the lowest moving stage above the fixed uprights' lower end, when down."""
-        return DEEP + REST
+        return self.legs + DEEP + REST
+
+    @property
+    def low_bar(self) -> float:
+        return self.legs + LOW_BAR
 
     @property
     def fixed_length(self) -> float:
@@ -552,7 +567,11 @@ class _Layout:
 
     def fixed_frame(self) -> Stage:
         frame = stage(
-            "fixed", outside=self.width, length=self.fixed_length, crosses={"base": DEEP / 2}, number="ELV-1"
+            "fixed",
+            outside=self.width,
+            length=self.fixed_length,
+            crosses={"base": self.legs + DEEP / 2},
+            number="ELV-1",
         )
         frame.expose("landing", frame.nodes["base"]["top"].shifted(x=frame.inside / 2))
         if self.stages > 1:
@@ -563,8 +582,11 @@ class _Layout:
             stop_pucks(frame, highest + PUCK_AT + puck, inward=True)
         else:
             stop_pucks(frame, highest + self.carriage_length + puck / 2, inward=True, over_end=True)
-        rear_bar(frame, "low_bar", LOW_BAR)
+        rear_bar(frame, "low_bar", self.low_bar)
         high = rear_bar(frame, "high_bar", self.high_bar)
+        for side, outer in (("right", "top"), ("left", "bottom")):
+            spot = frame.face(f"high_bar_{side}_plate", outer, (PROP_AT[0], 0, self.high_bar + PROP_AT[1]))
+            frame.expose(f"{side}_prop", spot)
         idler(
             frame, high, "right", self.loop, out=self.out, name="drive_idler", tags={"load"}
         )  # the checks follow torque only through what turns, so this sprocket stands for the load
@@ -622,6 +644,7 @@ class _Layout:
 
 PUCK_AT = CROSS_AT + inch(0.5) + 20.5  # above the screws of the lowest cross tube
 OVER_BAR = StopPuck().diameter + 2 * REST
+PROP_AT = (-55.0, -38.0)  # from the uprights' middle and the high bar's: clear of all screws on that plate
 LOW_BAR = PLATE_BELOW + 45.0  # its side plates end just above the screws of the fixed base tube
 TAB, LIFT_TAB = (
     8,
@@ -660,7 +683,7 @@ def _drive(
     ).best  # fmt: skip
     axis = fixed.nodes["drive_idler_shaft"]["axis"]
     line = fixed.locate(axis.node) @ axis.frame
-    x, y, _ = line.inverse().point((0, made.loop, GEARBOX_AT))
+    x, y, _ = line.inverse().point((0, made.loop, made.legs + GEARBOX_AT))
     peak = peak_torque_nm(best)
     links = select_drive(
         (x, y), (0.0, 0.0), ratio=1.0, torque_nm=peak, speed_rpm=2 * move.travel_deg / 6 / seconds,
@@ -676,15 +699,14 @@ def _drive(
 
     z = line.point((*drive.motor_at, 0.0))[2]
     bar, low = fixed.nodes["low_bar"], z - GEAR_PLATE[1]
-    tall = LOW_BAR + DEEP / 2 - low
+    tall = made.low_bar + DEEP / 2 - low
     plate = fixed.add(
         Plate(thickness=THICK, size=(GEAR_PLATE[0], tall), name="Gearbox plate", part_id="ELV-14"),
         "gearbox_plate",
     )
-    middle = (low + tall / 2 - LOW_BAR, LOW_BAR)
-    spot = fixed.face(bar, "right", (0, made.loop, LOW_BAR + middle[0]))
-    _put(fixed, plate["bottom"], spot, x_to=(0, 1, 0))
-    points = [(i * 45.0, j * inch(0.5) - middle[0]) for i in (-1, 1) for j in (-1, 1)]
+    middle = low + tall / 2
+    _put(fixed, plate["bottom"], fixed.face(bar, "right", (0, made.loop, middle)), x_to=(0, 1, 0))
+    points = [(i * 45.0, made.low_bar - middle + j * inch(0.5)) for i in (-1, 1) for j in (-1, 1)]
     fasten(fixed, plate["top"], [bar], points=points, crush="sleeve", reason="gearbox plate")
     first = drive.bolt_on(fixed, axis, plate["bottom"], middle=made.out, turn=0.0, name="drive")
     assert link.loop_teeth is not None

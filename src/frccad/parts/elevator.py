@@ -297,7 +297,7 @@ class ConnectingLink(BoughtPart):
         chain, w = component(CHAIN), self._width
         pitch, tall, thick = chain.get("pitch"), chain.get("plate_height"), chain.get("plate_thickness")
         inside = chain.get("width_between_inner_plates") + 2 * thick  # it straddles an inner link
-        body: Any = Pos(z=0) * Cylinder(chain.get("pin_diameter") / 2, w)
+        body: Any = Pos(0, 0, 0) * Cylinder(chain.get("pin_diameter") / 2, w)
         body += Pos(pitch, 0, 0) * Cylinder(chain.get("pin_diameter") / 2, w)
         for side in (-1, 1):
             z = side * (inside + thick) / 2
