@@ -15,7 +15,8 @@ import math
 from frccad.core.assembly import Assembly, Joint, Node
 from frccad.core.frames import Frame
 from frccad.design import Design
-from frccad.generators.fastening import fasten
+from frccad.generators.electronics import cradle
+from frccad.generators.fastening import fasten, mount_and_fasten
 from frccad.generators.linkage import (
     FourBar,
     Linkage,
@@ -30,6 +31,7 @@ from frccad.generators.pivots import stop_block
 from frccad.generators.structure import brace, gusset_joint
 from frccad.generators.winch import plan_winch
 from frccad.inventory import availability
+from frccad.parts.controllers import SparkMax
 from frccad.parts.stock import Plate, RectTube
 from frccad.rules.field import game_piece
 from frccad.rules.robot import Circuit
@@ -226,4 +228,10 @@ def winch(
         to=(straight_up, LEFT + travel - drawn_in),
         drawn_in=drawn_in,
     )
-    return Design(robot, circuits=[_circuit("winch_gearbox/motor")])
+    motor = "winch_gearbox/motor"
+    if f"{motor}/controller" in {p.path for p in robot.parts()}:
+        return Design(robot, circuits=[_circuit(motor)])  # a NEO Vortex carries its SPARK Flex
+    spark = robot.add(cradle(SparkMax()), "winch_spark")
+    outside = left["bottom"].shifted(y=45).turned(90)  # under the drum's shaft, with its nuts above the rail
+    mount_and_fasten(robot, spark["mount"], outside, washers="nut", reason="motor controller")
+    return Design(robot, circuits=[Circuit(feeds={"winch_spark/device": [motor]}, breaker_a=40, wire_awg=12)])
