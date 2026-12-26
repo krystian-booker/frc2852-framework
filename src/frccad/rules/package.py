@@ -7,7 +7,7 @@ season.limit("R104.perimeter_max").value   # mm
 
 from __future__ import annotations
 
-from functools import cache
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -125,14 +125,20 @@ def available_seasons() -> list[int]:
     return sorted(int(p.parent.name) for p in seasons_dir().glob("[0-9]*/season.yaml"))
 
 
-@cache
 def load_season(season: int | Path) -> Season:
-    """A season by year, or from a folder."""
+    """A season by year, or from a folder. The files are read each time, and worked out again when edited."""
     folder = season if isinstance(season, Path) else seasons_dir() / str(season)
     if not (folder / "season.yaml").exists():
         known = ", ".join(map(str, available_seasons()))
         raise FileNotFoundError(f"no season package at {folder}; there are packages for: {known}")
-    return parse_season({p.name: p.read_text() for p in sorted(folder.glob("*.yaml"))}, str(folder))
+    return _parsed(
+        tuple((p.name, p.read_text(encoding="utf-8")) for p in sorted(folder.glob("*.yaml"))), str(folder)
+    )
+
+
+@lru_cache(maxsize=16)
+def _parsed(files: tuple[tuple[str, str], ...], origin: str) -> Season:
+    return parse_season(dict(files), origin)
 
 
 def parse_season(files: dict[str, str], origin: str) -> Season:
@@ -156,9 +162,19 @@ def parse_season(files: dict[str, str], origin: str) -> Season:
     return Season(info, rules, field, amendments, origin)
 
 
+class _Loader(yaml.SafeLoader):
+    """Reads only true and false as booleans. YAML 1.1 also takes yes, no and the ``on:`` of a review."""
+
+
+_Loader.yaml_implicit_resolvers = {
+    first: [(tag, pattern) for tag, pattern in found if first in "tTfF" or not tag.endswith(":bool")]
+    for first, found in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+
+
 def _yaml(files: dict[str, str], name: str, origin: str) -> Any:
     try:
-        return yaml.safe_load(files[name])
+        return yaml.load(files[name], _Loader)
     except KeyError:
         raise SeasonDataError(f"{origin} has no {name}") from None
     except yaml.YAMLError as problem:

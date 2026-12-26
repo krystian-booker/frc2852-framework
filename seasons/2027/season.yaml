@@ -61,6 +61,34 @@ perimeter:
   zone_bottom: EST-R405.zone_bottom
   zone_top: EST-R405.zone_top
   minor_protrusion: EST-R101.minor_protrusion_max
+# What the 2026 rules covered and nothing here does: there is no announcement about it and no estimate. Reports
+# list these, so nobody thinks they were judged. At Kickoff, replace the list with the rules left out of rules.yaml.
+not_covered:
+  2026 R201: traction devices
+  2026 R202: sharp edges
+  2026 R203: hazardous parts and materials
+  2026 R302: mechanisms built before Kickoff
+  2026 R303: designs and software from before Kickoff
+  2026 R407: bumpers that act as wedges
+  2026 R410: removable bumpers
+  2026 R411: red and blue bumper covers
+  2026 R412: team number on the bumpers
+  2026 R501: the list of allowed motors
+  2026 R504: the list of approved motor controllers
+  2026 R609: main breaker, power distribution device and main wires
+  2026 R610: one breaker for each circuit
+  2026 R611: a frame that carries no current
+  2026 R612: a main breaker within reach
+  2026 R613: an electrical system that can be seen
+  2026 R702: robot radio
+  2026 R708: radio lights in view
+  2026 R709: robot signal light
+  2026 R802: pneumatic pressure ratings
+  2026 R806: one compressor
+  2026 R807: stored air pressure
+  2026 R808: working air pressure
+  2026 I103: weight of everything inspected together
+  2026 G413: expansion limits during a match
 announcements:
 - quote: emphasizes a mix of the “spirit of the rule” philosophy
   meaning: >-

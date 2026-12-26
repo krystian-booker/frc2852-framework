@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
@@ -40,6 +41,15 @@ def _season(which: str | int) -> Season:
             raise ValueError(f"{which!r} is not a season; write 2026, or 2026@main for a git revision")
         return updates.season_at(int(year), revision, seasons_dir().parent) if at else load_season(int(year))
     except (ValueError, FileNotFoundError) as problem:
+        typer.echo(str(problem), err=True)
+        raise typer.Exit(2) from None
+
+
+def _reading[T](work: Callable[[], T]) -> T:
+    """Read a manual, or say in words why it cannot be read."""
+    try:
+        return work()
+    except (ValueError, RuntimeError) as problem:
         typer.echo(str(problem), err=True)
         raise typer.Exit(2) from None
 
@@ -90,18 +100,20 @@ def _in_full(season: Season, r: RuleRecord) -> str:
 
 @app.command()
 def diff(old: Which, new: Which) -> None:
-    """What changed between two seasons, or between two revisions of one."""
+    """What changed between two seasons, or two revisions of one. Exits with 1 if it finds a PROBLEM."""
     a, b = _season(old), _season(new)
     typer.echo(updates.diff_text(a, b), nl=False)
-    if a.year == b.year:
-        for problem in updates.package_problems(a, b):
-            typer.echo(f"PROBLEM: {problem}")
+    problems = updates.package_problems(a, b) if a.year == b.year else []
+    for problem in problems:
+        typer.echo(f"PROBLEM: {problem}")
+    raise typer.Exit(1 if problems else 0)
 
 
 @app.command()
 def manual(year: Year, pdf: Pdf) -> None:
     """Check that a manual is the one the package was written from, and that every quote is on its page."""
-    found = updates.check_manual(_season(year), pdf)
+    season = _season(year)
+    found = _reading(lambda: updates.check_manual(season, pdf))
     typer.echo(found.text(), nl=False)
     raise typer.Exit(0 if found.ok else 1)
 
@@ -109,10 +121,10 @@ def manual(year: Year, pdf: Pdf) -> None:
 @app.command()
 def compare(old: Pdf, new: Pdf) -> None:
     """Every rule whose text differs between two manual files, with the changed words."""
-    changes = updates.compare_manuals(old, new)
+    changes = _reading(lambda: updates.compare_manuals(old, new))
     for id, text in changes.items():
         typer.echo(f"{id}: {text}\n")
-    typer.echo(f"{len(changes)} rules differ")
+    typer.echo(f"{len(changes)} rule{'' if len(changes) == 1 else 's'} changed")
 
 
 @app.command()

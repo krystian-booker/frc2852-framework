@@ -9,13 +9,15 @@ The engine contains no season's numbers and no season's name. Everything comes f
 
 from __future__ import annotations
 
+import datetime as dt
+import re
 import textwrap
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cached_property
 
-from frccad.checks.findings import Finding, Severity, info, unresolved, warning
+from frccad.checks.findings import Finding, Severity, info, unresolved
 from frccad.core.assembly import Assembly
 from frccad.rules.package import Season, load_season
 from frccad.rules.robot import Circuit, RobotView
@@ -23,6 +25,10 @@ from frccad.rules.schema import How, RuleRecord, Standing
 from frccad.values import MissingDataError
 
 PERSON = "a person must check this"
+CONFIRM = (
+    "write down who checked it and when, and give that to Design(...), validate(...) or judge(...): "
+    'confirmed={"R202": "Ana, 2027-02-14: all edges filed"}'
+)
 
 
 class Outcome(StrEnum):
@@ -107,6 +113,8 @@ class SeasonReport:
             lines += ["", outcome.upper()]
             for r in group:
                 lines += self._lines(r, details)
+        if any(r.person for r in self.results):
+            lines += ["", _wrapped(f"When a person has checked a rule, {CONFIRM}", "")]
         return "\n".join(lines) + "\n"
 
     def _lines(self, r: RuleResult, details: bool) -> list[str]:
@@ -143,9 +151,10 @@ def judge(
 ) -> SeasonReport:
     """Judge a robot by every rule of a season.
 
-    ``circuits`` describes the wiring. ``confirmed`` records what a person checked, by rule:
-    ``{"R202": "Ana, 2027-02-14: all edges filed"}``. It settles what the program could not decide, and
-    never overrides a failure. ``poses`` adds named poses to the assembly's own configurations.
+    ``circuits`` describes the wiring. ``confirmed`` records what a person checked and when, by rule:
+    ``{"R202": "Ana, 2027-02-14: all edges filed"}``. It settles what the program could not decide about the
+    robot. It never overrides a failure, and it ends when a later Team Update changes the rule. ``poses``
+    adds named poses to the assembly's own configurations.
     """
     view = robot if isinstance(robot, RobotView) else view_of(robot, season, circuits=circuits, poses=poses)
     confirmed = dict(confirmed or {})
@@ -172,7 +181,7 @@ def view_of(
 
 
 def judge_rule(robot: RobotView, id: str, confirmed: str = "") -> RuleResult:
-    """Judge a robot by one rule. ``confirmed`` is what a person wrote after checking it."""
+    """Judge a robot by one rule. ``confirmed`` is what a person wrote after checking the robot."""
     season = robot.season
     rule = season.rule(id)
     findings: list[Finding] = []
@@ -186,15 +195,19 @@ def judge_rule(robot: RobotView, id: str, confirmed: str = "") -> RuleResult:
             )
     unique = {(f.severity, f.message, f.parts): f for f in findings}  # two checks may miss the same thing
     findings = [_by_standing(f, rule) for f in unique.values()]
-    findings += _unreviewed(season, rule)
+    about_the_rule = [*_unreviewed(season, rule)]
+    if confirmed and (old := _outdated(season, rule, confirmed)):
+        about_the_rule.append(old)
+        confirmed = ""
     person = None
     if rule.how is not How.AUTOMATIC and not confirmed:
-        person = unresolved(f"{PERSON}: {rule.person}", data={"rule": rule.id})
+        person = unresolved(f"{PERSON}: {rule.person}", fix=CONFIRM, data={"rule": rule.id})
     if confirmed:
         findings = [
             replace(f, severity=Severity.INFO) if f.severity is Severity.UNRESOLVED else f for f in findings
         ]
         findings.append(info(f"confirmed by a person: {confirmed}"))
+    findings += about_the_rule  # a note about the robot says nothing about the package
     return RuleResult(
         rule,
         _outcome(rule, findings, confirmed),
@@ -247,6 +260,30 @@ def _unreviewed(season: Season, rule: RuleRecord) -> Iterable[Finding]:
             )
 
 
+def _outdated(season: Season, rule: RuleRecord, note: str) -> Finding | None:
+    """What is wrong with a person's note when the rule has changed since they wrote it."""
+    updates = season.updates_for(rule.id)
+    if not updates:
+        return None
+    last = updates[-1]
+    try:
+        found = re.search(r"\d{4}-\d{2}-\d{2}", note)
+        written = dt.date.fromisoformat(found.group()) if found else None
+    except ValueError:
+        written = None
+    if written is None:
+        return unresolved(
+            f"the note {note!r} has no date like 2027-02-14, and {last.id} changed this rule on {last.date}",
+            fix="write when the robot was checked, such as 'Ana, 2027-02-14: all edges filed'",
+        )
+    if written < last.date:
+        return unresolved(
+            f"the note {note!r} is older than {last.id}, which changed this rule on {last.date}",
+            fix="read the rule as it is now, check the robot again, and write a new note",
+        )
+    return None
+
+
 def package_notices(season: Season) -> Iterable[Finding]:
     """What every report must say about the package itself."""
     if season.provisional:
@@ -255,15 +292,35 @@ def package_notices(season: Season) -> Iterable[Finding]:
             fix="write the season package from the manual when it is published",
         )
     baseline = season.amendments.baseline
+    if baseline is None and not season.provisional:
+        yield unresolved(
+            "amendments.yaml has no baseline, so nobody can tell which updates the package contains",
+            fix="add the baseline: the manual's revision and date, and who wrote the package from it",
+        )
     if baseline is not None and baseline.review is None:
-        yield warning(
+        yield unresolved(
             f"no person has compared this package with the {season.year} manual. It was written by "
             f"{baseline.transcribed_by} on {baseline.transcribed_on}",
             fix="read each rule beside the manual, then fill in baseline.review in amendments.yaml",
         )
-    if left := season.info.not_covered:
+    from frccad.rules.updates import waiting_for_review
+
+    for update in waiting_for_review(season):
+        if gone := [i for i in update.rules if i not in season.rules and i not in update.reviews]:
+            yield unresolved(
+                f"{update.id} changed {', '.join(gone)}, which this package does not judge, and no person "
+                "has reviewed that",
+                fix="add the rule to rules.yaml or to not_covered in season.yaml, then add a review to "
+                "amendments.yaml",
+            )
+    if (left := season.info.not_covered) and season.provisional:
+        yield unresolved(
+            f"nothing here judges these {len(left)} subjects of last year's rules: "
+            + "; ".join(f"{title} ({id})" for id, title in left.items()),
+            fix="read last year's rule, and check again when the manual is out",
+        )
+    elif left:
         yield info(
-            f"{len(left)} more robot rules in the manual are not judged here at all, because a "
-            "design does not "
-            f"decide them or nobody has added them: {', '.join(left)}"
+            f"{len(left)} more robot rules in the manual are not judged here at all, because a design does "
+            f"not decide them or nobody has added them: {', '.join(left)}"
         )

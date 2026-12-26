@@ -424,31 +424,41 @@ rules:
   evergreen: true
   page: 100
   quote: Each branch circuit must be protected by 1 and only 1 circuit breaker or fuse on the PDP/PDP2.0/PDH per Table 8-3
-  interpretation: A motor controller has a breaker of up to 40 A to itself, and a servo hub one of up to 20 A.
+  interpretation: >-
+    A motor controller has a breaker of up to 40 A to itself, and a servo hub one of up to 20 A. Other devices
+    may share a motor controller's breaker only downstream of a Kraken X60 Powerpole adapter board.
   parameters:
     devices_per_breaker_max: {value: 1, unit: count}
     motor_controller_breaker_max: {value: 40, unit: A}
     servo_hub_breaker_max: {value: 20, unit: A}
     compressor_breaker_max: {value: 20, unit: A}
+    adapter_boards: {items: [WCP-1380, RF-4003]}
   how: partial
   checks:
-  - {evaluator: breakers, devices: R504.motor_controllers, breaker_max: motor_controller_breaker_max, per_breaker: devices_per_breaker_max}
+  - {evaluator: breakers, devices: R504.motor_controllers, breaker_max: motor_controller_breaker_max, per_breaker: devices_per_breaker_max, adapter_boards: adapter_boards}
   - {evaluator: breakers, devices: R504.servo_controllers, breaker_max: servo_hub_breaker_max, per_breaker: devices_per_breaker_max}
   person: check fans, relays, the compressor and voltage regulators against Table 8-3
 - id: R622
   title: Smallest wire
   topic: power
   evergreen: true
-  page: 101
+  page: 101-102
   quote: All circuits shall be wired with appropriately sized insulated copper wire
-  interpretation: A larger AWG number is a thinner wire. Wires that a device came with are exempt.
+  interpretation: >-
+    A larger AWG number is a thinner wire. A fuse allows thinner wire than a breaker of the same rating. Wires
+    that a device came with are exempt.
   parameters:
     breaker_up_to: {value: [5, 20, 30, 40], unit: A}
     wire_for_breaker: {value: [22, 18, 14, 12], unit: AWG}
+    fuse_up_to: {value: [1, 2, 10, 20], unit: A}
+    wire_for_fuse: {value: [26, 24, 22, 18], unit: AWG}
+    wire_after_adapter_board: {value: 22, unit: AWG}
     wire_for_pwm: {value: 26, unit: AWG}
     wire_for_signals: {value: 28, unit: AWG}
   how: automatic
-  checks: [{evaluator: wire_size, breakers: breaker_up_to, wires: wire_for_breaker}]
+  checks: [{evaluator: wire_size, breakers: breaker_up_to, wires: wire_for_breaker, fuses: fuse_up_to, fuse_wires: wire_for_fuse}]
+  limitations:
+  - The roboRIO, and a VRM or RPM on a PDH, may use 22 AWG whatever protects them (page 102). This check does not know that.
 # Control ------------------------------------------------------------------------------------------------
 - id: R701
   title: Main robot controller
