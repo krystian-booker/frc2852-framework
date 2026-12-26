@@ -6,6 +6,7 @@ Hand numbers for a 27.5 in square frame: each steering axis is 2.625 in inside t
 
 import math
 from dataclasses import replace
+from textwrap import dedent
 from typing import Any
 
 import numpy as np
@@ -19,8 +20,10 @@ from frccad.core.frames import Frame
 from frccad.core.geometry import mesh
 from frccad.core.part import Mirrored
 from frccad.design import load_design
+from frccad.generators import bumpers as bumpers_module
+from frccad.generators import drivetrain as drivetrain_module
 from frccad.generators.bumpers import BumperRules, TeeNut, bumpers
-from frccad.generators.drivetrain import SwerveDrivetrain, swerve_drivetrain
+from frccad.generators.drivetrain import SwerveDrivetrain, perimeter_margin, swerve_drivetrain
 from frccad.generators.electronics import (
     Spot,
     cable,
@@ -103,6 +106,49 @@ def test_bumper_bolts_miss_both_crossmembers(rules, length, cross, battery):
     for bolt in _bolts(d):
         for middle in cross:
             assert abs(bolt - middle) - 0.5 > 5 / 16, (bolt, middle)
+
+
+def test_the_margin_for_saw_cuts_comes_from_the_team_profile():
+    """By hand: 0.8 mm for the saw and 2 x 0.3 mm for two drill guides on each of four sides."""
+    from frccad.team.profile import Accuracy, load_profile
+
+    assert perimeter_margin() == pytest.approx(5.6)
+    team = load_profile()
+    saw = team.accuracy[Accuracy.SAW].model_copy(update={"value": 2.0})
+    worse = team.model_copy(update={"accuracy": {**team.accuracy, Accuracy.SAW: saw}})
+    assert perimeter_margin(worse) == pytest.approx(10.4)
+
+
+@pytest.mark.parametrize("name", ["drive_base", "demo_drivetrain", "demo_robot"])
+def test_the_ready_made_frames_stay_legal_when_the_saw_is_off(name):
+    """R104 of 2026 allows 110 in. These were 27.5 in square, which is 110.00 in with nothing to spare."""
+    robot = load_design(name, {"season": "2026"}).assembly
+    base = robot if isinstance(robot, SwerveDrivetrain) else robot.nodes["drivetrain"].item
+    assert isinstance(base, SwerveDrivetrain)
+    assert 2 * (base.length + base.width) + perimeter_margin() <= inch(110)
+
+
+def test_the_example_of_the_module_is_legal_and_works():
+    """It was 28 in square, over the limit of the season it loads, and showed no way to fasten a part."""
+    robot = Assembly("example")
+    bracket = Plate(thickness=inch(0.125), size=(inch(4), inch(1)), material="6061-t6", part_id="X-1")
+    seen: dict[str, Any] = {"robot": robot, "bracket": bracket, "Frame": Frame}
+    exec(_example(drivetrain_module), seen)
+    drive = seen["drive"]
+    assert 2 * (drive.length + drive.width) + perimeter_margin() <= inch(110)
+    assert len(bracket.holes) == 2
+    report = validate(robot, only=["fastening", "geometry.interference"])
+    assert not report.findings(Severity.ERROR)
+    assert f"length=inch({to_inch(drive.length):g}), width=inch({to_inch(drive.width):g})" in _example(
+        bumpers_module
+    )
+
+
+def _example(module) -> str:
+    """The indented block at the top of a module's docstring."""
+    start = module.__doc__.index("\n    ") + 1
+    end = module.__doc__.index("\n\n**" if module is drivetrain_module else "\n\n``", start)
+    return dedent(module.__doc__[start:end])
 
 
 def test_a_design_can_choose_where_the_front_bumper_bolts_go(rules):

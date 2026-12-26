@@ -189,10 +189,12 @@ def _small_wires(base: SwerveDrivetrain, panel: Node, brain: Node) -> None:
     )  # fmt: skip
     x, y, _ = where_in(base, light)
     lamp = base.nodes["mast_light"]["terminals"]
-    lx, ly, _ = where_in(base, lamp)
+    lx, ly, lz = where_in(base, lamp)
+    close = lx - 0.9  # against the mast, because the folded intake is just in front of it
     cable(
         base, light, lamp, gauge_awg=22, conductors=2, straight=inch(0.9),
-        via=[point_in(x, y, 5), point_in(lx, ly, 8)], name="signal_light_wire",
+        via=[point_in(x, y, 5), point_in(close, ly, 8), point_in(close, ly, lz - 2)],
+        name="signal_light_wire",
     )  # fmt: skip
 
 
@@ -206,7 +208,7 @@ def _hopper(contract: Contract) -> Assembly:
     leaves the sides open, so the robot must start with the hopper empty.
     """
     hopper = Assembly("hopper")
-    top, front, back = contract.value("floor_top"), 349.0, 108.5
+    top, front, back = contract.value("floor_top"), contract.value("frame_length") / 2 - 0.25, 105.3
     outline = (
         (front, -WIDE), (front, WIDE), (back, WIDE), (back, WIDE - 80), (WALL_X - 2, WIDE - 80),
         (WALL_X - 2, 80 - WIDE), (back, 80 - WIDE), (back, -WIDE),

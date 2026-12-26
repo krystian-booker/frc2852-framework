@@ -11,7 +11,8 @@ limits:
   motors: 10         # what we agreed to use. The 2026 rules limit the motors that drive the robot: 4
 
 shared:
-  frame_width: {value: 27.5 in, why: over the outsides of the frame tubes. The length is the same}
+  frame_width: {value: 27.5 in, why: over the outsides of the frame tubes}
+  frame_length: {value: 27.25 in, why: "2026 allows 110 in all round. This is 109.5, and the saw may add 0.22"}
   floor_top: {value: 6.4 in, why: "a ball rolls off the bumper, 6.625 in high, and must not have to climb"}
 
 subsystems:
@@ -21,7 +22,7 @@ subsystems:
     space:
       - {min: [-17.5 in, -17.5 in, -1], max: [17.5 in, 17.5 in, 7 in]}
       - {min: [-3.8 in, -2.1 in, 0], max: [6.8 in, 5.3 in, 9.5 in]}       # the battery, its strap and leads
-      - {min: [-5.6 in, -7 in, 0], max: [-0.9 in, -2.5 in, 28 in]}          # the mast
+      - {min: [-5.6 in, -7 in, 0], max: [-0.8 in, -2.5 in, 28 in]}          # the mast
     mass: 78 lb
     current: 360 A
     motors: 8
@@ -31,7 +32,7 @@ subsystems:
     owner: agent-2
     purpose: takes balls from the floor over the front bumper
     space:
-      - {min: [-5.5 in, -13.75 in, 1.8 in], max: [13.75 in, 13.75 in, 30 in], poses: [starting]}
+      - {min: [-5.6 in, -13.75 in, 1.8 in], max: [13.75 in, 13.75 in, 30 in], poses: [starting]}
       # 12 in beyond the frame is the most that 2026 R105 allows
       - {min: [-3 in, -13.75 in, 0], max: [25.75 in, 13.75 in, 20.5 in], poses: [driving, extended]}
     shares_space_with: [drivetrain, hopper]
@@ -44,7 +45,7 @@ subsystems:
     owner: agent-3
     purpose: holds one row of balls behind the front bumper
     space:
-      - {min: [4.2 in, -11.4 in, 3.75 in], max: [13.75 in, 11.4 in, 12.5 in]}
+      - {min: [4.1 in, -11.4 in, 3.75 in], max: [13.75 in, 11.4 in, 12.5 in]}
     shares_space_with: [drivetrain]
     mass: 5 lb
     current: 0 A
@@ -56,14 +57,14 @@ mounts:
   intake_right:
     host: drivetrain
     guest: intake
-    at: [0, -12.75 in, 2.75 in]
+    at: [-0.125 in, -12.75 in, 2.75 in]
     z: +Y
     x: +Z
     holes: {points: [[-10, -56], [-10, 56], [10, -56], [10, 56]], screw: 10-32}
   intake_left:
     host: drivetrain
     guest: intake
-    at: [0, 12.75 in, 2.75 in]
+    at: [-0.125 in, 12.75 in, 2.75 in]
     z: -Y
     x: +Z
     holes: {points: [[-10, -56], [-10, 56], [10, -56], [10, 56]], screw: 10-32}
@@ -71,19 +72,19 @@ mounts:
   hopper_front_right: &post
     host: drivetrain
     guest: hopper
-    at: [13.25 in, -3.8 in, 3.75 in]
+    at: [13.125 in, -3.8 in, 3.75 in]
     z: +Z
     x: +Y
     holes: {points: [[-12, 0], [12, 0]], screw: 10-32}
   hopper_front_left:
     <<: *post
-    at: [13.25 in, 3.8 in, 3.75 in]
+    at: [13.125 in, 3.8 in, 3.75 in]
   hopper_back_right:
     <<: *post
-    at: [121.428, -8.5 in, 3.75 in]
+    at: [118.253, -8.5 in, 3.75 in]
   hopper_back_left:
     <<: *post
-    at: [121.428, 8.5 in, 3.75 in]
+    at: [118.253, 8.5 in, 3.75 in]
 
 keep_out:
   battery_plug:

@@ -19,7 +19,8 @@ uv run frc-cad viewer demo_robot
 4. **Join them** in one more `Assembly`, and pass `Design(robot, contract=contract)`. Now every check looks at the
    whole robot, and the contract is measured on it.
 5. **When a subsystem does not fit, change the contract first**, and tell the owners of the others. Then change the
-   design. In the example, three boxes grew by a few millimetres after the first check.
+   design. In the example, three boxes grew by a few millimetres after the first check. Later the frame became
+   1/4 in shorter, so that it stays legal when the saw is a little off, and three boxes had to grow again.
 
 ## The contract
 
@@ -31,7 +32,7 @@ mounts:
   intake_right:
     host: drivetrain            # Z points out of the host's material
     guest: intake
-    at: [0, -12.75 in, 2.75 in] # robot coordinates
+    at: [-0.125 in, -12.75 in, 2.75 in] # robot coordinates
     z: +Y
     x: +Z
     holes: {points: [[-10, -56], [-10, 56], [10, -56], [10, 56]], screw: 10-32}
@@ -45,11 +46,11 @@ mounts:
 
 ## Where there is room on the drivetrain
 
-Measured on the 27.5 in frame of demonstration D. X is forward, and the numbers are mm.
+Measured on the frame of demonstration D, 27.25 in long and 27.5 in wide. X is forward, and the numbers are mm.
 
 | Place | Interface | Free | What is next to it |
 |---|---|---|---|
-| Inside faces of the side rails | `right_inside`, `left_inside` | x from -72 to 72, the whole 2 in height | Gussets on top from x = 77. Bumper bolts at x = 93 |
+| Inside faces of the side rails | `right_inside`, `left_inside` | x from -69 to 69, the whole 2 in height | Gussets on top from x = 74. Bumper bolts at x = 90 |
 | Top of the front rail | `front_top` | y from -125 to 125 | Bumper bolts cross the tube at y = 137. Modules from y = 159 |
 | Top of the front crossmember | `crossmember_front_top` | y from 175 to 280, and the same on the right | The power panel between them, gussets outside |
 | Front of the back crossmember | none: use the node's `left` face | y from -126 to -75 | The motors' wires on both sides |
@@ -59,15 +60,15 @@ free above the battery, or make sure that what is there moves away.
 
 Nothing can go on the outside of the rails: the bumpers are 6 mm away.
 
+The power panel, Systemcore and the main wires do not have to be designed again. `generators.drive_wiring` puts them
+on this drivetrain, and `hub_channel(...)` is where the wire of your mechanism goes into the hub.
+
 ## Bolting it on
 
 This is the whole idea, on a smaller part. A plate stands inside the right rail, on four screws into rivet nuts, so
 it comes off with one hex key and no hand inside the tube.
 
 ```python
-from collections.abc import Iterator
-from contextlib import contextmanager
-
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.generators.drivetrain import swerve_drivetrain
@@ -78,20 +79,9 @@ from frccad.units import inch
 FLANGE = 0.7  # mm. A rivet nut's flange holds the plate off the tube. Estimated: measure one
 
 
-@contextmanager
-def only(assembly: Assembly, *names: str) -> Iterator[None]:
-    """Hide all other parts of a subsystem, so that a screw goes into these and not on through the robot."""
-    everything = assembly.nodes
-    assembly.nodes = {name: everything[name] for name in names}
-    try:
-        yield
-    finally:
-        assembly.nodes = everything
-
-
 def design() -> Assembly:
     robot = Assembly("a plate on a drivetrain")
-    swerve = swerve_drivetrain(length=inch(27.5), width=inch(27.5), ratio="L2", motor="rev.neo-vortex")
+    swerve = swerve_drivetrain(length=inch(27.25), width=inch(27.25), ratio="L2", motor="rev.neo-vortex")
     base = robot.add(swerve, "drivetrain", at=Frame.identity())
 
     arm = Assembly("camera arm")
@@ -100,20 +90,19 @@ def design() -> Assembly:
     guest = robot.add(arm, "camera_arm")
 
     # The middle of the rail: x of this interface runs back from the rail's front end, and up is its y.
-    rail = base["right_inside"].shifted(x=inch(9.5))
+    rail = base["right_inside"].shifted(x=inch(9.375))
     robot.mount(guest["mount"], rail, gap=FLANGE, turn=90)
-    with only(swerve, "right_rail"):
-        screws = [(-10, -40), (-10, 40), (10, -40), (10, 40)]
-        fasten(robot, guest["mount"], [base], points=screws, into="rivet_nut")
+    screws = [(-10, -40), (-10, 40), (10, -40), (10, 40)]
+    fasten(robot, guest["mount"], [rail], points=screws, into="rivet_nut")
     return robot
 ```
 
 Four things in it are easy to get wrong:
 
-- **`fasten` works at the level where both sides can be seen.** Give it the node of the whole subsystem, and a face
-  that the other one exposes.
-- **A screw looks along its whole line**, through every part of the subsystem that you name. Hide the rest with
-  `only`, or it goes on into the battery and the other rail.
+- **`fasten` works at the level where both sides can be seen.** Give it faces that each subsystem exposes, and not
+  parts from the inside of one.
+- **A screw goes through everything that you name in `through`.** A face, such as `base["right_inside"]`, names only
+  the tube that it is on. The node of the whole drivetrain names every part of it that is in line.
 - **Rivet nuts need the gap.** `fasten` refuses a plate that lies flat on the tube.
 - **Each rail must be its own object.** `swerve_drivetrain` takes care of that. If two nodes share one `RectTube`,
   drilling one drills both.
@@ -139,13 +128,15 @@ With `season=2026`:
 
 | | Starting | Driving | Extended |
 |---|---|---|---|
-| Centre of gravity, mm (x, z) | 17, 188 | 76, 148 | 76, 146 |
-| Tips over when braking at | 1.42 g | 1.40 g | 1.43 g |
+| Centre of gravity, mm (x, z) | 16, 188 | 76, 148 | 76, 146 |
+| Tips over when braking at | 1.41 g | 1.39 g | 1.41 g |
 | Height | 28.6 in | 28.6 in | 28.6 in |
 
-- **Mass**: at least 44.8 kg (98.7 lb), with bumpers and battery. 36 parts have no known mass, so the real robot is
+- **Perimeter**: 109.5 in, where the rule allows 110. The rest is for saw cuts: see `perimeter_margin` in
+  `generators.drivetrain`.
+- **Mass**: at least 44.7 kg (98.5 lb), with bumpers and battery. 36 parts have no known mass, so the real robot is
   heavier.
-- **Tipping**: with the arm half-way it tips at 1.27 g, and the wheels may brake at 1.3 g. Limit the acceleration in
+- **Tipping**: with the arm half-way it tips at 1.25 g, and the wheels may brake at 1.3 g. Limit the acceleration in
   code while the arm moves.
 - **One rule is broken, and we know why**: R701 of 2026 asks for a roboRIO, and this robot has Systemcore, which
   replaces it from 2027.

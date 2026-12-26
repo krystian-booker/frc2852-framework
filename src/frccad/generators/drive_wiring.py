@@ -14,8 +14,8 @@ This is one layout, worked out by hand for a frame of about 27 x 27.5 in with th
 use the functions together. ``designs/demo_drivetrain.py`` and ``designs/demo_robot.py`` do, and each adds its
 own mast and small wires. For another layout, use ``generators.electronics`` directly.
 
-**Channels in use.** ``motor_leads`` takes these Y positions of the hub, in inches: 2.2, 2.55, 2.9, -2.2, -2.55
-and -4.6 on its ``"left"`` side, which looks forward, and 2.5 and -3.2 on its ``"right"`` side.
+**Channels in use.** ``motor_leads`` takes these Y positions of the hub, in inches: 2.2, 2.55, 2.9, -2.2,
+-2.55 and -4.6 on its ``"left"`` side, which looks forward, and 2.5 and -3.2 on its ``"right"`` side.
 
 All positions here are in inches on the robot: +X forward, +Y left, Z up from the floor.
 """
