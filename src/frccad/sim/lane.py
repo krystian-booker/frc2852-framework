@@ -265,7 +265,7 @@ def count(run: Run) -> Count:
     """How many pieces went out through the scene's ``exit``, how fast they came, and whether it jammed."""
     if run.scene.exit is None or run.scene.feel is None:
         raise ValueError("the scene needs an exit=Frame(...) for its pieces to leave by")
-    end = float(run.times[-1])
+    end = round(float(run.times[-1]), 3)
     came = np.array([p.when for p in run.scene.pieces])  # when each wanted to start
     due = came <= end
     times = np.sort(run.left[np.isfinite(run.left)])
