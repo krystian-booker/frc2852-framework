@@ -615,7 +615,7 @@ def _table_torque(table_id: str, teeth: int, speed_rpm: float) -> float | None:
     table = component(table_id)
     grooves = [float(g) for g in table.table("small_sprocket_grooves_of_table")]
     rows = sorted(table.record.options, key=lambda r: r["rpm"])
-    if teeth < grooves[0] or speed_rpm > rows[-1]["rpm"]:
+    if teeth < grooves[0] or abs(speed_rpm) > rows[-1]["rpm"]:
         return None
 
     def at(row: Mapping) -> float | None:

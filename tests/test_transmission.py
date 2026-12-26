@@ -317,7 +317,14 @@ def test_a_belt_too_short_for_the_table_is_still_seen_to_be_overloaded(torque, r
 
 @pytest.mark.parametrize(
     "outside",
-    [{"small_teeth": 12}, {"belt_teeth": 60}, {"teeth_meshed": 2}, {"width": 12}, {"speed_rpm": 9e3}],
+    [
+        {"small_teeth": 12},
+        {"belt_teeth": 60},
+        {"teeth_meshed": 2},
+        {"width": 12},
+        {"speed_rpm": 9e3},
+        {"speed_rpm": -9e3},
+    ],
 )
 def test_every_way_out_of_the_table_still_catches_a_gross_overload(outside):
     assert rate(torque_nm=30, **outside).overloaded is True
