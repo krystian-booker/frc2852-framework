@@ -70,8 +70,9 @@ has seen a result yet, so take Windows and Linux as not tried. Look at the first
 - `fastening.access` asks whether a tool reaches a screw on the finished robot, not whether it did when the screw went in.
 - The viewer counts every finding, and `validate` counts groups of equal ones, so the viewer's numbers are higher.
 - **What the viewer does not do**: it cannot load the field, and it shows game pieces only when the design contains them.
-  It measures distances and no angles. It does not colour parts by material. Its exploded view moves parts away from
-  the middle and does not follow the assembly order.
+  It measures distances and no angles. Some parts have the colour of their material and others a colour of their own, so
+  a colour does not tell the material. Its exploded view moves parts away from the middle and does not follow the
+  assembly order.
 - `plan_drive` and `plan_pivot_drive` choose each drive by itself. Two equal drives can get #25 and #35 chain. For an arm
   that has to stay up, pass `current_limit_a=40`: without it, the first answer may need more current than a motor can take
   for long. They know only a drive on one side.

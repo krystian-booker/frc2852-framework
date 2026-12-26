@@ -328,6 +328,15 @@ Bolting and riveting parts together: holes, screws, nuts and washers from one ho
 - `rivet(assembly, pattern, through, *, points=, only=, diameter=, body=, head_on=, only_here=, name=)`: Rivet parts together through a hole pattern, one wall of each part.
 - `mount_and_fasten(assembly, moving, onto, *, also_through=, gap=, turn=, **options)`: `assembly.mount(moving, onto)`, then `fasten` the two together.
 
+### `frccad.generators.idlers`
+
+An idler that makes a belt between two fixed shafts as tight as it has to be.
+
+- `Tightened(plate=, side=)`: A belt that is longer than its two pulleys need, over an idler on `plate` that takes up the rest.
+  - `.of(option, *, plate, side)`: What :func:`~frccad.select.transmission.select_drive` found, with an idler.
+- `with_room(options, driver)`: Those whose belt fits with an idler, with the shafts up to 4 mm further apart if it needs that room.
+- `belt_idler(assembly, spot, *, middle, name=)`: A short tube on two bearings, on a screw through a plate.
+
 ### `frccad.generators.level`
 
 A claw that stays level while its arm swings, without a motor of its own.
@@ -384,7 +393,8 @@ An arm that swings on a fixed axle, turned by a chain and a sprocket bolted to t
 - `width_at(arm, start, end)`: The arm's width at the axis, or a ValueError when its two faces do not share an axis.
 - `PivotDrive()`: A gearbox, a chain and a plate sprocket for a pivot.
   - `.install(assembly, turning, plate, *, turn=, cam=, name=)`: Bolt the sprocket to the arm, and the gearbox to the end upright.
-  - `.closer()`: The same drive with its gearbox a little nearer to the axis than its chain needs.
+  - `.closer()`: The same drive with its gearbox nearer to the axis than its chain needs, for a cam to take up.
+  - `.fixed()`: The same drive with its gearbox where the chain needs no cam, when the holes are good enough.
   - `.run_chain(assembly, line, plate, driver, driven, *, middle, cam, name)`: Run the chain, over a cam on `plate` when `cam` is 1 or -1: see `install`.
 - `plan_pivot_drive(*, mass_kg, reach, travel_deg, seconds, motor_at, ratio=, inertia_kg_m2=, motors=, current_limit_a=, availability=)`: Choose a MAXPlanetary, a #25 chain and a sprocket, together, that swing an arm in a given time.
 - `stop_block(assembly, turning, *, angle, edge, facing, on=, size=, material=, name=)`: A printed block, screwed to an upright, that the arm's plate or tube lands on at `angle`.
@@ -403,10 +413,10 @@ Rollers on 1/2 in hex shaft between two side plates, and a motor that drives one
   - `.inertia()`: Of everything that turns, about the shaft, in kg-m^2.
 - `roller(*, gap, carries, at=, plate=, outboard=, start_outboard=, play=, spacer_material=, name=)`: A shaft with bearings, collars, spacers and whatever it `carries`.
 - `hang(assembly, roller_node, start, end)`: Put a roller between two plates, and drill the bearing holes in both.
-- `RollerDrive`: A gearbox and a belt or chain for a roller.
+- `RollerDrive(idler=)`: A gearbox and a belt or chain for a roller.
   - `.width`: Shaft length to leave outside the end plate: `roller(outboard=...)`.
   - `.install(assembly, roller_node, plate, *, turn=, name=)`: Bolt the gearbox to the inside face of the end plate and connect it to the roller outside it.
-- `plan_drive(*, speed_rpm, torque_nm, motor_at, ratio=, kinds=, motors=, current_limit_a=, use=, availability=)`: Choose a MAXPlanetary and a belt or chain that turn a roller at a speed under a load.
+- `plan_drive(*, speed_rpm, torque_nm, motor_at, ratio=, kinds=, motors=, current_limit_a=, use=, idler=, availability=)`: Choose a MAXPlanetary and a belt or chain that turn a roller at a speed under a load.
 
 ### `frccad.generators.sensor_mounts`
 
@@ -442,13 +452,13 @@ Flywheel shooters: a hood that a ball rolls along, a drive for the wheels, and t
 - `cheek_outline(path, sheet)`: The side plate of a hood that turns: straight cuts round the axis and the tubes behind the sheet.
 - `swinging_hood(assembly, path, start, end, *, travel_deg, stops_at, thickness=, lead_in=, name=)`: A hood on two side plates that turn about the wheels' axis, so the squeeze is the same at every angle.
 - `edge_at(outline, radius, way)`: Where an outline crosses a circle round the axis, and the direction that its edge faces there.
-- `BeltDrive(motor, current_limit_a, link, motor_at)`: A motor with a pulley on its own shaft, and a belt to the wheels.
+- `BeltDrive(motor, current_limit_a, link, motor_at, idler=)`: A motor with a pulley on its own shaft, and a belt to the wheels.
   - `.width`: Shaft length to leave outside the end plate: `roller(outboard=...)`.
   - `.power`: What it can do with no losses.
   - `.install(assembly, roller_node, plate, *, turn=, name=)`: Bolt the motor to the inside face of the end plate, and connect it to the wheels outside it.
 - `declare_speed(roller_node, power)`: Tell the checks how fast the wheels could ever turn: at the motor's free speed.
 - `geared_power(drive)`: The same facts about a MAXPlanetary and its belt, from :func:`frccad.generators.rollers.plan_drive`.
-- `plan_belt(*, speed_rpm, motor_at, ratio=, motors=, current_limit_a=, plate=, availability=)`: Choose a motor and a belt that turn the wheels straight from the motor's shaft.
+- `plan_belt(*, speed_rpm, motor_at, ratio=, motors=, current_limit_a=, plate=, idler=, availability=)`: Choose a motor and a belt that turn the wheels straight from the motor's shaft.
 - `Forecast(wheel_rpm, top_rpm, ideal, spin_up_s, recovery_s, stored_j, whirl_rpm, pull_needed_n, unknown)`: The best shot to hope for.
   - `.speed_lost`: The share of the wheels' speed that one ball takes.
 - `forecast(unit, power, *, exit_speed_m_s, piece_mass_kg, path=, piece_diameter=, wheel_diameter=)`: How fast the wheels must turn for an exit speed, and what one ball does to them.
@@ -541,6 +551,8 @@ Choosing a belt, chain or gear pair between two shafts, from parts that are real
 - `WheelChoice(component_id, part_number, teeth, bore, pitch_diameter, status, build=, spacing_teeth=, adapter=, old_stock=)`: One pulley, sprocket or gear, and what it needs to fit the shaft.
   - `.part()`: The real part, to put in an assembly.
 - `DriveOption(kind, driver, driven, ratio, center_distance, shift, new_driven, loop, loop_teeth, wraps, teeth_meshed, reverses, pull, utilisation, rating, overloaded, adjust_closer, adjust_further, diameters, width, guide=, most_torque_nm=, extras=, availability=, ranks=, problems=, notes=, same_geometry=)`: One way to connect the two shafts.
+  - `.fixed_distance`: How far apart to draw the shafts when nothing can adjust the belt or chain.
+  - `.fixed_at(exact)`: That distance from (0, 0), for a shaft whose exact place is given.
   - `.shopping`: Everything to order.
   - `.connect(assembly, driver, driven, name=)`: Run the belt or chain round the two wheels, or mesh the gears.
   - `.provisional`: True when any part of this comes from a source that nobody has confirmed.
@@ -689,6 +701,7 @@ Roller chain as a closed loop, built from the sprockets it runs on.
 - `chain_around(assembly, chain=, *, links, on, outside=, name=, half_link=, carried_by=)`: Run a chain round sprockets that are already on their shafts, and return its node.
 - `chain_wheels(assembly, plain, on, outside=)`: The faces that a chain runs on, and the wheels they make: see :func:`chain_around`.
 - `ChainCam(middle, material=)`: A printed disc with its screw off-centre, for the back of a chain.
+  - `.turned(way)`: Where the middle of the disc is when it is turned as far as it goes in a direction.
 
 ### `frccad.parts.collars`
 
@@ -1321,6 +1334,7 @@ Belt, chain and gear geometry, belt tension, and belt load ratings.
 - `gear_pitch_diameter(teeth, diametral_pitch)`: Spur gear pitch diameter in mm.
 - `gear_outside_diameter(spacing_teeth, diametral_pitch)`: Diameter over the teeth of a full-depth gear in mm: `(teeth + 2) / diametral pitch`.
 - `gear_center_distance(spacing_teeth_a, spacing_teeth_b, diametral_pitch, extra=)`: Centre distance of two spur gears in mm.
+- `Adjuster(wheel, travel)`: An idler that can be moved to tighten its belt or chain.
 - `Wheel(x, y, radius, outside=, length_radius=)`: One wheel in a belt or chain loop, in the plane of the loop.
 - `Contact(start_deg, wrap_deg, enter, leave)`: How a loop touches one wheel.
   - `.covers(wheel, angle_deg)`: Whether the belt lies on the wheel in this direction from its centre.
@@ -1333,7 +1347,9 @@ Belt, chain and gear geometry, belt tension, and belt load ratings.
 - `wrap_loop(wheels, length=)`: The path of a tight belt or chain round two or more wheels, in the order it visits them.
 - `wrap_in_order(wheels, order)`: Like :func:`wrap_loop`, for wheel indices in the order an anticlockwise loop visits them.
 - `trace_loop(wheels, order)`: The tangents and arcs in this order, without looking whether they run into a wheel further on.
-- `fit_loop(wheels, length, move, along, limit=)`: How far wheel `move` must travel along a direction for the loop to have exactly `length`.
+- `fit_loop(wheels, length, move, along, limit=, order=)`: How far wheel `move` must travel along a direction for the loop to have exactly `length`.
+- `pushes(loop, wheel)`: The way in which a wheel pushes on its loop, as a unit vector from its middle.
+- `take_up(wheels, idler, length, pressed, released, room=)`: How much closer together, and how much further apart, two wheels may be than given, in mm.
 - `belt_length(teeth_a, teeth_b, pitch, center_distance)`: Pitch length of the belt that is exactly tight at this centre distance.
 - `belt_center_distance(teeth_a, teeth_b, belt_teeth, pitch)`: Exact centre distance for two pulleys and one belt.
 - `chain_length(teeth_a, teeth_b, pitch, center_distance)`: Chain length in pitches (links, counting inner and outer) for a tight loop.
@@ -1811,7 +1827,7 @@ What each made part is for on the robot: where it goes, and what goes into each 
 - `HoleUse(words, within=)`: One hole of a part.
 - `Seat(side=, tags=)`: How a part with a card of its own lies on this one.
 - `Through(how, other, groups, then=, hole=, seats=, behind=, outer=)`: Holes that are drilled through another part, or tried on it, as indexes into `part.holes`.
-- `Loop(name, belt, low, high, needs, shafts)`: A belt or a chain between two shafts that nothing can move, so only the holes set how tight it is.
+- `Loop(name, belt, low=, high=, needs=, shafts=, by=, play=)`: A belt or a chain between two shafts.
 - `Marked(words, hole)`: Holes that the drawing does not have, because only the part that goes in there shows where they are.
 - `tags_of(part, rows, holes)`: The labels in the hole table of `part`, for indexes into its holes, in the order of the table.
 - `part_key(part)`: Equal for parts that are one package.
@@ -1939,7 +1955,8 @@ Working out which guides a part needs: which faces, how many pieces, and which b
 - `place_error(guide, setup, team)`: How far a hole may be from its place, measured from the end or edges that the guide is pushed against.
 - `group_error(part, guides, tags, team)`: How far holes may be from their places among each other, in mm, worst case: what a bolt pattern needs.
 - `shafts_error(part, guides, first, second, team)`: How far the distance between two shafts may be off, in mm, worst case, from the holes that hold each.
-- `turned_error(part, guide, team)`: How far the last hole of a guide with a LINE may be from its place, in mm: the first hole's error, and what turns with a line whose ends are each as far off as a mark made by hand.
+- `placed_errors(part, guides, team)`: How far each hole may be from its place on the part, in mm, by its label.
+- `turned_error(part, guide, team, start=)`: How far the last hole of a guide with a LINE may be from its place, in mm: the first hole's error, and what turns with a line whose ends are each as far off as a mark made by hand.
 - `far_wall_error(guide, station, depth)`: How far a drill can lean by the far wall: clearance x (1/2 + distance / bushing length).
 - `Point(wall, x, y, hole, tag, pin=)`: A hole on a wall of the guide.
 - `choose_bushings(points, press)`: A bushing for each point, small enough to leave plastic between neighbours.
@@ -1948,7 +1965,7 @@ Working out which guides a part needs: which faces, how many pieces, and which b
 - `Drilled(bore, chain)`: What is known about a hole once a guide has made it: the next guide may be pinned there.
 - `tube_variation(size)`: How far the outside of extruded tube may be from its nominal size, away from the corners.
 - `clamps_reach(part, guide)`: How far from the nearest edge of the blank its farthest CLAMP mark is, in mm.
-- `group_guides(part, groups, *, skip=, team=, material=)`: Guides for groups of holes in a plate that must fit something bought, wherever they are on the plate.
+- `group_guides(part, groups, *, pins=, skip=, team=, material=)`: Guides for groups of holes in a plate that must fit something bought, wherever they are on the plate.
 - `why_no_guide(part, tags, team)`: Why no printed guide holds these holes, and what the designer can do.
 
 ### `frccad.fab.printed`
