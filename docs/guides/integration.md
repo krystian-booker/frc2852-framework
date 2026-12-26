@@ -61,7 +61,54 @@ free above the battery, or make sure that what is there moves away.
 Nothing can go on the outside of the rails: the bumpers are 6 mm away.
 
 The power panel, Systemcore and the main wires do not have to be designed again. `generators.drive_wiring` puts them
-on this drivetrain, and `hub_channel(...)` is where the wire of your mechanism goes into the hub.
+on this drivetrain, also on a frame of another size, and `hub_channel(...)` is where the wire of your mechanism goes
+into the hub.
+
+## How large the frame can be
+
+The rules limit the length of a string round the frame, and the number changes from year to year. In 2026 it was
+110 in. Stay a little below it, because a saw and a drill guide are not perfect. `largest_frame` leaves 0.22 in free
+for that and gives a size in steps of 1/4 in:
+
+```python
+from frccad.generators.drivetrain import largest_frame
+from frccad.units import inch
+
+length, width = largest_frame(inch(108))  # in mm: these are 26.75 in and 27 in
+```
+
+| Largest perimeter | Frame to build, length x width | Its string, with 0.22 in for the saw | Frame, belly pan, battery tray, bumpers | Power panel, Systemcore, main wires |
+|---|---|---|---|---|
+| 120 in | 29.75 x 30 in | 119.72 in | 0 errors | 0 errors |
+| 116 in | 28.75 x 29 in | 115.72 in | 0 errors | 0 errors |
+| 112 in | 27.75 x 28 in | 111.72 in | 0 errors | 0 errors |
+| 110 in | 27.25 x 27.5 in | 109.72 in | 0 errors | 0 errors |
+| 108 in | 26.75 x 27 in | 107.72 in | 0 errors | 0 errors |
+| 106 in | 26.75 x 26 in | 105.72 in | 0 errors | 0 errors |
+| 104 in | 26.75 x 25 in | 103.72 in | 0 errors | 0 errors |
+| 100 in | 24.75 x 25 in | 99.72 in | 0 errors | does not fit |
+| 96 in | 23.75 x 24 in | 95.72 in | 0 errors | does not fit |
+
+`uv run python tests/test_frame_sizes.py` builds every frame again, runs all checks with the rules of 2026 and this
+perimeter, and prints the table. It takes about a minute.
+
+- **Why 26.75 in long.** The battery lies along the robot, between the two crossmembers. That needs a frame 26.6 in
+  long. So below 108 in the frame gets narrower, and not shorter.
+- **Why not under 101.25 in.** From 23.75 in wide, the hub fits between the modules. That and 26.75 in of length make
+  101 in. A smaller frame needs a plate and cables of your own, from `generators.electronics`. The hub still fits
+  behind the back crossmember, but the battery lies across the robot, and its two leads may be 12 in long at most.
+- **Longer than wide**, such as 30 x 24 in: everything fits, up to 36 in long. In a long frame the panel hangs free
+  between the crossmembers: 11 in at 30 in, and 17 in at 36 in. Nobody has calculated how much it bends there, so
+  press on it before you trust it.
+- **Wider than long**, such as 24 x 30 in: the battery has no room along the robot, and `power_panel` refuses. Make the
+  drivetrain 30 x 24 in and turn all of it, because a swerve drives the same in every direction:
+  `robot.add(drive, "drive", at=Frame.identity().turned(90))`. That gives 0 errors too. The names turn with it: the
+  `front` rail is then on the left of the robot, and `fl` is the module at the back left.
+- **The CAN wires of demonstration D** need a frame 27.5 in wide or more. In a narrower one, take the panel and the
+  main wires from `generators.drive_wiring`, and find a way of your own for the CAN wires.
+- **Look at your battery first.** The drawing has both terminals at one end. EnerSys shows one at each end of a long
+  side, and then one lead is about 13 in long, where 12 in is the most. This is so for every frame in the table. Lay
+  the plug and both leads out on a real battery before you rivet the panel down.
 
 ## Bolting it on
 
