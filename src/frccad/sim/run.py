@@ -26,11 +26,13 @@ from frccad.core.frames import Frame, Vec3
 from frccad.sim.mechanism import Actuator, as_placed
 from frccad.sim.mjcf import PARKED, drive_ratio, to_mjcf
 from frccad.sim.scene import RECORD, Scene
-from frccad.sim.shapes import Ball, Shape, corners
+from frccad.sim.shapes import Ball, Shape, ShapePart, corners
 from frccad.units import rad_s_to_rpm
 
 Series = NDArray[np.float64]
 TOO_DEEP = 0.25  # of a piece's size: a start that overlaps something by more is a wrong starting place
+OBSTACLE, SIMPLE = "#b0b7c3", "#8fb3dd"  # colours in a picture
+FREE = 0  # MuJoCo's number for a body that floats, which only a piece does
 TOO_FAST = 100.0  # m/s: no game piece goes this fast, so the simulation has blown up
 
 
@@ -64,18 +66,31 @@ class Run:
             raise KeyError(f"no moving joint {name!r}; these moved: {', '.join(self.values) or 'none'}")
         return self.values[name]
 
-    def picture(self, assembly: Assembly, *, every: float = 0.1, at: float | None = None) -> Assembly:
+    def picture(
+        self, assembly: Assembly | None = None, *, every: float = 0.1, at: float | None = None
+    ) -> Assembly:
         """The design with the pieces drawn where they were, as in a photograph with a flashing light.
 
-        ``at`` draws one moment instead. The joints stand where they were at the end, or at ``at``.
+        ``at`` draws one moment instead. The joints stand where they were at the end, or at ``at``. Without an
+        assembly it draws the simple shapes that the simulator used: look at those once for each design.
         """
         last = len(self.times) - 1 if at is None else int(np.argmin(np.abs(self.times - at)))
         step = max(1, round(every / RECORD))
         rows = range(0, last + 1, step) if at is None else [last]
-        turned = {n: float(v[last]) for n, v in self.values.items() if n in assembly.joints()}
-        free = {n for n, j in assembly.joints().items() if j.follows is None}
-        pose = {n: turned.get(n, self.scene.held[n]) for n in free}
-        out = as_placed(assembly.name, assembly.parts(pose))
+        pose = {**self.scene.held, **{n: float(v[last]) for n, v in self.values.items()}}
+        robot = self.scene.mechanism
+        if assembly is None:
+            out = Assembly(robot.name)
+            place = robot.place(pose)
+            for link in robot.links:
+                for i, c in enumerate(link.colliders):
+                    shape = ShapePart.of(c.shape, SIMPLE)
+                    out.add(shape, f"{c.part}#{i}".replace("/", "."), at=place[link.name] @ c.shape.frame)
+        else:
+            free = {n for n, j in assembly.joints().items() if j.follows is None}
+            out = as_placed(assembly.name, assembly.parts({n: pose[n] for n in free}))
+        for name, shape in self.scene.obstacles.items():
+            out.add(ShapePart.of(shape, OBSTACLE), name, at=shape.frame)
         for i, piece in enumerate(self.scene.pieces):
             for k in rows:
                 if np.isfinite(self.where[k, i, 0]):
@@ -99,6 +114,17 @@ def load(scene: Scene) -> tuple[Any, Any]:
     """
     mujoco = engine()
     model = mujoco.MjModel.from_xml_string(to_mjcf(scene))
+    # The push that MuJoCo makes of a contact setting depends on how easily both bodies move. The file only
+    # counts the piece, so add what a link that moves under load adds.
+    ease = model.body_invweight0[:, 0]
+    for k in range(model.npair):
+        bodies = [int(model.geom_bodyid[g[k]]) for g in (model.pair_geom1, model.pair_geom2)]
+        links = [
+            b for b in bodies if model.body_jntnum[b] == 0 or model.jnt_type[model.body_jntadr[b]] != FREE
+        ]
+        if links:
+            piece = ease[sum(bodies) - links[0]]
+            model.pair_solref[k] *= (piece + ease[links[0]]) / piece
     data = mujoco.MjData(model)
     mujoco.mj_resetDataKeyframe(model, data, 0)
     mujoco.mj_forward(model, data)
@@ -248,6 +274,10 @@ class _Runner:
         notes, feel = [], self.scene.feel
         if self.waiting:
             notes.append(f"{len(self.waiting)} pieces never found a free place to start")
+        notes += [
+            f"the rotor inertia of {a.motor} is not known and counted as 0, so {a.joint} sped up too quickly"
+            for a, _ in self.motors if a.rotor_inertia_kg_m2 is None
+        ]  # fmt: skip
         if feel is not None and self.sizes:
             softest = max(1000 / feel.stiffness(s) for s in feel.surfaces.values())  # mm for each N
             tested = max(s.squash.force_n if s.squash else 0.0 for s in feel.surfaces.values())

@@ -11,7 +11,11 @@ below the robot, because only :mod:`frccad.sim.run` can release it.
 **Contact.** MuJoCo's own contact settings have no physical units. They are worked out here so that a piece
 squashes, bounces and slides as measured. With impedance d and a piece of mass m, MuJoCo's ``solref="-S -B"``
 gives a spring of S m / (1 - d) and a damper of B m / (1 - d) (from "Solver parameters" in its manual), so
-S = K (1 - d) / m. A small d keeps the push that a contact needs from depending on the piece's own weight.
+S = K (1 - d) / m. Every pair that can touch is written out as a ``pair``, because only a pair has a setting
+of its own for sliding. Without it a sliding contact pushes back harder than its spring: MuJoCo then adds
+friction x damping x sliding speed to the push, and a roller that slips on a squeezed ball grips it more than
+twice too well. For a link that moves under load :func:`frccad.sim.run.load` corrects S for the link's own
+mass. This file alone leaves such a contact too soft.
 
 **Motors.** A brushless motor is a straight line from stall torque to free speed, scaled by the voltage, and
 the current limit caps the torque. MuJoCo's ``general`` actuator is exactly that.
@@ -33,10 +37,10 @@ from frccad.sim.shapes import Ball, Box, Cylinder, Hull, Shape, corners
 from frccad.units import rpm_to_rad_s
 from frccad.values import MissingDataError
 
-IMPEDANCE = 0.05  # d in the text above
+IMPEDANCE = 1e-4  # d in the text above, and the smallest that MuJoCo takes: a plain spring and damper
+FRICTION = 1e6  # MuJoCo's impratio: how much stiffer than the push. A gripped piece creeps under 1 mm/s
 SET_SPEED = 1e4  # kg-m^2 or kg: so much inertia that nothing a piece does can change the speed
 PARKED = (0.0, 0.0, -100.0)  # m
-ROBOT, PIECE = 1, 2  # collision groups: pieces hit everything, and the robot's own parts never hit each other
 
 
 def to_mjcf(scene: Scene) -> str:
@@ -45,16 +49,17 @@ def to_mjcf(scene: Scene) -> str:
     return _Writer(scene).text()
 
 
-def contact(feel: Feel, kg: float, surface: Surface | None = None) -> dict[str, str]:
-    """MuJoCo's contact attributes for a piece of this mass on a surface, or on another piece."""
-    stiffness = feel.stiffness(surface)
+def contact(feel: Feel, step_s: float, *kg: float, surface: Surface | None = None) -> dict[str, str]:
+    """MuJoCo's attributes for a piece of a mass on a surface or, with two masses, for two pieces."""
+    sides = len(kg)  # two pieces each give way on their own side
+    scale = (1 - IMPEDANCE) * sum(1 / m for m in kg) / sides
     # The damping that a hard floor showed. It belongs to the piece, so a softer surface keeps it.
-    damping = 2 * feel.damping_ratio * math.sqrt(feel.stiffness() * kg / (1 - IMPEDANCE))
-    scale = (1 - IMPEDANCE) / kg
+    damping = 2 * feel.damping_ratio * math.sqrt(feel.stiffness() * min(kg))
     friction = feel.friction if surface is None else surface.friction
     return {
-        "friction": f"{friction:.9g} 0 0",
-        "solref": f"{-stiffness * scale:.9g} {-damping * scale:.9g}",
+        "friction": _numbers((friction, friction, 0, 0, 0)),
+        "solref": _numbers((-feel.stiffness(surface) * scale, -damping * scale)),
+        "solreffriction": _numbers((0, -0.5 / step_s * IMPEDANCE)),  # sliding below the grip dies in 2 steps
         "solimp": f"{IMPEDANCE} {IMPEDANCE} 0.001 0.5 2",
         "condim": "3",
     }
@@ -67,32 +72,23 @@ class _Writer:
         self.root = ET.Element("mujoco", model=self.robot.name)
         ET.SubElement(self.root, "compiler", angle="radian", autolimits="true", balanceinertia="false")
         ET.SubElement(
-            self.root, "option", timestep=f"{scene.step_s:.6g}", cone="elliptic", impratio="100",
+            self.root, "option", timestep=f"{scene.step_s:.6g}", cone="elliptic", impratio=f"{FRICTION:g}",
             integrator="implicitfast", gravity=_numbers(scene.gravity_m_s2),
         )  # fmt: skip
         self.assets = ET.SubElement(self.root, "asset")
         self.world = ET.SubElement(self.root, "worldbody")
+        self.touching = ET.SubElement(self.root, "contact")
         self.ties = ET.SubElement(self.root, "equality")
         self.motors = ET.SubElement(self.root, "actuator")
         self.position: list[float] = []  # MuJoCo's qpos and qvel at the start, in its own order
         self.speed: list[float] = []
-        self.pieces = [(p, scene.mass_of_piece(p)) for p in scene.pieces]
+        self.solids: list[tuple[str, str]] = []  # name and part of everything that a piece can touch
 
     def text(self) -> str:
         for name, shape in self.scene.obstacles.items():
-            self._geom(self.world, name, shape, name)
+            self._solid(self.world, name, shape, name)
         self._link(self.world, self.robot.links[0], loose=False)
-        for i, (piece, mass) in enumerate(self.pieces):
-            at = PARKED if piece.when > 0 else tuple(v / 1000 for v in piece.at)
-            if piece.when > 0:
-                at = (at[0] + i, *at[1:])
-            body = ET.SubElement(self.world, "body", name=f"piece{i}", pos=_numbers(at))
-            ET.SubElement(body, "freejoint", name=f"piece{i}")
-            self._inertia(body, mass)
-            for k, shape in enumerate(self.scene.shapes_of_piece(piece)):
-                self._geom(body, f"piece{i}#{k}", shape, None)
-            self.position += [*at, 1, 0, 0, 0]
-            self.speed += [*((0, 0, 0) if piece.when > 0 else piece.speed_m_s), 0, 0, 0]
+        self._pieces()
         for actuator in self.robot.actuators:
             if self.scene.moves(actuator.joint) == "volts":
                 self._motor(actuator)
@@ -109,6 +105,31 @@ class _Writer:
             notes.append(f"grip and squash: {self.scene.feel.measured_by}")
         head = "".join(f"<!-- {n.replace('--', '- -')} -->\n" for n in notes)
         return head + ET.tostring(self.root, encoding="unicode") + "\n"
+
+    # Pieces, and what they touch ----------------------------------------------------------------------------
+
+    def _pieces(self) -> None:
+        feel, step, before = self.scene.feel, self.scene.step_s, []
+        for i, piece in enumerate(self.scene.pieces):
+            assert feel is not None  # Scene insists on it
+            mass, waits = self.scene.mass_of_piece(piece), piece.when > 0
+            at = (PARKED[0] + i, *PARKED[1:]) if waits else tuple(v / 1000 for v in piece.at)
+            body = ET.SubElement(self.world, "body", name=f"piece{i}", pos=_numbers(at))
+            ET.SubElement(body, "freejoint", name=f"piece{i}")
+            self._inertia(body, mass)
+            own = [f"piece{i}#{k}" for k, _ in enumerate(self.scene.shapes_of_piece(piece))]
+            for name, shape in zip(own, self.scene.shapes_of_piece(piece), strict=True):
+                self._geom(body, name, shape)
+                for solid, part in self.solids:
+                    self._touch(name, solid, contact(feel, step, mass.kg, surface=feel.surface(part)))
+                for other, kg in before:
+                    self._touch(name, other, contact(feel, step, mass.kg, kg))
+            before += [(name, mass.kg) for name in own]
+            self.position += [*at, 1, 0, 0, 0]
+            self.speed += [*((0, 0, 0) if waits else piece.speed_m_s), 0, 0, 0]
+
+    def _touch(self, a: str, b: str, how: dict[str, str]) -> None:
+        ET.SubElement(self.touching, "pair", {"geom1": a, "geom2": b, **how})
 
     # Links ------------------------------------------------------------------------------------------------
 
@@ -128,7 +149,7 @@ class _Writer:
         elif link.name != FIXED and link.parent is not None:
             body = ET.SubElement(inside, "body", name=link.name)
         for i, c in enumerate(link.colliders):
-            self._geom(body, f"{c.part}#{i}", c.shape, c.part)
+            self._solid(body, f"{c.part}#{i}", c.shape, c.part)
         for child in self.robot.links:
             if child.parent == link.name:
                 self._link(body, child, loose=loose)
@@ -192,14 +213,12 @@ class _Writer:
             fullinertia=_numbers(full),
         )  # fmt: skip
 
-    def _geom(self, body: ET.Element, name: str, shape: Shape, part: str | None) -> None:
-        """``part`` is None for a piece. A robot part decides how a contact feels, so it has priority."""
-        feel = self.scene.feel
-        look: dict[str, str] = {}
-        if feel is not None and self.pieces:
-            look = contact(feel, self.pieces[0][1].kg, None if part is None else feel.surface(part))
-        groups = {"contype": str(PIECE), "conaffinity": str(ROBOT | PIECE)} if part is None else {
-            "contype": str(ROBOT), "conaffinity": "0", "priority": "1"}  # fmt: skip
+    def _solid(self, body: ET.Element, name: str, shape: Shape, part: str) -> None:
+        self._geom(body, name, shape)
+        self.solids.append((name, part))
+
+    def _geom(self, body: ET.Element, name: str, shape: Shape) -> None:
+        """A shape that touches nothing by itself: the pairs say what touches what."""
         if isinstance(shape, Hull):
             points = corners(shape) / 1000
             ET.SubElement(self.assets, "mesh", name=name, vertex=_numbers(points.ravel()))
@@ -211,7 +230,8 @@ class _Writer:
                 "type": {Box: "box", Cylinder: "cylinder", Ball: "sphere"}[type(shape)],
                 "size": _numbers(half),
             }
-        ET.SubElement(body, "geom", {"name": name, "mass": "0", **size, **place, **groups, **look})
+        none = {"mass": "0", "contype": "0", "conaffinity": "0"}
+        ET.SubElement(body, "geom", {"name": name, **none, **size, **place})
 
 
 def _sizes(shape: Box | Cylinder | Ball) -> Sequence[float]:

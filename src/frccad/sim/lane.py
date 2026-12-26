@@ -1,6 +1,7 @@
 """Rollers that push balls along a wall, and a count of the balls that come out each second.
 
-    uv run --extra sim python -m frccad.sim.lane --rpm 900 --gap 140
+    uv run --extra sim python -m frccad.sim.lane --rpm 900 --gap 140 --squash <N> <mm> --bounce <..> \\
+        --roller-friction <..> --wall-friction <..> --ball-friction <..> --measured-by "<who, how, when>"
 
 It is the simplest indexer or conveyor. Use it to compare layouts before drawing one, and use its two halves
 on a real design: :func:`feed` puts balls in, and :func:`count` counts them::
@@ -22,6 +23,7 @@ import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import pairwise
+from typing import Any
 
 from frccad.calc.rollers import piece_speed_m_s, surface_speed_m_s
 from frccad.core.frames import Frame, Vec3
@@ -175,7 +177,7 @@ def most_per_second(*, ball: float, diameter: float, rpm: float) -> float:
 
 
 def _main(words: Sequence[str] | None = None) -> None:
-    from argparse import ArgumentDefaultsHelpFormatter, ArgumentParser
+    from argparse import SUPPRESS, ArgumentDefaultsHelpFormatter, ArgumentParser
 
     from frccad.rules.field import game_piece
     from frccad.sim.run import simulate
@@ -191,14 +193,18 @@ def _main(words: Sequence[str] | None = None) -> None:
     p.add_argument("--every", type=float, default=0.0, help="s between balls; 0 for as fast as they fit")
     p.add_argument("--balls", type=int, default=12)
     p.add_argument("--seconds", type=float, default=6.0)
-    measured = p.add_argument_group("measured with a luggage scale; the defaults are made up")
-    measured.add_argument("--roller-friction", type=float, default=0.9)
-    measured.add_argument("--wall-friction", type=float, default=0.3)
-    measured.add_argument("--ball-friction", type=float, default=0.5)
-    measured.add_argument("--squash", type=float, nargs=2, default=[30.0, 12.0], metavar=("N", "MM"))
-    measured.add_argument("--bounce", type=float, default=0.3)
-    measured.add_argument("--measured-by", default=NOT_MEASURED, help="who, how and when")
+    # No defaults: the answer depends on these, and nobody but the team can measure them.
+    measured = p.add_argument_group("measured by you, with a luggage scale", "See docs/guides/simulation.md.")
+    needed: dict[str, Any] = {"type": float, "required": True, "default": SUPPRESS}
+    measured.add_argument("--roller-friction", help="pull over push, on a roller", **needed)
+    measured.add_argument("--wall-friction", help="on the wall and the sides", **needed)
+    measured.add_argument("--ball-friction", help="on another ball", **needed)
+    measured.add_argument("--squash", nargs=2, metavar=("N", "MM"), help="between two boards", **needed)
+    measured.add_argument("--bounce", help="height after a drop, over the height before", **needed)
+    measured.add_argument("--measured-by", required=True, default=SUPPRESS,
+                          help=f'who, how and when; or "{NOT_MEASURED}" for a trial')  # fmt: skip
     a = p.parse_args(words)
+    rpm: float = a.rpm
 
     lane = Lane(rollers=a.rollers, pitch=a.pitch, diameter=a.diameter, gap=a.gap, width=a.width,
                 climb_deg=a.climb)  # fmt: skip
@@ -208,7 +214,7 @@ def _main(words: Sequence[str] | None = None) -> None:
     )  # fmt: skip
     fuel = game_piece(2026, "FUEL")
     ball = fuel.value("diameter").require("diameter", "FUEL")
-    most = most_per_second(ball=ball, diameter=a.diameter, rpm=a.rpm)
+    most = most_per_second(ball=ball, diameter=a.diameter, rpm=rpm)
     way, speed = lane.frame.x_axis, most * ball / 1000
     push = (way[0] * speed, way[1] * speed, way[2] * speed)
     if a.pitch > (reach := lane.touch(ball)) or reach == 0:
@@ -218,7 +224,7 @@ def _main(words: Sequence[str] | None = None) -> None:
     for seed in (1, 2, 3):
         pieces = feed(fuel, at=lane.entry(ball), speed_m_s=push, count=a.balls, every_s=a.every, seed=seed)
         scene = Scene(mechanism=lane.mechanism(), feel=feel, pieces=pieces, exit=lane.exit,
-                      speeds=dict.fromkeys(lane.names, a.rpm))  # fmt: skip
+                      speeds=dict.fromkeys(lane.names, rpm))  # fmt: skip
         print(f"\nstart {seed}: {count(simulate(scene, a.seconds))}")
 
 

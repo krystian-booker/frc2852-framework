@@ -13,24 +13,28 @@ filled: screw holes, bearing holes and the inside of a 1x2 tube.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 from numpy.typing import NDArray
 
 from frccad.core import geometry
 from frccad.core.frames import Frame, Vec3
-from frccad.core.part import LOD, Part
+from frccad.core.interfaces import Interface
+from frccad.core.part import LOD, Origin, Part
 from frccad.parts.belts import LoopPart
+
+if TYPE_CHECKING:
+    from frccad.core.part import Body
 
 Points = NDArray[np.float64]
 
 HOLLOW = 15.0  # mm: no point of the filled-in shape is further than this from the real surface
 SAME_VOLUME = 0.97  # of the hull's volume over that of a box, cylinder or ball round it: then it is one
 MESH = 0.5  # mm between the mesh used here and the true surface
-MOST_PIECES = 32  # for one part; a part that needs more is reported by its ``error``
+MOST_PIECES = 32  # for one part: a part that would need more keeps some hollows filled
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +88,43 @@ def corners(shape: Shape) -> Points:
     size = shape.size if isinstance(shape, Box) else (shape.diameter,) * 3
     signs = np.array([(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], dtype=float)
     return shape.frame.points(signs * np.array(size) / 2)
+
+
+@dataclass(eq=False, kw_only=True)
+class ShapePart(Part):
+    """A shape as a part, for a picture of what the simulator sees. Place it at the shape's own ``frame``."""
+
+    kind: str
+    size: tuple[float, ...] = ()
+    points: tuple[Vec3, ...] = ()
+    default_origin: ClassVar[Origin] = Origin.REFERENCE
+
+    @classmethod
+    def of(cls, shape: Shape, color: str = "") -> ShapePart:
+        if isinstance(shape, Hull):
+            return cls(kind="hull", points=tuple(map(_vec, shape.points)), color=color)
+        size = (shape.diameter, getattr(shape, "length", 0.0)) if not isinstance(shape, Box) else shape.size
+        return cls(kind=type(shape).__name__.lower(), size=size, color=color)
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        return {}
+
+    def build(self, lod: LOD) -> Body:
+        import build123d as b
+
+        if self.kind == "box":
+            x, y, z = self.size
+            return b.Box(x, y, z)
+        if self.kind == "cylinder":
+            return b.Cylinder(self.size[0] / 2, self.size[1])
+        if self.kind == "ball":
+            return b.Sphere(self.size[0] / 2)
+        import manifold3d
+
+        mesh = manifold3d.Manifold.hull_points(np.array(self.points)).simplify(0.01).to_mesh64()
+        at = np.asarray(mesh.vert_properties)[:, :3]
+        faces = [b.Face(b.Wire.make_polygon([_vec(at[i]) for i in f])) for f in np.asarray(mesh.tri_verts)]
+        return b.Solid(b.Shell(faces))
 
 
 def shapes_of(part: Part, *, hollow: float = HOLLOW) -> tuple[Shape, ...]:
