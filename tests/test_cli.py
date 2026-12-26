@@ -334,6 +334,7 @@ def test_simulate_writes_its_files_without_mujoco_and_promises_nothing(project, 
 
 
 def test_simulate_runs_a_joint_at_the_speed_asked(project) -> None:
+    pytest.importorskip("mujoco", reason="needs `uv sync --extra sim`")
     (project / "designs" / "turntable.py").write_text(TURNTABLE)
     run_ = answer("simulate", "turntable", "--speed", "turn=20", "--seconds", "1")["run"]
     assert run_["joints"]["turn"]["end"] == pytest.approx(120, rel=0.03)  # 20 rpm is 120 degrees in a second
