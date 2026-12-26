@@ -19,7 +19,8 @@ def design(
     """A square swerve base. Length runs front to back, width side to side, both without bumpers.
 
     A string round it is 109 in, and 2026 allows 110. Saw cuts and drill guides may add 0.22 in
-    (``generators.drivetrain.perimeter_margin``), so do not make it 27.5 in square.
+    (``generators.drivetrain.perimeter_margin``), so do not make it 27.5 in square. For another season's
+    limit, ``docs/guides/integration.md`` has a table of frames.
 
     Until a season's manual is out, its bumpers are planning estimates and the boards are marked DO NOT CUT.
     """

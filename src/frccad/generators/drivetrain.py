@@ -14,7 +14,8 @@
 
 **How large.** Stay below the perimeter that the season allows by at least :func:`perimeter_margin`, because
 saw cuts are not perfect: 0.22 in with the numbers in our team profile. In 2026 the limit was 110 in, so a
-square frame may be 27.4 in at most. The demonstrations use 27.25 in.
+square frame may be 27.4 in at most. The demonstrations use 27.25 in. For another limit,
+``largest_frame(inch(108))`` gives a length and a width, and ``docs/guides/integration.md`` has a table.
 
 **Coordinates.** +X is forward, +Y is left, and the origin is on the floor in the middle of the frame.
 
@@ -88,6 +89,8 @@ TUBE = (inch(1), inch(2))  # width and height: the only tube an MK4i clamps
 BESIDE_BOLT = inch(0.6)  # our choice: from a bumper bolt to the next part, for a washer and a socket
 BEHIND_BOLT = inch(2)  # our choice: free depth inside the rail for the screw and a hex key
 BOLT = "1/4-20"  # holds the bumpers
+STEP = 0.25  # inches, our choice: the sizes that largest_frame() gives
+PANEL_FITS = (inch(26.6), inch(23.75))  # the shortest and the narrowest frame for generators.drive_wiring
 PAN_INSET = 1.5  # mm that keeps a slightly large pan from sticking out of the frame
 
 
@@ -266,6 +269,23 @@ def perimeter_margin(team: TeamProfile | None = None) -> float:
 
     accuracy = (team or load_profile()).accuracy
     return 4 * (accuracy[Accuracy.SAW].value + 2 * accuracy[Accuracy.GUIDE].value)
+
+
+def largest_frame(perimeter: float, team: TeamProfile | None = None) -> tuple[float, float]:
+    """The length and width to build when the season allows this ``perimeter``. All in mm.
+
+        length, width = largest_frame(inch(108))       # 26.75 x 27 in
+
+    It keeps :func:`perimeter_margin` free and goes in steps of 1/4 in. The frame is as near to square as it
+    can be with room for the power panel of ``generators.drive_wiring``. Under about 101.25 in there is no
+    such frame, and this is the squarest one.
+    """
+    steps = int(to_inch(perimeter - perimeter_margin(team)) / 2 / STEP + 1e-6)
+    shortest, narrowest = (math.ceil(to_inch(size) / STEP - 1e-6) for size in PANEL_FITS)
+    length = steps // 2
+    if steps >= shortest + narrowest:
+        length = max(length, shortest)
+    return inch(length * STEP), inch((steps - length) * STEP)
 
 
 def _crosses(low: float, high: float, half: float) -> bool:

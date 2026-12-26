@@ -10,12 +10,21 @@
     motor_leads(base, panel)               # 12 AWG from the eight SPARK Flex, each to its own channel
     cable(base, my_port, hub_channel(base, panel, "left", -3.4), gauge_awg=18, conductors=2, name="mine")
 
-This is one layout, worked out by hand for a frame of 27 to 27.5 in with the battery in the middle, so use
-the functions together. ``designs/demo_drivetrain.py`` and ``designs/demo_robot.py`` do, and each adds its
-own mast and small wires. For another layout, use ``generators.electronics`` directly.
+This is one layout with the battery in the middle, so use the functions together.
+``designs/demo_drivetrain.py`` and ``designs/demo_robot.py`` do, and each adds its own mast and small wires.
+For another layout, use ``generators.electronics`` directly.
+
+**Which frames it fits.** From 26.6 in long and 23.75 in wide, up to 36 in either way, square or not. A
+shorter frame has no room for the battery along the robot. In a narrower one the modules stand where the
+hub's wires come out. For a frame that is short and wide, make it long and narrow, and turn the whole
+drivetrain by 90 degrees. ``docs/guides/integration.md`` has a table by the season's perimeter, and
+``generators.drivetrain.largest_frame`` gives the size.
 
 **Channels in use.** ``motor_leads`` takes these Y positions of the hub, in inches: 2.2, 2.55, 2.9, -2.2,
--2.55 and -4.6 on its ``"left"`` side, which looks forward, and 2.5 and -3.2 on its ``"right"`` side.
+-2.55 and -4.6 on its ``"left"`` side, which looks forward, and 2.5 and -3.2 on its ``"right"`` side. In a
+frame narrower than 27.5 in, the two on the right move to the middle with the modules. In one narrower than
+26 in the hub moves to the left, by 1.1 in at most, and 2.9 and -4.6 move with it. On the left, -3 is free in
+every frame.
 
 All positions here are in inches on the robot: +X forward, +Y left, Z up from the floor.
 """
@@ -29,34 +38,32 @@ from frccad.catalog.registry import component
 from frccad.core.assembly import Node, Ref
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Zone
-from frccad.generators.drivetrain import SwerveDrivetrain
+from frccad.generators.drivetrain import PANEL_FITS, STEP, SwerveDrivetrain
 from frccad.generators.electronics import Spot, cable, electronics_plate, fasten_devices, point_in, where_in
 from frccad.generators.fastening import fasten, rivet
 from frccad.parts.electrical import PDH, BatteryConnector, MainBreaker, Systemcore, Wire
 from frccad.units import inch, to_inch
 
 CORNERS = ("fl", "fr", "bl", "br")
-SMALLEST = 27.0  # length and width that this layout fits in
 HUB_Y = -1.1  # middle of the hub: off centre, so that its battery cables have room to turn into it
 BREAKER = (-2.45, 5.42)
 PLUG = (2.64, 4.55)
-MODULE = 7.43  # from the side of the frame to the nearest motor controller of a module
-BESIDE_TUBE = 1.96  # from a crossmember to the breaker, so that its nut goes on beside the tube
+BESIDE_TUBE = 1.96  # from a crossmember to the middle of the breaker, so that its nut goes on beside the tube
 SYSTEMCORE = (-0.6, -8.2)
 MAIN_Y = (5.36, 5.95)  # where the negative and the positive battery cable turn into the hub
-LUG = (2.6, 0.9)  # X and Y of the battery's terminals from its middle (assumed: no drawing gives them)
+LUG = (2.6, 0.9)  # X and Y of the battery's terminals from its middle (assumed: see battery_cables)
 CONTACT = 0.345  # from the middle of an SB50 to each contact: a quarter of its width (estimated)
 CAPTIVE = 450.0  # mm of power wire that comes on a SPARK Flex: power_wire in the catalog, from REV
 TERMINAL = 7.5  # mm from the middle of the hub's battery input to each terminal: they are 15 mm apart
 
 
 def _up(base: SwerveDrivetrain) -> float:
-    """How far the panel moves to the left in a narrow frame, where the right modules are near the hub."""
-    return max(0.0, MODULE + 4.46 - to_inch(base.width / 2) - HUB_Y)
+    """How far the panel moves to the left in a narrow frame, away from the back right module, in inches.
 
-
-def refuse(base: SwerveDrivetrain) -> None:
-    pass
+    A module's motor controller begins 7.43 in from the side of the frame, and the hub's wires need 4.46 in to
+    each side of its middle.
+    """
+    return max(0.0, 7.43 + 4.46 - to_inch(base.width / 2) - HUB_Y)
 
 
 def crossmembers(base: SwerveDrivetrain) -> tuple[float, float]:
@@ -74,7 +81,7 @@ def power_panel(base: SwerveDrivetrain) -> Node:
     It is an L. The long leg lies across both crossmembers, beside the battery. The hub is between the back
     crossmember and the back rail. The corners are cut away over a bumper screw and beside a module.
     """
-    refuse(base)
+    _refuse_small(base)
     x, y, _ = where_in(base, base.nodes["battery"]["mount"])
     if math.hypot(x, y) > 0.01:
         raise ValueError(
@@ -116,6 +123,39 @@ def power_panel(base: SwerveDrivetrain) -> Node:
     return node
 
 
+def _refuse_small(base: SwerveDrivetrain) -> None:
+    """Stop at a frame that the layout does not fit, and name the nearest one that it does."""
+    shortest, narrowest = (to_inch(v) for v in PANEL_FITS)
+    length, width = to_inch(base.length), to_inch(base.width)
+    if length > shortest - 0.01 and width > narrowest - 0.01:
+        return
+    text = (
+        f"the power panel does not fit a frame {length:g} in long and {width:g} in wide. It needs at least "
+        f"{shortest:g} in of length, for the battery to lie along the robot, and {narrowest:g} in of width, "
+        "for the hub between the modules. "
+    )
+    if width > shortest - 0.01 and length > narrowest - 0.01:
+        raise ValueError(
+            f"{text}A swerve drives the same in every direction, so make this one {width:g} in long and "
+            f"{length:g} in wide, and turn all of it when you add it to the robot: "
+            'robot.add(drive, "drive", at=Frame.identity().turned(90))'
+        )
+    long = math.ceil(shortest / STEP) * STEP  # a size to cut, in the steps of largest_frame()
+    if length + width > long + narrowest - 0.01:
+        long = min(max(length, long), length + width - narrowest)
+        raise ValueError(
+            f"{text}Make it {long:g} in long and {length + width - long:g} in wide, which has the same "
+            "perimeter"
+        )
+    raise ValueError(
+        f"{text}The smallest to use is {long:g} x {narrowest:g} in, or {2 * (long + narrowest):g} in all "
+        "round. If the rules allow less, lay a plate and cables of your own with generators.electronics. "
+        f"Behind the back crossmember there is room for the hub from {narrowest:g} in of width, at any "
+        "length. In a short frame the battery lies across the robot: put the plug where both of its leads "
+        "reach it, with 12 in at most"
+    )
+
+
 def systemcore_on_pan(base: SwerveDrivetrain) -> Node:
     """Flat on the belly pan, with its sockets up and its nuts under the robot."""
     node, pan = base.add(Systemcore(), "systemcore"), base.nodes["pan"]
@@ -128,7 +168,12 @@ def systemcore_on_pan(base: SwerveDrivetrain) -> Node:
 
 
 def battery_cables(base: SwerveDrivetrain, panel: Node) -> None:
-    """6 AWG from the battery to its plug, through the breaker, and to the hub."""
+    """6 AWG from the battery to its plug, through the breaker, and to the hub.
+
+    ``LUG`` puts both terminals at the front end of the battery, and that is not what EnerSys shows: layout 2
+    in the data sheet of the NP18-12B has one at each end of a long side, without a dimension. From this
+    plug, a lead to the far one needs about 13 in. That is a known fault of this layout, in every frame.
+    """
     _, back = crossmembers(base)
     pair = panel["plug_cable"]
     positive, negative = pair.shifted(x=inch(CONTACT)), pair.shifted(x=-inch(CONTACT))
@@ -165,6 +210,11 @@ def battery_cables(base: SwerveDrivetrain, panel: Node) -> None:
             f"Battery {name} lead: {to_inch(lead.item.length()):.1f} in of 6 AWG, and 12 in is the most. The "
             "place of the terminals on the battery is assumed. Measure it before you cut the lead."
         )
+    base.notes.append(
+        "Both terminals are drawn at one end of the battery. The data sheet of the NP18-12B shows one at "
+        "each end of a long side, and then one lead is about 13 in long, which is too long. Lay the plug and "
+        "both leads out on a real battery before you rivet the power panel down."
+    )
 
 
 def hub_channel(base: SwerveDrivetrain, panel: Node, side: str, y: float) -> Ref:
@@ -199,15 +249,16 @@ def motor_leads(base: SwerveDrivetrain, panel: Node) -> None:
     behind = back - 3.2 - 2.22 - 1.0  # between the hub and the back rail
     up, out = _up(base), to_inch(base.width / 2) - 13.75  # how much further out the modules are
     ends, beside = to_inch(base.length / 2) - 2.925, min(out, 0.0)
+    down = [(over, 6.4 + up, 5), (over, 4 + up, 5), (over, 2.9 + up, level)]  # over the battery's cables
+    if out > up - 1.6:  # where there is room for a flat piece before it climbs
+        down.insert(0, (over, 9.6 + out, 4.1))
     routes: dict[str, tuple[str, float, list[tuple[float, float, float]]]] = {
         # lead: (side of the hub, Y of its channel, the way there)
         "fl_drive": ("left", 2.2, [(ends, 2.2, 4.3)]),
         "fl_steer": ("left", 2.55, [(ahead, 8.5 + out, 2.5), (ahead, 2.55, 2.5), (ahead, 2.55, 4.35)]),
         "fr_steer": ("left", -2.2, [(ends, -2.2, 4.3)]),
         "fr_drive": ("left", -2.55, [(ahead, -9.6 - out, 4.1), (ahead, -2.55, 4.3)]),
-        "bl_drive": ("left", 2.9 + up, [
-            *([(over, 9.6 + out, 4.1)] if 9.6 + out > 8 + up else []), (over, 6.4 + up, 5), (over, 4 + up, 5), (over, 2.9 + up, level),
-        ]),
+        "bl_drive": ("left", 2.9 + up, down),
         "br_steer": ("left", -4.6 + up, [
             (over, -9.6 - out, 4.1), (over, -6.3 + up, 4.1), (over, -4.6 + up, level),
         ]),
