@@ -53,7 +53,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import product
 from typing import TYPE_CHECKING, Literal
 
@@ -65,13 +65,13 @@ from frccad.core.geometry import mesh
 from frccad.core.interfaces import Face, Hole, HolePattern
 from frccad.core.part import Origin
 from frccad.generators.bumpers import BumperRules, bumpers
-from frccad.generators.fastening import fasten, rivet
+from frccad.generators.fastening import fasten, rivet, roomy_hole
 from frccad.parts.battery import Battery, BatteryBox, BatteryStrap
 from frccad.parts.fasteners import Screw, Washer, thread
 from frccad.parts.gussets import Gusset
 from frccad.parts.spacers import spacer
 from frccad.parts.stock import Plate, RectTube
-from frccad.parts.swerve import MODULE, MK4iWheel, frame_hole, frame_screw, mk4i
+from frccad.parts.swerve import MODULE, MK4iWheel, frame_screw, mk4i
 from frccad.select.fasteners import screw_for_thread
 from frccad.units import inch, to_inch
 
@@ -262,8 +262,8 @@ def perimeter_margin(team: TeamProfile | None = None) -> float:
     the saw, and each module by the accuracy of the drill guide for its holes. For four sides that is
     4 x (0.8 + 2 x 0.3) = 5.6 mm, or 0.22 in, with the numbers in ``team/profile.yaml``. Nobody has measured
     those yet. Two things are not counted, so put a string round the real frame before the bumpers go on. A
-    tube may be wider than its nominal size. And screws have play: a 10-32 screw can sit 0.14 mm to one side
-    in its 0.201 in hole, which is about 1.1 mm more when all 8 joints are at their loosest.
+    tube may be wider than its nominal size. And screws have play: a 10-32 screw can sit 0.37 mm to one side
+    in its 7/32 in hole, which is about 2.9 mm more when all 8 joints are at their loosest.
     """
     from frccad.team.profile import Accuracy, load_profile
 
@@ -380,6 +380,9 @@ def swerve_drivetrain(
     unit.notes += [
         "Rivet holes allow less error than a drill guide has: clamp the gusset or the pan on, and drill "
         "through its holes. Do the same for the holes of the battery tray.",
+        "The holes for the swerve modules are 7/32 in. SDS's CAD file shows 0.201 in, but these screws go "
+        "into threads, and a printed guide is not good enough for 0.201 in. Start all six screws of a "
+        "module before you tighten any.",
         "Put the screws in the battery tray before the battery, because it covers their heads.",
     ]
     for area, a in unit.areas.items():
@@ -498,7 +501,8 @@ def _rails(unit: Assembly, modules: dict[str, Node], layout: _Layout, wall: floa
         unit.mount(rail["bottom"].shifted(**far).turned(180), modules[second][f"clamp_{b}"])
         seat = modules[first].item.interface(f"rail_{a}").spec
         assert isinstance(seat, HolePattern)
-        hole = Hole(frame_hole(), for_fastener="10-32", set_by="SDS (MK4i)")
+        # SDS's CAD file has 0.201 in holes. A printed guide is not good enough for those: DECISIONS.md, 11.
+        hole = replace(roomy_hole(frame_screw().thread), set_by="SDS (MK4i)")
         for x, _ in seat.points:
             tube.drill("top", x, 0, hole, reason="swerve module")
             tube.drill("top", run - x, 0, hole, reason="swerve module")

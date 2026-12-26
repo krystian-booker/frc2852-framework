@@ -125,8 +125,8 @@ hole may be off by the gap round its screw, which is half of what the hole and t
 - The last steps of the card try the bought part on. A REV tube plug is open at the back, because its holes are
   "10-32 UNF THRU ALL" (REV drawing REV-21-3612-DR). So a pen from behind shows which way a hole is off, as long as
   the plug is not in its tube yet. A mark like that is a way to find a mistake. It is not good enough to drill from.
-- SDS asks for 0.201 in holes for its MK4i modules, which leaves less room than a guide needs. The card says so,
-  and that a mentor may open them to 7/32 in when a screw does not start.
+- The holes for SDS MK4i modules are 7/32 in too. SDS's CAD file shows 0.201 in, which leaves less room than a
+  guide needs. See `DECISIONS.md`, 11.
 
 ### Two lengths for the lathe
 

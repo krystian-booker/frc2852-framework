@@ -112,6 +112,19 @@ mean that there are no warnings, or that everything could be checked: validate y
   side, and then one lead is about 13 in long, where 12 in is the most. This is so for every frame in the table. Lay
   the plug and both leads out on a real battery before you rivet the panel down.
 
+## The holes for the swerve modules
+
+SDS's own CAD file of the MK4i has 0.201 in holes for the six screws that hold a module. For the tube SDS gives no
+number: it only says "10-32 clearance". We drill the rails 7/32 in. The screws go into threads in the module, so each
+hole has to be right by itself. A 0.201 in hole may be 0.14 mm off, and a printed guide is good to 0.30 mm. A 7/32 in
+hole may be 0.37 mm off.
+
+- The screw heads do not touch the tube. They sit in the module's bottom plate. A spacer inside the tube, 3/8 in wide,
+  covers the hole all round. `DECISIONS.md`, 11, has the numbers.
+- A module can sit 0.37 mm to one side. So put a string round the real frame before the bumpers go on.
+- 0.201 in would need holes that are drilled through the module's own bottom plate. SDS's CAD file shows no threads in
+  it, but nobody on this team has tried that, or looked at a real one. Never drill through the threads of the main plate.
+
 ## Bolting it on
 
 This is the whole idea, on a smaller part. A plate stands inside the right rail, on four screws into rivet nuts, so
