@@ -150,8 +150,8 @@ def _verify_motion(assembly: Assembly, frames: Mapping[str, Frame], at_zero: lis
                 frame = frame @ j @ joints[path].motion(pose[path]) @ j.inverse()
             if not (frame @ zero.frame).is_close(real.frame, 1e-4, 1e-3):
                 raise RuntimeError(
-                    f"{zero.path} would move wrongly in the viewer. It is attached through a joint inside its "
-                    f"own subassembly; join the subassembly by its base instead"
+                    f"{zero.path} would move wrongly in the viewer. It is attached through a joint inside "
+                    f"its own subassembly; join the subassembly by its base instead"
                 )
 
 
