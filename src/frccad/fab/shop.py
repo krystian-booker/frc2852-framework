@@ -48,15 +48,24 @@ class FabError(ValueError):
     """A guide, template or sheet cannot be made for this part. The message says what to do instead."""
 
 
-class HolesTooCloseError(FabError):
-    """Two holes leave no room for two bushings. ``tag`` is the hole to leave out of the guide."""
+class HoleWithoutBushingError(FabError):
+    """One hole cannot have a bushing. ``tag`` is the hole to leave out, so that the others get a guide."""
 
-    def __init__(self, first: str, tag: str, distance: float) -> None:
+    def __init__(self, tag: str, problem: str, fix: str = "") -> None:
         self.tag = tag
         super().__init__(
-            f"holes {first} and {tag} are {distance:.1f} mm apart, too close for two bushings; space them "
-            f"further apart, or drill {tag} from a paper template and call drill_guides with skip=[{tag!r}]"
+            f"{problem}; {fix}drill {tag} from a paper template and call drill_guides with skip=[{tag!r}]"
         )
+
+
+class HolesTooCloseError(HoleWithoutBushingError):
+    """Two holes leave no room for two bushings."""
+
+    def __init__(self, first: str, tag: str, distance: float) -> None:
+        super().__init__(
+            tag, f"holes {first} and {tag} are {distance:.1f} mm apart, too close for two bushings",
+            fix="space them further apart, or ",
+        )  # fmt: skip
 
 
 def stamp(part: MadePart) -> str:

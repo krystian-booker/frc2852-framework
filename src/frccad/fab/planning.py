@@ -48,6 +48,7 @@ from frccad.fab.shop import (
     DrillBushing,
     FabError,
     HolesTooCloseError,
+    HoleWithoutBushingError,
     bushing_choices,
     datum,
     hole_table,
@@ -287,8 +288,9 @@ def choose_bushings(points: Sequence[Point], press: float) -> list[Choice]:
         longest = max((b.length for b, _ in found if b.length <= inch(0.5) + 0.01), default=0.0)
         found = [c for c in found if abs(c[0].length - longest) < 0.01]
         if not found:
-            raise FabError(
-                f"no drill bushing in the catalog suits a {p.hole.hole.diameter:.2f} mm hole or its pilot"
+            size = f"{p.hole.hole.diameter:.2f} mm"
+            raise HoleWithoutBushingError(
+                p.tag, f"no drill bushing in the catalog suits hole {p.tag} of {size}, or a pilot for it"
             )
         options.append(found)
     pick = [0] * len(points)

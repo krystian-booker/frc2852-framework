@@ -576,7 +576,8 @@ def _checks(part: MadePart, rows: Sequence[HoleRow], team: TeamProfile) -> list[
         )
     for t in sorted({r.hole.hole.thread for r in rows if r.hole.hole.thread}):
         out.append((f"{t} threads", f"A {thread(t).name} screw turns in by hand"))
-    out.append(("Edges", "No burr or sharp corner anywhere"))
+    if not isinstance(part, SiliconeSleeve):
+        out.append(("Edges", "No burr or sharp corner anywhere"))
     return out
 
 

@@ -1,7 +1,8 @@
 # Making the parts
 
-`frccad.fab` turns a made part (cut tube, plate or hex shaft) into what the shop needs: printed drill guides,
-1:1 paper templates, a dimensioned drawing, and a job card that a new student can follow.
+`frccad.fab` turns a part that you make (cut tube, plate, hex shaft, roller tube, spacer or sleeve) into what the
+shop needs: printed drill guides, 1:1 paper templates, a dimensioned drawing, and a job card that a new student
+can follow.
 
 ```python
 from pathlib import Path
@@ -20,22 +21,37 @@ print(package.notes)  # what is wrong, tight or not checked: read these
 ```
 
 Run it inside the repository, so that the team profile is found. `part_packages(robot, Path("out/parts"))` does
-this for every made part in an assembly and counts them.
+this for every made part in an assembly and counts them:
+
+- A mirrored part gets its own package, such as `INT-003-M`. Do not make it from the drawing of the other hand.
+- Bought and printed parts get none. Write the STL files of printed parts with `frc-cad export --to stl`.
+- A part that fails does not stop the others. At the end `PackagesError` says what is wrong with each part that
+  has no package (`.failed`), and holds the packages that were written (`.packages`).
 
 | In the folder | What it is |
 |---|---|
 | `INT-003.pdf` | The job card: stock, tools, drills, steps with pictures, hole table, checklist, safety, QR code |
 | `INT-003-drawing.pdf` | Views, dimensions from the datum end, hole table, what the shop can hold |
-| `INT-003-template.pdf` | Full-size paper template on Letter |
+| `INT-003-template.pdf` | Full-size paper template on Letter. Round parts have none |
 | `INT-003-top-start.stl` | A drill guide, already turned the way it should be printed |
 | `package.json` | What the package was made from. Do not edit it |
 
 Calling it again is quick when nothing changed. When the part changes, the revision letter goes up, the old
 files are replaced, and files that you added yourself are left alone. A guide that fails its own checks is never
-written. If the part itself has a fault, the card says "Do not make this part yet" at the top.
+written: a note says which check, and the card tells the student to mark those holes by hand. If the part itself
+has a fault, the card says "Do not make this part yet" at the top.
 
 The QR code holds a relative path unless you pass `base_url="https://..."`. A phone can show a relative path but
 cannot open it.
+
+### What everything is measured from
+
+A tube is measured from its START end and one side. A plate is measured from the two edges of one square corner,
+and the drawing, the card, the template and the guide all name the same two, such as RIGHT EDGE and LOWER EDGE.
+A plate with no square corner is measured from the edges of its rectangular blank, and gets no guide.
+
+A shaped plate is drilled first, while it is still a rectangle, and its outline is cut last. The drawing lists
+every corner, and the template has the outline at full size.
 
 ## Drill guides
 
@@ -62,10 +78,18 @@ print(guides[0].hardware())  # bushings with part numbers, screws and nuts to bu
 | `"slip_on"` | Holes through both walls of a short tube. Must slide on from an end |
 | `"corner"` | A top and one side, with no screws. Fits any tube, and needs two shop clamps |
 
+A package uses `"corner"` by itself when the catalog does not say how far off its size a tube may be.
+
+**Holes through both walls.** When the drill is long enough, one guide drills right through both walls, and the
+card says "right through BOTH walls". Otherwise each wall is drilled from its own side with its own guide, and the
+card says "through this wall only". The length comes from the jobber drills in the catalog. A drill that is not
+listed counts as too short.
+
 - `faces=["top"]` limits the work to some faces. `together=True` puts several faces on one guide.
 - `skip=["A5"]` leaves out a hole, by its label in `hole_table(part)`.
 - A long part gets a guide for each end, and one that moves along. That one is located by a pin through a hole
-  you already drilled. The error grows with each move, so the card asks you to measure on the way.
+  you already drilled. The pin is the drill that made the hole, so it fits. The error grows with each move, so the
+  card asks you to measure on the way.
 - A hole with no bushing of its size gets a smaller pilot bushing. Open the hole up after the guide is off.
 - Plates get a guide with two fences. Hex shaft gets a V-block that closes round the shaft.
 
@@ -97,27 +121,37 @@ while they are clamped together.
 | Check | Question |
 |---|---|
 | `fixture.revision` | Was the guide made for this version of the part? |
-| `fixture.holes` | Is every bushing over its hole, and square to it? |
+| `fixture.holes` | Is every bushing over its hole and square to it, and is every wall drilled? |
+| `fixture.pins` | Does each pin fit its hole, and is that hole drilled before the pin goes in? |
 | `fixture.marks` | Do punch templates and miter guides mark the right place? |
 | `fixture.fit`, `.seating` | Does it fit the largest tube, and touch the face, datum and stop? |
 | `fixture.pocket-walls` | Is there enough plastic round each bushing? |
-| `fixture.drill-path`, `.drill-reach` | Does the drill miss the plastic, and is it long enough? |
-| `fixture.removal`, `.clamps` | Can it come off, and is there room to clamp? |
+| `fixture.drill-path`, `.drill-reach` | Does the drill miss the plastic, and is it long enough for every wall? |
+| `fixture.removal`, `.clamps` | Can it come off, and do the clamps and screws press on the part, not on air? |
 | `fixture.printer` | Does it fit a printer? |
 | `fixture.accuracy` | Do the errors add up to more than the hole allows? |
 
 The `manufacturing.*` checks judge the part itself, and also run on a whole robot: a process the team does not
 have, stock that is not on the rack, holes too near an edge or each other, plates too large, prints too big or
 too thin, drills too short, threads in thin walls, and holes that need more accuracy than the shop has.
+`manufacturing.hole-size` compares each hole with what goes in it: a tapped hole must have the size of its tap
+drill, a screw must go through its hole, and a rivet nut needs the drill that its maker says. Mirrored parts are
+judged as the part that you will really make.
 
 They do not see a warped print, a worn bushing, a bent tube, or how well someone clamps. "Unresolved" means that
 a number is missing and nobody checked. It does not mean that the part is fine.
 
 ## Paper templates
 
-`paper_template(part, Path("template.pdf"))` works for every part, and is the way to mark a hole that no guide
-can reach. Print at 100 %, never "Fit". Then **measure both check bars**. Each must be 6.000 in long, give or
-take 0.015 in. Line up the heavy edges and center punch through the crosses. Do not drill through paper.
+`paper_template(part, Path("template.pdf"))` works for every part with flat faces, and is the way to mark a hole
+that no guide can reach. Print at 100 %, never "Fit". Then **measure both check bars**. Each must be 6.000 in
+long, give or take 0.015 in. Line up the heavy edges and center punch through the crosses. Do not drill through
+paper.
+
+A part that needs many pages starts with a small map of them. Each page says how far it is from the two edges.
+Measure every page from those edges, never from the page beside it, or the small errors add up.
+
+Paper does not lie flat on a round tube. Its card says how to scribe a line along it and measure from START.
 
 ## Other printed tools
 
@@ -137,8 +171,10 @@ bearing remover either.
 
 ## Limits
 
-- The catalog has no drill lengths yet. Until it does, `fixture.drill-reach` is unresolved and `report.ok` is
-  false for every guide. Check by hand: each guide's message says how much drill must stick out of the chuck.
+- Drill lengths are those of jobber drills. If you own longer or shorter ones, measure what sticks out of the
+  chuck. The message of `fixture.drill-reach` says how much you need.
+- A hole such as 1/8 in, which no drill bushing in the catalog suits, is left out of the guide. A note says so,
+  and the card tells the student to mark it.
 - Time on the job card is a rough guess, not a measurement.
 - Clamp screws and nuts are listed to buy, but are not drawn in the assembly.
 - Holes that run into the next hole, or that an angled end cuts away, are refused with a message.

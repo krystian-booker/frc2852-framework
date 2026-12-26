@@ -25,7 +25,7 @@ from frccad.fab.fixtures import (
     punch_template,
 )
 from frccad.fab.guides import DrillGuide, PlateGuide, Setup, ShaftGuide, Station, TubeGuide
-from frccad.fab.packages import PartPackage, part_package, part_packages
+from frccad.fab.packages import PackagesError, PartPackage, part_package, part_packages
 from frccad.fab.planning import drill_guides
 from frccad.fab.printed import PrintedTool
 from frccad.fab.shop import DrillBushing, FabError, HoleRow, HolesTooCloseError, hole_table, stamp
@@ -34,8 +34,8 @@ from frccad.fab.validate import check_guides, put_on
 
 __all__ = [
     "BearingPressTool", "DrillBushing", "DrillGuide", "FabError", "HoleRow", "HolesTooCloseError",
-    "MiterGuide", "PartPackage", "PlateGuide", "PocketCoupon", "PrintedTool", "PunchTemplate", "Setup",
-    "ShaftGuide", "SpacingGauge", "SquaringCorner", "Station", "TubeGuide", "check_guides", "drawing",
-    "drill_guides", "hole_table", "miter_guide", "paper_template", "part_package", "part_packages",
-    "punch_template", "put_on", "stamp",
+    "MiterGuide", "PackagesError", "PartPackage", "PlateGuide", "PocketCoupon", "PrintedTool",
+    "PunchTemplate", "Setup", "ShaftGuide", "SpacingGauge", "SquaringCorner", "Station", "TubeGuide",
+    "check_guides", "drawing", "drill_guides", "hole_table", "miter_guide", "paper_template",
+    "part_package", "part_packages", "punch_template", "put_on", "stamp",
 ]  # fmt: skip

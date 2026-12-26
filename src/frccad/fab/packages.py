@@ -45,13 +45,13 @@ from frccad.checks.manufacturing import hole_name
 from frccad.core.assembly import Assembly
 from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame
-from frccad.core.part import Mirrored, Origin, Part
+from frccad.core.part import Origin, Part
 from frccad.fab.drawings import drawing, hole_cells, stock_lines, view_frame
 from frccad.fab.fixtures import MiterGuide, miter_guide
 from frccad.fab.guides import DrillGuide, Setup, ShaftGuide, Style, TubeGuide
 from frccad.fab.planning import drill_guides
 from frccad.fab.sheets import GREY, MARGIN, Sheet, line_step, look, wrap
-from frccad.fab.shop import FabError, HolesTooCloseError, datum, hole_table, is_drilled_with_guide, stamp
+from frccad.fab.shop import FabError, HoleWithoutBushingError, datum, hole_table, is_drilled_with_guide, stamp
 from frccad.fab.steps import Step, WorkPlan, plan_work
 from frccad.fab.templates import has_template, paper_template
 from frccad.fab.validate import as_drilled, check_guides
@@ -82,7 +82,7 @@ class PackagesError(FabError):
     def __init__(self, packages: list[PartPackage], failed: dict[str, str]) -> None:
         self.packages, self.failed = packages, failed
         words = "\n".join(f"  {label}: {why}" for label, why in failed.items())
-        super().__init__(f"{len(failed)} of {len(failed) + len(packages)} parts have no package:\n{words}")
+        super().__init__(f"{len(packages)} packages are written, but these parts have none:\n{words}")
 
 
 def part_package(
@@ -148,9 +148,7 @@ def part_packages(
         try:
             part = made(p.part)
         except MissingDataError as missing:
-            failed[p.part.part_id if isinstance(p.part, Mirrored) and p.part.part_id else p.path] = str(
-                missing
-            )
+            failed[p.path] = str(missing)
             continue
         if part is not None and part.origin is not Origin.PRINTED:
             counts.setdefault((part.part_id, part.key), [part, 0])[1] += 1
@@ -162,9 +160,7 @@ def part_packages(
                 raise FabError("different parts share this id; give each its own part_id")
             out.append(part_package(part, folder, quantity=n, team=team, **options))
         except Exception as problem:  # whatever is wrong with one part, the others go on
-            old = (
-                " (the package that is there is out of date)" if (folder / place / MANIFEST).exists() else ""
-            )
+            old = " (an old package is still there)" if (folder / place / MANIFEST).exists() else ""
             failed[part.part_id or part.description] = f"{problem or type(problem).__name__}{old}"
     if failed:
         raise PackagesError(out, failed)
@@ -354,7 +350,7 @@ class _Writer:
         return list(tools)
 
     def _drill_guides(self) -> list[DrillGuide]:
-        """Guides for as many holes as possible. A hole with no room for a bushing is marked from paper."""
+        """Guides for as many holes as possible. A hole that no bushing suits is marked from paper."""
         skip: list[str] = []
         style = self.style
         while True:
@@ -368,7 +364,7 @@ class _Writer:
                 self.notes.append(
                     f"The guides have no clamp screws, because one number is missing: {missing}"
                 )
-            except HolesTooCloseError as problem:
+            except HoleWithoutBushingError as problem:
                 self.notes.append(f"Not in a guide: {str(problem).partition(';')[0]}")
                 skip.append(problem.tag)
             except FabError as problem:

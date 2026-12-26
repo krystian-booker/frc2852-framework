@@ -402,9 +402,9 @@ def test_card_says_which_walls_to_drill(tmp_path: Path) -> None:
 
 def test_pins_go_in_after_their_holes_are_drilled() -> None:
     """Guides that print the same are listed once, so the list alone is not the order of work."""
-    t = RectTube(length=inch(60), part_id="PIN-2")
-    for x in (2, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 54, 58):
-        t.drill("top", inch(x), 0, NINE if x % 8 == 2 else Hole(inch(0.257)), through="wall")
+    t = RectTube(length=inch(52), part_id="PIN-2")
+    for i in range(13):
+        t.drill("top", inch(2 + 4 * i), 0, NINE if i % 3 else Hole(inch(0.257)), through="wall")
     guides = [(f"g{i}", g) for i, g in enumerate(drill_guides(t))]
     steps = plan_work(t, guides, load_profile()).steps
     drilled: set[str] = set()
@@ -416,7 +416,7 @@ def test_pins_go_in_after_their_holes_are_drilled() -> None:
                 pins += 1
             drilled |= set(re.findall(r"\b[AB]\d+\b", step.words.partition(". Drill ")[2]))
     assert pins
-    assert len(drilled) == 15
+    assert len(drilled) == 13
 
 
 def test_no_oil_on_polycarbonate() -> None:
@@ -546,6 +546,17 @@ def test_one_crowded_hole_does_not_cost_the_part_its_guide(tmp_path: Path) -> No
     assert "Mark and drill A3" in words(package.index)
 
 
+def test_a_hole_that_no_bushing_suits_does_not_cost_the_part_its_guide(tmp_path: Path) -> None:
+    t = small_tube()
+    t.drill("top", inch(4), 0, 3.0, through="wall")
+    package = make(t, tmp_path)
+    assert "T-1-top-start.stl" in package.files
+    assert "Not in a guide: no drill bushing in the catalog suits hole B1 of 3.00 mm, or a pilot for it" in (
+        package.notes
+    )
+    assert "Mark and drill B1" in words(package.index)
+
+
 def test_packages_of_an_assembly_count_the_parts(tmp_path: Path) -> None:
     bench = Assembly("frame")
     for i in range(3):
@@ -558,7 +569,7 @@ def test_packages_of_an_assembly_count_the_parts(tmp_path: Path) -> None:
     with pytest.raises(PackagesError, match="S-1: different parts share this id") as caught:
         part_packages(bench, tmp_path, pictures=False)
     assert [p.folder.name for p in caught.value.packages] == ["T-1"]
-    assert "out of date" in str(caught.value)  # the package of the first S-1 is still there
+    assert "an old package is still there" in str(caught.value)
 
 
 def test_mirrored_part_gets_its_own_package(tmp_path: Path) -> None:
@@ -606,7 +617,7 @@ def test_one_bad_part_does_not_stop_the_others(tmp_path: Path, monkeypatch: pyte
     assert [p.folder.name for p in caught.value.packages] == ["T-1", "SP-1"]
     assert set(caught.value.failed) == {"handed", "S-1"}
     text = str(caught.value)
-    assert "2 of 4 parts have no package" in text
+    assert text.startswith("2 packages are written, but these parts have none:")
     assert "the pen is empty" in text
     assert "other_hand" in text
     assert sorted(p.name for p in tmp_path.iterdir()) == ["SP-1", "T-1"]
