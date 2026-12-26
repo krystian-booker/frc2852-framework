@@ -70,6 +70,7 @@ _CONSEQUENCE = [
     "rules",
     "fastening",
     "electrical",
+    "procurement",
     "manufacturing",
     "fixture",
     "robot",
