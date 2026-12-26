@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import threading
 import time
 import webbrowser
@@ -29,15 +30,17 @@ class ViewerServer(ThreadingHTTPServer):
     """Serves in a background thread from the moment it is made. ``model`` may be changed at any time.
 
     ``status`` is a phase and a message from whoever makes the model. The page shows both, so nobody takes
-    an older model for the newest one.
+    an older model for the newest one. ``id`` tells a page that was left open that this is another viewer.
     """
 
     daemon_threads = True
     allow_reuse_address = os.name != "nt"  # on Windows this would let two servers share one port
+    request_queue_size = 128  # the page asks for many files at once, and a queue of 5 loses some of them
 
     def __init__(self, model: Path | None = None, port: int = 0) -> None:
         super().__init__(("127.0.0.1", port), _Handler)
         self.model = model
+        self.id = secrets.token_hex(4)
         self.status: tuple[Literal["building", "failed", "ready"], str] = ("ready", "")
         self.stopping = threading.Event()
         self._thread = threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True)
@@ -59,7 +62,7 @@ class ViewerServer(ThreadingHTTPServer):
         """What the page has to know: is the model the newest, which one is it, and when was it made."""
         (phase, message), version = self.status, self.version()
         return {
-            "phase": phase, "message": message, "version": version,
+            "viewer": self.id, "phase": phase, "message": message, "version": version,
             "built": int(version.partition("-")[0] or 0) / 1e9,
         }  # fmt: skip
 
@@ -77,6 +80,9 @@ class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_GET(self) -> None:
+        if self.server.stopping.is_set():  # a connection from before: the browser then asks the next viewer
+            self.close_connection = True
+            return
         # Refusing other host names stops a web page elsewhere from reading the CAD through DNS tricks.
         if self.headers.get("Host", "").rpartition(":")[0] not in {"127.0.0.1", "localhost"}:
             self._send(HTTPStatus.FORBIDDEN, b"open the viewer as http://127.0.0.1", "text/plain")

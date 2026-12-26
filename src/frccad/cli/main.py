@@ -193,7 +193,7 @@ def build(target: Target = "", settings: Settings = None, out: Out = None, as_js
         path = write_glb(
             d.assembly,
             _folder(out, target) / f"{d.name}.glb",
-            extras=viewer_extras(overlays=zones(d.assembly), settings=d.settings),
+            extras=viewer_extras(overlays=zones(d.assembly), settings=d.settings, design=d.target),
         )
         shapes = Counter(p.part.representation(LOD.MECHANICAL).value for p in parts)
         guesses = {p.part.description: g for p in parts if (g := list(getattr(p.part, "guesses", list)()))}
@@ -230,17 +230,18 @@ def validate(
     """Run every check. Exit code 0: clear, 1: problems, 2: bad request, 3: something was not checked."""
 
     def work() -> Answer:
+        from frccad.checks import parallel
         from frccad.checks.suite import exit_code, summary, to_dict
         from frccad.export.glb import write_glb, write_whole
         from frccad.viewer.overlays import viewer_extras, zones
 
         d = _design(target, settings)
-        report = d.validate(only=only or (), season=season)
+        report = parallel.validate(d, only=only or (), season=season)
         data = {**to_dict(report), "settings": d.settings, "design_notes": note_data(d.assembly)}
         folder = _folder(out, target)
         words = json.dumps(data, indent=2, default=plain, allow_nan=False) + "\n"
         saved = write_whole(folder / "validation.json", words.encode())
-        extras = viewer_extras(report, zones(d.assembly), settings=d.settings)
+        extras = viewer_extras(report, zones(d.assembly), settings=d.settings, design=d.target)
         model = write_glb(d.assembly, folder / f"{d.name}.glb", extras=extras)
         text = summary(report, most=most)
         if said := note_lines(d.assembly):
@@ -275,6 +276,7 @@ def render(
     """
 
     def work() -> Answer:
+        from frccad.checks import parallel
         from frccad.checks.findings import Severity
         from frccad.checks.suite import ranked
         from frccad.core.part import LOD
@@ -283,7 +285,7 @@ def render(
         d = _design(target, settings)
         folder, at = _folder(out, target), _pose(pose)
         warnings = d.assembly.beyond_limits(at)
-        look: Any = {"pose": at, "section": section, "explode": explode, "about": d.changed}
+        look: Any = {"pose": at, "section": section, "explode": explode, "about": d.label}
         if isolate:
             look["isolate"] = isolate
         if hide:
@@ -298,7 +300,7 @@ def render(
                 file = folder / (f"{name}-{side}.png" if len(view or ()) > 1 else f"{name}.png")
                 files.append(headless.travel(d.assembly, travel, file, view=side, **look))
         if problems:
-            found = [f for f in ranked(d.validate()) if f.severity is not Severity.INFO and f.parts]
+            found = [f for f in ranked(parallel.validate(d)) if f.severity is not Severity.INFO and f.parts]
             # The finding decides the pose and the cuts of its own pictures.
             near = {k: v for k, v in look.items() if k not in {"pose", "section", "explode"}}
             for n, f in enumerate(found[:problems], 1):
@@ -438,7 +440,7 @@ def export(
             files.append(done.path)
             notes += [*done.lost, *done.notes]
         if "glb" in wanted:
-            extras = viewer_extras(overlays=zones(d.assembly), settings=d.settings)
+            extras = viewer_extras(overlays=zones(d.assembly), settings=d.settings, design=d.target)
             files.append(write_glb(d.assembly, folder / f"{d.name}.glb", pose=at, lod=lod, extras=extras))
             notes += shape_notes((p.part for p in d.assembly.parts()), lod)
         if per_part := {"parts": "step"}.keys() & wanted | wanted & {"stl", "3mf", "dxf"}:

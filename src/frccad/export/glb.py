@@ -94,6 +94,7 @@ def scene_data(assembly: Assembly, lod: LOD = LOD.MECHANICAL) -> dict[str, Any]:
         "version": 1,
         "name": assembly.name,
         "units": "mm",
+        "notes": [str(n) for n in assembly.all_notes()],
         "parts": parts,
         "joints": {
             path: {

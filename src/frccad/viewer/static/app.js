@@ -366,6 +366,25 @@ function coverage({ checks }) {
   return el("p", { class: "quiet" }, `All ${total} checks ran. ${looked} of them had something to look at.`);
 }
 
+/** What nobody may make has to be plain at the top of the page, because it can look like the good one. */
+const FORBIDDEN = "DO NOT MAKE";
+
+function showNotes() {
+  const { design, notes } = model;
+  const forbidden = notes.filter((n) => n.startsWith(FORBIDDEN));
+  const rest = notes.filter((n) => !n.startsWith(FORBIDDEN));
+  $("design").textContent = [design, forbidden.length && FORBIDDEN].filter(Boolean).join(" · ");
+  $("design").title = $("design").textContent;
+  $("design").hidden = !$("design").textContent;
+  $("design").className = forbidden.length ? "forbidden" : "";
+  $("notes").hidden = !notes.length;
+  $("forbidden").textContent = forbidden.join("\n");
+  const details = $("said").parentElement;
+  details.hidden = !rest.length;
+  details.firstChild.textContent = `What the design says to its builder: ${rest.length} note${rest.length > 1 ? "s" : ""}`;
+  $("said").replaceChildren(...rest.map((n) => el("p", {}, n)));
+}
+
 function showFindings() {
   const all = model.findings;
   if (!all) {
@@ -606,9 +625,10 @@ async function load() {
   $("settings").textContent = settings || "normal values";
   $("settings").title = `Changed with --set: ${settings || "nothing"}`;
   $("settings").hidden = settings === null;
-  document.title = settings ? `${model.name}, ${settings}` : model.name;
+  document.title = [model.name, model.design, settings].filter(Boolean).join(", ");
   tree.setModel(model);
   showJoints();
+  showNotes();
   showFindings();
   refresh();
   if (first) {
@@ -644,7 +664,9 @@ function showState() {
 
 const events = new EventSource("/events");
 events.addEventListener("state", (e) => {
-  state = JSON.parse(e.data);
+  const told = JSON.parse(e.data);
+  if (state.viewer && state.viewer !== told.viewer) return location.reload(); // left open from another viewer
+  state = told;
   const { version } = state;
   if (version && version !== asked) {
     asked = version;

@@ -44,6 +44,11 @@ header {
 }
 h1 { font-size: 15px; font-weight: 650; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [inert] :is(button, input, select, summary) { opacity: 0.45; }
+#design { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.forbidden { color: var(--error); font-weight: 650; }
+#notes p { overflow-wrap: anywhere; }
+#notes summary { font-weight: 650; cursor: pointer; }
+#forbidden:not(:empty) + details, #said p { margin-top: 6px; }
 #settings { font-weight: 600; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .live { color: var(--soft); font-size: 12px; margin-right: auto; font-variant-numeric: tabular-nums; }
 .live::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--soft); margin-right: 5px; }
@@ -94,10 +99,11 @@ h1 { font-size: 15px; font-weight: 650; max-width: 240px; overflow: hidden; text
 #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 #ink { pointer-events: none; }
 #stage.measuring #gl { cursor: crosshair; }
-#message {
+#message, #broken {
   grid-area: note; padding: 8px 14px; max-height: 30vh; overflow: auto; white-space: pre-wrap; font-weight: 600;
   background: var(--panel); border: 2px solid var(--error); color: var(--error);
 }
+#broken:not([hidden]) + #message { display: none; }
 #message.building { border-color: var(--warning); color: var(--warning); }
 
 #panel { grid-area: panel; overflow: auto; border-left: 1px solid var(--line); }

@@ -181,22 +181,14 @@ class Report:
         }
 
 
-def run_checks(context: Context, only: Iterable[str] = ()) -> Report:
-    """Run every check, or those whose id or category is listed in ``only``.
+def run_each(context: Context, ids: Iterable[str]) -> list[CheckResult]:
+    """Run these checks one after the other.
 
     A check that crashes is reported as unresolved. It must not hide the others, and must not look like a
     pass.
     """
-    from frccad.checks import load_all
-
-    load_all()  # or a check whose module nobody has imported yet would be left out without a word
-    wanted = set(only)
-    if unknown := wanted - set(REGISTRY) - {c.category for c in REGISTRY.values()}:
-        raise KeyError(f"no check or category named {', '.join(sorted(unknown))}")
     results = []
-    for c in sorted(REGISTRY.values(), key=lambda c: c.id):
-        if wanted and c.id not in wanted and c.category not in wanted:
-            continue
+    for c in (REGISTRY[i] for i in ids):
         started = time.perf_counter()
         context.start_counting()
         found: list[Finding] = []
@@ -215,7 +207,22 @@ def run_checks(context: Context, only: Iterable[str] = ()) -> Report:
         results.append(
             CheckResult(c.id, c.title, c.method, context.examined, time.perf_counter() - started, named)
         )
-    return Report(context.subject, _settle_repeats(results))
+    return results
+
+
+type Runner = Callable[[Context, list[str]], list[CheckResult]]
+
+
+def run_checks(context: Context, only: Iterable[str] = (), run: Runner = run_each) -> Report:
+    """Run every check, or those whose id or category is listed in ``only``. ``run`` decides where."""
+    from frccad.checks import load_all
+
+    load_all()  # or a check whose module nobody has imported yet would be left out without a word
+    wanted = set(only)
+    if unknown := wanted - set(REGISTRY) - {c.category for c in REGISTRY.values()}:
+        raise KeyError(f"no check or category named {', '.join(sorted(unknown))}")
+    ids = sorted(i for i, c in REGISTRY.items() if not wanted or wanted & {i, c.category})
+    return Report(context.subject, _settle_repeats(run(context, ids)))
 
 
 def _settle_repeats(results: list[CheckResult]) -> tuple[CheckResult, ...]:

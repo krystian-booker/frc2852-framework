@@ -68,8 +68,10 @@ def _rack(count: int = 1000) -> Assembly:
 
 
 def measure() -> dict[str, float]:
+    from frccad.checks import parallel
     from frccad.checks.interference import find_overlaps
     from frccad.checks.suite import validate
+    from frccad.design import available, load_design
     from frccad.export.glb import write_glb
     from frccad.export.step import write_step
     from frccad.generators.drivetrain import swerve_drivetrain
@@ -102,6 +104,11 @@ def measure() -> dict[str, float]:
             out["drivetrain, four pictures"] = _seconds(lambda: contact_sheet(robot, Path(folder) / "a.png"))
         except BrowserNotFoundError:
             pass
+        if "demo_robot" in available():
+            out["whole robot, load it"] = _seconds(lambda: load_design("demo_robot"))
+            whole = load_design("demo_robot")
+            make(whole.assembly)
+            out["whole robot, all checks"] = _seconds(lambda: parallel.validate(whole))
         rack = _rack()
         out["1,000 tubes, find overlaps"] = _seconds(lambda: find_overlaps(rack.parts()))
     return {name: round(s, 3) for name, s in out.items()}

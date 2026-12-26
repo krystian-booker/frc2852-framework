@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import subprocess
 import sys
@@ -12,18 +11,10 @@ from pathlib import Path
 from typing import Any
 
 from frccad.checks.geometry import counted
-from frccad.design import project_root, source_folder
+from frccad.design import stamp
 from frccad.viewer.server import ViewerServer
 
 EVERY = 0.7  # seconds between looks
-
-
-def _stamp(folders: list[Path]) -> dict[Path, int]:
-    out = {}
-    for f in (f for folder in folders for kind in ("*.py", "*.yaml", "*.csv") for f in folder.rglob(kind)):
-        with contextlib.suppress(FileNotFoundError):  # an editor may replace it at this moment
-            out[f] = f.stat().st_mtime_ns
-    return out
 
 
 def described(target: str, settings: Sequence[str]) -> str:
@@ -37,16 +28,14 @@ def watch(server: ViewerServer, target: str, settings: Sequence[str], *, check: 
     model's file belongs to this viewer alone, so what other commands write is never shown. The thread ends
     with the server.
     """
-    own, root = source_folder(target), project_root()
-    folders = [f for f in {own, root / "designs", root / "team", root / "seasons"} if f and f.is_dir()]
     building = f"Building {described(target, settings)}."
     server.status = "building", building
 
     def loop() -> None:
-        seen: dict[Path, int] | None = None
+        seen: dict[Path, tuple[int, ...]] | None = None
         why = ""
         while True:
-            now = _stamp(folders)
+            now = stamp(target)
             if now != seen:
                 if seen:
                     changed = sorted(f.name for f in now.keys() | seen.keys() if now.get(f) != seen.get(f))

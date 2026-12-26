@@ -26,6 +26,7 @@ import re
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 from types import ModuleType, NoneType, UnionType
 from typing import TYPE_CHECKING, Any, Literal, Union, get_args, get_origin, get_type_hints
@@ -34,13 +35,14 @@ from frccad.core.assembly import Assembly
 from frccad.units import inch
 
 if TYPE_CHECKING:
-    from frccad.checks.findings import Report
+    from frccad.checks.findings import Report, Runner
     from frccad.core.contracts import Contract
     from frccad.rules.robot import Circuit
     from frccad.team.profile import TeamProfile
 
 DEFAULT_FUNCTION = "design"
 FAULTY = "defects/"  # the names of designs that are wrong on purpose, to test the checks
+FORBIDDEN = "DO NOT MAKE"  # a note that starts with this is also shown at the top of the page and of pictures
 
 
 class DesignError(ValueError):
@@ -54,7 +56,8 @@ class Design:
     ``season`` picks the rules to judge it by. ``circuits`` is the wiring. ``contract`` is a subsystem
     contract file, and ``subsystem`` names this design in it when it is not the whole robot. ``confirmed``
     maps a rule number to who checked it by hand and when. ``poses`` adds named joint values to look at.
-    ``settings`` are the parameters that somebody typed; :func:`load_design` fills them in.
+    :func:`load_design` fills in what somebody typed: the ``target``, and the parameters in ``settings``. It
+    also notes in ``files`` which versions of the project's files it found.
     """
 
     assembly: Assembly
@@ -66,6 +69,8 @@ class Design:
     motor_limit: int | None = None
     poses: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
     settings: Mapping[str, str] = field(default_factory=dict)
+    target: str = ""
+    files: Mapping[Path, tuple[int, ...]] = field(default_factory=dict, repr=False)
 
     @property
     def name(self) -> str:
@@ -76,10 +81,25 @@ class Design:
         """The settings in words: ``length=12in, wheels=6``. Empty when nothing was changed."""
         return ", ".join(f"{name}={text}" for name, text in self.settings.items())
 
+    @property
+    def label(self) -> str:
+        """What a picture has to say, because two designs can hold an assembly of one name."""
+        forbidden = any(note.startswith(FORBIDDEN) for note in self.assembly.notes)
+        return ", ".join(filter(None, [FORBIDDEN if forbidden else "", self.target, self.changed]))
+
     def validate(
-        self, *, only: Iterable[str] = (), season: int | None = None, team: TeamProfile | None = None
+        self,
+        *,
+        only: Iterable[str] = (),
+        season: int | None = None,
+        team: TeamProfile | None = None,
+        run: Runner | None = None,
     ) -> Report:
-        """Run the checks with everything this design declares. ``season`` replaces the design's own."""
+        """Run the checks with everything this design declares. ``season`` replaces the design's own.
+
+        :func:`frccad.checks.parallel.validate` does the same in several processes.
+        """
+        from frccad.checks.findings import run_each
         from frccad.checks.suite import validate
         from frccad.rules import load_season
 
@@ -87,7 +107,7 @@ class Design:
         return validate(
             self.assembly, team, None if year is None else load_season(year), self.poses, only=only,
             contract=self.contract, subsystem=self.subsystem, circuits=self.circuits,
-            motor_limit=self.motor_limit, confirmed=self.confirmed,
+            motor_limit=self.motor_limit, confirmed=self.confirmed, run=run or run_each,
         )  # fmt: skip
 
 
@@ -98,6 +118,7 @@ def load_design(target: str, settings: Mapping[str, str] | None = None) -> Desig
     """
     if not target:
         raise DesignError(f"say which design{_known(project_root())}")
+    files = stamp(target)  # before any of them is read
     function, settings = find_function(target), settings or {}
     given = arguments(function, settings)
     try:
@@ -113,9 +134,9 @@ def load_design(target: str, settings: Mapping[str, str] | None = None) -> Desig
         raise DesignError(f"{target} returned {type(made).__name__}; return an Assembly or a Design")
     if not made.assembly.nodes:
         raise DesignError(f"{target} returned an assembly with nothing in it")
-    made.settings = dict(settings)
-    if (folder := source_folder(target)) and folder.name == "defects":
-        note = "DO NOT MAKE: this design has a mistake in it on purpose, to test the checks"
+    made.target, made.settings, made.files = short_name(target), dict(settings), files
+    if (path := _path_of(target.partition(":")[0])) and path.parent.name == "defects":
+        note = f"{FORBIDDEN}: this design has a mistake in it on purpose, to test the checks"
         made.assembly.notes.insert(0, f"{note}. See docs/guides/defective-designs.md")
     return made
 
@@ -129,9 +150,18 @@ def available(root: Path | None = None) -> dict[str, Path]:
             r"^def design\(", path.read_text("utf-8"), re.MULTILINE
         ):
             continue
-        name = path.relative_to(folder).with_suffix("")
-        out[str(name.parent if name.name == DEFAULT_FUNCTION else name)] = path
+        out[_name_of(path, folder)] = path
     return out
+
+
+def _name_of(path: Path, folder: Path) -> str:
+    """``claw`` for ``claw/design.py`` or ``claw.py``. When both are there, the second keeps its ``.py``."""
+    name = path.relative_to(folder).with_suffix("")
+    if name.name == DEFAULT_FUNCTION and len(name.parts) > 1:
+        name = name.parent
+    elif (folder / name / f"{DEFAULT_FUNCTION}.py").is_file():
+        name = path.relative_to(folder)
+    return name.as_posix()
 
 
 def project_root(start: Path | None = None) -> Path:
@@ -140,31 +170,62 @@ def project_root(start: Path | None = None) -> Path:
     return next((f for f in (here, *here.parents) if (f / "designs").is_dir() or (f / "team").is_dir()), here)
 
 
+def short_name(target: str) -> str:
+    """The shortest thing to type for this design: ``roller`` for ``/home/me/robots/designs/roller.py``."""
+    where, _, function = target.partition(":")
+    path, root = _path_of(where), project_root()
+    if path is not None and path.is_relative_to(root / "designs"):
+        where = _name_of(path, root / "designs")
+    elif path is not None and path.is_relative_to(root):
+        where = path.relative_to(root).as_posix()
+    return where if function in ("", DEFAULT_FUNCTION) else f"{where}:{function}"
+
+
 def output_folder(target: str) -> Path:
     """``out/<design>`` in the project. Named after the target, so that two designs never share a folder.
 
-    A design outside ``designs``, or one whose plain name is taken there, gets six more characters.
+    Another function of a file adds ``@function``. A design outside ``designs``, or one whose plain name
+    another design there has too, gets six more characters.
     """
     where, _, function = target.partition(":")
     path, root = _path_of(where), project_root()
     home, name = root / "designs", where
     if path is not None:
         inside = next((f for f in (home, root) if path.is_relative_to(f)), path.anchor)
-        name = path.relative_to(inside).with_suffix("").as_posix().removesuffix(f"/{DEFAULT_FUNCTION}")
-    if function and function != DEFAULT_FUNCTION:
-        name += f":{function}"
+        name = _name_of(path, Path(inside))
     near = path is None or path.is_relative_to(root)
-    folder = re.sub(r"[^\w.-]+", "-", name if near else name.rpartition("/")[2])
-    taken = folder != name and any((home / f).is_file() for f in (f"{folder}.py", f"{folder}/design.py"))
-    if taken or (path is not None and not path.is_relative_to(home)):
+    folder = _plain(name if near else name.rpartition("/")[2])
+    others = {_name_of(f, home) for f in home.rglob("*.py")} - {name} if folder != name else set()
+    if folder in map(_plain, others) or (path is not None and not path.is_relative_to(home)):
         folder += f"-{hashlib.sha256(name.encode()).hexdigest()[:6]}"
+    if function and function != DEFAULT_FUNCTION:
+        folder += f"@{function}"  # a mark that a plain name never has
     return root / "out" / folder
 
 
-def source_folder(target: str) -> Path | None:
-    """The folder whose files a design is written in, for watching. None for an installed module."""
-    path = _path_of(target.partition(":")[0])
-    return path.parent if path else None
+def _plain(name: str) -> str:
+    """A name as one folder that every system accepts."""
+    return re.sub(r"[^\w.-]+", "-", name)
+
+
+def stamp(target: str) -> dict[Path, tuple[int, ...]]:
+    """Which version there is now of each file that decides what a design is and what the checks say.
+
+    Two stamps that are equal mean that nobody saved a file in between.
+    """
+    path, root = None, project_root()
+    with contextlib.suppress(DesignError):  # a file that was deleted is a change too
+        path = _path_of(target.partition(":")[0])
+    found = [f.rglob for f in (root / "designs", root / "team", root / "seasons", Path(__file__).parent)]
+    kinds = [look(kind) for kind in ("*.py", "*.yaml", "*.csv") for look in found]
+    if path is not None:  # its own folder, but no deeper, because that may be somebody's home folder
+        kinds += [path.parent.glob("*.py"), path.parent.glob("*/*.py")]
+    out = {}
+    for file in chain(*kinds):
+        with contextlib.suppress(OSError):  # an editor may replace it at this moment
+            now = file.stat()
+            out[file] = now.st_mtime_ns, now.st_size, now.st_ino
+    return out
 
 
 def find_function(target: str) -> Callable[..., Any]:

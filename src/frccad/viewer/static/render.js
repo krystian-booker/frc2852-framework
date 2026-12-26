@@ -1,6 +1,6 @@
 // Pictures without a person: Python describes a sheet of one or more views, and this draws it to a PNG.
 
-import { Vector3 } from "three";
+import { Box3, Vector3 } from "three";
 import { Ink, markColor, massCaption } from "./annotate.js";
 import { inches, jointValue, loadModel, outsideLimits } from "./model.js";
 import { boxCorners, OVERLAP, SEVERITY, Stage, THEMES, VIEWS } from "./stage.js";
@@ -33,47 +33,75 @@ function apply(tile) {
   tile.highlight.forEach((pattern, i) => model.find(pattern).forEach((p) => stage.marked.set(p, markColor(i))));
   if (tile.moving && !tile.highlight.length) model.movedBy(tile.moving).forEach((p) => stage.marked.set(p, null));
   stage.fadeOthers = stage.marked.size > 0 && tile.style === "shaded";
+  if (tile.cut) {
+    const { axis } = tile.cut;
+    const at = tile.cut.at ?? stage.bounds(stage.visibleParts()).getCenter(new Vector3())[axis];
+    const facing = new Vector3(...viewOf(tile).from)[axis] >= 0; // remove the half nearest the eye
+    stage.cut = { axis, at, flip: tile.cut.flip === null ? !facing : tile.cut.flip };
+  }
+}
+
+function viewOf(tile) {
+  const view = typeof tile.view === "string" ? VIEWS[tile.view] : tile.view;
+  if (!view) throw new Error(`no view "${tile.view}"; known: ${Object.keys(VIEWS).join(", ")}`);
+  return view;
 }
 
 const focusParts = (tile) => (stage.marked.size ? [...stage.marked.keys()] : model.findAll(tile.focus.parts));
 
-/** The points that the picture must hold. */
+/** The points that the picture must hold, and whether they are only a part of the robot. */
 function framing(tile) {
-  if (tile.focus) return boxCorners(stage.closeUp(tile.focus.at, focusParts(tile)));
-  if (!tile.frame_poses.length) return stage.everything();
-  // A travel sequence keeps one scale, so the camera must hold every pose at once.
-  const all = tile.frame_poses.flatMap((pose) => {
+  if (tile.focus) return { points: boxCorners(stage.closeUp(tile.focus.at, focusParts(tile))), near: true };
+  if (!tile.frame_poses.length) return { points: stage.everything(), near: false };
+  // A travel sequence keeps one scale, so the camera must hold every pose at once. When what moves is small, such
+  // as one wheel of a robot, it holds that and what stands around it.
+  const moving = tile.moving ? model.movedBy(tile.moving).filter((p) => stage.isVisible(p)) : [];
+  const around = new Box3();
+  const points = tile.frame_poses.flatMap((pose) => {
     model.setPose(pose);
+    if (moving.length) around.union(stage.bounds(moving));
     return stage.everything();
   });
   model.setPose(tile.pose);
-  return all;
+  const reach = (box) => box.getSize(new Vector3()).length();
+  if (moving.length) around.expandByScalar(0.3 * reach(around));
+  const near = moving.length > 0 && reach(around) < 0.4 * reach(new Box3().setFromPoints(points));
+  return { points: near ? boxCorners(around) : points, near };
 }
 
-function drawTile(context, tile, left, top, width, height) {
-  apply(tile);
-  const size = Math.min(Math.max(Math.min(width / 1100, height / 800), 0.8), 2.2);
-  const view = typeof tile.view === "string" ? VIEWS[tile.view] : tile.view;
-  if (!view) throw new Error(`no view "${tile.view}"; known: ${Object.keys(VIEWS).join(", ")}`);
-  const from = new Vector3(...view.from).normalize();
-  if (tile.cut) {
-    const at = tile.cut.at ?? stage.bounds(stage.visibleParts()).getCenter(new Vector3())[tile.cut.axis];
-    const facing = from[tile.cut.axis] >= 0; // remove the half nearest the eye
-    stage.cut = { axis: tile.cut.axis, at, flip: tile.cut.flip === null ? !facing : tile.cut.flip };
-  }
-
-  const ink = new Ink(context, stage, size);
-  const lines = titles(tile, view).flatMap((phrases, i) => ink.wrap(phrases, width - 28 * size, i ? 13 : 18, i ? 500 : 700));
-  const head = (16 + 21 + (lines.length - 1) * 17) * size;
-  const foot = 92 * size;
+/** Draw the model as the tile asks, leaving these fractions of the picture free at the top and the bottom. */
+function drawModel(tile, points, width, height, ratio, top, bottom, side) {
+  const view = viewOf(tile);
   stage.setPerspective(tile.perspective);
-  stage.resize(width, height, 2); // twice the size, then shrunk: smooth edges on any graphics driver
+  stage.resize(width, height, ratio);
   stage.update();
   stage.target.set(0, 0, 0);
-  stage.aim(from, new Vector3(...view.up), 1000);
-  const side = (24 * size) / width;
-  stage.fit(framing(tile), { top: head / height + 0.02, bottom: foot / height, left: side, right: side });
+  stage.aim(new Vector3(...view.from).normalize(), new Vector3(...view.up), 1000);
+  stage.fit(points, { top, bottom, left: side, right: side });
   stage.draw();
+}
+
+const sizeOf = (width, height) => Math.min(Math.max(Math.min(width / 1100, height / 800), 0.8), 2.2); // of the text
+
+/** What has to be known before a tile is drawn: the points it holds, and the lines of its heading. */
+function plan(context, tile, width, height) {
+  apply(tile);
+  const size = sizeOf(width, height);
+  const { points, near } = framing(tile);
+  const lines = titles(tile, viewOf(tile), near)
+    .flatMap((phrases, i) => new Ink(context, stage, size).wrap(phrases, width - 28 * size, i ? 13 : 18, i ? 500 : 700));
+  return { points, lines };
+}
+
+/** `rows` is the room for the heading, in lines. A sheet that shows movement gives each tile the same. */
+function drawTile(context, tile, { points, lines }, rows, left, top, width, height) {
+  apply(tile);
+  const size = sizeOf(width, height);
+  const ink = new Ink(context, stage, size);
+  const head = (16 + 21 + (rows - 1) * 17) * size;
+  const foot = 92 * size;
+  // Twice the size, then shrunk: smooth edges on any graphics driver.
+  drawModel(tile, points, width, height, 2, head / height + 0.02, foot / height, (24 * size) / width);
 
   context.save();
   context.translate(left, top);
@@ -101,14 +129,10 @@ function drawTile(context, tile, left, top, width, height) {
 }
 
 /** The heading, as a title and a list of facts: which way this looks, then everything that makes the picture differ from the plain robot. */
-function titles(tile, view) {
+function titles(tile, view, near) {
   const side = (typeof tile.view === "string" ? tile.view : tile.view.name).replaceAll("_", " ");
   const name = tile.title ?? side.toUpperCase();
-  const pose = Object.entries(model.joints).map(([path, joint]) => {
-    const q = model.pose[path];
-    return `${path} ${jointValue(joint, q)}${outsideLimits(joint, q) ? " OUTSIDE LIMITS" : ""}`;
-  });
-  const how = [];
+  const how = near && !tile.focus ? ["close to what moves"] : [];
   if (stage.cut) {
     const { axis, at, flip } = stage.cut;
     how.push(`cut at ${axis.toUpperCase()} = ${inches(at)}${tile.explode ? " of the exploded view" : ""}, ${flip ? "-" : "+"}${axis.toUpperCase()} side removed`);
@@ -121,10 +145,49 @@ function titles(tile, view) {
   const rough = shown.filter((p) => p.approximate).length;
   if (rough) how.push(`${rough} of ${shown.length} parts are simplified shapes`);
   if (tile.show.includes("mass") && model.massOf().missing) how.push(massCaption(model.massOf()));
-  const poseName = tile.pose_name ? `pose "${tile.pose_name}": ` : "";
-  if (pose.length) how.push(poseName + pose.slice(0, 5).join(", ") + (pose.length > 5 ? ", ..." : ""));
+  const joints = Object.keys(model.joints).filter((path) => !tile.moving || model.leader(path) !== model.leader(tile.moving));
+  if (joints.length) how.push((tile.pose_name ? `pose "${tile.pose_name}": ` : "") + poseWords(joints));
   const from = [tile.title && `${side} view`, view.note].filter(Boolean).join(": ");
   return [[name, model.name, tile.about].filter(Boolean), [from, ...how, tile.note].filter(Boolean)];
+}
+
+/** The joints that are not at home, because the rest look as they always do. One beyond its limits comes first. */
+function poseWords(joints) {
+  const home = model.resolvePose({});
+  const rank = (path) => [!outsideLimits(model.joints[path], model.pose[path]), Boolean(model.joints[path].follows)];
+  const moved = joints
+    .filter((path) => Math.abs(model.pose[path] - home[path]) > 1e-6 || !rank(path)[0])
+    .sort((a, b) => rank(a)[0] - rank(b)[0] || rank(a)[1] - rank(b)[1])
+    .map((path) => `${path} ${jointValue(model.joints[path], model.pose[path])}${rank(path)[0] ? "" : " OUTSIDE LIMITS"}`);
+  if (!moved.length) return `${joints.length === Object.keys(model.joints).length ? "every joint" : "the other joints"} at home`;
+  return moved.slice(0, 5).join(", ") + (moved.length > 5 ? ` and ${moved.length - 5} more joints away from home` : "");
+}
+
+/** Which way a joint's axis points in this pose, in robot axes. */
+function axis(joint, pose) {
+  model.setPose(pose);
+  return model.axisOf(joint).toArray();
+}
+
+/** For each row of tiles, how much of a small picture changes from each tile to the next. 0 is nothing. */
+function motion(rows) {
+  const [width, height] = [400, 300];
+  const canvas = Object.assign(document.createElement("canvas"), { width, height });
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  return rows.map((tiles) => {
+    let [before, changed] = [null, 0];
+    for (const tile of tiles) {
+      apply(tile);
+      drawModel(tile, framing(tile).points, width, height, 1, 0.05, 0.05, 0.05);
+      context.drawImage(stage.renderer.domElement, 0, 0, width, height);
+      const { data } = context.getImageData(0, 0, width, height);
+      for (let i = 0; before && i < data.length; i += 4) {
+        if (Math.abs(data[i] - before[i]) + Math.abs(data[i + 1] - before[i + 1]) + Math.abs(data[i + 2] - before[i + 2]) > 40) changed++;
+      }
+      before = data;
+    }
+    return changed / (width * height * Math.max(tiles.length - 1, 1));
+  });
 }
 
 /** Draw tiles in a grid and return the PNG as base64. */
@@ -137,11 +200,16 @@ function draw({ width, height, columns, tiles }) {
   const theme = tiles[0].dark ? THEMES.dark : THEMES.light;
   context.fillStyle = theme.background;
   context.fillRect(0, 0, canvas.width, canvas.height);
-  tiles.forEach((tile, i) => drawTile(context, tile, (i % columns) * width, Math.floor(i / columns) * height, width, height));
+  const plans = tiles.map((tile) => plan(context, tile, width, height));
+  const most = Math.max(...plans.map(({ lines }) => lines.length));
+  tiles.forEach((tile, i) => {
+    const rows = tile.moving ? most : plans[i].lines.length; // so that every position is drawn at one scale
+    drawTile(context, tile, plans[i], rows, (i % columns) * width, Math.floor(i / columns) * height, width, height);
+  });
   context.fillStyle = theme.soft;
   for (let i = 1; i < columns; i++) context.fillRect(i * width - 0.5, 0, 1, canvas.height);
   for (let i = 1; i < rows; i++) context.fillRect(0, i * height - 0.5, canvas.width, 1);
   return canvas.toDataURL("image/png").split(",")[1];
 }
 
-window.frccad = { load, draw, stage };
+window.frccad = { load, draw, axis, motion, stage };

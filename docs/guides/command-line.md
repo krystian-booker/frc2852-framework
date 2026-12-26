@@ -40,8 +40,8 @@ mm. Joints that are not named stay at home, and `--pose home` puts all of them t
 limits is used as you wrote it, with a warning.
 
 `render --travel arm/deploy` shows six positions of one joint in one picture, and what stands still is pale. It
-looks along the axis of a joint that turns, and from the side of one that slides. `--view bottom` chooses another
-side.
+looks along the axis of a joint that turns, and from the side of one that slides, or from the side that shows the
+movement best when other parts are in the way. `--view bottom` chooses another side.
 
 ## Reading `inspect`
 
@@ -67,7 +67,8 @@ found but something was not checked.
 
 Everything goes to `out/<design>/`, which Git ignores. `--out <folder>` changes it. Keep a copy of the `shop` folder: it
 remembers the revision letter of each part. A design outside `designs/` gets a folder such as `mech-arm-1293c2`,
-because another folder may hold a design with the same name.
+because another folder may hold a design with the same name. Another function of a file, `claw:lift`, gets
+`claw@lift`. So two designs never share a folder, and never each other's revision letters.
 
 | Path | What |
 |---|---|

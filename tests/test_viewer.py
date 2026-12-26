@@ -1,6 +1,7 @@
 """The viewer's server and data, and pictures checked by where coloured parts appear in them."""
 
 import hashlib
+import http.client
 import json
 import re
 import struct
@@ -8,6 +9,8 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from http import HTTPStatus
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +28,7 @@ from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.viewer import headless as r
 from frccad.viewer.browser import Browser, BrowserError, BrowserNotFoundError, find_browser
 from frccad.viewer.overlays import Overlay, viewer_extras, zones
-from frccad.viewer.server import STATIC, ViewerServer
+from frccad.viewer.server import STATIC, ViewerServer, _Handler
 
 RED, GREEN, BLUE, YELLOW = "#ff0000", "#00ff00", "#0000ff", "#ffff00"
 CYAN, MAGENTA = "#00ffff", "#ff00ff"
@@ -107,6 +110,35 @@ def test_server_gives_out_only_the_viewer_and_the_model(tmp_path) -> None:
         assert fetch(server.url + "model.glb", Host="evil.example:80")[0] == 403
     finally:
         server.close()
+
+
+def test_a_page_gets_all_its_files_from_a_busy_computer(tmp_path, monkeypatch) -> None:
+    """With a short queue the system drops some of a browser's requests, and then the page never starts."""
+    accept = ViewerServer.get_request
+
+    def late(self: ViewerServer):
+        time.sleep(0.02)
+        return accept(self)
+
+    monkeypatch.setattr(ViewerServer, "get_request", late)
+    server = ViewerServer(tmp_path / "a.glb")
+    try:
+        with ThreadPoolExecutor(40) as browser:
+            answers = [browser.submit(fetch, server.url + "icon.svg") for _ in range(40)]
+            assert [a.result()[0] for a in answers] == [200] * 40
+    finally:
+        server.close()
+
+
+def test_a_closed_server_answers_nobody(tmp_path) -> None:
+    first = ViewerServer(tmp_path / "a.glb")
+    kept = http.client.HTTPConnection("127.0.0.1", first.server_port, timeout=10)
+    kept.request("GET", "/")
+    assert kept.getresponse().read()
+    first.close()
+    kept.request("GET", "/events")  # on the connection that is still open
+    with pytest.raises((http.client.RemoteDisconnected, ConnectionResetError)):
+        kept.getresponse()
 
 
 def test_server_announces_each_new_version(tmp_path) -> None:
@@ -208,13 +240,13 @@ def pixels(path: Path) -> np.ndarray:
     return np.asarray(Image.open(path).convert("RGB")).astype(int)
 
 
-def blob(image: np.ndarray, color: str) -> tuple[float, float, int]:
+def blob(image: np.ndarray, color: str, heading: int = 60) -> tuple[float, float, int]:
     """Centre (x, y) and size of the area with this hue. Shading changes brightness but not hue."""
     want = np.array([int(color[i : i + 2], 16) for i in (1, 3, 5)]) / 255
     top = image.max(axis=2)
     level = image / np.maximum(top, 1)[..., None]
     mask = (top > 90) & (np.abs(level - want) < 0.35).all(axis=2)
-    mask[:60], mask[-80:] = False, False  # the heading, axes and scale bar
+    mask[:heading], mask[-80:] = False, False  # the heading, axes and scale bar
     rows, columns = np.nonzero(mask)
     return (float(columns.mean()), float(rows.mean()), len(rows)) if len(rows) > 150 else (0, 0, 0)
 
@@ -299,7 +331,7 @@ def test_a_four_bar_linkage_is_drawn_where_it_really_is(can_render, tmp_path) ->
 @pytest.mark.browser
 def test_travel_keeps_one_scale(can_render, tmp_path) -> None:
     sheet = pixels(r.travel(arm(), "lift", tmp_path / "t.png", steps=3, view="right", size=(400, 400)))
-    heights = [blob(sheet[:, 400 * i : 400 * (i + 1)], RED) for i in range(3)]
+    heights = [blob(sheet[:, 400 * i : 400 * (i + 1)], RED, heading=45) for i in range(3)]
     first, second = heights[0][1] - heights[1][1], heights[1][1] - heights[2][1]
     assert first == pytest.approx(second, abs=1.5)  # equal steps up the page
     assert first > 40
@@ -330,6 +362,93 @@ def test_travel_looks_along_the_axis_and_fades_what_stands_still(
     spans = [(np.ptp(np.nonzero(m)[1]), np.ptp(np.nonzero(m)[0])) for m in red]
     assert max(spans[0]) > 3 * min(spans[0])
     assert spans[0] == pytest.approx(spans[1][::-1], abs=4)  # a quarter turn, seen face on
+
+
+HEADING = "document.fillTextCalls"
+LISTEN = """(() => {
+  document.fillTextCalls = [];
+  const draw = CanvasRenderingContext2D.prototype.fillText;
+  CanvasRenderingContext2D.prototype.fillText = function (words, ...rest) {
+    document.fillTextCalls.push(words);
+    return draw.call(this, words, ...rest);
+  };
+})()"""
+
+
+@pytest.fixture(scope="module")
+def heading(can_render, tmp_path_factory):
+    """The text in a picture, with its heading, for a call that draws one."""
+    folder = tmp_path_factory.mktemp("headings")
+    browser = r._shared_studio().browser
+    browser.evaluate(LISTEN)
+
+    def read(draw: Callable[..., object], *what: object, **look) -> str:
+        browser.evaluate(f"{HEADING}.length = 0")
+        draw(*what, folder / "x.png" if draw is not r.render else folder, **look)
+        return " | ".join(browser.evaluate(HEADING))
+
+    return read
+
+
+@pytest.mark.browser
+def test_heading_lists_only_the_joints_that_are_away_from_home(heading) -> None:
+    a = Assembly("robot")
+    base = a.add(block("#888888"), "base", at=Frame.identity())
+    for i in range(8):
+        hand = a.add(block(RED), f"hand{i}")
+        a.mount(hand["bottom"], base["top"].shifted(x=60 * i), joint=Joint(f"j{i}", "revolute", -90, 90))
+    small = {"size": (900, 400)}
+    assert "every joint at home" in heading(r.render, a, ["iso"], **small)
+    said = heading(r.render, a, ["iso"], pose={"j6": 45, "j7": 100}, **small)
+    assert "j7 100.0° OUTSIDE LIMITS, j6 45.0°" in said
+    assert "j0" not in said
+    many = heading(r.render, a, ["iso"], pose={f"j{i}": 10 + i for i in range(7)}, **small)
+    assert "j4 14.0° and 2 more joints away from home" in many
+    assert "the other joints at home" in heading(r.travel, a, "j3", steps=2, **small)
+    assert "· j5 20.0°" in heading(r.travel, a, "j3", steps=2, pose={"j5": 20}, **small).replace("  ", " ")
+
+
+def steering(skirt: bool = True) -> Assembly:
+    """A wheel under a round cover, in one corner of a robot: from above nothing changes when it steers."""
+    a = Assembly("robot")
+    a.add(Plate(thickness=5, size=(1500, 1500), color="#888888"), "frame", at=Frame.at(z=100))
+    module = Assembly("module")
+    seat = module.add(block("#888888", 20), "seat", at=Frame.at(z=70))
+    cover = module.add(Plate(thickness=30, size=(120, 120), corner_radius=59.99, color=BLUE), "cover")
+    module.mount(cover["top"], seat["bottom"], joint=Joint("steer", "revolute", -180, 180))
+    if skirt:
+        wheel = module.add(Plate(thickness=20, size=(110, 20), color=RED), "wheel")
+        module.mount(wheel["top"], cover["bottom"])
+    a.add(module, "fl", at=Frame.at(600, 600))
+    return a
+
+
+@pytest.mark.browser
+def test_travel_shows_what_moves_when_it_is_small_and_hidden_from_above(heading, tmp_path) -> None:
+    small = {"steps": 3, "size": (400, 400)}
+    said = heading(r.travel, steering(), "fl/steer", **small)
+    assert "bottom view" in said
+    assert "close to what moves" in said
+    sheet = pixels(r.travel(steering(), "fl/steer", tmp_path / "a.png", **small))
+    assert blob(sheet[:, :400], RED)[2] > 1500  # of 160,000: it was about 60 when the whole robot was drawn
+    asked = heading(r.travel, steering(), "fl/steer", view="top", **small)
+    assert "top view" in asked
+    assert "the bottom view shows it better" in asked
+    assert "looks the same in every position" in heading(r.travel, steering(False), "fl/steer", **small)
+
+
+@pytest.mark.browser
+def test_travel_looks_along_the_axis_where_another_joint_has_carried_it(heading) -> None:
+    a = Assembly("wrist")
+    base = a.add(RectTube(length=200), "base", at=Frame.at(-100, 0, 200))
+    tube = a.add(RectTube(length=300), "arm")
+    swing = Joint("arm", "revolute", -100, 100, home=-90)
+    a.mount(tube["left"].shifted(x=20), base["right"].shifted(x=100), joint=swing)
+    hand = a.add(Plate(thickness=10, size=(200, 30), color=RED), "hand")
+    a.mount(hand["bottom"], tube["end"], joint=Joint("roll", "revolute", 0, 90))
+    small = {"steps": 2, "size": (400, 400)}
+    assert "top view" in heading(r.travel, a, "roll", **small)
+    assert "front view" in heading(r.travel, a, "roll", pose={"arm": 0}, **small)
 
 
 @pytest.mark.browser
@@ -703,6 +822,96 @@ def test_page_opens_in_the_pose_of_the_file_and_waits_for_the_first_model(can_re
             assert not b.page_errors
     finally:
         server.close()
+
+
+def in_time(b: Browser, done: str) -> None:
+    deadline = time.monotonic() + 30  # a browser waits some seconds before it asks a lost server again
+    while not b.evaluate(done):
+        assert time.monotonic() < deadline, b.evaluate("document.body.innerText")
+        time.sleep(0.02)
+
+
+@pytest.mark.browser
+def test_page_that_cannot_start_says_so_and_starts_when_loaded_again(
+    can_render, tmp_path, monkeypatch
+) -> None:
+    lost, send = [True], _Handler._send_static
+
+    def lose_one(self: _Handler, path: str) -> None:
+        if path == "/tree.js" and lost:
+            lost.pop()
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, b"", "text/plain")
+        else:
+            send(self, path)
+
+    monkeypatch.setattr(_Handler, "_send_static", lose_one)
+    write_glb(arm(), tmp_path / "arm.glb")
+    server = ViewerServer(tmp_path / "arm.glb")
+    try:
+        with Browser() as b:
+            b.send("Page.navigate", url=server.url)
+            in_time(b, "document.getElementById('broken')?.hidden === false")
+            assert "did not arrive" in b.evaluate("document.getElementById('broken').innerText")
+            b.evaluate("document.querySelector('#broken button').click()")
+            in_time(b, "Boolean(window.viewer?.model) && document.getElementById('broken').hidden")
+    finally:
+        server.close()
+
+
+@pytest.mark.browser
+def test_page_says_why_it_cannot_draw(can_render, tmp_path) -> None:
+    server = ViewerServer(tmp_path / "arm.glb")
+    try:
+        with Browser() as b:
+            no_graphics = "HTMLCanvasElement.prototype.getContext = () => null"
+            b.send("Page.addScriptToEvaluateOnNewDocument", source=no_graphics)
+            b.send("Page.navigate", url=server.url)
+            in_time(b, "document.getElementById('broken')?.hidden === false")
+            assert "WebGL" in b.evaluate("document.getElementById('broken').innerText")
+    finally:
+        server.close()
+
+
+@pytest.mark.browser
+def test_page_left_open_starts_again_with_the_next_viewer(can_render, tmp_path) -> None:
+    write_glb(arm(), tmp_path / "arm.glb")
+    first = ViewerServer(tmp_path / "arm.glb")
+    with Browser() as b:
+        b.open(first.url, ready="window.viewer && viewer.model")
+        b.evaluate("viewer.stage.target.set(5000, 0, 0)")
+        first.close()
+        in_time(b, "document.getElementById('live').innerText === 'Viewer stopped'")
+        second = ViewerServer(tmp_path / "markers.glb", first.server_port)
+        try:
+            second.status = "building", "Building markers."
+            in_time(b, "document.getElementById('message').innerText === 'Building markers.'")
+            assert b.evaluate("[document.querySelector('h1').innerText, Boolean(viewer.model)]") == [
+                "No model yet", False,
+            ]  # fmt: skip
+            write_glb(markers(), tmp_path / "markers.glb")
+            second.status = "ready", ""
+            in_time(b, "Boolean(viewer.model)")
+            assert b.evaluate("viewer.model.name") == "markers"
+            assert abs(b.evaluate("viewer.stage.target.x")) < 200  # looking at this one
+        finally:
+            second.close()
+
+
+@pytest.mark.browser
+def test_page_names_the_design_and_shows_what_it_says(page) -> None:
+    page.show([])
+    assert page.run("document.getElementById('design').hidden")
+    assert page.run("document.getElementById('notes').hidden")
+    page.assembly.notes += ["DO NOT MAKE: wrong on purpose", "Grease the slide"]
+    write_glb(page.assembly, page.glb, extras=viewer_extras([], design="defects/arm"))
+    page.until("#design", "defects/arm · DO NOT MAKE")
+    page.until("#live", "Built ")
+    assert page.text("#forbidden") == "DO NOT MAKE: wrong on purpose"
+    assert page.text("#notes summary") == "What the design says to its builder: 1 note"
+    assert page.run("document.getElementById('said').textContent") == "Grease the slide"
+    assert page.run("document.title") == "arm, defects/arm"
+    page.assembly.notes.clear()
+    page.show([])
 
 
 @pytest.mark.browser

@@ -46,6 +46,8 @@ export class Model {
     const extras = json.scenes?.[json.scene ?? 0]?.extras?.frccad;
     if (!extras) throw new Error("this GLB has no frccad data; write it with frccad.export.glb.write_glb");
     this.name = extras.name;
+    this.design = extras.design ?? ""; // what to type to get it; empty: the file does not say
+    this.notes = extras.notes ?? []; // what its author wants a person to know
     this.joints = extras.joints ?? {};
     this.configurations = extras.configurations ?? {};
     this.start = extras.pose ?? {}; // the pose that the file was written at
@@ -99,16 +101,20 @@ export class Model {
     return Object.fromEntries(Object.entries(values).filter(([path]) => this.joints[path] && !this.joints[path].follows));
   }
 
+  /** The free joint that sets this one: itself, unless it follows another. */
+  leader(path) {
+    return this.joints[path].follows ? this.leader(this.joints[path].follows) : path;
+  }
+
   /** The parts that move when this joint does, also through a joint that follows it. */
   movedBy(joint) {
-    const leader = (path) => (this.joints[path].follows ? leader(this.joints[path].follows) : path);
-    return this.parts.filter((p) => p.data.moves_with.some((path) => path === joint || leader(path) === joint));
+    return this.parts.filter((p) => p.data.moves_with.some((path) => path === joint || this.leader(path) === joint));
   }
 
   /** Move every part. Each joint contributes J M(q) J^-1, as described in `frccad.export.glb`. */
   setPose(values) {
     this.pose = this.resolvePose(values);
-    const steps = new Map();
+    const steps = (this.steps = new Map());
     for (const [path, joint] of Object.entries(this.joints)) {
       const frame = matrixOf(joint.frame);
       const q = moved(joint.curve, this.pose[path]);
@@ -125,6 +131,13 @@ export class Model {
       }
       part.matrix.multiplyMatrices(chains.get(key), part.rest);
     }
+  }
+
+  /** Which way a joint's Z axis points now, after the joints before it have moved. */
+  axisOf(path) {
+    const chain = this.parts.find((p) => p.data.moves_with.includes(path))?.data.moves_with ?? [path];
+    const before = chain.slice(0, chain.indexOf(path)).reduce((m, name) => m.multiply(this.steps.get(name)), new Matrix4());
+    return new Vector3(0, 0, 1).transformDirection(before.multiply(matrixOf(this.joints[path].frame)));
   }
 
   /** Parts named by a path, a subassembly path, or a pattern with `*`. No match is an error, never a blank picture. */

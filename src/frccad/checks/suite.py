@@ -32,11 +32,13 @@ from frccad.checks.findings import (
     Finding,
     Method,
     Report,
+    Runner,
     Severity,
     check,
     covers,
     error,
     run_checks,
+    run_each,
     unresolved,
     warning,
 )
@@ -94,6 +96,7 @@ def validate(
     motor_limit: int | None = None,
     confirmed: Mapping[str, str] | None = None,
     socket_od_mm: Mapping[str, float] | None = None,
+    run: Runner = run_each,
 ) -> Report:
     """Run every registered check, or those named in ``only`` by id or category.
 
@@ -104,7 +107,8 @@ def validate(
     The rest is what a solid model cannot show, and the checks that need it stay unresolved without it:
     ``circuits`` are the wired circuits (:class:`frccad.rules.robot.Circuit`), ``motor_limit`` the
     most motors allowed when no season says so, ``confirmed`` maps a rule number to who checked it by hand and
-    when, and ``socket_od_mm`` maps a nut size to the outside diameter of the team's socket.
+    when, and ``socket_od_mm`` maps a nut size to the outside diameter of the team's socket. ``run``
+    decides in which process each check runs (:mod:`frccad.checks.parallel`).
     """
     load_all()
     only = [only] if isinstance(only, str) else list(only)
@@ -143,7 +147,7 @@ def validate(
             raise BadRequestError(f"{assembly.name} has no parts in it")
     except (AssemblyError, KeyError) as problem:
         raise BadRequestError(f"{assembly.name} cannot be checked yet: {_words(problem)}") from problem
-    report = run_checks(context, only)
+    report = run_checks(context, only, run)
     results = tuple(replace(r, findings=tuple(sorted(r.findings, key=_rank))) for r in report.results)
     return replace(report, results=results)
 
@@ -331,7 +335,7 @@ def summary(report: Report, *, most: int = 25) -> str:
         f"{counted(counts[Severity.UNRESOLVED], 'thing')} not checked, "
         f"{counted(counts[Severity.WARNING], 'warning')}",
         f"{counted(len(looked), 'check')} looked at {counted(sum(r.examined for r in looked), 'item')} "
-        f"in {sum(r.seconds for r in report.results):.1f} s",
+        f"in {sum(r.seconds for r in report.results):.1f} s of work",
     ]
     if len(listed) < len(found):
         lines.append(f"What one change puts right is listed as one: {len(found)} findings in all")

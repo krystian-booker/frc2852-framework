@@ -129,7 +129,7 @@ def test_validate_exit_codes_tell_an_overlap_from_an_unchecked_thing(project) ->
     done = run("validate", "designs/test-shelf.py:overlapping", *only)
     assert done.exit_code == 1
     assert "low" in done.stdout
-    saved = json.loads((project / "out" / "test-shelf-overlapping" / "validation.json").read_text())
+    saved = json.loads((project / "out" / "test-shelf@overlapping" / "validation.json").read_text())
     assert saved["counts"]["error"] == 1
 
 
@@ -550,12 +550,12 @@ def test_pictures_name_the_settings_and_a_close_up_keeps_the_pose_of_its_finding
     monkeypatch.setattr("frccad.viewer.headless.contact_sheet", draw)
     monkeypatch.setattr("frccad.viewer.headless.close_up", draw)
     assert run("render", "test-shelf", "--set", "gap=-20", "--section", "y").exit_code == 0
-    assert (looks["sheet"]["about"], looks["sheet"]["section"]) == ("gap=-20", "y")
+    assert (looks["sheet"]["about"], looks["sheet"]["section"]) == ("test-shelf, gap=-20", "y")
     done = run(
         "render", "test-shelf", "--set", "gap=-20", "--problems", "1", "--pose", "home", "--hide", "low"
     )
     assert done.exit_code == 0
-    assert looks["close-up"] == {"about": "gap=-20", "hide": ["low"]}
+    assert looks["close-up"] == {"about": "test-shelf, gap=-20", "hide": ["low"]}
 
 
 def test_designs_with_one_name_in_different_folders_never_share_a_folder(project) -> None:
@@ -566,6 +566,50 @@ def test_designs_with_one_name_in_different_folders_never_share_a_folder(project
     assert len(set(names)) == 3
     assert output_folder("mech/arm.py") == output_folder(str(project / "mech" / "arm.py"))
     assert output_folder("test-shelf").name == "test-shelf"  # the usual place keeps its short name
+
+
+def test_two_designs_inside_designs_never_share_a_folder(project) -> None:
+    home = project / "designs"
+    (home / "claw" / "wide").mkdir(parents=True)
+    for file in (
+        "claw/design.py",
+        "claw/lift.py",
+        "claw/wide-jaw.py",
+        "claw/wide/jaw.py",
+        "claw/wide_jaw.py",
+    ):
+        (home / file).write_text(SHELF + "\n\ndef lift():\n    return design()\n")
+    targets = (
+        "claw",
+        "claw:lift",
+        "claw/lift",
+        "claw/lift:lift",
+        "claw/wide-jaw",
+        "claw/wide/jaw",
+        "claw/wide_jaw",
+    )
+    folders = [output_folder(t) for t in targets]
+    assert len(set(folders)) == len(targets)
+    assert {f.parent for f in folders} == {project / "out"}
+    assert [f.name for f in folders[:3]] == ["claw", "claw@lift", "claw-lift"]
+    (home / "claw.py").write_text(SHELF)
+    assert output_folder("claw.py") != output_folder("claw") == output_folder("claw/design.py")
+    assert {"claw", "claw.py"} <= set(available(project))
+
+
+def test_a_design_knows_what_to_type_for_it(project) -> None:
+    (project / "designs" / "defects").mkdir()
+    (project / "designs" / "defects" / "loose.py").write_text(SHELF)
+    assert load_design(str(project / "designs" / "test-shelf.py")).target == "test-shelf"
+    assert (
+        load_design("designs/test-shelf.py:narrow", {"width": "200"}).label == "test-shelf:narrow, width=200"
+    )
+    assert load_design("defects/loose").label == "DO NOT MAKE, defects/loose"
+    model = Path(answer("build", "defects/loose")["files"][0]).read_bytes()
+    size = struct.unpack_from("<I", model, 12)[0]
+    stored = json.loads(model[20 : 20 + size])["scenes"][0]["extras"]["frccad"]
+    assert stored["design"] == "defects/loose"
+    assert stored["notes"][0].startswith("DO NOT MAKE: ")
 
 
 def test_typed_values_follow_the_parameter() -> None:
