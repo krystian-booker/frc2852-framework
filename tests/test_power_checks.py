@@ -25,6 +25,7 @@ from frccad.catalog.registry import catalog
 from frccad.checks.context import Context
 from frccad.checks.findings import CheckResult, Report, Severity, run_checks
 from frccad.checks.interference import find_overlaps, intended_contacts
+from frccad.checks.power import PowerModel
 from frccad.core.assembly import Assembly, Node
 from frccad.core.frames import Frame
 from frccad.core.part import Part
@@ -739,6 +740,25 @@ def test_a_chain_does_not_pull_the_frame_that_it_is_anchored_to(monkeypatch):
     """The bearing blocks and the anchor touch the fixed frame, but it stands still."""
     result = run(hoist(monkeypatch, "elevator_carriage/top", "elevator_fixed/base"))["power.torque-path"]
     assert [f.parts for f in result.findings if f.severity is Severity.ERROR] == [("elevator_fixed/base",)]
+
+
+def test_what_a_chain_wheel_is_mounted_on_is_found_past_its_bearing_and_its_bolt():
+    """Each wheel turns on a bearing round a bolt, and the bolt goes through a plate that carries a block."""
+    a = Assembly("idlers")
+    plate = a.add(Plate(thickness=THICK, size=(300, 100)), "plate", at=Frame.identity())
+    a.mount(a.add(Plate(thickness=THICK, size=(40, 40)), "block")["bottom"], plate["bottom"])
+    wheels = []
+    for n in range(2):
+        bolt = a.add(Screw(length=inch(1.5), thread="1/4-20"), f"bolt{n}")
+        a.mount(bolt["mount"], plate["top"].shifted(x=-63.5 + 127 * n))
+        sprocket = Sprocket(component_id="rev.25-sprocket", part_number="REV-21-2016")
+        bearing, wheel = a.add(half_hex_bearing(), f"bearing{n}"), a.add(sprocket, f"wheel{n}")
+        a.on_shaft(bearing["bore"], bolt["axis"])
+        a.on_shaft(wheel["bore"], bearing["seat"])
+        wheels.append(wheel)
+    chain_around(a, links=56, on=wheels)
+    model = PowerModel(Context(a))
+    assert {*model._mounts(model.loops[0])} == {"plate"}
 
 
 def test_a_roller_that_runs_free_on_the_carriage_still_needs_a_motor(monkeypatch):
