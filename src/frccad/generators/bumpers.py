@@ -229,6 +229,13 @@ class GapPad(PrintedPart):
         return Pos(0, 0, t / 2) * (Box(self.size, self.size, t) - Cylinder(self.hole / 2, t + 2))
 
 
+@dataclass(eq=False, kw_only=True)
+class BumperBoard(Plate):
+    """A board of a bumper. ``estimate`` says that its size is only planned, so nobody may cut it yet."""
+
+    estimate: bool = False
+
+
 def bumpers(
     *,
     length: float,
@@ -269,11 +276,12 @@ def bumpers(
     nut = TeeNut.for_board(backing)
     plan = _Plan(length / 2, width / 2, gap, backing, strip.depth, split / 2, middle, strip.height)
 
-    mark = " (ESTIMATE, DO NOT CUT)" if rules.estimates else ""
-
     def half(name: str) -> Assembly:
         unit = Assembly(name)
-        _half(unit, plan, foam, front_bolts, side_bolts, bolt_height, nut, backing_material, mark)
+        _half(
+            unit, plan, foam, front_bolts, side_bolts, bolt_height, nut, backing_material,
+            estimate=bool(rules.estimates),
+        )  # fmt: skip
         return unit
 
     both = Assembly("bumpers")
@@ -334,7 +342,7 @@ def _refuse(rules: BumperRules, foam: BumperFoam, backing: float, gap: float, sp
 
 def _half(
     unit: Assembly, p: _Plan, foam: str, front: Sequence[float], side: Sequence[float], height: float,
-    nut: TeeNut, material: str, mark: str,
+    nut: TeeNut, material: str, *, estimate: bool,
 ) -> None:  # fmt: skip
     """The front half. Boards butt against the front board; foam overlaps at the corners."""
     wall_x, wall_y = p.x + p.gap, p.y + p.gap
@@ -349,7 +357,10 @@ def _half(
     hole = thread("1/4-20").hole("free").diameter + printed_slip()
     pad = GapPad(thickness=p.gap, hole=hole, name="bumper gap pad")
     for name, (run, seat, soft, shift) in seats.items():
-        board = Plate(thickness=p.board, size=(run, p.height), material=material, color="#c49a6c")
+        board = BumperBoard(
+            thickness=p.board, size=(run, p.height), material=material, color="#c49a6c", estimate=estimate
+        )
+        mark = " (ESTIMATE, DO NOT CUT)" if estimate else ""
         # Left and right have their holes at opposite ends, so they need names that tell them apart.
         board.name = (
             f"{name if name == 'front' else f'{name} side'} bumper board, {to_inch(run):.2f} in{mark}"

@@ -16,6 +16,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from PIL import Image
 from test_winch import between_plates
 
 from frccad.checks.context import Context
@@ -37,16 +38,18 @@ from frccad.fab import (
     part_packages,
 )
 from frccad.fab import packages as packages_module
-from frccad.fab.fits import HoleUse, PartUse, Through, find_uses
+from frccad.fab.fits import HoleUse, PartUse, Through, find_uses, keeps_drills_away
 from frccad.fab.guides import PlateGuide
 from frccad.fab.packages import PackagesError, next_letter, on_short_stock
 from frccad.fab.sheets import Sheet, spread, wrap
 from frccad.fab.shop import bushing_choices, datum, is_shaped, place_list, tag_list
 from frccad.fab.steps import plan_work
 from frccad.fab.templates import pieces
-from frccad.generators.fastening import fasten
+from frccad.generators.fastening import fasten, mount_and_fasten
 from frccad.generators.winch import plan_winch
+from frccad.parts.electrical import PDH
 from frccad.parts.elevator import StopPuck
+from frccad.parts.motors import motor
 from frccad.parts.rollers import RollerHub, RollerTube, SiliconeSleeve, find_tubes
 from frccad.parts.spacers import CrushBlock, TurnedSpacer
 from frccad.parts.stock import Groove, HexShaft, Plate, RectTube, TappedEnd, TurnedEnd, cut_ends
@@ -1067,10 +1070,78 @@ def test_a_tapped_hole_is_marked_through_the_plate_and_not_drilled_through_it() 
         ("block",), (HoleUse("screw", 0.15),) * 2, (Through("through", "F-4 Lid", ((0, 1),), "mark"),)
     )
     plan = plan_work(block, [], load_profile(), use)
-    step = next(s for s in plan.steps if s.title == "Drill through F-4 Lid")
+    step = next(s for s in plan.steps if s.title == "Mark the holes of F-4 Lid")
     assert "Mark the centers through them" in step.words
     assert "tap the hole that is here already, and put a screw through it" in step.words
     assert "and mark A2" in step.words
+
+
+def test_a_part_is_pinned_in_a_hole_that_fits_the_pin(tmp_path: Path) -> None:
+    """The shank of a #9 drill is 2.5 mm loose in the 19/64 in hole of a rivet nut."""
+    robot = Assembly("mid rail")
+    rail = robot.add(RectTube(length=inch(40), part_id="X-1", name="Rail"), "rail", at=Frame.identity())
+    plate = Plate(
+        thickness=inch(0.25), size=(inch(8), inch(1)), material="polycarbonate", part_id="X-2", name="Plate"
+    )
+    top = robot.add(plate, "plate")
+    robot.mount(top["bottom"], rail["top"].shifted(x=inch(20)), gap=0.7)
+    fasten(robot, top["top"], [rail], points=[(-inch(3), 0), (0, 0), (inch(3), 0)], into="rivet_nut")
+    [use] = [u for (number, _), u in find_uses(Context(robot)).items() if number == "X-1"]
+    plan = plan_work(rail.item, [], load_profile(), use)
+    titles = [s.title for s in plan.steps]
+    first, through, opened = (titles.index(t) for t in (
+        "Mark and drill A1", "Drill through X-2 Plate", "Open A1 to size"
+    ))  # fmt: skip
+    assert first < through < opened
+    assert "A1: drill #9 (0.196 in) for now, this wall only" in plan.steps[first].words
+    assert "Pin it at A1" in plan.steps[through].words
+    assert "Drill A1 to 19/64 in" in plan.steps[opened].words
+    assert any(d.startswith("#9") for d in plan.drills)
+
+
+def test_nothing_with_electronics_or_gears_lies_under_a_drill() -> None:
+    panel = Assembly("panel")
+    board = panel.add(
+        Plate(thickness=inch(0.25), size=(320, 320), material="polycarbonate", part_id="X-3"), "board",
+        at=Frame.identity(),
+    )  # fmt: skip
+    hub = panel.add(PDH(), "hub")
+    mount_and_fasten(panel, hub["mount"], board["top"])
+    [use] = find_uses(Context(panel)).values()
+    [rule] = use.plan
+    assert (rule.how, rule.then) == ("through", "pen")
+    plan = plan_work(board.item, [], load_profile(), use)
+    assert not any("Drill through" in s.title for s in plan.steps)
+    [step] = [s for s in plan.steps if s.title == "Mark the holes of Power Distribution Hub with a pen"]
+    assert "away from the drill press" in step.words
+    assert step.words.index("Then put it away") < step.words.index("drill #9")
+    assert keeps_drills_away(motor("rev.neo-v1-1"))
+    assert not keeps_drills_away(RollerHub())
+
+
+def test_a_part_can_have_lines_for_its_own_card(tmp_path: Path) -> None:
+    @dataclass(eq=False, kw_only=True)
+    class Drum(RectTube):
+        words: str = "Turn it only after both hubs are in."
+
+        def shop_notes(self) -> list[str]:
+            return [self.words]
+
+    first = part_package(Drum(length=200, part_id="X-4"), tmp_path, pictures=False)
+    said = "What the designer says about this part - Turn it only after both hubs are in."
+    assert said.replace(" - ", " ") in words(first.index)
+    assert plan_work(RectTube(length=200), [], load_profile()).said == []
+
+
+def test_the_first_page_has_the_current_limit_of_every_motor(tmp_path: Path) -> None:
+    bench = bolted()
+    bench.add(motor("rev.neo-v1-1", current_limit_a=25), "deploy", at=Frame.at(z=300))
+    bench.add(motor("rev.neo-v1-1"), "spin", at=Frame.at(z=500))
+    part_packages(bench, tmp_path, pictures=False)
+    first = words(tmp_path / "READ-FIRST.pdf")
+    assert "Set these current limits in the robot code" in first
+    assert "deploy: 25 A" in first
+    assert "spin: the design gives no limit. Ask a mentor before it runs" in first
 
 
 def test_a_bought_plug_is_tried_and_never_marked_through(tmp_path: Path) -> None:
@@ -1112,7 +1183,11 @@ def test_a_winch_drum_says_so_too_and_how_long_its_screws_may_be() -> None:
     plan = plan_winch(mass_kg=55, travel=500, seconds=3)
     [use] = [u for u in find_uses(Context(between_plates(plan)[0])).values() if u.marked]
     [marked] = use.marked
-    assert "no longer than 5/16 in, or they reach the shaft" in marked.words
+    assert "Hold each hub with two 10-32 x 1/4 in button head screws, through 13/64 in holes" in marked.words
+    assert (
+        "Do not use the 3/8 in screws from its kit: longer than 5/16 in, they reach the shaft" in marked.words
+    )
+    assert marked.words.count("3/8") == 1  # one length to use, and the other only to warn about
 
 
 def test_a_part_that_is_only_an_estimate_gets_no_card(tmp_path: Path) -> None:
@@ -1142,6 +1217,19 @@ def test_several_processes_write_the_same_files_as_one(tmp_path: Path) -> None:
     assert files(tmp_path / "one", 1) == files(tmp_path / "two", 2)
     assert said[:3] == ["ASSEMBLY.pdf", "1 of 2: F-1", "2 of 2: F-2"]
     assert sorted(said[3:]) == sorted(["ASSEMBLY.pdf", said[4], said[5]])
+
+
+def test_a_picture_gives_the_same_bytes_wherever_its_file_lay(tmp_path: Path) -> None:
+    """The PDF library writes the path of a picture into the file, and cards are made in a random folder."""
+    out = []
+    for name in ("one", "two"):
+        (tmp_path / name).mkdir()
+        picture = tmp_path / name / "part.png"
+        Image.new("RGB", (40, 30), (250, 180, 80)).save(picture)
+        sheet = Sheet(tmp_path / f"{name}.pdf", "card")
+        sheet.image(picture, 20, 20, 60, 40)
+        out.append(sheet.save().read_bytes())
+    assert out[0] == out[1]
 
 
 @dataclass(eq=False, kw_only=True)
