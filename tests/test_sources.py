@@ -262,20 +262,31 @@ def test_an_old_file_that_is_moved_here_counts_as_new(file: Path) -> None:
     assert not sources.read({file: "sizes.py"}).holds()
 
 
-def test_python_can_run_an_older_text_than_the_file_has(file: Path, saved_long_ago: None) -> None:
+def test_python_does_not_go_on_with_an_older_text(file: Path, saved_long_ago: None) -> None:
     """Two saves of one size within one second look the same to Python, which then does not read it again."""
-    py_compile.compile(str(file))
+
+    def shown(before: str = "pass") -> str:
+        code = f"{before}; import sizes; print(sizes.LONG)"
+        return subprocess.check_output([sys.executable, "-c", code], cwd=file.parent, text=True).strip()
+
     second = 1_700_000_000 * 10**9
-    bytecode = Path(sources.importlib.util.cache_from_source(file))
     os.utime(file, ns=(second, second))
-    py_compile.compile(str(file))
+    bytecode = Path(py_compile.compile(str(file)) or "")
     os.utime(bytecode, ns=(second + 10, second + 10))
     assert sources.read({file: "sizes.py"}).holds()
     file.write_text("LONG = 55\n")
     os.utime(file, ns=(second + 20, second + 20))
-    shown = [sys.executable, "-c", "import sizes; print(sizes.LONG)"]
-    assert subprocess.check_output(shown, cwd=file.parent, text=True) == "40\n"  # Python, not frccad
-    assert not sources.read({file: "sizes.py"}).holds()
+    assert shown() == "40"  # this is Python, and not frccad
+    for _ in range(2):
+        assert not sources.read({file: "sizes.py"}).holds()  # this process may have run it
+    assert shown() == "55"
+
+    py_compile.compile(str(file))
+    os.utime(bytecode, ns=(second + 30, second + 30))
+    file.write_text("LONG = 70\n")
+    os.utime(file, ns=(second + 40, second + 40))
+    drop = "from pathlib import Path; from frccad.core.sources import drop_old_bytecode"
+    assert shown(f"{drop}; drop_old_bytecode([Path({str(file)!r})])") == "70"
 
 
 def test_classes_that_a_function_makes_do_not_share_a_shape(saved_long_ago: None) -> None:

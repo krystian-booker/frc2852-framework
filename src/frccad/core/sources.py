@@ -13,17 +13,18 @@ else has, and nothing is kept.
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
-import importlib.util
 import inspect
 import os
 import struct
 import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cache
 from importlib.metadata import distribution
+from importlib.util import cache_from_source, find_spec
 from pathlib import Path
 
 import psutil
@@ -34,6 +35,8 @@ _OF_A_DESIGN = frozenset({
     ".py", ".yaml", ".yml", ".csv", ".json", ".toml", ".txt",
     ".step", ".stp", ".stl", ".brep", ".dxf", ".svg",
 })  # fmt: skip
+
+_HAD_OLD_BYTECODE: set[Path] = set()
 
 Stamp = tuple[int, int, int, int]
 
@@ -96,8 +99,12 @@ def read(files: Mapping[Path, str]) -> Version:
             digest.update(name.encode() + b"\0" + hashlib.sha256(file.read_bytes()).digest())
         except OSError:  # somebody is replacing it at this moment
             return _doubt()
+    drop_old_bytecode(files)
+    if not _HAD_OLD_BYTECODE.isdisjoint(files):
+        return _doubt()
     found = Version(digest.hexdigest()[:16], stamps)
-    late = any(stamp is None or _saved_since_read(f, stamp) for f, stamp in stamps.items())
+    # The second time of a stamp also changes when an old file is moved here.
+    late = any(stamp is None or max(stamp[:2]) > START for stamp in stamps.values())
     return _doubt() if late or not found.holds() else found
 
 
@@ -108,9 +115,6 @@ def libraries() -> tuple[str, ...]:
     return (sys.version, *sorted(p.name for p in installed.glob("*.dist-info")))
 
 
-# When a file was saved, and when Python read it -----------------------------------------------------------
-
-
 def _stamp(file: Path) -> Stamp | None:
     try:
         now = file.stat()
@@ -119,26 +123,22 @@ def _stamp(file: Path) -> Stamp | None:
     return now.st_mtime_ns, now.st_ctime_ns, now.st_size, now.st_ino
 
 
-def _saved_since_read(file: Path, stamp: Stamp) -> bool:
-    """Whether Python may have read an older text than the file has now."""
-    saved = max(stamp[0], stamp[1])  # the second also changes when an old file is moved here
-    return saved > START or _old_bytecode(file, stamp)
+def drop_old_bytecode(files: Iterable[Path]) -> None:
+    """Call this before an import, so that Python reads the files as they are now.
 
-
-def _old_bytecode(file: Path, stamp: Stamp) -> bool:
-    """Python takes its bytecode for up to date when the file has the same size and the same second.
-
-    So a file that is saved, run, and saved again within a second goes on running as it was.
+    Python takes its bytecode for up to date when the file has the same size and was saved in the same second.
+    So a design that is saved, run, and saved again within a second would go on as it was for good.
     """
-    if file.suffix != ".py":
-        return False
-    bytecode = Path(importlib.util.cache_from_source(file))
-    written = _stamp(bytecode)
-    if written is None or written[0] > stamp[0]:
-        return False
-    second, size = stamp[0] // 10**9, stamp[2]
-    with bytecode.open("rb") as handle:
-        return handle.read(16)[4:] == struct.pack("<III", 0, second & 0xFFFFFFFF, size & 0xFFFFFFFF)
+    for file in (f for f in files if f.suffix == ".py"):
+        bytecode = Path(cache_from_source(file))
+        written, saved = _stamp(bytecode), _stamp(file)
+        if written is None or saved is None or written[0] > saved[0]:
+            continue
+        with contextlib.suppress(OSError):
+            second, size = saved[0] // 10**9 & 0xFFFFFFFF, saved[2] & 0xFFFFFFFF
+            if bytecode.read_bytes()[4:16] == struct.pack("<III", 0, second, size):
+                _HAD_OLD_BYTECODE.add(file)  # this process may have run it
+                bytecode.unlink()
 
 
 # Which files count ------------------------------------------------------------------------------------------
@@ -213,7 +213,7 @@ def _module_files(name: str) -> dict[Path, str]:
         return {}
     module = sys.modules.get(name)
     try:
-        spec = None if module else importlib.util.find_spec(name)
+        spec = None if module else find_spec(name)
     except (ImportError, ValueError):
         return {}
     folders = getattr(module, "__path__", None) or (spec and spec.submodule_search_locations) or ()
@@ -228,7 +228,4 @@ def _module_files(name: str) -> dict[Path, str]:
 
 
 def _is_installed(path: Path) -> bool:
-    return not {"site-packages", "dist-packages"}.isdisjoint(path.parts) or _PYTHON in path.parents
-
-
-_PYTHON = Path(os.__file__).parent
+    return not {"site-packages", "dist-packages"}.isdisjoint(path.parts)
