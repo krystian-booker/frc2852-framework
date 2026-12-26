@@ -103,7 +103,8 @@ def design() -> Assembly:
     rail = base["right_inside"].shifted(x=inch(9.5))
     robot.mount(guest["mount"], rail, gap=FLANGE, turn=90)
     with only(swerve, "right_rail"):
-        fasten(robot, guest["mount"], [base], points=[(-10, -40), (-10, 40), (10, -40), (10, 40)], into="rivet_nut")
+        screws = [(-10, -40), (-10, 40), (10, -40), (10, 40)]
+        fasten(robot, guest["mount"], [base], points=screws, into="rivet_nut")
     return robot
 ```
 
@@ -175,7 +176,7 @@ With `season=2026`:
 | Whether we can get silicone sleeve, and which round tube we have | Mentor | `team/profile.yaml` |
 | Room for the plugs of the SPARK Flex and the radio | Students | Measure a plug with its wire |
 | The way of the wires to the moving arm | Whoever wires it | A loop at the pivot, long enough at every angle. It is not drawn |
-| Whether the season file says what the manual says | A person | `uv run frc-cad rules reviews 2026` |
+| Whether the season file says what the manual says | A person | Rule by rule, beside the manual: `docs/guides/season-updates.md` |
 
 There is no indexer and no shooter on this robot. The hopper holds one row of three balls, and only the intake can
 take them out again. `designs/demo_indexer.py` and `designs/demo_shooter.py` need the place where the battery is.
