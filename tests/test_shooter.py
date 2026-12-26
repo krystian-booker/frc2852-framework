@@ -391,6 +391,11 @@ def test_a_hood_without_its_stop_is_found() -> None:
     assert any("nothing stops hood at its upper limit" in e for e in errors(robot, "motion.hard-stops"))
 
 
+def test_the_builder_is_told_to_measure_the_sheet_flat() -> None:
+    (sheet,) = {p.part for p in demo().parts() if isinstance(p.part, CurvedSheet)}
+    assert any(f"flat, {sheet.length:.1f} mm long" in note for note in demo().notes)
+
+
 def test_the_demonstrations_hood_leaves_the_wheels_on_two_bearings() -> None:
     results = {r.id: r for r in validate(demo(), only=["power.shaft-support"]).results}
     assert not [f for f in results["power.shaft-support"].findings if "wheels/shaft" in f.message]

@@ -556,6 +556,7 @@ def swinging_hood(
     for plate in cheeks:
         drillable(plate["top"]).drill("top", 0, 0, hole, reason=f"{name} journal")
     fit_hood(hood, path, right["top"], left["bottom"], thickness=thickness, lead_in=lead_in, name=name)
+    assembly.notes.extend(hood.notes)  # only the notes of the whole design are printed
     hood.expose("axis_right", right["bottom"])
     hood.expose("axis_left", left["top"])
     left.tags |= {"load"}  # what the motor is meant to turn
