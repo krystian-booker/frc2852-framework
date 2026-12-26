@@ -18,11 +18,13 @@
 None of these numbers has a default, because the answer depends on them and no supplier publishes them.
 ``docs/guides/simulation.md`` tells a student how to measure each one with a luggage scale. To try a layout
 before that, write ``measured_by=NOT_MEASURED``. Every result then says that it is a trial.
+``print(scene.grips())`` shows which grip each part got.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
@@ -39,7 +41,19 @@ RECORD = 0.01  # s between recorded moments
 LONGEST_STEP = 0.0005  # s
 STEPS_IN_CONTACT = 40  # at least this many while a piece bounces once, so that it bounces as measured
 
+# Words that people write when nobody measured. A record also needs a date, so text without a digit is none.
+INVENTED = re.compile(
+    r"\b(not|never|isn'?t|wasn'?t|to be) (yet )?(been )?measured|\bunmeasured|\bguess|\bmade[ -]up\b|\binvent"
+    r"|\bassum|\bestimat|\btrial\b|\bunknown\b|\bplaceholder\b|\btbd\b|\btodo\b|\?",
+    re.IGNORECASE,
+)
+
 Control = Callable[[float, float, float], float]  # (seconds, deg or mm, rpm or mm/s) -> volts
+
+
+def is_measured(measured_by: str) -> bool:
+    """Whether the text says that somebody measured, and when. "Not measured yet" and "guess" do not."""
+    return bool(re.search(r"\d", measured_by)) and not INVENTED.search(measured_by)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +93,8 @@ class Feel:
     """How a game piece grips, squashes and bounces: numbers that a person has measured.
 
     ``surfaces`` maps a pattern for part paths to a :class:`Surface`. The first pattern that matches counts,
-    so put ``"*"`` last. ``measured_by`` says who measured, with what and when, or :data:`NOT_MEASURED`.
+    so put ``"*"`` last. A pattern that no part gets is an error: the wheels that you measured would then have
+    some other grip. ``measured_by`` says who measured, with what and on what date, or :data:`NOT_MEASURED`.
     """
 
     squash: Squash
@@ -100,15 +115,18 @@ class Feel:
 
     @property
     def is_measured(self) -> bool:
-        return self.measured_by != NOT_MEASURED
+        return is_measured(self.measured_by)
+
+    def pattern(self, part: str) -> str | None:
+        """The first pattern that a part's path matches."""
+        return next((p for p in self.surfaces if fnmatchcase(part, p)), None)
 
     def surface(self, part: str) -> Surface:
-        for pattern, surface in self.surfaces.items():
-            if fnmatchcase(part, pattern):
-                return surface
-        raise MissingDataError(
-            f"the friction of a piece on {part} (no pattern in Feel.surfaces matches it)", "Feel"
-        )
+        if (pattern := self.pattern(part)) is None:
+            raise MissingDataError(
+                f"the friction of a piece on {part} (no pattern in Feel.surfaces matches it)", "Feel"
+            )
+        return self.surfaces[pattern]
 
     def stiffness(self, surface: Surface | None = None, name: str = "") -> float:
         """N for each metre that one side of a piece gives way on a surface; on a hard one when not given.
@@ -172,8 +190,12 @@ class Scene:
     positive speed turns right-handed about the joint's Z axis. ``volts`` uses the real motors instead, with a
     number or a :data:`Control` such as :func:`hold_speed`; plus volts push the joint towards plus. ``free``
     joints swing or turn as they like. ``obstacles`` are extra solids that do not move, in robot coordinates,
-    such as the floor or a bumper. A piece whose middle goes through the plane ``exit`` towards its +Z leaves
-    the simulation, as when a shooter takes it.
+    such as the floor or a bumper.
+
+    ``exit`` is a flat gate. A piece leaves the simulation, as when a shooter takes it, at the moment that its
+    middle crosses the gate from its -Z side to its +Z side, ``exit_radius`` mm or less from the frame's
+    origin. Give the radius when pieces may be beyond the gate elsewhere, such as in a hopper that is higher
+    than the exit: about half the width of the exit. Without one the gate has no edges.
     """
 
     mechanism: Mechanism
@@ -185,12 +207,16 @@ class Scene:
     pieces: Sequence[Piece] = ()
     obstacles: Mapping[str, Shape] = field(default_factory=dict)
     exit: Frame | None = None
+    exit_radius: float = math.inf
     gravity_m_s2: Vec3 = (0.0, 0.0, -9.80665)
 
     def __post_init__(self) -> None:
         self.held = self.mechanism.pose(self.pose)
         if self.pieces and self.feel is None:
             raise MissingDataError("how the pieces grip and squash (pass feel=Feel(...))", "Scene")
+        if self.pieces and self.feel is not None:
+            self._refuse_lost_grip(self.feel)
+        self._refuse_start_past_exit()
         named = [*self.speeds, *self.volts, *self.free]
         for joint in named:
             if joint not in self.mechanism.moving:
@@ -213,6 +239,56 @@ class Scene:
                 raise ValueError(
                     f"say what {link.name} does: speeds={{{link.name!r}: 900}} in rpm, 0 to keep it still, "
                     f"or volts={{{link.name!r}: 12}} to use its real motor"
+                )
+
+    @property
+    def touchable(self) -> list[str]:
+        """Path of every part and obstacle that a piece can touch."""
+        parts = [c.part for link in self.mechanism.links for c in link.colliders]
+        return list(dict.fromkeys([*self.obstacles, *parts]))
+
+    def grips(self) -> str:
+        """Which parts got which surface, for a person to read."""
+        assert self.feel is not None
+        lines = []
+        for pattern, s in self.feel.surfaces.items():
+            own = [p for p in self.touchable if self.feel.pattern(p) == pattern]
+            some = ", ".join(own[:4]) + (f" and {len(own) - 4} more" if len(own) > 4 else "")
+            lines.append(f"friction {s.friction:g} ({pattern!r}): {some or 'nothing'}")
+        return "\n".join(lines)
+
+    def _refuse_lost_grip(self, feel: Feel) -> None:
+        paths = self.touchable
+        for path in paths:
+            feel.surface(path)  # raises when it has none
+        got = {feel.pattern(p) for p in paths}
+        for pattern in feel.surfaces:
+            if pattern in got or pattern == "*":
+                continue
+            if first := next((p for p in paths if fnmatchcase(p, pattern)), None):
+                raise ValueError(
+                    f"the surface {pattern!r} is never used: {feel.pattern(first)!r} stands before it and "
+                    f"takes {first} first. Put the narrower pattern first"
+                )
+            inside = next((p for p in paths if fnmatchcase(p, f"*/{pattern}")), None)
+            hint = (
+                f"Write '*/{pattern}', which finds {inside}" if inside
+                else f"Some of the paths here: {', '.join(paths[:: max(1, len(paths) // 8)]) or 'none'}"
+            )  # fmt: skip
+            raise ValueError(
+                f"no part matches the surface {pattern!r}, so its grip would be lost. A pattern must fit the "
+                f"whole path of a part. {hint}"
+            )
+
+    def _refuse_start_past_exit(self) -> None:
+        if self.exit is None:
+            return
+        for i, piece in enumerate(self.pieces):
+            x, y, past = self.exit.inverse().point(piece.at)
+            if past > 0 and math.hypot(x, y) <= self.exit_radius:
+                raise ValueError(
+                    f"piece {i} starts {past:.0f} mm past the exit, so it could never go out through it. "
+                    "Turn or move exit, or give exit_radius= so that only pieces near its middle count"
                 )
 
     def moves(self, joint: str) -> str:

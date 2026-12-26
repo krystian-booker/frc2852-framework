@@ -131,6 +131,8 @@ class Mechanism:
     problems: tuple[str, ...] = ()  # what the model could not find out, and what to do about it
     notes: tuple[str, ...] = ()
     poses: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
+    # The real part behind each path, and its place in its link: a run compares the simple shapes with it.
+    solids: Mapping[str, tuple[Part, Frame]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         known: set[str] = set()
@@ -309,6 +311,7 @@ def mechanism(
     out = Mechanism(
         assembly.name, tuple(links), tuple(actuators), (*trains.problems, *gaps, *weigher.unused()), NOTES,
         {n: assembly.pose(n) for n in assembly.configurations},
+        {p.path: (p.part, at_home[name].inverse() @ p.frame) for name, own in groups.items() for p in own},
     )  # fmt: skip
     _verify(out, assembly, parts)
     return out
