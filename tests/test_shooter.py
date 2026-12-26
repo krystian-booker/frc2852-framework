@@ -3,6 +3,7 @@
 import math
 from dataclasses import replace
 from functools import cache
+from typing import Any
 
 import pytest
 
@@ -127,13 +128,31 @@ VORTEX = Drive(MotorCurve.from_catalog("rev.neo-vortex"), ratio=1.5, efficiency=
 def test_a_hooded_ball_leaves_at_half_the_speed_of_the_wheels_and_an_opposed_one_at_all_of_it() -> None:
     unit = shaft([brass(), wheel(), brass()])
     hooded = forecast(unit, VORTEX, exit_speed_m_s=7, piece_mass_kg=0.216, path=PATH)
-    opposed = forecast(unit, VORTEX, exit_speed_m_s=7, piece_mass_kg=0.216, piece_diameter=BALL)
+    opposed = forecast(
+        unit, VORTEX, exit_speed_m_s=7, piece_mass_kg=0.216, piece_diameter=BALL, wheel_diameter=inch(4)
+    )
     after = [math.pi * 0.1016 * f.ideal.rpm_after_shot / 60 for f in (hooded, opposed)]
     assert after == pytest.approx([14, 7])
     assert hooded.pull_needed_n is not None
     assert opposed.pull_needed_n is None
     assert "IDEAL" in hooded.text()
     assert "UNKNOWN: how hard the squeezed ball presses" in hooded.text()
+
+
+def test_the_wheels_that_grip_the_ball_set_its_speed_and_not_a_bigger_flywheel_beside_them() -> None:
+    small = Wheel(component_id="ttb.solid-urethane-wheels", part_number="TTB-0334")
+    unit = shaft([brass(), small, small, brass()], gap=280)
+    shot: dict[str, Any] = {"exit_speed_m_s": 7, "piece_mass_kg": 0.216}
+    with pytest.raises(ValueError, match=r"76\.2 and 100\.33 mm\. Give wheel_diameter"):
+        forecast(unit, VORTEX, piece_diameter=BALL, **shot)
+    found = forecast(unit, VORTEX, piece_diameter=BALL, wheel_diameter=small.diameter, **shot)
+    assert math.pi * small.diameter / 1000 * found.ideal.rpm_after_shot / 60 == pytest.approx(7)
+    for wrong in (
+        {"piece_diameter": BALL, "wheel_diameter": 90.0},
+        {"path": PATH},
+    ):  # PATH is for 4 in wheels
+        with pytest.raises(ValueError, match=r"none of (90|101\.6) mm"):
+            forecast(unit, VORTEX, **wrong, **shot)
 
 
 def test_spin_up_and_recovery_follow_from_torque_and_inertia() -> None:

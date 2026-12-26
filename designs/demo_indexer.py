@@ -27,7 +27,7 @@ from frccad.generators.conveyor import (
     wall,
     wall_stiffness,
 )
-from frccad.generators.rollers import plan_drive
+from frccad.generators.rollers import Drum, plan_drive
 from frccad.inventory import availability
 from frccad.parts.stock import Plate
 from frccad.parts.wheels import Wheel
@@ -77,11 +77,18 @@ def indexer(
 
     speed = surface_speed_for(pieces_per_second=most_per_second, piece=piece, lanes=lanes)
     rpm = rpm_for_surface_speed(diameter=wheel.diameter, speed_m_s=speed)
-    motor = {
-        "speed_rpm": rpm, "torque_nm": grip_n * wheel.diameter / 2000, "kinds": ["belt"],
-        "motors": ["rev.neo-vortex"], "current_limit_a": 40, "availability": availability,
-    }  # fmt: skip
-    drive, under = plan_drive(motor_at=MOTOR_AT, **motor), plan_drive(motor_at=FLOOR_MOTOR_AT, **motor)
+    # The floor's surface is as fast as the channel's. Slower floors jam more often in simulation.
+    floor_roller = Drum(length=lane, sleeve=True).touch_diameter
+    floor_rpm = rpm_for_surface_speed(diameter=floor_roller, speed_m_s=speed)
+    drive, under = (
+        plan_drive(
+            speed_rpm=turns, torque_nm=grip_n * across / 2000, motor_at=at, kinds=["belt"],
+            motors=["rev.neo-vortex"], current_limit_a=40, availability=availability,
+        )
+        for turns, across, at in (
+            (rpm, wheel.diameter, MOTOR_AT), (floor_rpm, floor_roller, FLOOR_MOTOR_AT),
+        )
+    )  # fmt: skip
     sizes = {"piece": piece, "squeeze": SQUEEZE, "wheel": wheel.diameter}
     link = plan_link(
         spacing=longest_spacing(**sizes, beside=apart / 2), torque_nm=drive.peak_torque_nm * drive.link.ratio,
@@ -101,7 +108,7 @@ def indexer(
     )
     sheets = wall(robot, channel)
     floor = floor_rollers(
-        robot, channel, slope=SLOPE, torque_nm=under.peak_torque_nm * under.link.ratio, speed_rpm=rpm,
+        robot, channel, slope=SLOPE, torque_nm=under.peak_torque_nm * under.link.ratio, speed_rpm=floor_rpm,
         drive=under, driven=3, availability=availability,
     )  # fmt: skip
     feed = driven_hopper(robot, channel, floor, length=LENGTH, height=height, lean=LEAN)

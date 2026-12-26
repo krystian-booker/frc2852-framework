@@ -740,8 +740,7 @@ def floor_rollers(
     """
     gap, a = channel.row.gap, math.radians(slope)
     drum = Drum(length=gap - 2 * (flange_thickness() + END_ROOM), sleeve=True)
-    tube, _, sleeve = drum.build()
-    under = (sleeve or tube).outside_diameter / 2
+    under = drum.touch_diameter / 2
     link = plan_link(spacing=FLOOR_APART, torque_nm=torque_nm, speed_rpm=speed_rpm, availability=availability)
     x, y = channel.beside(
         0, channel.row.headings[0],

@@ -157,8 +157,8 @@ def heap(part: Part, *, low: Vec3, high: Vec3, count: int, wander: float = 4.0, 
     if (n < 1).any() or n.prod() < count:
         raise ValueError(
             f"{count} pieces do not fit loosely between {low} and {high}: there is room for "
-            f"{int(n.clip(0).prod())}. Make the box higher. To start pieces above the hopper's walls, add "
-            "taller ones to Scene.obstacles"
+            f"{int(n.clip(0).prod())}. Make the box higher. If that is above the hopper's own walls, pass "
+            "obstacles=fence(low, high) to the Scene"
         )
     chance = random.Random(seed)
     spare = room - size - 2 * wander - (n - 1) * step
@@ -168,6 +168,22 @@ def heap(part: Part, *, low: Vec3, high: Vec3, count: int, wander: float = 4.0, 
         a, b, c = map(float, np.array(low) + size / 2 + np.array((x, y, z)) * step + aside)
         out.append(Piece(part, (a, b, c)))
     return out
+
+
+def fence(low: Vec3, high: Vec3) -> dict[str, Box]:
+    """Four walls round the box of a :func:`heap`, for ``Scene(obstacles=...)``.
+
+    They keep the pieces together while they fall, when the heap starts higher than the hopper's own walls.
+    """
+    (x0, y0, z0), (x1, y1, z1) = low, high
+    x, y, z = (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2
+    long, wide, tall, t = x1 - x0, y1 - y0, z1 - z0, SHEET
+    return {
+        "fence1": Box(Frame.at(x0 - t / 2, y, z), (t, wide, tall)),
+        "fence2": Box(Frame.at(x1 + t / 2, y, z), (t, wide, tall)),
+        "fence3": Box(Frame.at(x, y0 - t / 2, z), (long, t, tall)),
+        "fence4": Box(Frame.at(x, y1 + t / 2, z), (long, t, tall)),
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,7 +235,7 @@ class Count:
         if self.jammed:
             lines.append(
                 f"look where they stopped: contact_sheet(run.picture(robot, at={self.seconds:g}), "
-                'Path("out/jam.png"))'
+                'Path("out/jam.png"), section="y")'
             )
         elif self.passed > 1:
             lines.append(self._wait())
@@ -274,7 +290,7 @@ def count(run: Run) -> Count:
     # Time in which nothing came out counts from when there was a piece to come out.
     marks, waits = [*times, *([end] if left.any() else [])], [(0.0, 0.0)]
     for before, after in pairwise(marks):
-        there = came[(due & (run.left > before)) | left]
+        there = came[(due & (run.left >= after)) | left]
         start = max(before, float(there.min()))
         waits.append((after - start, start))
     if left.any() and not len(times):

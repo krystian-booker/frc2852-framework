@@ -719,20 +719,23 @@ def forecast(
     piece_mass_kg: float,
     path: HoodPath | None = None,
     piece_diameter: float = 0.0,
+    wheel_diameter: float | None = None,
 ) -> Forecast:
     """How fast the wheels must turn for an exit speed, and what one ball does to them.
 
     Give the ``path`` of a hooded shooter. Without one, two equal rollers grip the ball from both sides, and
-    ``unit`` and ``power`` are those of one of them. ``piece_diameter`` is then needed too. The pulleys on
-    the shaft are not counted.
+    ``unit`` and ``power`` are those of one of them. ``piece_diameter`` is then needed too, and also
+    ``wheel_diameter``, that of the wheels that grip the ball, when the shaft carries a flywheel of another
+    size. The pulleys on the shaft are not counted.
     """
     if path is None and piece_diameter <= 0:
         raise ValueError("give the path along the hood, or for two opposed rollers piece_diameter")
+    gripping = _gripping(unit, path.wheel_diameter if path else wheel_diameter)
     own = unit.inertia().require("the inertia of the flywheel shaft", unit.name)
 
     def shot(rpm: float) -> TheoreticalShot:
         return theoretical_shot(
-            wheel_rpm=rpm, wheel_diameter=path.wheel_diameter if path else unit.touch_diameter,
+            wheel_rpm=rpm, wheel_diameter=gripping,
             inertia_kg_m2=own if path else 2 * own, piece_mass_kg=piece_mass_kg,
             piece_diameter=path.piece_diameter if path else piece_diameter,
             style="hooded" if path else "opposed",
@@ -754,6 +757,25 @@ def forecast(
         stored_j=energy_j(inertia_kg_m2=own, rpm=rpm), whirl_rpm=whirl_rpm(unit), pull_needed_n=pull,
         unknown=(*UNKNOWN, *up.notes),
     )  # fmt: skip
+
+
+def _gripping(unit: Roller, wanted: float | None) -> float:
+    """The diameter of the wheels that touch the ball: the one asked for, or the only one on the shaft."""
+    carried = sorted({round(d, 2) for d in unit.touch_diameters})
+    sizes = " and ".join(f"{d:g}" for d in carried)
+    if wanted is None:
+        if len(carried) > 1:
+            raise ValueError(
+                f"{unit.name} carries wheels of {sizes} mm. Give wheel_diameter, that of the wheels that "
+                "grip the ball: their surface sets its speed, not that of a flywheel beside it"
+            )
+        return unit.touch_diameter
+    if all(abs(wanted - d) > 0.05 for d in carried):
+        raise ValueError(
+            f"{unit.name} carries wheels of {sizes} mm, and none of {wanted:g} mm. Use the diameter of the "
+            "wheels that grip the ball, here and in the HoodPath"
+        )
+    return wanted
 
 
 def whirl_rpm(unit: Roller) -> Sourced:
