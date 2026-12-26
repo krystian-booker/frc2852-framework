@@ -538,6 +538,24 @@ def times(n: int, name: str) -> str:
     return name if n == 1 else f"{n} {'pieces of' if re.match(r'[0-9]+ x ', name) else 'x'} {name}"
 
 
+CAPS = "one from the left and one from the right."
+SAYS = {  # what was wrong on paper once
+    "demo_drivetrain": (
+        "4 x 10-32 x 3/4 in button head screw through washer, battery tray, DMD-007, washer, 10-32 nylon",
+        "2 x 1/4-20 x 2 in socket head screw through washer, DMD-003, DMD-011, DMD-003, bumper gap pad into",
+    ),
+    "demo_intake": (
+        "10-32 x 1-3/4 in socket head screw through DMC-019, DMC-004, DMC-019, DMC-020, #10 screw clearance "
+        "bearing, washer, #10 screw clearance bearing, 10-32 nylon insert locknut.",
+        f"On the bench, push 2 x REV MAXTube Endcap - 2x1 - 1/16in into DMC-023, {CAPS}",
+    ),
+    "demo_linkage:winch": ("two 10-32 x 1/4 in button head screws",),
+    "demo_roller": (
+        f"On the bench, push 2 x REV MAXTube Endcap - 2x1 - 1/8in into 1 x 2 x 0.125 in tube, {CAPS}",
+    ),
+}
+
+
 @cache
 def read_book(design: str) -> Book:
     return Book(Context(load_design(design).assembly))
@@ -553,6 +571,11 @@ def read_book(design: str) -> Book:
 )  # fmt: skip
 def test_every_sentence_is_true(design: str) -> None:
     book = read_book(design)
+    said = " ".join(
+        line for o, alike in book.orders for s in Chapter(book, o, alike).steps for line in s.lines
+    )
+    for words in SAYS.get(design, ()):
+        assert words in said
     wrong = [why for order, alike in book.orders for why in Reader(Chapter(book, order, alike)).read()]
     assert not wrong, "\n".join(wrong)
 
