@@ -58,6 +58,7 @@ from frccad.core.assembly import Assembly, Placed
 from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame
 from frccad.core.part import LOD, Origin, Part
+from frccad.core.sources import version_of_papers
 from frccad.export.bom import is_estimate
 from frccad.export.reports import ToolPart
 from frccad.fab.assembly_sheets import ASSEMBLY, assembly_sheets
@@ -178,7 +179,8 @@ def part_package(
         files = sorted(p.name for p in work.iterdir())
         manifest = {
             "part_id": part.part_id, "name": name, "quantity": quantity, "revision": revision,
-            "version": stamp(part), "key": part.key, "digest": digest, "index": index, "files": files,
+            "version": stamp(part), "key": part.key, "digest": digest if _may_be_kept(part) else "",
+            "index": index, "files": files,
             "guides": writer.guide_facts(), "stop": writer.stop, "notes": notes, "history": history,
         }  # fmt: skip
         (work / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", "utf-8")
@@ -546,6 +548,11 @@ def _slug(text: str) -> str:
     if not out:
         raise FabError("the part needs a part_id, such as 'INT-003'")
     return out
+
+
+def _may_be_kept(part: MadePart) -> bool:
+    """Not when somebody saved some of the code or the data while the package was written."""
+    return version_of_papers().holds() and geometry.version_for(part).holds()
 
 
 def _digest(part: MadePart, *settings: Any) -> str:

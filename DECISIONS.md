@@ -27,8 +27,17 @@ them.
 
 ## 4. Content-addressed cache with no manual version numbers
 
-Cache names include a hash of the framework's part code and catalog data. This rebuilds more than strictly
-needed after a framework edit, and in exchange can never serve wrong geometry.
+A kept shape is named after everything that could have made it: all of `frccad` except the command line and the
+viewer, the numbers of the team and the season, Python and the installed libraries. For a class that a design
+defines, the whole project counts too (without `out/`, `tests/`, `docs/`, hidden folders and `.md` files), and every
+file that was imported from anywhere else. Job cards and `ASSEMBLY.pdf` follow the same rule.
+
+Nothing is kept when one of these files was saved after the program started, because nobody can say which text it
+ran. Each kept file has a checksum, and a damaged one is made again.
+
+This rebuilds more than strictly needed after an edit. In exchange, only two things can bring back an old shape: a
+`build()` that reads a file outside the project without naming it in `geometry_inputs`, and a design that replaces
+something inside `frccad` while it runs.
 
 ## 5. No units library
 

@@ -8,10 +8,16 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import os
 import tempfile
 from pathlib import Path
 
 _SUM = hashlib.sha256().digest_size
+
+
+def cache_dir() -> Path:
+    """``$FRCCAD_CACHE``, or ``.frccad-cache`` in the working directory. Anybody may delete it at any time."""
+    return Path(os.environ.get("FRCCAD_CACHE", ".frccad-cache"))
 
 
 def keep(path: Path, data: bytes) -> None:

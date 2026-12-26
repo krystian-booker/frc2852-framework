@@ -66,7 +66,7 @@ class BoughtPart(Part):
 
     def geometry_inputs(self) -> str:
         vendor = self._vendor()
-        return vendor.sha256 if vendor else ""
+        return vendor.fingerprint if vendor else ""
 
     def representation(self, lod: LOD) -> Representation:
         if lod is LOD.ENVELOPE:

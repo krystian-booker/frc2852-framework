@@ -336,6 +336,25 @@ def test_a_bought_plug_has_threads_so_it_is_tried_and_not_drilled_through(roller
     assert [t.how for t in uses["DMB-002"].plan] == ["first", "try", "try"]
 
 
+def test_the_sheets_are_written_again_when_threadlocker_is_added_or_taken_away(
+    tmp_path: Path, saved_long_ago: None
+) -> None:
+    """It is not in the key of a screw, because the screw stays the same."""
+
+    def sheets(threadlocker: bool) -> str:
+        a = Assembly("two")
+        rail = a.add(RectTube(length=200, part_id="T-1"), "rail", at=Frame.identity())
+        plate = a.add(Plate(thickness=6, size=(80, 25), part_id="P-1"), "plate")
+        a.mount(plate["bottom"], rail["top"].shifted(x=100))
+        fasten(a, plate["top"], [rail], points=[(-25, 0), (25, 0)], crush="sleeve", threadlocker=threadlocker)
+        path = assembly_sheets(Context(a), tmp_path)
+        assert path
+        return words(path)
+
+    for threadlocker in (False, True, False):
+        assert ("with threadlocker" in sheets(threadlocker)) is threadlocker
+
+
 def test_the_sheets_are_written_again_when_only_a_number_a_name_or_a_joint_changed(
     tmp_path: Path, saved_long_ago: None
 ) -> None:

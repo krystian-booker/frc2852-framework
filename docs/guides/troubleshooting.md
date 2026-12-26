@@ -25,6 +25,10 @@ before you start another. Measured on an Apple M5 Pro that was busy with other w
 | `validate demo_intake --only structure --only geometry` | 8 s |
 | `render demo_intake` | 6 s |
 
+Finished shapes are kept in `.frccad-cache`, so the second run is quicker. Each change of `frccad` makes new ones, and
+nothing removes the old ones, so the folder can grow to several gigabytes. **You can delete it at any time.** The next
+run takes a little longer. If you ever think that you see an old shape, delete the folder, run again, and report it.
+
 ## Building a design
 
 | What you see | Why, and what to do |

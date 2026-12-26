@@ -9,7 +9,6 @@ needs to be cleared by hand.
 from __future__ import annotations
 
 import hashlib
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
 from io import BytesIO
@@ -20,7 +19,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from frccad.core.frames import Vec3
-from frccad.core.kept import keep, kept
+from frccad.core.kept import cache_dir, keep, kept
 from frccad.core.part import LOD, Part
 from frccad.core.sources import Version, version_of
 
@@ -46,11 +45,6 @@ _shapes: dict[str, Body] = {}
 _meshes: dict[str, Mesh] = {}
 _bounds: dict[str, tuple[Vec3, Vec3]] = {}
 stats = {"built": 0, "disk": 0, "memory": 0}
-
-
-def cache_dir() -> Path:
-    """``$FRCCAD_CACHE``, or ``.frccad-cache`` in the working directory."""
-    return Path(os.environ.get("FRCCAD_CACHE", ".frccad-cache"))
 
 
 def _classes(value: Any) -> set[type]:

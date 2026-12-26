@@ -18,6 +18,7 @@ from frccad.catalog import assets, download
 from frccad.catalog.assets import AssetError, AssetState, check_assets, local_cad, measure
 from frccad.catalog.download import CadSource, cad_sources, direct_link, require_allowed, use_file
 from frccad.catalog.registry import catalog, component
+from frccad.core import geometry
 from frccad.core.part import LOD
 from frccad.parts.electrical import PDH
 from frccad.parts.sensors import ThroughBoreEncoder
@@ -313,6 +314,20 @@ def test_a_fingerprint_changes_with_the_file_and_with_how_it_lies(listed, step, 
     assert plain.sha256 == placed.sha256
     assert plain.fingerprint != placed.fingerprint
     assert placed.fingerprint == local_cad(HUB).fingerprint
+
+
+def test_the_kept_shape_follows_how_the_file_lies(listed, step, monkeypatch, saved_long_ago):
+    listed()
+    monkeypatch.setattr(assets, "_PLACEMENTS", {})
+    use_file(HUB, step)
+
+    def low() -> float:
+        geometry.forget()
+        return PDH().shape(LOD.DETAILED).bounding_box().min.X
+
+    first = low()
+    assets.place_cad(HUB, origin=(100, 0, 0))
+    assert low() != pytest.approx(first)
 
 
 def test_placement_turns_the_file_onto_the_part(listed, step, monkeypatch):

@@ -23,7 +23,7 @@ Run every command from the repository, with `uv run` in front. Add `--help` to a
 | `docs` | Rewrites the API reference and the coverage lists from the code |
 | `doctor` | Checks this computer, and lists what the team profile only assumes |
 | `test` | Runs the tests. Anything extra goes to pytest: `frc-cad test tests/test_rollers.py` |
-| `benchmark` | Times the slow work, and compares it with the times that `benchmark --save` kept on this computer |
+| `benchmark` | Times the slow work, and compares it with the times that `benchmark --save` kept on this computer. Exit code 3: there is nothing to compare with, or the computer was busy when the times were saved. `--save` does not replace a good time by a much slower one |
 
 ## Naming a design
 

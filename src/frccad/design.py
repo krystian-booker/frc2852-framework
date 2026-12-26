@@ -32,6 +32,7 @@ from types import ModuleType, NoneType, UnionType
 from typing import TYPE_CHECKING, Any, Literal, Union, get_args, get_origin, get_type_hints
 
 from frccad.core.assembly import Assembly
+from frccad.core.sources import before_import
 from frccad.units import inch
 
 if TYPE_CHECKING:
@@ -119,6 +120,7 @@ def load_design(target: str, settings: Mapping[str, str] | None = None) -> Desig
     if not target:
         raise DesignError(f"say which design{_known(project_root())}")
     files = stamp(target)  # before any of them is read
+    before_import(files)
     function, settings = find_function(target), settings or {}
     given = arguments(function, settings)
     try:

@@ -1661,7 +1661,6 @@ Building, caching and meshing part geometry.
 
 - `GeometryError`: A part produced no solid, or an invalid one.
 - `Mesh(vertices, faces)`: Triangles in part coordinates, outward facing.
-- `cache_dir()`: `$FRCCAD_CACHE`, or `.frccad-cache` in the working directory.
 - `version_for(part)`: Of the code and the data that this part's shape can depend on.
 - `cache_name(part, lod)`: Changes with the parameters of a part and with every file that its shape can depend on.
 - `shape(part, lod=)`: The part's geometry in its own coordinates.

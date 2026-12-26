@@ -16,6 +16,7 @@ paper, for rigid parts that move in straight lines. Nobody has tried it with the
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
@@ -81,7 +82,9 @@ def _mark(ctx: Context, settings: str) -> str:
     words = [code_version(), settings, repr(ctx.team), *map(str, ctx.assembly.all_notes())]
     words += _told(ctx.assembly)
     for p in ctx.parts:
-        words += [p.path, geometry.cache_name(p.part, LOD.MECHANICAL), p.part.name, repr(sorted(p.tags))]
+        words += [p.path, geometry.cache_name(p.part, LOD.MECHANICAL), repr(sorted(p.tags))]
+        # Every field: some are not in the key of a part because they do not change it, such as threadlocker.
+        words += [repr([(f.name, getattr(p.part, f.name)) for f in dataclasses.fields(p.part)])]
         words += [shop_number(p.part), repr(p.frame.rounded(4)), on_shaft(p) or ""]
     return hashlib.sha256("\n".join(words).encode()).hexdigest()
 

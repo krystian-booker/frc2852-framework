@@ -37,11 +37,11 @@ DESIGN = """
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.parts.stock import Plate
-from designs import own, helper, nested, table, numbers, shared
+from designs import own, helper, nested, table, numbers, shared, data, by_name
 
 def design():
     a = Assembly("bosses")
-    for i, module in enumerate((own, helper, nested, table, numbers, shared)):
+    for i, module in enumerate((own, helper, nested, table, numbers, shared, data, by_name)):
         boss = module.Boss(thickness=10, size=(60, 40), part_id=f"B-{i}")
         a.add(boss, module.__name__.rpartition(".")[2], at=Frame.at(x=100 * i))
     a.add(Plate(thickness=6, size=(80, 60), part_id="C-1"), "plate", at=Frame.at(z=100))
@@ -54,7 +54,6 @@ parts = load_design("bosses").assembly.parts()
 print(*(f"{p.path}={round(p.part.shape().bounding_box().size.Z, 2)}" for p in parts))
 print("built", geometry.stats["built"])
 """
-BOSSES = {"own", "helper", "nested", "table", "numbers", "shared"}
 # Where each boss finds its height, and how it is written there.
 HEIGHTS = {
     "own": ("designs/own.py", "TALL = {}\n"),
@@ -63,6 +62,8 @@ HEIGHTS = {
     "table": ("designs/parts/table.csv", "{}\n"),
     "numbers": ("designs/numbers.yaml", "tall: {}\n"),
     "shared": ("workshop/sizes.py", "TALL = {}\n"),
+    "data": ("data/tall.csv", "{}\n"),
+    "by_name": ("store/sizes.py", "TALL = {}\n"),
 }
 
 
@@ -100,6 +101,8 @@ def project(tmp_path: Path) -> Path:
         ("table", f'text = ({data} / "parts/table.csv").read_text()', "float(text)"),
         ("numbers", f'text = ({data} / "numbers.yaml").read_text()', "float(text.split()[1])"),
         ("shared", "import workshop.sizes", "workshop.sizes.TALL"),
+        ("data", 'text = (Path(__file__).parents[1] / "data/tall.csv").read_text()', "float(text)"),
+        ("by_name", 'import importlib; m = importlib.import_module("store.sizes")', "m.TALL"),
     ):
         (designs / f"{name}.py").write_text(BOSS.format(top="", inside=inside, tall=tall))
     (designs / "bosses.py").write_text(DESIGN)
@@ -110,13 +113,49 @@ def test_a_shape_follows_every_file_that_its_code_can_read(project: Path) -> Non
     def expected(**tall: float) -> str:
         return " ".join(f"{name}={tall.get(name, 10.0)}" for name in HEIGHTS) + " plate=6.0"
 
-    assert run(project, SHOW) == [expected(), "built 7"]
+    assert run(project, SHOW) == [expected(), "built 9"]
     assert run(project, SHOW) == [expected(), "built 0"]
     changed = {}
     for name in HEIGHTS:
         write(project, name, 24.0)
         changed[name] = 24.0
-        assert run(project, SHOW) == [expected(**changed), "built 6"], name  # and not the plate of frccad
+        assert run(project, SHOW) == [expected(**changed), "built 8"], name  # and not the plate of frccad
+
+
+@pytest.mark.parametrize("when", ["inside", "top"])
+def test_a_module_outside_the_project_counts(project: Path, when: str) -> None:
+    elsewhere = project.parent / f"{project.name}-elsewhere"
+    elsewhere.mkdir()
+    load = f"import sys; sys.path.append({str(elsewhere)!r}); import importlib; "
+    load += "m = importlib.import_module('sizes_of_others')"
+    lines = {"top": "", "inside": "pass", when: load}
+    (project / "designs/own.py").write_text(BOSS.format(**lines, tall="m.TALL"))
+    for tall in (10.0, 24.0):
+        (elsewhere / "sizes_of_others.py").write_text(f"TALL = {tall}\n")
+        for _ in range(2):
+            assert f"own={tall}" in run(project, SHOW)[0]
+
+
+def test_a_design_that_is_saved_twice_within_a_second_is_read_again(tmp_path: Path) -> None:
+    """It has no class of its own, so only its length changes, and its shapes are not in question."""
+    design = tmp_path / "designs/rail.py"
+    design.parent.mkdir()
+    second = 1_700_000_000 * 10**9
+    show = "from frccad.design import load_design\n"
+    show += "print(load_design('rail').assembly.parts()[0].part.length)"
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": ""}
+    for length in (300, 500):
+        design.write_text(
+            "from frccad.core.assembly import Assembly\nfrom frccad.core.frames import Frame\n"
+            "from frccad.parts.stock import RectTube\n"
+            "def design():\n    a = Assembly('rail')\n"
+            f"    a.add(RectTube(length={length}, part_id='R-1'), 'rail', at=Frame.identity())\n"
+            "    return a\n"
+        )
+        os.utime(design, ns=(second, second))  # also as when a copy keeps the time of the file
+        for _ in range(2):
+            out = subprocess.check_output([sys.executable, "-c", show], cwd=tmp_path, env=env, text=True)
+            assert float(out) == length
 
 
 SAVE = """
@@ -272,8 +311,7 @@ def test_python_does_not_go_on_with_an_older_text(file: Path, saved_long_ago: No
 
     second = 1_700_000_000 * 10**9
     os.utime(file, ns=(second, second))
-    bytecode = Path(py_compile.compile(str(file)) or "")
-    os.utime(bytecode, ns=(second + 10, second + 10))
+    py_compile.compile(str(file))
     assert sources.read({file: "sizes.py"}).holds()
     file.write_text("LONG = 55\n")
     os.utime(file, ns=(second + 20, second + 20))
@@ -283,11 +321,27 @@ def test_python_does_not_go_on_with_an_older_text(file: Path, saved_long_ago: No
     assert shown() == "55"
 
     py_compile.compile(str(file))
-    os.utime(bytecode, ns=(second + 30, second + 30))
     file.write_text("LONG = 70\n")
     os.utime(file, ns=(second + 40, second + 40))
     drop = "from pathlib import Path; from frccad.core.sources import drop_old_bytecode"
     assert shown(f"{drop}; drop_old_bytecode([Path({str(file)!r})])") == "70"
+
+
+def test_a_save_after_the_first_look_counts_whatever_the_clock_says(file: Path, saved_long_ago: None) -> None:
+    sources.before_import([file])
+    assert sources.read({file: "sizes.py"}).holds()
+    file.write_text("LONG = 55\n")
+    assert not sources.read({file: "sizes.py"}).holds()
+
+
+def test_a_folder_that_links_back_to_itself_is_read_once(tmp_path: Path) -> None:
+    (tmp_path / "designs/parts").mkdir(parents=True)
+    (tmp_path / "designs/parts/back").symlink_to(tmp_path)
+    (tmp_path / "designs/one.py").write_text("")
+    for hidden in ("out/one.csv", ".venv/one.py", "env/pyvenv.cfg", "env/one.py", "notes.md"):
+        (tmp_path / hidden).parent.mkdir(exist_ok=True)
+        (tmp_path / hidden).write_text("")
+    assert list(sources._project_files(tmp_path)) == [(tmp_path / "designs/one.py").resolve()]
 
 
 def test_classes_that_a_function_makes_do_not_share_a_shape(saved_long_ago: None) -> None:

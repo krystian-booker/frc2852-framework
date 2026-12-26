@@ -22,6 +22,7 @@ from test_winch import between_plates
 
 from frccad.checks.context import Context
 from frccad.checks.findings import Severity
+from frccad.core import sources
 from frccad.core.assembly import Assembly
 from frccad.core.features import MadePart, Process, made
 from frccad.core.frames import Frame
@@ -133,6 +134,22 @@ def crosses(page: str) -> list[tuple[float, float]]:
 def words(path: Path) -> str:
     joined = " ".join(re.findall(r"\((.*?)(?<!\\)\) Tj", " ".join(pages(path))))
     return joined.replace("\\(", "(").replace("\\)", ")")
+
+
+def test_a_package_that_was_written_while_somebody_saved_code_is_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved_long_ago: None
+) -> None:
+    tube, write = RectTube(length=300, part_id="T-1"), packages_module._Writer.write
+    with monkeypatch.context() as during:
+
+        def slowly(self: packages_module._Writer) -> Any:
+            during.setattr(sources.Version, "holds", lambda version: False)  # somebody saves a file
+            return write(self)
+
+        during.setattr(packages_module._Writer, "write", slowly)
+        assert part_package(tube, tmp_path, pictures=False).rebuilt
+    assert part_package(tube, tmp_path, pictures=False).rebuilt
+    assert not part_package(tube, tmp_path, pictures=False).rebuilt
 
 
 @dataclass(eq=False, kw_only=True)
