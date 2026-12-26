@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from typing import Any
 
 import pytest
 
@@ -12,11 +14,12 @@ from frccad.checks.findings import Finding, Report, Severity, run_checks
 from frccad.core.assembly import Assembly, Node
 from frccad.core.features import made
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Hole, HolePattern
-from frccad.core.part import Mirrored
+from frccad.core.interfaces import Hole, HolePattern, Interface
+from frccad.core.part import LOD, Mirrored, Origin, Part
+from frccad.generators.electronics import Spot, electronics_tray, fasten_devices
 from frccad.generators.fastening import Fastening, fasten, rivet
-from frccad.parts.electrical import device
-from frccad.parts.fasteners import BlindRivet, Nut, Screw, ShoulderScrew, hex_key_reach, thread
+from frccad.parts.electrical import Wire, device
+from frccad.parts.fasteners import BlindRivet, Nut, Screw, ShoulderScrew, TeeNut, hex_key_reach, thread
 from frccad.parts.gussets import Gusset
 from frccad.parts.motors import motor
 from frccad.parts.spacers import TurnedSpacer
@@ -181,6 +184,27 @@ def test_hole_that_is_too_small() -> None:
     assert "smaller than" in f.message
 
 
+def test_a_hole_that_is_wide_enough_but_out_of_place() -> None:
+    a, _, plate, r = joint(points=[(0, 0)])
+    assert isinstance(plate.item, Plate)
+    plate.item.holes = [replace(plate.item.holes[0], x=plate.item.holes[0].x + 1.6)]
+    (f,) = found(a, "holes", E)
+    assert f"the hole in plate is 1.60 mm out of place for {r.fasteners[0].name}" in f.message
+    assert "larger" not in f.fix.partition(":")[0]
+    assert f.measured == pytest.approx(1.6)
+
+
+def test_a_screw_that_cuts_the_edge_of_a_hole_it_does_not_use() -> None:
+    """Its tip meets the edge of a 6 mm hole behind the nut. That is an overlap, and not a bad screw hole."""
+    a, _, _, _ = joint(points=[(0, 0)], length=inch(2.0))
+    behind = Plate(thickness=3, size=(80, 80))
+    behind.drill("top", 2, 0, 6)
+    a.add(behind, "behind", at=Frame.looking((100, -24, 0), "+Y", "+X"))
+    assert [f.message for f in found(a, "holes", E)] == []
+    both = run_checks(Context(a), only=["geometry.interference"]).findings(E)
+    assert ["behind" in f.message for f in both] == [True]
+
+
 def test_spare_holes_of_a_shared_part_are_only_worth_knowing() -> None:
     a = Assembly("t")
     rail = RectTube(length=200)
@@ -215,16 +239,143 @@ def test_head_that_pulls_through() -> None:
     assert "pull through the 7.5 mm hole" in f.message
 
 
+def test_an_empty_hole_is_listed_once_when_the_structure_check_finds_it_too() -> None:
+    a, tube, *_ = joint()
+    tube.item.drill("left", 200, 0, Hole(5.0, for_fastener="10-32"), through="wall")  # type: ignore[union-attr]
+    both = run_checks(Context(a), only=["fastening.holes", "structure.empty-holes"])
+    assert [f.check for f in both.findings(W)] == ["structure.empty-holes"]
+    assert [f.check for f in both.repeats()] == ["fastening.holes"]
+    assert [f.check for f in run_checks(Context(a), only=["fastening.holes"]).findings(W)] == [
+        "fastening.holes"
+    ]
+
+
+def test_an_empty_hole_that_the_structure_check_accepts_is_still_reported() -> None:
+    a, tube, *_ = joint()
+    hole = Hole(5.0, for_fastener="10-32")
+    tube.item.drill("left", 200, 0, hole, through="wall")  # type: ignore[union-attr]
+    tube.item.drill("left", 220, 0, hole, through="wall", reason="open: zip tie")  # type: ignore[union-attr]
+    both = run_checks(Context(a), only=["fastening.holes", "structure.empty-holes"])
+    assert {f.check for f in both.findings(W)} == {"fastening.holes", "structure.empty-holes"}
+
+
 # Access ------------------------------------------------------------------------------------------------
 
 
-def test_screw_that_cannot_go_in() -> None:
+@dataclass(eq=False, kw_only=True)
+class Case(Part):
+    """A closed box in one piece, with room inside."""
+
+    size: tuple[float, float, float] = (400.0, 200.0, 200.0)
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        return {}
+
+    def build(self, lod: LOD) -> Any:
+        from build123d import Box
+
+        x, y, z = self.size
+        return Box(x, y, z) - Box(x - 10, y - 10, z - 10)
+
+
+def covered() -> tuple[Assembly, Node, Fastening]:
+    """Two screws in a tapped tube, with a lid 8 mm over the plate they hold."""
     a, _, plate, r = joint(face="top", thick=0.125, crush=None, into="tapped")
-    lid = a.add(Plate(thickness=5, size=(80, 40)), "lid")
+    lid = a.add(Plate(thickness=5, size=(80, 60)), "lid")
     a.mount(lid["bottom"], plate["top"], gap=8)
+    return a, lid, r
+
+
+def test_screws_that_go_in_before_the_part_over_them_are_a_note() -> None:
+    a, lid, r = covered()
+    assert not found(a, "access", W)
+    (f,) = found(a, "access", I)
+    assert "in before lid" in f.message
+    assert {n.name for n in r.fasteners} <= set(f.parts)
+    # The lid may be held too, as long as what holds it comes out first.
+    post = a.add(Plate(thickness=6, size=(80, 60)), "post")
+    a.mount(post["bottom"], lid["top"])
+    fasten(a, post["top"], [lid], points=((-25, 25), (25, 25)), into="tapped")
+    assert not found(a, "access", W)
+
+
+def test_screw_that_cannot_go_in() -> None:
+    """The lid is shut in a case, so no order of assembly gets the screws past it."""
+    a, _, r = covered()
+    a.add(Case(), "case", at=Frame.at(150, 0, 25))
     (f,) = found(a, "access", W)
     assert "lid is in the way" in f.message
     assert {n.name for n in r.fasteners} <= set(f.parts)
+
+
+class Ball(Plate):
+    """A flat game piece."""
+
+    default_origin = Origin.REFERENCE
+
+
+@pytest.mark.parametrize(("kind", "notes"), [(Plate, 1), (Ball, 0)])
+def test_a_game_piece_is_not_in_the_way_of_a_screw(kind, notes) -> None:
+    a, _, plate, _ = joint(face="top", thick=0.125, crush=None, into="tapped")
+    a.mount(a.add(kind(thickness=5, size=(80, 60)), "over")["bottom"], plate["top"], gap=8)
+    assert len(found(a, "access", I)) == notes
+    assert not found(a, "access", W)
+
+
+def test_a_wire_through_a_plate_stops_nothing() -> None:
+    """It has a corner on both sides of the hole, and comes out all the same: it bends."""
+    a = Assembly("t")
+    plate = Plate(thickness=6, size=(80, 60))
+    plate.drill("top", 0, 0, 10)
+    a.add(plate, "plate", at=Frame.identity())
+    a.add(
+        Wire(gauge_awg=12, path=((-60, 0, 40), (0, 0, 40), (0, 0, -40), (60, 0, -40))),
+        "wire",
+        at=Frame.identity(),
+    )
+    study = fastening._study(Context(a))
+    for part in study.parts:
+        assert fastening._comes_off(study, part, study.parts) == set()
+
+
+def test_a_plate_that_only_moves_about_in_a_room_is_not_off() -> None:
+    """It has free space on every side, and further on a wall."""
+    a = Assembly("t")
+    a.add(Plate(thickness=5, size=(40, 40)), "lid", at=Frame.identity())
+    for i, way in enumerate(("+X", "-X", "+Y", "-Y", "+Z", "-Z")):
+        a.add(Plate(thickness=3, size=(200, 200)), f"wall{i}", at=Frame.looking((0, 0, 0), way).shifted(z=80))
+    study = fastening._study(Context(a))
+    lid, *walls = study.parts
+    assert fastening._comes_off(study, lid, study.parts) == {w.path for w in walls}
+    assert not fastening._comes_off(study, lid, study.parts[:-1])
+
+
+def test_a_screw_that_goes_in_early_still_needs_a_tool() -> None:
+    """The lid comes off. The tube over it stays, because its own screw is shut in, so no driver fits."""
+    a, _, r = covered()
+    roof = a.add(RectTube(length=200, height=inch(1)), "roof", at=Frame.at(0, 0, 55))
+    side = a.add(Plate(thickness=inch(0.125), size=(80, 20)), "side")
+    a.mount(side["bottom"], roof["top"].shifted(x=100))
+    assert not found(a, "access", W)  # the roof can go on last
+    fasten(a, side["top"], [roof], near_wall=True, head_on=roof)
+    assert "in before lid" in found(a, "access", I)[0].message
+    (f,) = found(a, "access", U if hex_key_reach(inch(5 / 32)) is None else W)
+    assert "no straight driver" in f.message
+    assert {n.name for n in r.fasteners} == set(f.parts)
+
+
+def test_two_plates_that_cover_each_others_screws() -> None:
+    """Neither screw comes out before the other."""
+    a = Assembly("t")
+    plate = lambda: Plate(thickness=6, size=(80, 60))  # noqa: E731
+    low = a.add(plate(), "low", at=Frame.identity())
+    one, two, high = (a.add(plate(), name) for name in ("one", "two", "high"))
+    a.mount(one["bottom"], low["top"])
+    a.mount(two["bottom"], one["top"], gap=8)
+    a.mount(high["bottom"], two["top"])
+    fasten(a, one["top"], [low], points=((-25, 0),), into="tapped")
+    fasten(a, two["bottom"], [high], points=((-25, 20),), into="tapped")
+    assert {f.parts[0] for f in found(a, "access", W)} >= {"one", "two"}
 
 
 def test_screw_with_its_head_inside_the_tube() -> None:
@@ -278,6 +429,70 @@ def test_nut_in_a_corner_depends_on_the_socket() -> None:
     assert f.measured == pytest.approx(13.0, abs=0.3)
     assert found(a, "nut-access", U, socket_od_mm={"3/8": 12.5}) == []
     assert "does not fit" in found(a, "nut-access", W, socket_od_mm={"3/8": 14.0})[0].message
+
+
+@dataclass(eq=False, kw_only=True)
+class Block(Part):
+    """A printed block, 20 mm thick, with a hole down through it and a hexagonal pocket from below."""
+
+    flats: float  # mm across the pocket
+    floor: float = 0.0  # mm of plastic that closes the pocket again
+
+    name = "block"
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        return {"top": Interface("top", Frame.at(z=20), HolePattern(((0, 0),), Hole(5.1)))}
+
+    def build(self, lod: LOD) -> Any:
+        from build123d import Box, Cylinder, Pos, RegularPolygon, extrude
+
+        pocket = extrude(RegularPolygon(self.flats / 2, 6, major_radius=False), 10 - self.floor)
+        return (
+            Pos(0, 0, 10) * Box(40, 40, 20)
+            - Pos(0, 0, 10) * Cylinder(2.55, 20)
+            - Pos(0, 0, self.floor) * pocket
+        )
+
+
+def pocketed(clearance: float, floor: float = 0.0) -> Assembly:
+    """A plate on a block, with a screw down into a nut that sits against the end of the pocket."""
+    a = Assembly("t")
+    nut = Nut(thread="10-32")
+    a.add(Block(flats=nut.across_flats + clearance, floor=floor), "block", at=Frame.identity())
+    plate = Plate(thickness=6, size=(40, 40))
+    plate.drill("top", 0, 0, 5.1)
+    a.add(plate, "plate", at=Frame.at(z=20))
+    screw = Screw(thread="10-32", length=inch(0.875), head="socket")
+    a.add(screw, "screw", at=Frame.looking((0, 0, 26), "-Z", "+X"))
+    a.add(nut, "nut", at=Frame.looking((0, 0, 10), "-Z", "+X"))
+    return a
+
+
+def test_a_nut_slides_into_a_pocket_of_its_own_shape() -> None:
+    """The pocket holds the nut as well, so it needs no room for a socket."""
+    r = report(pocketed(0.3))
+    assert {x.id: x.examined for x in r.results}["fastening.nut-access"] == 1
+    assert [f for f in r.findings() if f.check == "fastening.nut-access"] == []
+
+
+@pytest.mark.parametrize(("clearance", "floor"), [(-0.4, 0.0), (0.3, 3.0)])
+def test_a_nut_that_does_not_go_into_its_pocket(clearance, floor) -> None:
+    """The pocket is too small, or shut in below."""
+    (f,) = found(pocketed(clearance, floor), "nut-access", E)
+    assert "block is in the way when nut goes on" in f.message
+
+
+def test_a_part_in_front_of_a_nut_pocket() -> None:
+    a = pocketed(0.3)
+    a.add(Plate(thickness=5, size=(40, 40)), "lid", at=Frame.at(z=-5))
+    (f,) = found(a, "nut-access", W)
+    assert "lid is in the way when nut goes on" in f.message
+
+
+def test_the_nuts_of_an_electronics_tray_go_in() -> None:
+    tray = electronics_tray({"power": Spot(device("rev.mini-power-module"), 0, 0)}, size=(160, 140))
+    assert fasten_devices(tray) == ["power"]
+    assert found(tray, "nut-access", E) == []
 
 
 # Clamping, edges and materials -------------------------------------------------------------------------
@@ -356,6 +571,32 @@ def test_rivet_outside_its_grip_range() -> None:
     node.item = BlindRivet(part_number="M50345", stack=inch(0.125))  # grips 0.020 to 0.125 in
     (f,) = found(a, "rivets", E)
     assert "0.250 in, outside its grip range of 0.02 to 0.125" in f.message
+
+
+def test_a_tee_nut_is_hardware_that_pulls_against_the_far_side_of_the_wood() -> None:
+    def bolted(hole: float) -> Assembly:
+        a, nut = Assembly("t"), TeeNut.for_board(19)
+        wood = Plate(thickness=19, size=(80, 80), material="plywood")
+        wood.drill("top", 0, 0, Hole(hole))
+        board = a.add(wood, "board", at=Frame.identity())
+        a.mount(a.add(nut, "tee_nut")["mount"], board["bottom"], contact="press")
+        bar = Plate(thickness=6, size=(80, 80))
+        bar.drill("top", 0, 0, thread("1/4-20").hole("free"))
+        a.mount(a.add(bar, "bar")["bottom"], board["top"])
+        screw = Screw(thread="1/4-20", length=inch(0.75), threadlocker=True)
+        a.mount(a.add(screw, "screw")["mount"], a.nodes["bar"]["top"])
+        return a
+
+    good = bolted(TeeNut().hole.diameter)
+    assert found(good, "holes", E) == []
+    assert found(good, "engagement", E) == []
+    (f,) = found(bolted(25.0), "holes", E)
+    assert "mm) can pull through the 25.0 mm hole in board" in f.message
+    assert "tee_nut" in f.parts
+    good.nodes = {n: node for n, node in good.nodes.items() if "screw" not in n}
+    good.joins = [j for j in good.joins if "screw" not in j.moving.node.name + j.fixed.node.name]
+    (f,) = [f for f in found(good, "holes", W) if "tee_nut" in f.parts]
+    assert "no screw goes into tee_nut" in f.message
 
 
 def test_rivet_in_the_wrong_hole() -> None:
@@ -564,6 +805,15 @@ def test_a_material_nobody_knows_is_unresolved() -> None:
     fasten(a, top["top"], [low])
     (f,) = found(a, "threadlocker", U)
     assert "'unobtainium', the material of low" in f.message
+
+
+@pytest.mark.parametrize(("hole", "near"), [(5.0, True), (9.0, True), (20.0, False)])
+def test_threadlocker_through_a_large_hole_in_polycarbonate(hole, near) -> None:
+    """Head, washer and nut all go through the 20 mm hole, so the screw stays away from its wall."""
+    a, _, plate, _ = joint(material="polycarbonate", threadlocker=True, points=[(0, 0)])
+    assert isinstance(plate.item, Plate)
+    plate.item.holes = [replace(plate.item.holes[0], hole=Hole(hole))]
+    assert len(found(a, "threadlocker", E)) == near
 
 
 def test_threadlocker_on_polycarbonate_by_its_short_name() -> None:

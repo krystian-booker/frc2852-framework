@@ -1,4 +1,4 @@
-"""Screws, nuts, washers, rivets, rivet nuts, heat-set inserts and retaining rings.
+"""Screws, nuts, washers, rivets, rivet nuts, tee nuts, heat-set inserts and retaining rings.
 
 Every size comes from the catalog, and only lengths a maker lists can be created. Threads are plain
 cylinders at the major diameter, so a screw in a tapped hole overlaps it on purpose: join them with
@@ -11,9 +11,9 @@ cylinders at the major diameter, so a screw in a tapped hole overlaps it on purp
     nut = Nut(thread="10-32")
     screw.head_diameter, nut.height  # mm, from the catalog
 
-Coordinates. Anything pushed into a hole (screw, rivet, rivet nut, insert) has its ``mount`` face at the
-origin with +Z along the shank, so ``assembly.mount(screw["mount"], plate["top"])`` puts the head on the
-plate and the shank in it. Nuts and washers rest on ``mount`` at z=0 and extend to +Z.
+Coordinates. Anything pushed into a hole (a screw, rivet, rivet nut, tee nut or insert) has its ``mount`` face
+at the origin with +Z along the shank, so ``assembly.mount(screw["mount"], plate["top"])`` puts the head on
+the plate and the shank in it. Nuts and washers rest on ``mount`` at z=0 and extend to +Z.
 """
 
 from __future__ import annotations
@@ -24,12 +24,12 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import cache
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from frccad.catalog.materials import density
 from frccad.catalog.registry import Component, catalog, component
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Bore, Face, Hole, Interface, Profile, Shaft
+from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Interface, Profile, Shaft
 from frccad.core.part import MassProperties
 from frccad.parts.bought import BoughtPart
 from frccad.parts.stock import Groove
@@ -1207,5 +1207,67 @@ def hex_key_reach(key_size: float) -> float | None:
     return None
 
 
-HARDWARE = (Screw, ShoulderScrew, Nut, Washer, BlindRivet, RivetNut, HeatSetInsert, RetainingRing)
+@dataclass(eq=False, kw_only=True)
+class TeeNut(BoughtPart):
+    """A tee nut pressed into wood. Its flange lies on z=0, outside the wood, and its barrel goes in along +Z.
+
+    The screw comes from the far side of the wood and pulls the flange against it.
+    """
+
+    component_id: str = "generic.tee-nut-1-4-20"
+    part_number: str | None = "1409NT4"
+    thread: ClassVar[str] = "1/4-20"
+
+    @classmethod
+    def for_board(cls, thickness: float) -> TeeNut:
+        """The longest one that leaves 1/8 in of wood in front of its barrel."""
+        rows = component(cls.component_id).record.options
+        fits = [
+            (row_value(r, cls.component_id, "barrel_height"), r["part_number"])
+            for r in rows
+            if row_value(r, cls.component_id, "barrel_height") <= thickness - inch(0.125) + 1e-6
+        ]
+        if not fits:
+            raise ValueError(f"no listed tee nut is short enough for a {to_inch(thickness):.2f} in board")
+        return cls(part_number=max(fits)[1])
+
+    @property
+    def material(self) -> str:
+        return "steel"
+
+    @property
+    def barrel(self) -> float:
+        """Length of thread, from the wood's surface inwards."""
+        return row_value(self.option, self.component_id, "barrel_height")
+
+    @property
+    def hole(self) -> Hole:
+        """What to drill through the wood."""
+        return Hole(self.dim("drill"), for_fastener=self.description)
+
+    @property
+    def description(self) -> str:
+        return self.name or f"{self.component.name}, {self.part_number}"
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        flange = Face(self.dim("flange_diameter"), self.dim("flange_diameter"))
+        size = thread(self.thread)
+        mouth = Hole(size.tap_drill or size.pitch_diameter, depth=self.barrel, thread=size.name)
+        return {
+            "mount": Interface("mount", Frame.identity(), flange),
+            "top": Interface("top", Frame.looking((0, 0, -self.dim("flange_thickness")), "-Z"), flange),
+            "thread": Interface("thread", Frame.at(z=self.barrel), HolePattern(((0.0, 0.0),), mouth)),
+        }
+
+    def model(self) -> Body:
+        size, t = thread(self.thread), self.dim("flange_thickness")
+        body = _rod(self.dim("flange_diameter"), -t, 0) + _rod(self.dim("barrel_diameter"), 0, self.barrel)
+        return body - _rod(size.tap_drill or size.pitch_diameter, -t - 1, self.barrel + 1)
+
+    def mass(self) -> Sourced:
+        """From its drawn shape, without the four small prongs."""
+        return _steel_mass(self.shape().volume)
+
+
+HARDWARE = (Screw, ShoulderScrew, Nut, Washer, BlindRivet, RivetNut, TeeNut, HeatSetInsert, RetainingRing)
 """Loose hardware. Everything else along a screw's axis is one of the parts it clamps."""

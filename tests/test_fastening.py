@@ -236,6 +236,21 @@ def test_plastic_gets_wide_washers_and_no_threadlocker() -> None:
     assert_sound(a)  # so the tip stops above the bottom of the printed hole
 
 
+@pytest.mark.parametrize(("thick", "width"), [(EIGHTH, 15.9), (QUARTER, 12.7)])
+def test_a_standard_washer_when_no_screw_suits_the_wide_one(thick, width) -> None:
+    """A Vortex has 1/4 in of thread. Under a wide washer a 1/2 in screw is 0.006 mm too long for it."""
+    a = Assembly("t")
+    guard = Plate(thickness=thick, size=(120, 120), material="polycarbonate")
+    guard.drill("top", 0, 0, 20)
+    plate = a.add(guard, "plate", at=Frame.identity())
+    unit = a.add(motor("rev.neo-vortex"), "motor")
+    a.mount(unit["mount"], plate["bottom"])
+    r = fasten(a, unit["mount"], [plate])
+    assert len(r.fasteners) == len(r.washers) == 6
+    assert {round(w.item.outer_diameter, 1) for w in r.washers if isinstance(w.item, Washer)} == {width}
+    assert_sound(a)
+
+
 def test_washers_never_overlap_on_a_half_inch_grid() -> None:
     a, tube, plate = tube_and_plate(material="polycarbonate")
     r = fasten(a, plate["top"], [tube], points=[(0, 0), (inch(0.5), 0)], crush="sleeve", washers="auto")
@@ -369,6 +384,49 @@ def test_parts_that_are_not_there_are_named() -> None:
         fasten(a, plate["top"], [tube, away])
     with pytest.raises(FastenError, match="name the other parts"):
         fasten(a, plate["top"], [])
+
+
+@pytest.mark.parametrize("join", [rivet, fasten])
+def test_holes_in_the_opposite_wall_of_a_tube_are_not_in_the_way(join) -> None:
+    """A plate on top and one below, 1.5 mm further along: each fastener goes through its own wall."""
+    options = {"near_wall": True, "into": "tapped", "crush": None} if join is fasten else {}
+
+    def below(face: str) -> Assembly:
+        a, tube, plate = tube_and_plate(face="top")
+        join(a, plate["top"], [tube], points=[(0, 0)], **options)
+        other = a.add(Plate(thickness=EIGHTH, size=(60, 40)), "other")
+        a.mount(other["bottom"], tube[face].shifted(x=101.5))
+        join(a, other["top"], [tube], points=[(0, 0)], **options)
+        return a
+
+    tube = below("bottom").nodes["tube"].item
+    assert isinstance(tube, RectTube)
+    assert sorted((h.face, h.through) for h in tube.holes) == [("bottom", "wall"), ("top", "wall")]
+    with pytest.raises(FastenError, match="would cut into an existing hole"):
+        below("top")
+
+
+def test_one_part_of_an_assembly_can_be_named_by_its_face() -> None:
+    """The screw line crosses both uprights of the stage, and only the near one is wanted."""
+    stage = Assembly("stage")
+    for side, y, z in (("near", 0, 0), ("far", 300, 0), ("lower", 0, -80)):
+        upright = stage.add(RectTube(length=300), side, at=Frame.at(y=y, z=z))
+        stage.expose(side, upright["right"])
+
+    a = Assembly("t")
+    whole = a.add(stage, "stage", at=Frame.identity())
+    plate = a.add(Plate(thickness=QUARTER, size=(80, 40)), "plate")
+    a.mount(plate["bottom"], whole["near"].shifted(x=100))
+    with pytest.raises(NoFastenerError, match="at least 13"):
+        fasten(a, plate["top"], [whole], points=[(0, 0)], crush="sleeve")
+    r = fasten(a, plate["top"], [whole["near"]], points=[(0, 0)], crush="sleeve")
+    assert {n.part for n in r.stacks[0].layers} == {"plate", "stage/near"}
+    near, far = (stage.nodes[n].item for n in ("near", "far"))
+    assert isinstance(near, RectTube)
+    assert isinstance(far, RectTube)
+    assert (len(near.holes), len(far.holes)) == (1, 0)
+    with pytest.raises(FastenError, match=r"no hole of .* passes through stage/lower"):
+        fasten(a, plate["top"], [whole["near"], whole["lower"]], points=[(20, 0)], crush="sleeve")
 
 
 def test_bought_parts_are_never_drilled() -> None:

@@ -192,7 +192,6 @@ def test_a_discontinued_part_is_reported() -> None:
     assert [f.message for f in found if "discontinued" in f.message]
 
 
-@pytest.mark.xfail(strict=True, reason="a part that touches another counts as held, fastened or not")
 def test_a_part_that_nothing_fastens_is_reported() -> None:
     found = [f for f in spoiled("not_fastened").validate().findings() if f.severity is not Severity.INFO]
     assert [f.message for f in found if "plate" in f.parts]

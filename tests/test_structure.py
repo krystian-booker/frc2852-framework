@@ -2,10 +2,13 @@
 
 import pytest
 
+from frccad.checks.context import Context
+from frccad.checks.findings import Severity, run_checks
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Node
 from frccad.core.frames import Frame
 from frccad.generators.structure import brace, gusset_joint
+from frccad.parts.fasteners import Screw
 from frccad.parts.gussets import Gusset
 from frccad.parts.stock import Plate, RectTube
 from frccad.units import inch
@@ -61,11 +64,21 @@ def test_tubes_that_are_not_level_or_not_there_are_refused() -> None:
         gusset_joint(a, rail, cross, at=inch(21))
 
 
-def between_plates(gap: float, *, tilt: float = 0.0) -> tuple[Assembly, Node, Node]:
+def between_plates(
+    gap: float, *, tilt: float = 0.0, material: str = "6061-T6"
+) -> tuple[Assembly, Node, Node]:
     a, thick = Assembly("braced"), inch(0.25)
-    low = a.add(Plate(thickness=thick, size=(200, 120), name="left"), "left", at=Frame.at(z=100 - thick))
+    low = a.add(
+        Plate(thickness=thick, size=(200, 120), name="left", material=material),
+        "left",
+        at=Frame.at(z=100 - thick),
+    )
     top = Frame.at(z=100 + gap) if not tilt else Frame.looking((0, 0, 100 + gap), (0, tilt, 1))
-    return a, low, a.add(Plate(thickness=thick, size=(200, 120), name="right"), "right", at=top)
+    return (
+        a,
+        low,
+        a.add(Plate(thickness=thick, size=(200, 120), name="right", material=material), "right", at=top),
+    )
 
 
 def test_a_brace_is_as_long_as_the_gap_and_screwed_at_both_ends() -> None:
@@ -82,6 +95,26 @@ def test_a_brace_is_as_long_as_the_gap_and_screwed_at_both_ends() -> None:
         assert len(spots) == 3
         assert sum(p[0] for p in spots) / 3 == pytest.approx(30)
         assert sum(p[1] for p in spots) / 3 == pytest.approx(10)
+
+
+@pytest.mark.parametrize("material", ["6061-T6", "polycarbonate"])
+def test_the_screws_of_a_brace_are_locked_or_reported(material) -> None:
+    """Threadlocker holds them in aluminium. It cracks polycarbonate, and no nut fits behind a plug."""
+    a, low, high = between_plates(300, material=material)
+    brace(a, low["top"], high["bottom"])
+    ends = {n.name: n.item for n in a.nodes.values() if "mount" in n.name and isinstance(n.item, Screw)}
+    assert len(ends) == 6
+    found = run_checks(Context(a), only=["fastening.threadlocker"]).findings()
+    if material == "6061-T6":
+        assert all(s.threadlocker for s in ends.values())
+        assert found == []
+        return
+    assert not any(s.threadlocker for s in ends.values())
+    (f,) = found
+    assert f.severity is Severity.WARNING
+    assert "shaking loose from brace_start_plug, brace_end_plug: threadlocker would crack" in f.message
+    assert "nut" not in f.fix
+    assert ends.keys() < set(f.parts)
 
 
 def test_a_brace_between_plates_that_are_not_parallel_is_refused() -> None:
