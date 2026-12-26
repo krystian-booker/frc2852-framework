@@ -175,7 +175,16 @@ on each other from wall to wall above the entrance, like the stones of a bridge,
 find that, start with a heap. This drops 16 balls into the demonstration indexer:
 
 ```python
-from frccad.sim.lane import fence, heap
+from pathlib import Path
+
+from frccad.core.frames import Frame
+from frccad.design import load_design
+from frccad.rules.field import game_piece
+from frccad.sim.lane import count, fence, heap
+from frccad.sim.mechanism import mechanism
+from frccad.sim.run import simulate
+from frccad.sim.scene import NOT_MEASURED, Feel, Scene, Squash, Surface
+from frccad.viewer import contact_sheet
 
 indexer = load_design("demo_indexer").assembly
 model = mechanism(indexer)
@@ -209,7 +218,8 @@ for at in (0.3, 0.8, 1.5, 6):
 For your own hopper, change these things:
 
 1. **`low` and `high`**: read them from `uv run frc-cad render <name> --section y --view left`, which has a scale. The
-   box must be free of parts. It lies between the hopper's walls and starts at their top.
+   box must be free of parts. It lies between the hopper's walls and starts a little below their top, so that no ball
+   finds a gap between a wall and the fence.
 2. **`speeds`**: `print(model.describe())` lists what turns. Rollers under the balls turn the other way from rollers
    above them, or they carry the balls back.
 3. **`exit`**: a point on the middle of the way out, and the direction the balls go.
@@ -243,8 +253,41 @@ is an empty space below them. Other words to look for:
 
 ### What helps against an arch
 
-TABLE
+This is what the demonstration indexer did, 16 balls at a time, with its rollers at 900 rpm and the floor at 1300.
+**The grip and squash were made up**, and nobody has built it. The first row is for twelve sets of numbers. The rows
+that say "of 40" are for the four hardest of them, for which the unchanged design jammed 3 times in 160. So 5 in 40 or
+fewer may be luck. Only the big differences mean something.
 
+| Change | Heaps that jammed |
+|---|---|
+| None | 5 of 240 |
+| The floor rollers stand still | 20 of 24 |
+| Two floor rollers in place of three | 36 of 40 |
+| The floor slopes 34 degrees in place of 29 | 11 of 40 |
+| The floor slopes 24 degrees | 4 of 40 |
+| The front wall leans 25 degrees over the heap in place of 15 | 5 of 40 |
+| The front wall stands upright | 3 of 40 |
+| Hopper 80 mm shorter, or 80 mm longer | 0 of 40 each |
+| All rollers at half the speed | 2 of 40 |
+| All rollers at 1.7 times the speed | 0 of 40 |
+| One lane and 8 balls | 1 of 40 |
+| Three lanes and 24 balls | 0 of 24 |
+
+- **Drive the floor** under the entrance. This matters most by far. The balls that hold up an arch must stand on
+  something still, and here they do not.
+- **A steeper floor is not better.** It pushes the balls harder into the narrow place.
+- **Let the last ball touch a wheel everywhere.** With three wheels close together in the middle of each lane, a ball
+  between two lanes stopped in the channel. `longest_spacing(..., beside=...)` allows for that.
+- **A still wall must grip too.** `grip_needed(...)` gives the friction that the wall needs, or a ball spins on the spot
+  between two rollers. Rollers closer together need less of it.
+- **Plan a way out of a jam** in the robot's program. Five of the jams were run again, with all rollers turning back for
+  0.3 s each time that no ball had come out for 0.8 s. Four came loose and one did not. This was a separate trial:
+  `Scene` cannot turn rollers back.
+
+The first row holds for a grip of the wheels from 0.4 to 1.4, of the walls from 0.15 to 0.6, between balls from 0.15 to
+0.8, and a squash of 5 to 20 mm at 30 N. The balls came out at 4 to 12 a second, most often near 9. Outside that range
+it was worse: 11 of 54 heaps jammed, and 5 of 6 when the balls were very soft, 30 mm at 30 N. So
+**measure the squash and the grip first**: they decide whether this layout suits your balls.
 
 ## Other programs
 

@@ -40,8 +40,8 @@ WALL = inch(5)
 # Between the 0.35 and 0.625 in that team 6328 published for this ball (docs/research/07). Try it with real
 # balls: the 2 in wheels stand only 5/8 in proud of the spacers between them.
 SQUEEZE = inch(0.55)
-SLOPE = 29.0  # degrees, of the line over the floor rollers. In simulation 34 degrees jams.
-LENGTH = 480.0  # mm from the channel to the hopper's back wall. In simulation 380 mm jams.
+SLOPE = 29.0  # degrees, of the line over the floor rollers. Steeper jams more: docs/guides/simulation.md
+LENGTH = 480.0  # mm from the channel to the hopper's back wall
 LEAN = 15.0  # degrees, of the front wall over the heap
 BESIDE = 5.0  # mm of air on each side of a ball
 PER_LANE = 3  # wheels for each ball's width, evenly spread, so a ball between two lanes is driven as well
@@ -127,8 +127,9 @@ def indexer(
         f"1 mm for each {push:.0f} N",
         f"the wheels and the still wall both need a grip (friction) of about {grip:.2f} on the ball, or a "
         "ball that stops between two rollers stays there. Nobody has measured the grip. Keep the wall clean",
-        "the floor rollers must turn the other way from the channel's rollers. If they stand still, the "
-        "hopper jams in simulation",
+        "the floor rollers must turn the other way from the channel's rollers. If they stand still, a heap "
+        "of balls jams in simulation. With them turning, about 1 heap in 50 did, for grip that was made up: see "
+        "docs/guides/simulation.md",
     ]
     return robot, channel, feed
 

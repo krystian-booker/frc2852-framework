@@ -415,8 +415,9 @@ class _Runner:
             deep = self.deepest * 1000
             if deep > 1.5 * softest * tested:
                 notes.append(
-                    f"a piece was squashed {deep:.0f} mm on one side, far more than was measured "
-                    f"({softest * tested:.0f} mm): foam gets stiffer, so the real push is higher"
+                    f"a piece was squashed {deep:.0f} mm on one side, and the Squash you gave covers only "
+                    f"{softest * tested:.0f} mm. Foam gets stiffer, so the real push is higher. Measure with "
+                    "more force"
                 )
         return tuple(notes)
 
