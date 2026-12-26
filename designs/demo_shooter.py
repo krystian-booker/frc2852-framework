@@ -1,4 +1,4 @@
-"""Demonstration D: a flywheel shooter for 2026 FUEL, with a hood that turns to change the launch angle.
+"""Demonstration: a flywheel shooter for 2026 FUEL, with a hood that turns to change the launch angle.
 
 A ball is fed in from the front, under the wheels, and leaves over them. One NEO Vortex turns the wheels and
 two brass flywheels through a belt. A NEO 550 turns the hood. Robot axes: the wheels' axis is over x = 0, the
@@ -113,8 +113,8 @@ def _stand(robot: Assembly, room: float, right: float) -> tuple[Node, Node]:
     ``right`` is the y of the right one's inside face. The ball's lane is in the middle of the robot, and the
     uprights are not, because the hood's chain needs room on the left.
     """
-    rail = RectTube(length=390, name="Rail", part_id="DMD-003")
-    cross = RectTube(length=room - 2 * inch(1), name="Crossmember", part_id="DMD-004")
+    rail = RectTube(length=390, name="Rail", part_id="DMJ-003")
+    cross = RectTube(length=room - 2 * inch(1), name="Crossmember", part_id="DMJ-004")
     rear, half = -130.0, inch(0.5)
     right_rail = robot.add(rail, "right_rail", at=Frame.at(rear, right + half, RAIL))
     left_rail = robot.add(
@@ -128,8 +128,8 @@ def _stand(robot: Assembly, room: float, right: float) -> tuple[Node, Node]:
     lie = Frame.looking((0, 0, AXIS), "+Y", "+X")
     out = []
     for side, number, y, tube, face, sign in (
-        ("right", "DMD-001", right - THICK, right_rail, "bottom", -1),
-        ("left", "DMD-002", right + room, left_rail, "top", 1),
+        ("right", "DMJ-001", right - THICK, right_rail, "bottom", -1),
+        ("left", "DMJ-002", right + room, left_rail, "top", 1),
     ):
         plate = Plate(
             thickness=THICK, outline=UPRIGHT, material="polycarbonate", name=f"Upright {side}", part_id=number

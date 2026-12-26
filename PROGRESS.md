@@ -15,29 +15,27 @@ then checked again by running the reviewer's own example.
 | 2 Catalog and makers' CAD | Done, and never complete: more parts can always be added | Partly: transmission parts, fasteners, motors and batteries |
 | 3 Structure and fasteners | Done: Demonstration A | Yes |
 | 4 Motors, bearings, power transmission | Done | Yes |
-| 5 Interfaces and generators | Demonstrations B and C work. More mechanisms are being written | Rollers' and pivots' generators: **not yet** |
-| 6 Checks and calculations | Checks done. The set of defective designs is being written | Yes |
+| 5 Interfaces and generators | Demonstrations B and C work, and so do an indexer, a shooter, an elevator, a linkage and a winch. The intake cannot get a ball over the bumper yet: being fixed | **Being reviewed now** |
+| 6 Checks and calculations | Done. `designs/defects/` has 20 designs with a planted fault: 16 are caught, and 4 gaps are being closed | Yes |
 | 7 Viewer and pictures | Done | Used daily, but **not reviewed** on its own |
-| 8 Electrical and drivetrain | A swerve base with electronics and bumpers works. Demonstration D is being finished | Yes, the first version |
+| 8 Electrical and drivetrain | Demonstration D is built | The first version yes, the finished one is **being reviewed now** |
 | 9 Shop documents and exports | Done | Yes, except guides for plates larger than the printer, added on 2026-12-26 |
-| 10 Whole robot | **Not started.** It needs phase 8 | |
+| 10 Whole robot | **Being built now** | |
 | 11 Speed and regression tests | `frc-cad benchmark` times the main work and compares it with saved times from the same computer | **Not yet** |
-| 12 Simulation | The groundwork is being written. No result has been compared with a real robot | |
-| 13 Documents and readiness | Guides written, except `docs/guides/mechanisms.md`. The test with a new agent is **not done** | |
+| 12 Simulation | The groundwork is done: `docs/guides/simulation.md`. No result has been compared with a real robot | **Being reviewed now** |
+| 13 Documents and readiness | Guides written. The test with a new agent is **not done** | |
 
 ## Being worked on now
 
-Eight pieces of work, each on its own branch `build/<name>`: elevator, ball flow (conveyor, indexer, hopper), shooter,
-linkage and winch, drivetrain, defective designs, fewer false warnings, and simulation.
+Five pieces of work, each on its own branch `fix/<name>`: fastening, shop documents, checks, wiring and command line, and
+the whole robot with a better intake. At the same time, three reviewers test the new generators.
 
 ## Still to do before Kickoff
 
-1. Merge those eight, and look at pictures of every design.
-2. Write `docs/guides/mechanisms.md`.
-3. Demonstration E: drivetrain and mechanism as one robot.
-4. Review what has not been reviewed, and fix what that finds.
-5. Give the repository to an agent that knows nothing about it, and fix whatever stops it.
-6. Put the work on `main`, push it, and make the repository public **before January 9, 2027 at noon Eastern** (rule R303).
+1. Merge those five, and look at pictures of every design and pose.
+2. Fix what the reviewers find.
+3. Give the repository to an agent that knows nothing about it, and fix whatever stops it.
+4. Put the work on `main`, push it, and make the repository public **before January 9, 2027 at noon Eastern** (rule R303).
 
 ## Waiting for a person
 
@@ -56,7 +54,7 @@ linkage and winch, drivetrain, defective designs, fewer false warnings, and simu
 |---|---|---|
 | 2026-12-26 | Whole test suite at commit 5a26895 | 1,916 passed, 2 failed: both looked for guides that were not written yet |
 | 2026-12-26 | The 117 faults from the reviews, run again | All fixed |
-| 2026-12-26 | Drill guide, job card, stock and command-line tests after the later changes | Passed, except the one that looks for `mechanisms.md` |
+| 2026-12-26 | Whole test suite after merging the second wave of work | 2,347 passed. 7 failed, and pass since they were fixed. 4 more are marked as known gaps |
 | 2026-12-26 | Drill guides on every plate of `demo_intake` | Every hole is reached, and every guide passes its own checks |
 
 Everything ran on one Mac. GitHub is set up to test Linux, macOS and Windows; nobody has looked at those results.

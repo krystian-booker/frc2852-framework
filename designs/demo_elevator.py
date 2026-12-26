@@ -1,4 +1,4 @@
-"""Demonstration D: a two-stage cascade elevator that lifts a tray with one 2026 FUEL ball in it.
+"""Demonstration: a two-stage cascade elevator that lifts a tray with one 2026 FUEL ball in it.
 
 Robot axes: the middle of the elevator's tubes is x = 0 and the floor is z = 0.
 """
@@ -58,10 +58,10 @@ def design(
 def _frame(robot: Assembly, lift: Lift, width: float) -> None:
     """Two rails under the uprights, two crossmembers, a foot plate on each side and two props behind."""
     long, half = BEHIND + AHEAD, inch(0.5)
-    rail = RectTube(length=long, name="Right rail", part_id="DMD-001")
-    cross = RectTube(length=width - inch(2), name="Crossmember", part_id="DMD-002")
+    rail = RectTube(length=long, name="Right rail", part_id="DMH-001")
+    cross = RectTube(length=width - inch(2), name="Crossmember", part_id="DMH-002")
     right = robot.add(rail, "right_rail", at=Frame.at(-BEHIND, half - width / 2, RAIL))
-    other = replace(rail, name="Left rail", part_id="DMD-009", holes=[])
+    other = replace(rail, name="Left rail", part_id="DMH-009", holes=[])
     left = robot.add(other, "left_rail", at=Frame.at(AHEAD, width / 2 - half, RAIL).turned(180))
     for name, at in (("rear_cross", half), ("front_cross", long - half)):
         tube = robot.add(cross, name)
@@ -69,16 +69,16 @@ def _frame(robot: Assembly, lift: Lift, width: float) -> None:
         gusset_joint(robot, left, tube, at=long - at, end="end")
 
     foot = Plate(
-        thickness=THICK, size=(inch(2), inch(3.9)), material="6061-T6", name="Foot plate", part_id="DMD-003"
+        thickness=THICK, size=(inch(2), inch(3.9)), material="6061-T6", name="Foot plate", part_id="DMH-003"
     )
     pad = Plate(
-        thickness=THICK, size=(inch(2), inch(2)), material="6061-T6", name="Prop pad", part_id="DMD-008"
+        thickness=THICK, size=(inch(2), inch(2)), material="6061-T6", name="Prop pad", part_id="DMH-008"
     )
     # The props bolt to the elevator's side plates, which stand out as far as the pads do from the rails.
     x, _, z = robot.locate(lift.fixed).point(lift.fixed["right_prop"].frame.origin)
     run, rise = x + PROP, z - RAIL
     length = math.hypot(run, rise)
-    prop = RectTube(length=length + inch(2), height=inch(1), name="Prop", part_id="DMD-004")
+    prop = RectTube(length=length + inch(2), height=inch(1), name="Prop", part_id="DMH-004")
     ends = [(d * run / length, d * rise / length) for d in (-half, half)]
     for side, tube, at in (("right", right, BEHIND), ("left", left, AHEAD)):
         upright, way = lift.fixed[f"{side}_side"], 1 if side == "right" else -1
@@ -121,13 +121,13 @@ def _tray(apart: float) -> Assembly:
         (notch, -tall), (wide, -tall), (wide, tall), (-wide, tall),
     )  # fmt: skip
     back = tray.add(
-        Plate(thickness=inch(0.125), outline=outline, name="Tray back", part_id="DMD-005"), "back",
+        Plate(thickness=inch(0.125), outline=outline, name="Tray back", part_id="DMH-005"), "back",
         at=Frame.looking((0, 0, 0), "+X", "+Y"),
     )  # fmt: skip
-    arm = RectTube(length=ARM, name="Tray arm", part_id="DMD-006")
+    arm = RectTube(length=ARM, name="Tray arm", part_id="DMH-006")
     shelf = tray.add(
         Plate(thickness=THICK, size=(ARM, inch(7)), material="polycarbonate", name="Tray shelf",
-              part_id="DMD-007", cutouts=(_octagon(WINDOW),)), "shelf",
+              part_id="DMH-007", cutouts=(_octagon(WINDOW),)), "shelf",
     )  # fmt: skip
     arms = []
     for label, y in (("right", -inch(3)), ("left", inch(3))):

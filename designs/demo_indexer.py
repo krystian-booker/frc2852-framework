@@ -1,4 +1,4 @@
-"""Demonstration D: an indexer that takes balls from a hopper and lifts them up a tower, for 2026 FUEL.
+"""Demonstration: an indexer that takes balls from a hopper and lifts them up a tower, for 2026 FUEL.
 
 Balls roll down the hopper's floor to the first roller. Three rollers carry them along a flat wall, the last
 one turns them up round a curved wall, and a fourth lifts them out at the top. One motor turns all four.
@@ -93,7 +93,7 @@ def indexer(
     feed = hopper(robot, channel, slope=SLOPE, height=height)
     for number, sheet in enumerate([*sheets, feed.floor, feed.front], 3):
         assert isinstance(sheet.item, MadePart)
-        sheet.item.part_id = f"DMD-{number:03}"
+        sheet.item.part_id = f"DMG-{number:03}"
     for i in range(lanes):
         spot = row.spot(*feed.path[-1]).frame.shifted(z=(i + 0.5) * lane)
         robot.add(ball, f"fuel{i + 1}", at=robot.locate(left) @ spot)
@@ -125,4 +125,4 @@ def _sides(robot: Assembly, gap: float, spacing: float, height: float) -> tuple[
         )  # fmt: skip
         return robot.add(plate, f"{name.lower()}_side", at=lie.shifted(z=y))
 
-    return side("Left", "DMD-001", gap / 2), side("Right", "DMD-002", -gap / 2 - THICK)
+    return side("Left", "DMG-001", gap / 2), side("Right", "DMG-002", -gap / 2 - THICK)
