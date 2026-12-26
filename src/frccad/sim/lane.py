@@ -256,9 +256,9 @@ def _main(words: Sequence[str] | None = None) -> None:
                       speeds=dict.fromkeys(lane.names, rpm))  # fmt: skip
         run = simulate(scene, a.seconds)
         found = count(run)
-        print(f"\nstart {seed}: {found.report('add --picture jam.png to this command')}")
-        if "picture" in a:
-            to = a.picture.with_stem(f"{a.picture.stem}-{seed}")
+        to = a.picture.with_stem(f"{a.picture.stem}-{seed}") if "picture" in a else None
+        print(f"\nstart {seed}: {found.report(str(to or 'add --picture jam.png to this command'))}")
+        if to:
             print("picture:", contact_sheet(run.picture(at=found.look_at_s), to, views=["left"], section="y"))
 
 

@@ -465,7 +465,7 @@ def test_how_deep_a_ball_is_in_a_plate() -> None:
 
 
 def sinks(solids: Mapping[str, Any], push_n: float = 80.0, *, held: bool = False) -> float:
-    """How far a ball sinks into solids with their top at z=0, under a wanted force. ``held``: between walls."""
+    """How far a ball sinks into solids with their top at z=0, under a wanted force. ``held``: by walls."""
     robot = Mechanism("solids", (Link(FIXED, colliders=tuple(Collider(n, s) for n, s in solids.items())),))
     sides = {f"side{i}": Box(Frame.at(x * (R + 50), y * (R + 50), 0), (100, 100, 600))
              for i, (x, y) in enumerate(((1, 0), (-1, 0), (0, 1), (0, -1))) if held}  # fmt: skip
@@ -621,7 +621,10 @@ def test_the_lane_command_says_only_what_its_reader_can_do(tmp_path: Path, monke
     _main([*LANE, "--not-measured", "--picture", str(tmp_path / "jam.png")])
     assert [to.name for _, to in drawn] == ["jam-1.png", "jam-2.png", "jam-3.png"]
     assert any("piece" in p.path for p in drawn[0][0].parts())
-    assert f"picture: {tmp_path / 'jam-1.png'}" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert f"look where they stopped: {tmp_path / 'jam-1.png'}" in said
+    assert f"picture: {tmp_path / 'jam-1.png'}" in said
+    assert "add --picture" not in said
 
 
 def test_the_lane_command_wants_three_things_about_the_measurement(capsys) -> None:

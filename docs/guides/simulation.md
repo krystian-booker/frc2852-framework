@@ -35,8 +35,11 @@ What the model leaves out:
   less than about 30 mm wide may be filled in. Wherever a ball touched a part, the run compares the simple shape
   with the real one. It prints `the simple shape of ... stood 4.1 mm further out than the real part` when they are
   more than 1 mm apart. Without that line, the shapes that mattered were right.
-- A ball that touches two parts of one shaft or one frame side by side, less than about 25 degrees apart, is pushed
-  back as by one. Two narrow wheels then feel like one wide one.
+- Flat parts of one frame or one shaft that lie side by side push back as one: a ball on the seam between two plates
+  sinks in as far as on one plate. This holds up to about 25 degrees between them.
+- Every wheel on a shaft pushes back with a spring of its own, as if each had been measured alone. A ball that rests on
+  two wheels sinks in about half as far. If the ball always touches two narrow wheels at once, do test 2 below on such
+  a pair. Then give each wheel twice the `mm` that you found, less half of the `mm` of test 1.
 - Swerve modules are not driven yet, and a rope or a rack needs its motor added by hand (`with_actuators`).
 
 The arithmetic itself was compared with sums done by hand, in `tests/test_sim.py`:
@@ -87,8 +90,13 @@ upside down on top of the first ball, with a weight on it. Pull the top mug side
 **5. Bounce.** Tape a ruler to a wall. Drop a ball so that its underside falls exactly 1 m to a hard floor. Film
 it in slow motion. `bounce = height of the underside after the bounce / 1 m`
 
-Write down who measured, how and when, such as `measured_by="Ana and Ben, luggage scale, 2027-01-12"`. It is
-printed with every result. Without a date, or with a word like "guess" in it, the result says `TRIAL`.
+Write down who measured, how, and on which day. All three are printed with every result:
+
+`measured_by=Measured(who="Ana and Ben", how="luggage scale, 3 balls", on=date(2027, 1, 12))`
+
+`Measured` is in `frccad.sim.scene`, and `date` is in Python's own `datetime`. A line of text is refused, and so is a day
+that is still to come. With `measured_by=NOT_MEASURED` every result says `TRIAL`. The program cannot know whether you
+really measured, so use `NOT_MEASURED` for every number that you looked up, assumed or made up.
 
 ## The first example: rollers and a wall
 
@@ -97,10 +105,11 @@ uv run --extra sim python -m frccad.sim.lane --help
 ```
 
 It pushes 2026 FUEL along a wall with a row of rollers, and counts the balls that come out. You must give the
-measured numbers. To try it before you have any, make some up and write `--measured-by "NOT MEASURED"`. The
-result then says `TRIAL`.
+measured numbers, and say who measured them, how and when: `--measured-by "Ana and Ben" "luggage scale" 2027-01-12`. To
+try it before you have any, make some up and write `--not-measured`. The result then says `TRIAL`.
 
-It runs three times with slightly different starts. If those disagree a lot, the layout is touchy.
+It runs three times with slightly different starts. If those disagree a lot, the layout is touchy. `--picture lane.png`
+draws the balls of each run, in `lane-1.png` to `lane-3.png`.
 
 ## Your own design
 
@@ -110,7 +119,8 @@ from pathlib import Path
 from frccad.core.frames import Frame
 from frccad.design import load_design
 from frccad.rules.field import game_piece
-from frccad.sim.lane import count, feed
+from frccad.sim.flow import count
+from frccad.sim.lane import feed
 from frccad.sim.mechanism import mechanism
 from frccad.sim.run import simulate
 from frccad.sim.scene import NOT_MEASURED, Feel, Scene, Squash, Surface
@@ -180,7 +190,8 @@ from pathlib import Path
 from frccad.core.frames import Frame
 from frccad.design import load_design
 from frccad.rules.field import game_piece
-from frccad.sim.lane import count, fence, heap
+from frccad.sim.flow import count
+from frccad.sim.lane import fence, heap
 from frccad.sim.mechanism import mechanism
 from frccad.sim.run import simulate
 from frccad.sim.scene import NOT_MEASURED, Feel, Scene, Squash, Surface
@@ -228,28 +239,72 @@ For your own hopper, change these things:
 Then change one thing at a time in the *mechanism*, and run all the starts again. Do not change the grip until it
 works: the real balls will not follow.
 
-### What a jam looks like
+### Slow, stopping or jammed?
 
-The first word is `JAMMED`. The rate is then the balls that came out over the *whole* run:
+These are three different faults, and each needs another repair. So the result starts with one of these words, and then
+says why:
+
+| First words | What happened | What to look at |
+|---|---|---|
+| `JAMMED` | The next ball got nowhere at all, for 1 s or longer, until the end | What holds that ball: an arch, a still wall, or a roller that slips on it |
+| `STOPS AND STARTS` | The next ball stood still for 1 s or longer, and then came loose. Or it was pushed on by the ball behind it | The place where it stood. On a robot it may not come loose |
+| `SLOW BUT STEADY` | The balls came more than 1 s apart, but the next one was always moving | The speed and the grip of the rollers. There is no arch |
+| `NOT FINISHED` | Balls were still coming when the time was over | Give `simulate` more seconds |
+| Only `16 of 16 pieces came through` | They all came, with no stop | The rate, against that of another layout |
+
+"Standing still" is moving less than 5 % of the ball's size in half a second.
+
+**A jam** looks like this. The newtons tell you which part is pressed the hardest:
 
 ```text
-JAMMED: 3 of 16 pieces came through, and then nothing for the last 4.8 s. 3 in 6 s is 0.5 a second
-left behind: 13 inside
-look where they stopped: contact_sheet(run.picture(robot, at=6), Path("out/jam.png"), section="y")
+@@JAM@@
 ```
 
-Look at that picture. In an arch the balls touch each other in a row from one still surface to another, and there
-is an empty space below them. Other words to look for:
+Read it from the top:
+
+1. **Where.** The first piece in the list has the least way to go, so the others wait for it. Draw the picture that it
+   asks for. `x`, `y` and `z` are robot coordinates in mm.
+2. **What moves against it.** With a roller there, the roller slips: it needs more grip, more squeeze, or less that
+   holds the ball back. With `No moving part touched it`, the ball lies in a place that no roller reaches.
+3. **What it presses on.** A still wall with many newtons holds it back.
+4. **The hardest row.** In an arch the balls press on each other in a row, from one still part to another, and there is
+   an empty space below them. The row that is named presses the hardest. It may also lie along the way instead of
+   across it, so look at the picture before you change anything.
+
+**Slow but steady** looks like this. No ball stands still anywhere, so looking for a jam would waste your time:
+
+```text
+SLOW BUT STEADY: 3 of 12 pieces came through, one every 2.1 s, when the 8 s were over. 3 in 8 s is 0.4 a second. Run it for longer
+left behind: 9 inside
+nothing stopped: whenever nothing came out, the next piece kept moving, at 0.07 m/s. So look at the speed and the grip of the rollers, not for an arch
+```
+
+Compare that speed with what the rollers should give. A ball between a roller and a still wall gets on at half the speed
+of the roller's surface, so at `3.14 x diameter in mm x rpm / 120000` metres a second:
+
+- **About the same**: the rollers turn too slowly. This is the case above: 50.8 mm wheels at 60 rpm give 0.08 m/s.
+  Balls that touch each other then come out at that speed divided by the size of the ball, so one every 1.9 s.
+- **Much less**: the rollers slip. Give them more grip or squeeze, or put them closer together.
+- **The balls come with wide gaps between them**: the place where they enter is slow, not the channel. Look at the
+  pictures there.
+
+**To find out which of the three your real robot does**, film it from the side in slow motion and look at the ball that
+is next to come out. A counter of balls per second cannot tell you: one ball every 2 s can be any of them.
+
+Other words to look for:
 
 | It says | It means |
 |---|---|
 | `JAMMED: 0 of 16` | Nothing ever came out. Look at the direction of the rollers and of `exit` first |
-| `STUCK FOR A WHILE: longest wait ... 2.50 s` | It stopped and came loose by itself. On a robot it may not |
-| `NOT FINISHED` | Balls were still coming when the time was over. Give `simulate` more seconds |
 | `15 of 16` | The last ball has nothing behind it to push it. Look for a place where no roller touches it |
+| `the motor could not turn roller2` | With `volts`, the load was too much for the motor and its current limit |
 | `THE FEEDER SET THIS PACE` | The balls did not arrive any faster. The mechanism may do more: use `heap` |
-| `fell or flew out somewhere else` | A ball left through a gap or over a wall |
+| `fell or flew out somewhere else: piece 4 was gone at 1.0 s` | A ball left through a gap or over a wall. It says what the ball touched last, when, and where. The ball is taken away at once, and the run goes on without it |
+| `a piece was squashed 23 mm on one side` | Real foam gets stiffer than that, so such a ball may slip through a gap here that would hold it on a robot |
 | `TRIAL` | The grip and squash were made up. The rate is not a promise |
+
+In your own code, `count(run)` gives the same as data: `verdict`, `jammed`, `stops`, `stuck`, `arch`, `lost`, `every_s`.
+`run.touching(4, 2.0, 3.0)` says what piece 4 pressed on from 2 to 3 s, and how hard.
 
 ### What helps against an arch
 

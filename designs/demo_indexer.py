@@ -17,6 +17,7 @@ from frccad.generators.conveyor import (
     Hopper,
     driven_hopper,
     floor_rollers,
+    front_rollers,
     grip_needed,
     hopper_lead_in,
     longest_spacing,
@@ -41,6 +42,7 @@ WALL = inch(5)
 # balls: the 2 in wheels stand only 5/8 in proud of the spacers between them.
 SQUEEZE = inch(0.55)
 SLOPE = 29.0  # degrees, of the line over the floor rollers. Steeper jams more: docs/guides/simulation.md
+FLOOR, FRONT = 6, 3  # driven rollers under the heap, and in the front wall
 LENGTH = 480.0  # mm from the channel to the hopper's back wall
 LEAN = 15.0  # degrees, of the front wall over the heap
 BESIDE = 5.0  # mm of air on each side of a ball
@@ -109,9 +111,13 @@ def indexer(
     sheets = wall(robot, channel)
     floor = floor_rollers(
         robot, channel, slope=SLOPE, torque_nm=under.peak_torque_nm * under.link.ratio, speed_rpm=floor_rpm,
-        drive=under, driven=3, availability=availability,
+        count=FLOOR, drive=under, driven=FLOOR, front=True, availability=availability,
     )  # fmt: skip
-    feed = driven_hopper(robot, channel, floor, length=LENGTH, height=height, lean=LEAN)
+    front = front_rollers(
+        robot, channel, floor, torque_nm=under.peak_torque_nm * under.link.ratio, speed_rpm=floor_rpm,
+        lean=LEAN, count=FRONT, availability=availability,
+    )  # fmt: skip
+    feed = driven_hopper(robot, channel, floor, front=front, length=LENGTH, height=height, lean=LEAN)
     for number, sheet in enumerate([*sheets, *feed.sheets], 3):
         assert isinstance(sheet.item, MadePart)
         sheet.item.part_id = f"DMG-{number:03}"
