@@ -1,0 +1,93 @@
+# What the three subsystems of designs/demo_robot.py promise each other. Read docs/guides/integration.md.
+#
+# Robot coordinates: X forward, Y left, Z up, from the floor under the middle of the frame. 1 unit is 1 mm
+# unless a unit is written.
+robot: demonstration robot
+revision: 1
+
+limits:
+  mass: 135 lb       # 2026 R408, with bumpers and without the battery. Ours counts the battery too
+  current: 450 A     # our choice: all current limits added up. The code must not ask for all of it at once
+  motors: 10         # what we agreed to use. The 2026 rules limit the motors that drive the robot: 4
+
+shared:
+  frame_width: {value: 27.5 in, why: over the outsides of the frame tubes. The length is the same}
+  floor_top: {value: 6.4 in, why: "a ball rolls off the bumper, 6.625 in high, and must not have to climb"}
+
+subsystems:
+  drivetrain:
+    owner: agent-1
+    purpose: swerve base with bumpers, battery, control system, and the mast for the radio
+    space:
+      - {min: [-17.5 in, -17.5 in, -1], max: [17.5 in, 17.5 in, 7 in]}
+      - {min: [-3.8 in, -2.1 in, 0], max: [6.8 in, 5.3 in, 9.5 in]}       # the battery, its strap and leads
+      - {min: [-5.6 in, -7 in, 0], max: [-0.9 in, -2.5 in, 28 in]}          # the mast
+    mass: 78 lb
+    current: 360 A
+    motors: 8
+    can_ids: [1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14]   # motors, then CANcoders
+
+  intake:
+    owner: agent-2
+    purpose: takes balls from the floor over the front bumper
+    space:
+      - {min: [-5.5 in, -13.75 in, 1.8 in], max: [13.75 in, 13.75 in, 30 in], poses: [starting]}
+      # 12 in beyond the frame is the most that 2026 R105 allows
+      - {min: [-3 in, -13.75 in, 0], max: [25.75 in, 13.75 in, 20.5 in], poses: [driving, extended]}
+    shares_space_with: [drivetrain, hopper]
+    mass: 26 lb
+    current: 80 A
+    motors: 2
+    can_ids: [21, 22]
+
+  hopper:
+    owner: agent-3
+    purpose: holds one row of balls behind the front bumper
+    space:
+      - {min: [4.2 in, -11.4 in, 3.75 in], max: [13.75 in, 11.4 in, 12.5 in]}
+    shares_space_with: [drivetrain]
+    mass: 5 lb
+    current: 0 A
+    motors: 0
+    can_ids: []
+
+mounts:
+  # On the inside faces of the side rails, over the middle of the robot. Points are (up, along the rail).
+  intake_right:
+    host: drivetrain
+    guest: intake
+    at: [0, -12.75 in, 2.75 in]
+    z: +Y
+    x: +Z
+    holes: {points: [[-10, -56], [-10, 56], [10, -56], [10, 56]], screw: 10-32}
+  intake_left:
+    host: drivetrain
+    guest: intake
+    at: [0, 12.75 in, 2.75 in]
+    z: -Y
+    x: +Z
+    holes: {points: [[-10, -56], [-10, 56], [10, -56], [10, 56]], screw: 10-32}
+  # On top of the front rail and of the front crossmember. Points are across the robot.
+  hopper_front_right: &post
+    host: drivetrain
+    guest: hopper
+    at: [13.25 in, -3.8 in, 3.75 in]
+    z: +Z
+    x: +Y
+    holes: {points: [[-12, 0], [12, 0]], screw: 10-32}
+  hopper_front_left:
+    <<: *post
+    at: [13.25 in, 3.8 in, 3.75 in]
+  hopper_back_right:
+    <<: *post
+    at: [121.428, -8.5 in, 3.75 in]
+  hopper_back_left:
+    <<: *post
+    at: [121.428, 8.5 in, 3.75 in]
+
+keep_out:
+  battery_plug:
+    min: [2.4 in, -1.4 in, 3.9 in]
+    max: [6.65 in, 5.2 in, 9.2 in]
+    why: a hand unplugs the battery here, and its leads bend here
+    allow: [drivetrain]

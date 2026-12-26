@@ -1,0 +1,182 @@
+# Putting a robot together
+
+How to bolt a mechanism to the swerve drivetrain, and how several people or agents design one robot without
+waiting for each other. The example is demonstration E, in `designs/demo_robot.py`: the drivetrain, an intake
+that swings over the bumper, and a hopper for one row of balls.
+
+```sh
+uv run frc-cad validate demo_robot --set season=2026
+uv run frc-cad render demo_robot --set season=2026 --pose extended --view iso
+uv run frc-cad viewer demo_robot
+```
+
+## The order of work
+
+1. **Write the contract**, before any part. It is one YAML file: `designs/demo_robot_contract.yaml`.
+2. **Check it against itself.** `load_contract(path).conflicts()` finds spaces that overlap, a CAN id that is given
+   twice, and budgets that add up to too much. This costs nothing yet.
+3. **Design each subsystem alone**, as a function that returns an `Assembly` in its own file or section.
+4. **Join them** in one more `Assembly`, and pass `Design(robot, contract=contract)`. Now every check looks at the
+   whole robot, and the contract is measured on it.
+5. **When a subsystem does not fit, change the contract first**, and tell the owners of the others. Then change the
+   design. In the example, three boxes grew by a few millimetres after the first check.
+
+## The contract
+
+Give each subsystem a box for each pose, a mass, a current and its motors. Give each place where two of them meet
+one exact frame and one hole pattern:
+
+```yaml
+mounts:
+  intake_right:
+    host: drivetrain            # Z points out of the host's material
+    guest: intake
+    at: [0, -12.75 in, 2.75 in] # robot coordinates
+    z: +Y
+    x: +Z
+    holes: {points: [[-10, -56], [-10, 56], [10, -56], [10, 56]], screw: 10-32}
+```
+
+- **Put the frame on the host's metal**, not on the guest. The host is what everybody can measure.
+- **Read shared numbers from the contract** (`contract.value("frame_width")`), and place the mounts from it. In the
+  example, `agreed(...)` exposes each mount where the contract puts it, so nobody types a position twice.
+- **Use the names of the poses that the rules know**: `starting`, `driving` and `extended`.
+- **Add a `keep_out` for hands and wires.** Here it is the place where the battery is unplugged.
+
+## Where there is room on the drivetrain
+
+Measured on the 27.5 in frame of demonstration D. X is forward, and the numbers are mm.
+
+| Place | Interface | Free | What is next to it |
+|---|---|---|---|
+| Inside faces of the side rails | `right_inside`, `left_inside` | x from -72 to 72, the whole 2 in height | Gussets on top from x = 77. Bumper bolts at x = 93 |
+| Top of the front rail | `front_top` | y from -125 to 125 | Bumper bolts cross the tube at y = 137. Modules from y = 159 |
+| Top of the front crossmember | `crossmember_front_top` | y from 175 to 280, and the same on the right | The power panel between them, gussets outside |
+| Front of the back crossmember | none: use the node's `left` face | y from -126 to -75 | The motors' wires on both sides |
+
+Over the frame, the modules reach z = 173 and the battery z = 219. The battery's leads reach x = 166. Keep 200 mm
+free above the battery, or make sure that what is there moves away.
+
+Nothing can go on the outside of the rails: the bumpers are 6 mm away.
+
+## Bolting it on
+
+This is the whole idea, on a smaller part. A plate stands inside the right rail, on four screws into rivet nuts, so
+it comes off with one hex key and no hand inside the tube.
+
+```python
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from frccad.core.assembly import Assembly
+from frccad.core.frames import Frame
+from frccad.generators.drivetrain import swerve_drivetrain
+from frccad.generators.fastening import fasten
+from frccad.parts.stock import Plate
+from frccad.units import inch
+
+FLANGE = 0.7  # mm. A rivet nut's flange holds the plate off the tube. Estimated: measure one
+
+
+@contextmanager
+def only(assembly: Assembly, *names: str) -> Iterator[None]:
+    """Hide all other parts of a subsystem, so that a screw goes into these and not on through the robot."""
+    everything = assembly.nodes
+    assembly.nodes = {name: everything[name] for name in names}
+    try:
+        yield
+    finally:
+        assembly.nodes = everything
+
+
+def design() -> Assembly:
+    robot = Assembly("a plate on a drivetrain")
+    swerve = swerve_drivetrain(length=inch(27.5), width=inch(27.5), ratio="L2", motor="rev.neo-vortex")
+    base = robot.add(swerve, "drivetrain", at=Frame.identity())
+
+    arm = Assembly("camera arm")
+    plate = Plate(thickness=inch(0.25), size=(inch(6), inch(5)), material="polycarbonate", part_id="EX-001")
+    arm.expose("mount", arm.add(plate, "plate", at=Frame.identity())["bottom"].shifted(x=-inch(2)))
+    guest = robot.add(arm, "camera_arm")
+
+    # The middle of the rail: x of this interface runs back from the rail's front end, and up is its y.
+    rail = base["right_inside"].shifted(x=inch(9.5))
+    robot.mount(guest["mount"], rail, gap=FLANGE, turn=90)
+    with only(swerve, "right_rail"):
+        screws = [(-10, -40), (-10, 40), (10, -40), (10, 40)]
+        fasten(robot, guest["mount"], [base], points=screws, into="rivet_nut")
+    return robot
+```
+
+Four things in it are easy to get wrong:
+
+- **`fasten` works at the level where both sides can be seen.** Give it the node of the whole subsystem, and a face
+  that the other one exposes.
+- **A screw looks along its whole line**, through every part of the subsystem that you name. Hide the rest with
+  `only`, or it goes on into the battery and the other rail.
+- **Rivet nuts need the gap.** `fasten` refuses a plate that lies flat on the tube.
+- **Each rail must be its own object.** `swerve_drivetrain` takes care of that. If two nodes share one `RectTube`,
+  drilling one drills both.
+
+`robot.mount` for the second side does not move anything. It is a claim that gets checked, so it finds a frame that
+is not as wide as the intake.
+
+## Poses
+
+A joint inside a subsystem gets a longer name, so the robot repeats the poses:
+
+```python
+for pose, joints in intake.item.configurations.items():
+    robot.configure(pose, **{f"intake/{joint}": angle for joint, angle in joints.items()})
+```
+
+The limits of the rules count at every moment, and not only in the named poses. The widest reach of an arm can be
+half-way. `tests/test_demo_robot.py` steps through the swing for that reason.
+
+## What came out
+
+With `season=2026`:
+
+| | Starting | Driving | Extended |
+|---|---|---|---|
+| Centre of gravity, mm (x, z) | 17, 188 | 76, 148 | 76, 146 |
+| Tips over when braking at | 1.42 g | 1.40 g | 1.43 g |
+| Height | 28.6 in | 28.6 in | 28.6 in |
+
+- **Mass**: at least 44.8 kg (98.7 lb), with bumpers and battery. 36 parts have no known mass, so the real robot is
+  heavier.
+- **Tipping**: with the arm half-way it tips at 1.27 g, and the wheels may brake at 1.3 g. Limit the acceleration in
+  code while the arm moves.
+- **One rule is broken, and we know why**: R701 of 2026 asks for a roboRIO, and this robot has Systemcore, which
+  replaces it from 2027.
+- **The ball**: a roller presses on it at every step from the floor to the inside of the frame. In the simulator,
+  balls came to rest in the hopper for every grip, squash and speed that was tried. Nobody has measured those
+  numbers on real FUEL.
+
+## What we learned
+
+- **Look for what is already there before you choose a place.** The mast of demonstration D stood where the intake
+  folds. It moved behind the battery, and that was the largest change.
+- **Fold it sideways in your head too.** The first arm was 7 mm wider than the frame when it was folded, because of
+  the end of one shaft. A chain takes less room than the belt that was strong enough.
+- **A gearbox can stand inside the plate that holds the shaft.** `drive.install(robot, turning, left["bottom"])` puts it
+  there, and nothing sticks out towards the bumper.
+- **Let a thing do two jobs.** The arm's side plates are also the sides of the hopper. The price is that the hopper
+  is open while the arm is folded, so the robot starts with it empty.
+- **Put it together in this order**: drivetrain, hopper, intake. The pivot's axle covers screws of the hopper.
+
+## What is missing, and who can find out
+
+| What | Who | How |
+|---|---|---|
+| Grip and squash of FUEL, and how hard a full row drags on the rollers | Students | A luggage scale and two boards: `docs/guides/simulation.md` |
+| Height and squash of the real bumper, with its cloth on | Students | A ruler. More than 4 mm lower than drawn, and the rollers must come down too |
+| Mass of the sleeves, pulleys, belts, rivet nuts, breaker, battery plug and strap | Anyone | A kitchen scale, then the catalog |
+| Thickness of a rivet nut's flange | Anyone | Calipers. It is `FLANGE` in `designs/demo_intake.py` |
+| Whether we can get silicone sleeve, and which round tube we have | Mentor | `team/profile.yaml` |
+| Room for the plugs of the SPARK Flex and the radio | Students | Measure a plug with its wire |
+| The way of the wires to the moving arm | Whoever wires it | A loop at the pivot, long enough at every angle. It is not drawn |
+| Whether the season file says what the manual says | A person | Rule by rule, beside the manual: `docs/guides/season-updates.md` |
+
+There is no indexer and no shooter on this robot. The hopper holds one row of three balls, and only the intake can
+take them out again. `designs/demo_indexer.py` and `designs/demo_shooter.py` need the place where the battery is.

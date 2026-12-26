@@ -33,7 +33,7 @@ from frccad.units import inch
 SPACER_BORE = 15.0  # mm: slides over 1/2 in hex, which is 14.66 mm across its corners
 # mm: meant to clear a bearing's outer ring. No supplier publishes where the inner ring ends, so measure one.
 SPACER_OUTSIDE = inch(0.75)
-THIN = 1.0  # mm: a thinner spacer cannot be printed or turned reliably
+THIN = 1.3  # mm: a thinner spacer cannot be printed or turned reliably
 LONG_SPACER = 50.0  # mm: past this a printed spacer is tall and slender, and sawn tube is quicker
 SHIM = 2.0  # mm: keeps what turns off the bearing's outer ring
 HEAD_ROOM = 7.0  # mm from a plate to a pulley or belt: a 10-32 socket head on a washer is about 6 mm high
@@ -141,18 +141,27 @@ class GearedDrive:
         return "\n".join([*lines, *self.link.problems, *self.link.notes])
 
     def bolt_on(
-        self, assembly: Assembly, line: Ref, plate: Ref, *, middle: float, turn: float, name: str
-    ) -> Node:
+        self, assembly: Assembly, line: Ref, plate: Ref, *, middle: float, turn: float, name: str,
+        far_plate: Ref | None = None,
+    ) -> Node:  # fmt: skip
         """Bolt the gearbox to ``plate``, with its shaft through it, and return the driver on that shaft.
 
         ``line`` is the driven axis, and ``middle`` the distance from the plate's face to the middle of the
-        belt or chain.
+        belt or chain. ``far_plate`` is the inside face of a plate that already stands beyond the belt: it
+        takes the bearing at the far end of the shaft. Without it, a small plate on posts is added.
         """
         part, driver, bearing = drillable(plate), self.link.driver.part(), half_hex_bearing()
         spot = crossing(assembly, line, plate, *self.motor_at)
         flange = flange_thickness()
         low = middle - along_shaft(driver) / 2
         outer = low + along_shaft(driver) + SHIM + flange  # inside face of the outer plate
+        if far_plate is not None:
+            least, outer = (
+                outer,
+                abs(height_above(assembly, line, far_plate) - height_above(assembly, line, plate)),
+            )
+            if outer < least - 1e-6:
+                raise ValueError(f"{far_plate} must be at least {least:.1f} mm from {plate}, not {outer:.1f}")
 
         box = assembly.add(
             _with_shaft(self.gearbox, outer - flange + bearing.width).assembly(), f"{name}_gearbox"
@@ -168,46 +177,54 @@ class GearedDrive:
 
         put(hex_spacer(low), "spacer", 0.0)
         node = put(driver, "driver", low)
-        put(hex_spacer(SHIM), "shim", low + along_shaft(driver))
+        put(hex_spacer(outer - flange - low - along_shaft(driver)), "shim", low + along_shaft(driver))
         far = put(bearing, "bearing", outer - flange + bearing.width, flip=True)
-        self._outer_plate(assembly, line, spot, far, outer, name)
+        hole = half_hex_bearing().housing_hole()
+        if far_plate is None:
+            made = self.plate_on_posts(
+                assembly, line, spot, gap=-(outer + inch(0.25)), edge=hole.diameter / 2 + PLATE_EDGE,
+                name=f"{name}_outer_plate",
+            )  # fmt: skip
+            far_plate = made["bottom"]
+        seat = crossing(assembly, line, far_plate, *self.motor_at)
+        drillable(seat).drill(seat.name, *seat.local.origin[:2], hole, reason=f"{name} shaft bearing")
+        assembly.mount(far["mount"], seat)
         return node
 
-    def _outer_plate(
-        self, assembly: Assembly, line: Ref, spot: Ref, bearing: Node, inside: float, name: str
-    ) -> None:
-        """A plate on three posts that holds the bearing at the far end of the gearbox's shaft."""
-        thick, posts = inch(0.25), self._posts()
-        hole = half_hex_bearing().housing_hole()
-        edge = hole.diameter / 2 + PLATE_EDGE
+    def plate_on_posts(
+        self, assembly: Assembly, line: Ref, spot: Ref, *, gap: float, edge: float, name: str
+    ) -> Node:
+        """A small plate round the gearbox's shaft, parallel to the plate of ``spot``, on three posts.
+
+        Its top is ``gap`` mm in front of ``spot`` and faces it, or behind when ``gap`` is negative. ``edge``
+        is the least distance from the shaft to the plate's edge.
+        """
+        posts = self._posts()
         low, high = min(-edge, posts[0][0] - PLATE_EDGE), posts[-1][0] + PLATE_EDGE
         middle = (low + high) / 2
         width = 2 * max(edge, posts[0][1] + PLATE_EDGE)
-        outer = assembly.add(
-            Plate(thickness=thick, size=(high - low, width), name=f"{name} outer plate"),
-            f"{name}_outer_plate",
+        plate = assembly.add(
+            Plate(thickness=inch(0.25), size=(high - low, width), name=name.replace("_", " ")), name
         )
         away = math.degrees(math.atan2(self.motor_at[1], self.motor_at[0]))
         x_axis = (assembly.locate(line.node) @ line.frame @ Frame.identity().turned(away)).x_axis
         dx, dy, _ = (assembly.locate(spot.node) @ spot.frame).inverse().direction(x_axis)
         assembly.mount(
-            outer["top"].shifted(x=-middle), spot, gap=-(inside + thick),
-            turn=math.degrees(math.atan2(dy, dx)), contact="clear", note="held off by the posts",
+            plate["top"].shifted(x=-middle), spot, gap=gap, turn=math.degrees(math.atan2(dy, dx)),
+            contact="clear", note="held off by the posts",
         )  # fmt: skip
-        seat = crossing(assembly, line, outer["bottom"], *self.motor_at)
-        drillable(seat).drill("bottom", *seat.local.origin[:2], hole, reason=f"{name} shaft bearing")
-        assembly.mount(bearing["mount"], seat)
         try:
             fasten(
-                assembly, outer["top"], [spot.node], points=[(px - middle, py) for px, py in posts],
-                crush="sleeve", reason=f"{name} outer plate",
+                assembly, plate["top" if gap < 0 else "bottom"], [spot.node],
+                points=[(px - middle, py) for px, py in posts], crush="sleeve", reason=name.replace("_", " "),
             )  # fmt: skip
         except FastenError as problem:
             raise ValueError(
-                f"the posts of the outer plate must stand on {spot.node.name}. Give it "
+                f"the posts of {name} must stand on {spot.node.name}. Give it "
                 f"{math.hypot(*posts[0]) + PLATE_EDGE:.0f} mm of plate all round the gearbox's shaft, or "
                 f"move the motor. ({problem})"
             ) from problem
+        return plate
 
     def _posts(self) -> list[tuple[float, float]]:
         """Three posts round the gearbox's shaft, clear of the belt. X points away from the driven axis."""

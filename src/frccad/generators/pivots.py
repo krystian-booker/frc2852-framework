@@ -27,6 +27,7 @@ from frccad.core.assembly import Assembly, Joint, Node, Ref
 from frccad.core.frames import Frame
 from frccad.core.part import Part
 from frccad.generators.drives import (
+    HEAD_ROOM,
     GearedDrive,
     along_shaft,
     crossing,
@@ -54,7 +55,8 @@ CHAIN_ROOM = 12.0  # mm from the sprocket's near face to the upright: its plate,
 SIDE_GAP = 6.0  # mm between an upright and the arm on the side without a sprocket
 PLAY = 0.5  # mm that the arm may slide along the axle; with none, the bearings bind
 TAP_DEPTH = inch(0.75)
-STOP_SCREWS = 20.0  # mm between the two screws of a stop block
+GEARBOX_EDGE = 36.0  # mm from a gearbox's shaft to the edge of a plate of its own: past its face screws
+STOP_SCREWS = 18.0  # mm between the two screws of a stop block
 
 
 @dataclass(frozen=True)
@@ -188,7 +190,12 @@ class PivotDrive(GearedDrive):
     def install(
         self, assembly: Assembly, turning: Pivot, plate: Ref, *, turn: float = 0.0, name: str = "arm_drive"
     ) -> None:
-        """Bolt the sprocket to the arm, and the gearbox to the **outside** face of the end upright."""
+        """Bolt the sprocket to the arm, and the gearbox to the end upright.
+
+        ``plate`` is the upright's outside face. When nothing may stick out there, give its inside face: the
+        gearbox then stands inside, on a small plate held off the upright by posts, and the upright holds the
+        far end of its shaft. That plate is where the arm's own plate swings, so keep the arm clear of it.
+        """
         driven, arm = self.link.driven.part(), turning.arm.item
         assert isinstance(arm, Assembly)
         sprocket = arm.add(driven, f"{name}_sprocket")  # bolted to the arm, so it is part of the arm
@@ -198,16 +205,31 @@ class PivotDrive(GearedDrive):
         )  # fmt: skip
         arm.expose(f"{name}_teeth", sprocket["pitch"])
 
-        axis = turning.axle["axis"]
+        axis, far_plate = turning.axle["axis"], None
         middle = turning.arm_to + SPROCKET_GAP + along_shaft(driven) / 2
+        if _looks_back(assembly, axis, plate):
+            spot, far_plate = crossing(assembly, axis, plate, *self.motor_at), plate
+            chain = middle - self.link.width / 2  # its side that looks at the gearbox's screws
+            held = self.plate_on_posts(
+                assembly, axis, spot, gap=turning.span - chain + HEAD_ROOM, edge=GEARBOX_EDGE,
+                name=f"{name}_plate",
+            )  # fmt: skip
+            plate = held["bottom"]
         first = self.bolt_on(
-            assembly, axis, plate, middle=height_above(assembly, axis, plate) - middle, turn=turn, name=name
-        )
+            assembly, axis, plate, middle=abs(height_above(assembly, axis, plate) - middle), turn=turn,
+            name=name, far_plate=far_plate,
+        )  # fmt: skip
         assert self.link.loop_teeth is not None
         chain_around(  # carried by the gearbox's sprocket, which stays still when the arm swings
             assembly, "ansi.25-chain", links=self.link.loop_teeth,
             on=[first, turning.arm[f"{name}_teeth"]], name=f"{name}_chain",
         )  # fmt: skip
+
+
+def _looks_back(assembly: Assembly, line: Ref, face: Ref) -> bool:
+    """Whether a face looks towards the start of a line."""
+    here, there = (assembly.locate(r.node) @ r.frame for r in (line, face))
+    return here.inverse().direction(there.z_axis)[2] < 0
 
 
 def plan_pivot_drive(

@@ -1,176 +1,303 @@
-"""Demonstration C: an intake that swings out over the bumper on a chain-driven pivot.
+"""Demonstration C: an intake that swings out over the bumper and carries a ball from the floor into a robot.
 
-It is sized for 2026 FUEL. Robot axes: the front of the frame is x = 0 and the floor is z = 0.
+It is sized for 2026 FUEL. Four equal rollers hang between two side plates, on a curve round the top corner of
+the bumper. One motor turns them all, through belts. The ball rolls up a small ramp in front of the bumper, up
+the bumper's face, round its corner and over its top, and some roller presses on it all the way.
+
+:func:`intake` is the whole mechanism on two uprights. They bolt to the inside faces of a frame's side rails,
+into rivet nuts, so nothing sticks out behind the bumpers. :func:`design` puts it on a stand of two such
+rails.
+
+**Positions** here are (x, z) in mm with the intake swung out: x is 0 at the front of the frame and grows
+forward, and z is the height above the floor.
 """
 
 import math
+from collections.abc import Callable
 
 from frccad.calc.rollers import rpm_for_surface_speed
-from frccad.core.assembly import Assembly, Joint, Node
+from frccad.core.assembly import Assembly, Joint, Node, Ref
+from frccad.core.features import MadePart
 from frccad.core.frames import Frame
 from frccad.design import Design
+from frccad.generators.conveyor import link_rollers, plan_link
+from frccad.generators.drives import flange_thickness
 from frccad.generators.fastening import fasten
-from frccad.generators.pivots import SIDE_GAP, pivot, plan_pivot_drive, stop_block, uprights_apart
-from frccad.generators.rollers import hang, plan_drive, roller
+from frccad.generators.pivots import pivot, plan_pivot_drive, stop_block, uprights_apart
+from frccad.generators.rollers import END_ROOM, Drum, hang, plan_drive, roller
 from frccad.generators.structure import brace, gusset_joint
 from frccad.inventory import availability
-from frccad.parts.spacers import CrushBlock
 from frccad.parts.stock import Plate, RectTube
-from frccad.parts.wheels import Wheel
 from frccad.rules.field import game_piece
 from frccad.rules.robot import Circuit
 from frccad.units import inch
 
+Point = tuple[float, float]
+Spot = Callable[[Point], Ref]
+
 THICK = inch(0.25)
-RAIL = inch(3)  # middle of the frame tubes above the floor
-PIVOT = (-110.0, 330.0)  # x and z: a ball on top of the bumper passes under the axle
-BUMPER = (inch(3.5), inch(5.75))  # how far it stands out of the frame, and its top (2026 bumper zone)
-# How far the wheels press into a ball: on the floor, and against the bumper's top corner. 2 in wheels stand
-# only 5/8 in proud of the spacers between them, so a deeper squeeze would rub the ball on those.
-SQUEEZE = inch(0.5)
-PINCH = inch(0.5)
-WHEEL = "REV-21-2029-PK4"
-GUIDE = -77.0  # the ball's side of the guide, in the arm plates' own y: a ball on the bumper just clears it
-BLOCK = (50.0, 20.0, 28.0)
+BUMPER = (inch(3.5), inch(6.625))  # how far it stands out of the frame, and its top: 5 in foam, 2026 zone
+BALL = game_piece(2026, "FUEL").value("diameter").require("diameter", "FUEL") / 2  # its radius
+# mm that a roller presses into the ball: on the floor and the ramp, and against the bumper, whose foam gives
+# way as well. Our choice: try it with real FUEL.
+SQUEEZE, SQUEEZE_ON_BUMPER = 14.5, 18.0
+SPACING = 101.0  # mm between the rollers, or a little less: whatever a belt on sale gives
+SLOPE = 45.0  # degrees of the ramp
+LIFT = 4.0  # mm that the ramp is moved up its slope, so that its lower edge keeps off the floor
+WALL = inch(1 / 16)  # of the two tubes between the side plates
+
+DRAG = 90.0  # N that all balls together may pull on the rollers at full speed. A guess: nobody measured it
+
+PIVOT = (-199.0, 250.0)
+TRAVEL = 98.0  # degrees, from folded to swung out
+MOTOR = (175.0, 417.0)  # about where the rollers' gearbox goes
+TIE = (85.0, 372.0)
+ARM_KG, ARM_REACH = 8.0, 335.0  # its mass and how far that is from the pivot, with room for what is not known
+DEPLOY_MOTOR = 130.0  # mm that the arm's gearbox stands behind the pivot
+SIDE = (
+    (-244, 205), (-244, 300), (-90, 300), (10, 352), (60, 402), (118, 478), (236, 478), (236, 375),
+    (244, 300), (266, 190), (266, 135), (172, 14), (97, 14), (97, 176), (-4, 180), (-119, 197), (-199, 205),
+)  # fmt: skip
+UPRIGHT = (
+    (-421, 46.5), (-277, 46.5), (-277, 104), (-200, 160), (-87, 165), (-87, 235), (-140, 300), (-150, 352),
+    (-300, 352), (-400, 312), (-421, 250),
+)  # fmt: skip
+TAB = (inch(-13.75), inch(2.75))  # middle of the part of an upright that lies on its rail
+FLANGE = 0.7  # mm that a rivet nut's flange holds the upright off its rail (estimated: see fasten)
+SCREWS = tuple((up, along) for up in (-10, 10) for along in (-56, 56))  # from there
 
 
-def design(width: float = inch(16), wheels: int = 5, surface_speed_m_s: float = 3.5) -> Design:
-    """``width`` is the clear width between the arm's plates."""
-    wheel = Wheel(component_id="rev.compliant-wheels", part_number=WHEEL)
-    ball = game_piece(2026, "FUEL")
-    radius = ball.value("diameter").require("diameter", "FUEL") / 2
-    height = 2 * radius - SQUEEZE + wheel.diameter / 2  # of the roller's axis when deployed
-    gap = 2 * radius - PINCH + wheel.diameter / 2  # from the bumper's corner to the roller's axis
-    ahead = BUMPER[0] + math.sqrt(gap**2 - (height - BUMPER[1]) ** 2)
-    out, down = ahead - PIVOT[0], PIVOT[1] - height
-    reach, travel = math.hypot(out, down), 90 + math.degrees(math.atan2(down, out))
+def design(frame_width: float = inch(27.5), surface_speed_m_s: float = 3.2) -> Design:
+    """The intake on a stand like the front of a robot. ``frame_width`` is over the outsides of its rails.
 
-    arm = _arm(width, wheel, wheels, reach, surface_speed_m_s)
-    robot = Assembly("intake demo")
-    wide = width + 2 * THICK
-    right, left = _stand(robot, wide)
-    node = robot.add(arm, "arm")
-    drive = plan_pivot_drive(
-        mass_kg=5, reach=reach * 0.6, travel_deg=travel, seconds=0.7, motor_at=(-40, -130),
-        motors=["rev.neo-vortex"], availability=availability,
+    ``surface_speed_m_s`` is how fast the rollers' surface moves while balls drag on it. A ball moves at half
+    of that.
+    """
+    robot = intake(frame_width, surface_speed_m_s)
+    robot.name = "intake demo"
+    _stand(robot, frame_width)
+    robot.add(game_piece(2026, "FUEL"), "fuel_on_floor", at=Frame.at(first_touch() + 3, 0, BALL + 0.5))
+    number(robot, "DMC")
+    return Design(robot, circuits=circuits())
+
+
+def intake(frame_width: float = inch(27.5), surface_speed_m_s: float = 3.2) -> Assembly:
+    """The mechanism with its uprights, and joint ``deploy``. It exposes ``mount_right`` and ``mount_left``.
+
+    Those are the outside faces of the uprights, at the height of the middle of a side rail and
+    :data:`TAB` behind the front of the frame, with x up. Bolt them on with :func:`bolt_on`.
+    """
+    robot = Assembly("intake")
+    between = frame_width - 2 * (inch(1) + FLANGE + THICK)
+    width = between - uprights_apart(2 * THICK) - 2  # clear width of the arm; 2 mm more beside the chain
+    right = _upright(robot, "right", -between / 2 - THICK)
+    left = _upright(robot, "left", between / 2)
+    node = robot.add(_arm(width, surface_speed_m_s), "arm")
+
+    drive = plan_pivot_drive(  # a higher current limit would pull harder than #25 chain may
+        mass_kg=ARM_KG, reach=ARM_REACH, travel_deg=TRAVEL, seconds=1.2, motor_at=(0, -DEPLOY_MOTOR),
+        motors=["rev.neo-vortex"], current_limit_a=25, availability=availability,
     )  # fmt: skip
     turning = pivot(
         robot, node, start=right["top"], end=left["bottom"], arm_start="pivot_right", arm_end="pivot_left",
-        joint=Joint("deploy", "revolute", 0, travel),
+        joint=Joint("deploy", "revolute", 0, TRAVEL),
     )  # fmt: skip
-    drive.install(robot, turning, left["top"], name="deploy_drive")
+    drive.install(robot, turning, left["bottom"], name="deploy_drive")
+    # The arm's top edge lands on one block when it folds, and its lower edge on the other when it is out.
+    # Both stand a degree past where the software stops the arm.
+    for name, corner, share, angle in (("up_stop", 1, 0.85, -1), ("down_stop", 14, 0.9, TRAVEL + 1)):
+        spot, facing = _edge(corner, share)
+        stop_block(robot, turning, angle=angle, edge=spot, facing=facing, name=name)
     robot.configure("starting", deploy=0)
-    robot.configure("extended", deploy=travel)
-
-    low, high = _outline(reach)[-1], _outline(reach)[-2]  # the arm's rear edge, which leans back
-    lean = math.atan2(high[1] - low[1], high[0] - low[0])
-    spot = (low[0] + 0.3 * (high[0] - low[0]), low[1] + 0.3 * (high[1] - low[1]))
-    stop_block(robot, turning, angle=-1.5, edge=spot, facing=math.degrees(lean) - 90, name="up_stop")
-    stop_block(robot, turning, angle=travel + 1, edge=(85, 40), facing=90, name="down_stop")
-
-    apart = radius + wheel.diameter / 2  # from the ball's middle to the roller's axis as they first touch
-    ball_x = ahead + math.sqrt(apart**2 - (height - radius) ** 2) + 2
-    robot.add(ball, "fuel_on_floor", at=Frame.at(ball_x, 0, radius + 0.5))
-
-    motors = ["arm/roller_drive_gearbox/motor", "deploy_drive_gearbox/motor"]
-    wiring = [Circuit(feeds={f"{m}/controller": [f"{m}/motor"]}, breaker_a=40, wire_awg=12) for m in motors]
-    return Design(robot, circuits=wiring)
+    robot.configure("driving", deploy=TRAVEL - 3)  # the ramp is off the floor, and no ball can roll out
+    robot.configure("extended", deploy=TRAVEL)
+    up, ahead = TAB[1] - PIVOT[1], TAB[0] - PIVOT[0]
+    robot.expose("mount_right", right["bottom"].shifted(x=up, y=-ahead))
+    robot.expose("mount_left", left["top"].shifted(x=up, y=ahead))
+    return robot
 
 
-def _outline(reach: float) -> tuple[tuple[float, float], ...]:
-    """Of an arm plate. The pivot is the origin and the roller is at (reach, 0). The motor is behind it."""
-    return ((-45, 40), (reach + 20, 40), (reach + 20, -15), (reach - 55, -200), (170, -200), (-45, -40))
+def circuits(prefix: str = "") -> list[Circuit]:
+    """The wires of its two motors, for :class:`frccad.design.Design`."""
+    motors = [f"{prefix}{name}/motor" for name in ("arm/roller_drive_gearbox", "deploy_drive_gearbox")]
+    return [Circuit(feeds={f"{m}/controller": [f"{m}/motor"]}, breaker_a=40, wire_awg=12) for m in motors]
 
 
-def _arm(width: float, wheel: Wheel, wheels: int, reach: float, speed: float) -> Assembly:
-    drive = plan_drive(
-        speed_rpm=rpm_for_surface_speed(diameter=wheel.diameter, speed_m_s=speed),
-        torque_nm=40 * wheel.diameter / 2000,
-        motor_at=(-138, 140), kinds=["belt"], motors=["rev.neo-vortex"], availability=availability,
+def number(robot: Assembly, series: str) -> None:
+    """Shop numbers for the parts to cut. Equal parts share one."""
+    numbers: dict[str, str] = {}
+    for placed in robot.parts():
+        if isinstance(part := placed.part, MadePart):
+            part.part_id = numbers.setdefault(part.key, f"{series}-{len(numbers) + 1:03}")
+
+
+# Where things go ------------------------------------------------------------------------------------------
+
+
+def drum(width: float) -> Drum:
+    """A roller for a gap ``width`` mm wide. Aluminium, because polycarbonate this long would bow."""
+    return Drum(
+        length=width - 2 * (flange_thickness() + END_ROOM), tube="wcp.aluminium-roller-tube",
+        outside_diameter=inch(1.25), inside_diameter=inch(1.125), sleeve=True,
     )  # fmt: skip
+
+
+def _touching() -> float:
+    """From the middle of a ball that is not squeezed to the axis of a roller that it touches."""
+    _, _, sleeve = drum(400).build()
+    assert sleeve is not None
+    return BALL + sleeve.outside_diameter / 2
+
+
+def rollers(spacing: float) -> list[Point]:
+    """The four axes, from the floor inwards.
+
+    The first presses on the ball in two places: on the floor, and against the bumper's face. The others
+    follow a ball that rolls round the bumper's corner, and the last one is over the bumper's flat top.
+    """
+    (x, z), across = BUMPER, BALL + _touching()
+    around = across - SQUEEZE_ON_BUMPER  # from the bumper's corner to the axis of a roller
+    first = (x + around, across - SQUEEZE)
+    second = _step(first, spacing, (x, z), around)
+    third = _step(second, spacing, (x, z), around)
+    level = z + around
+    return [first, second, third, (third[0] - math.sqrt(spacing**2 - (level - third[1]) ** 2), level)]
+
+
+def _step(start: Point, length: float, middle: Point, radius: float) -> Point:
+    """The next point on a circle, ``length`` away in a straight line, turning left."""
+    half = math.asin(length / 2 / radius)
+    now = math.atan2(start[1] - middle[1], start[0] - middle[0])
+    off = math.dist(start, middle)
+    if abs(off - radius) > 1e-6:  # the first roller is not on the circle
+        now += math.acos((off**2 + radius**2 - length**2) / (2 * off * radius))
+        return middle[0] + radius * math.cos(now), middle[1] + radius * math.sin(now)
+    return middle[0] + radius * math.cos(now + 2 * half), middle[1] + radius * math.sin(now + 2 * half)
+
+
+def ramp() -> Point:
+    """The middle of the 1 x 2 tube in front of the bumper. Its wide side is the ramp."""
+    a = math.radians(SLOPE)
+    (x, z), reach = rollers(SPACING)[0], _touching() - SQUEEZE
+    line = x * math.sin(a) + z * math.cos(a) - reach  # the middle of a ball on the ramp stays on this line
+    on_floor = ((line - BALL * math.cos(a)) / math.sin(a), BALL)
+    on_bumper = (BUMPER[0] + BALL, (line - (BUMPER[0] + BALL) * math.sin(a)) / math.cos(a))
+    x, z = ((p + q) / 2 for p, q in zip(on_floor, on_bumper, strict=True))
+    under = BALL + inch(0.5)
+    return x - under * math.sin(a) - LIFT * math.cos(a), z - under * math.cos(a) + LIFT * math.sin(a)
+
+
+def first_touch() -> float:
+    """x of a ball on the floor as it first touches the first roller."""
+    x, z = rollers(SPACING)[0]
+    return x + math.sqrt(_touching() ** 2 - (z - BALL) ** 2)
+
+
+def on_arm(p: Point) -> Point:
+    """A position with the intake swung out, as (along, up) from the pivot in the arm's own directions.
+
+    The arm's first direction points straight up when it is folded.
+    """
+    a = math.radians(90 - TRAVEL)
+    x, z = p[0] - PIVOT[0], p[1] - PIVOT[1]
+    return x * math.cos(a) + z * math.sin(a), z * math.cos(a) - x * math.sin(a)
+
+
+def _edge(corner: int, share: float) -> tuple[Point, float]:
+    """A point on an arm plate's edge after this corner of SIDE, and the way that edge looks, in degrees.
+
+    Both are in the plate's own x and y, which is down when the arm is out.
+    """
+    (x0, y0), (x1, y1) = ((x, -y) for x, y in map(on_arm, SIDE[corner : corner + 2]))
+    spot = (x0 + share * (x1 - x0), y0 + share * (y1 - y0))
+    return spot, math.degrees(math.atan2(y1 - y0, x1 - x0)) - 90
+
+
+# The arm --------------------------------------------------------------------------------------------------
+
+
+def _arm(width: float, speed: float) -> Assembly:
     arm = Assembly("arm")
     lie = Frame.looking((0, 0, 0), "+Y", "+X")
+    outline = tuple((x, -y) for x, y in map(on_arm, SIDE))
 
-    def side(name: str, number: str, y: float) -> Node:
-        plate = Plate(
-            thickness=THICK, outline=_outline(reach), material="polycarbonate", name=name, part_id=number
-        )
+    def side(name: str, y: float) -> Node:
+        plate = Plate(thickness=THICK, outline=outline, material="polycarbonate", name=name)
         return arm.add(plate, name.lower().replace(" ", "_"), at=lie.shifted(z=y))
 
-    right = side("Arm plate right", "DMC-001", -width / 2 - THICK)
-    left = side("Arm plate left", "DMC-002", width / 2)
-    front = arm.add(roller(gap=width, carries=[wheel] * wheels, outboard=drive.width), "roller")
-    hang(
-        arm, front, left["bottom"].shifted(x=reach), right["top"]
-    )  # driven on the right, away from the chain
-    drive.install(arm, front, right["top"], name="roller_drive")
-    brace(
-        arm,
-        right["top"].shifted(x=reach - 54, y=-125),
-        left["bottom"].shifted(x=reach - 54, y=125),
-        name="tie",
-    )
+    right = side("Arm plate right", -width / 2 - THICK)
+    left = side("Arm plate left", width / 2)
 
-    guide = arm.add(
-        Plate(thickness=inch(0.125), size=(240, width - 2), material="polycarbonate", name="Guide",
-              part_id="DMC-005"), "guide",
-    )  # fmt: skip
-    long, deep, tall = BLOCK
-    middle, across = 197.0, width / 2 - tall / 2
-    y = GUIDE - inch(0.125) - deep / 2
-    # The left blocks are turned end for end, so that all four are the same part.
-    for label, plate, face, sign, turn in (
-        ("right", right, right["top"], 1, 0), ("left", left, left["bottom"], -1, 180),
-    ):  # fmt: skip
-        for end, x in (("low", middle - 87), ("high", middle + 87)):
-            block = arm.add(
-                CrushBlock(length=long, width=deep, height=tall, name="Guide block", part_id="DMC-008"),
-                f"guide_{label}_{end}",
-            )
-            arm.mount(block["bottom"].shifted(x=long / 2), face.shifted(x=x, y=sign * y), turn=turn)
-            fasten(arm, block["top"], [plate], points=[(8, 0), (long - 8, 0)], reason="guide block")
-            arm.mount(
-                guide["top"].shifted(x=x - middle, y=-sign * across),
-                block["left"].shifted(x=long / 2),
-                turn=turn,
-            )
-            spot = guide["bottom"].shifted(x=x - middle, y=sign * across)
-            fasten(arm, spot, [block], head="button", into="insert", reason="guide")
+    def on_right(p: Point) -> Ref:
+        x, y = on_arm(p)
+        return right["top"].shifted(x=x, y=-y)
+
+    def on_left(p: Point) -> Ref:
+        x, y = on_arm(p)
+        return left["bottom"].shifted(x=x, y=y)
+
+    _rollers(arm, width, speed, on_left, right["top"])
+    brace(arm, on_right(TIE), left["bottom"], wall=WALL, name="tie")
+    brace(arm, on_right(ramp()), left["bottom"], wall=WALL, turn=90 - TRAVEL - SLOPE, name="ramp")
     arm.expose("pivot_right", right["bottom"])
     arm.expose("pivot_left", left["top"])
     return arm
 
 
-def _stand(robot: Assembly, wide: float) -> tuple[Node, Node]:
-    """Two uprights outside a small tube frame. Their x is up and their y forward, from the pivot."""
-    apart = uprights_apart(wide)
-    inner = -wide / 2 - SIDE_GAP  # y of the right upright's inside face
-    rail = RectTube(length=360, name="Rail", part_id="DMC-006")
-    cross = RectTube(length=apart - inch(2), name="Crossmember", part_id="DMC-007")
-    half = inch(0.5)
-    right_rail = robot.add(rail, "right_rail", at=Frame.at(-rail.length, inner + half, RAIL))
-    left_rail = robot.add(rail, "left_rail", at=Frame.at(0, inner + apart - half, RAIL).turned(180))
-    for name, at in (("rear_cross", half), ("front_cross", rail.length - half)):
-        tube = robot.add(cross, name)
-        gusset_joint(robot, right_rail, tube, at=at)
-        gusset_joint(robot, left_rail, tube, at=rail.length - at, end="end")
+def _rollers(arm: Assembly, width: float, speed: float, on_left: Spot, plate: Ref) -> None:
+    """Four rollers. The motor turns ``roller``, on the right, and belts on the left turn the rest."""
+    grip = drum(width)
+    _, _, sleeve = grip.build()
+    assert sleeve is not None
+    size = sleeve.outside_diameter
+    rpm = rpm_for_surface_speed(diameter=size, speed_m_s=speed)
+    link = plan_link(spacing=SPACING, torque_nm=2.5, speed_rpm=rpm, kinds=["belt"], availability=availability)
+    axes = rollers(link.spacing)
+    (x0, y0), (x1, y1) = on_arm(axes[2]), on_arm(MOTOR)
+    # The belts between the rollers must survive a jam at this current limit. The motor's own link is a chain,
+    # because a belt that strong is wider, and its end would stick out of the frame when the arm is folded.
+    drive = plan_drive(
+        speed_rpm=rpm, torque_nm=DRAG * size / 2000, motor_at=(x1 - x0, y1 - y0), kinds=["chain"],
+        motors=["rev.neo-vortex"], current_limit_a=50, availability=availability,
+    )  # fmt: skip
+    nodes = []
+    for name, lanes in (("low_roller", 1), ("front_roller", 2), ("roller", 2), ("inner_roller", 1)):
+        unit = roller(
+            gap=width, carries=[grip], start_outboard=link.room(lanes), name=name.replace("_", " "),
+            outboard=drive.width if name == "roller" else 0.0,
+        )  # fmt: skip
+        nodes.append(arm.add(unit, name))
+        hang(arm, nodes[-1], on_left(axes[len(nodes) - 1]), plate)
+    drive.install(arm, nodes[2], plate, name="roller_drive")
+    for i, lane in ((0, 1), (2, 1), (1, 2)):
+        link_rollers(arm, nodes[i], nodes[i + 1], link, lane=lane, name=f"belt{i + 1}")
 
-    bottom = RAIL - inch(1) - PIVOT[1]
-    outline = ((bottom, -205), (bottom, 100), (-40, 100), (50, 45), (50, -205))
-    out = []
-    for label, number, y, tube, face, sign in (
-        ("right", "DMC-003", inner - THICK, right_rail, "bottom", -1),
-        ("left", "DMC-004", inner + apart, left_rail, "top", 1),
-    ):
-        plate = Plate(
-            thickness=THICK,
-            outline=outline,
-            material="polycarbonate",
-            name=f"Upright {label}",
-            part_id=number,
-        )
-        upright = robot.add(plate, f"{label}_upright", at=Frame.looking((PIVOT[0], y, PIVOT[1]), "+Y", "+Z"))
-        points = [(RAIL - PIVOT[1], sign * forward) for forward in (-185, -70, 45)]
-        fasten(robot, upright[face], [tube], points=points, crush="sleeve", reason="upright")
-        out.append(upright)
-    return out[0], out[1]
+
+# What it stands on ----------------------------------------------------------------------------------------
+
+
+def _upright(robot: Assembly, side: str, y: float) -> Node:
+    """Its own x is up and its y forward, from the pivot."""
+    outline = tuple((z - PIVOT[1], x - PIVOT[0]) for x, z in UPRIGHT)
+    plate = Plate(thickness=THICK, outline=outline, material="polycarbonate", name=f"Upright {side}")
+    return robot.add(plate, f"{side}_upright", at=Frame.looking((PIVOT[0], y, PIVOT[1]), "+Y", "+Z"))
+
+
+def bolt_on(robot: Assembly, places: dict[Ref, Node]) -> None:
+    """Screw each ``mount_...`` to the side rail behind it, into rivet nuts, so that it comes off again."""
+    for upright, rail in places.items():
+        fasten(robot, upright, [rail], points=SCREWS, into="rivet_nut", reason="intake upright")
+
+
+def _stand(robot: Assembly, frame_width: float) -> None:
+    """Two side rails and two crossmembers, in the places where a 27.5 in drivetrain has them."""
+    rail, other = (RectTube(length=inch(19), name="Stand rail") for _ in range(2))
+    cross = RectTube(length=frame_width - inch(2), name="Stand crossmember")
+    half, front = frame_width / 2 - inch(0.5), TAB[0] + rail.length / 2
+    right = robot.add(rail, "right_rail", at=Frame.at(front - rail.length, -half, TAB[1]))
+    left = robot.add(other, "left_rail", at=Frame.at(front, half, TAB[1]).turned(180))
+    for name, x in (("rear_cross", -inch(4.78)), ("front_cross", inch(4.78))):
+        tube = robot.add(cross, name)
+        gusset_joint(robot, right, tube, at=rail.length / 2 + x)
+        gusset_joint(robot, left, tube, at=rail.length / 2 - x, end="end")
+    bolt_on(robot, {robot.exposed["mount_right"]: right, robot.exposed["mount_left"]: left})

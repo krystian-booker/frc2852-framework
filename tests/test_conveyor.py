@@ -34,6 +34,7 @@ from frccad.generators.conveyor import (
     wall,
     wall_stiffness,
 )
+from frccad.generators.drives import THIN
 from frccad.generators.rollers import Drum, hang, roller
 from frccad.generators.structure import brace
 from frccad.parts.curved_sheet import CurvedSheet
@@ -227,7 +228,7 @@ def test_the_shaft_outside_the_start_plate_is_full_so_nothing_slides(link: Link)
         assert spans[0][1] == pytest.approx(unit.start_outboard_at)  # type: ignore[union-attr]
         for near, far in pairwise(spans):
             assert near[0] == pytest.approx(far[1])
-        assert spans[-1][0] == pytest.approx(unit.start_outboard_at - unit.start_outboard - 1)  # type: ignore[union-attr]
+        assert spans[-1][0] == pytest.approx(unit.start_outboard_at - unit.start_outboard - THIN)  # type: ignore[union-attr]
 
 
 def test_a_row_may_not_fold_back(link: Link) -> None:

@@ -8,6 +8,7 @@ from frccad.checks.findings import Severity
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Joint, Node
 from frccad.core.frames import Frame
+from frccad.core.geometry import mesh
 from frccad.generators.pivots import (
     SPROCKET_GAP,
     Pivot,
@@ -109,6 +110,21 @@ def test_a_driven_arm_with_stops_has_no_errors(drive: PivotDrive) -> None:
     stopped = next(f for f in report.findings() if f.check == "motion.hard-stops")
     assert "meets up_stop at -1 " in stopped.message
     assert "meets down_stop at 91 " in stopped.message
+
+
+def test_the_gearbox_can_stand_inside_the_upright(drive: PivotDrive) -> None:
+    """Then nothing but nuts sticks out, and the upright itself holds the far end of the gearbox's shaft."""
+    robot, turning, left = hung()
+    drive.install(robot, turning, left["bottom"])
+    stop_block(robot, turning, angle=91, edge=(85, 40), facing=90, name="down_stop")
+    stop_block(robot, turning, angle=-1, edge=(85, -40), facing=-90, name="up_stop")
+    assert [str(f) for f in validate(robot).findings(Severity.ERROR)] == []
+    outside = robot.locate(left).origin[1] + THICK
+    ends = {p.path: p.frame.points(mesh(p.part).vertices)[:, 1].max() for p in robot.parts()}
+    assert max(ends.values()) < outside + 12
+    assert max(y for name, y in ends.items() if "gearbox/motor" in name) < outside - 40
+    assert "arm_drive_outer_plate" not in robot.nodes
+    assert any(h.reason == "arm_drive shaft bearing" for h in left.item.holes)  # type: ignore[union-attr]
 
 
 def test_an_arm_without_stops_is_reported(drive: PivotDrive) -> None:

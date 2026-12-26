@@ -275,18 +275,20 @@ def intake() -> Assembly:
     return load_design("demo_intake", {}).assembly
 
 
-def test_an_intake_becomes_an_arm_and_a_roller_with_their_motors(intake) -> None:
+def test_an_intake_becomes_an_arm_and_rollers_with_their_motors(intake) -> None:
     m = mechanism(intake)
-    assert [k.name for k in m.links] == [FIXED, "deploy", "arm/roller/shaft"]
-    assert m["arm/roller/shaft"].parent == "deploy"
+    driven, others = "arm/roller/shaft", [f"arm/{n}_roller/shaft" for n in ("low", "front", "inner")]
+    assert [k.name for k in m.links][:3] == [FIXED, "deploy", driven]
+    assert {k.name for k in m.links[3:]} == set(others)
+    assert {m[name].parent for name in (driven, *others)} == {"deploy"}
+    for name in others:  # equal pulleys: they turn as fast as the one with the motor, and the same way
+        assert (m[name].motion.follows, m[name].motion.ratio) == (driven, pytest.approx(1))
     motors = {a.joint: a for a in m.actuators}
-    assert abs(motors["arm/roller/shaft"].turns) == pytest.approx(3)
-    assert abs(motors["deploy"].turns) == pytest.approx(9 * 64 / 16)  # the gearbox, then the chain
-    assert {a.current_limit_a for a in m.actuators} == {80}
+    assert abs(motors[driven].turns) == pytest.approx(3)
+    assert abs(motors["deploy"].turns) == pytest.approx(9 * 4 * 64 / 16)  # the gearbox, then the chain
+    assert {j: a.current_limit_a for j, a in motors.items()} == {driven: 50, "deploy": 25}
     assert "fuel_on_floor" not in [p for k in m.links for p in k.parts]
-    roller = m["arm/roller/shaft"]
-    wheels = [p for p in roller.parts if "wheel" in p]
-    assert len(wheels) == 5
+    assert "arm/roller/drum1_sleeve" in m[driven].parts
 
 
 def test_the_model_weighs_what_the_design_weighs(intake) -> None:
@@ -299,7 +301,7 @@ def test_the_model_weighs_what_the_design_weighs(intake) -> None:
 
 def test_a_part_that_was_weighed_fills_the_gap(intake) -> None:
     before = mechanism(intake)
-    after = mechanism(intake, masses={"arm/roller_drive_belt": 0.03, "no/such": 1})
+    after = mechanism(intake, masses={"arm/belt1": 0.03, "no/such": 1})
     assert len(after.unweighed) == len(before.unweighed) - 1
     assert after["deploy"].mass.kg == pytest.approx(before["deploy"].mass.kg + 0.03)
     assert any("no/such" in p for p in after.problems)
@@ -312,8 +314,9 @@ def test_shafts_joined_by_a_joint_only_turn_when_something_carries_them() -> Non
     assert mechanism(a).moving == ()
 
 
-def test_the_roller_runs_on_its_own_motor_once_its_pulley_is_weighed(intake) -> None:
-    m = mechanism(intake, masses={"arm/roller_drive_driven": 0.05})
+def test_the_rollers_run_on_their_own_motor_once_all_that_turns_is_weighed(intake) -> None:
+    unknown = [p.path for p in intake.parts() if p.part.mass_properties().mass.value is None]
+    m = mechanism(intake, masses=dict.fromkeys(unknown, 0.05))
     spun = run(Scene(mechanism=m, volts={"arm/roller/shaft": -12}), 1)
     free = MotorCurve.from_catalog("rev.neo-vortex").free_speed_rpm / 3
     assert spun.rates["arm/roller/shaft"][-1] == pytest.approx(-free, rel=0.01)
@@ -337,7 +340,7 @@ def test_a_four_bar_linkage_is_refused_and_not_moved_wrongly() -> None:
 
 def test_an_arm_with_unweighed_parts_will_not_swing(intake) -> None:
     scene = Scene(mechanism=mechanism(intake), volts={"deploy": 6}, speeds={"arm/roller/shaft": 0})
-    with pytest.raises(MissingDataError, match="arm/roller_drive_belt"):
+    with pytest.raises(MissingDataError, match="arm/belt1"):
         to_mjcf(scene)
 
 
@@ -382,9 +385,9 @@ def test_a_ball_may_not_start_inside_a_part() -> None:
 
 def test_the_file_says_what_is_not_known(intake) -> None:
     text = to_mjcf(Scene(mechanism=mechanism(intake), speeds={"arm/roller/shaft": 900}))
-    assert "not known: arm/roller_drive_belt" in text
+    assert "not known: arm/belt1" in text
     names = {b.get("name") for b in ET.fromstring(text[text.index("<mujoco") :]).iter("body")}
-    assert names == {"deploy", "arm/roller/shaft"}
+    assert names == {"deploy", *(f"arm/{n}roller/shaft" for n in ("", "low_", "front_", "inner_"))}
 
 
 def test_everything_but_the_run_works_without_mujoco() -> None:
@@ -403,16 +406,16 @@ def test_everything_but_the_run_works_without_mujoco() -> None:
 # Game pieces ------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("settings", [{}, {"width": "20in", "wheels": "6"}])
+@pytest.mark.parametrize("settings", [{}, {"frame_width": "30in"}])
 @pytest.mark.parametrize("way", [1, -1])
-def test_the_demonstration_intake_pulls_a_ball_under_its_roller(settings, way) -> None:
-    """Turning in, the roller takes a ball that rolls up to it. Turning out, it throws the ball away."""
+def test_the_demonstration_intake_pulls_a_ball_under_its_rollers(settings, way) -> None:
+    """Turning in, the rollers take a ball that rolls up to them. Turning out, they throw it away."""
     robot = load_design("demo_intake", settings).assembly
     m = mechanism(robot)
     drawn = next(p.frame.origin[0] for p in robot.parts("extended") if p.path == "fuel_on_floor")
     axis = m.place("extended")["arm/roller/shaft"]
     turn = way * math.copysign(1300, axis.z_axis[1])  # right-handed about +Y takes the ball in
-    grip = feel(surfaces={"arm/roller/wheel*": Surface(1.0, Squash(20, 9)), "*": Surface(0.4)})
+    grip = feel(surfaces={"arm/*roller/*_sleeve": Surface(1.0, Squash(20, 9)), "*": Surface(0.4)})
     scene = Scene(
         mechanism=m, feel=grip, pose="extended", speeds={"arm/roller/shaft": turn},
         pieces=[Piece(FUEL, (drawn + 5, 30, RADIUS), (-0.5, 0, 0))], obstacles=FLOOR,
@@ -420,7 +423,7 @@ def test_the_demonstration_intake_pulls_a_ball_under_its_roller(settings, way) -
     )  # fmt: skip
     pulled = run(scene, 0.6)
     if way > 0:
-        assert pulled.left[0] < 0.3
+        assert pulled.left[0] < 0.4
     else:
         assert math.isnan(pulled.left[0])
         assert pulled.speed_m_s[-1, 0, 0] > 0.1
