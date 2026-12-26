@@ -7,7 +7,9 @@ import math
 
 import pytest
 
+from frccad.checks.findings import Severity
 from frccad.checks.interference import find_overlaps, intended_contacts
+from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.core.interfaces import HolePattern, Port, Zone
@@ -427,11 +429,40 @@ L_SHAPE = [(-80, -80), (80, -80), (80, 0), (0, 0), (0, 80), (-80, 80)]
         ({"a": Spot(SparkMax(), 40, 40)}, {"outline": L_SHAPE}, "a hangs over the edge"),
         ({"a": Spot(SparkMax(), -5, -25)}, {"outline": L_SHAPE}, "no plate for a tie"),
         ({"a": Spot(SparkMax(), 0, 20), "b": Spot(SparkMax(), 0, -17)}, {"size": (160, 160)}, "b covers"),
+        (  # 35 mm wide and 10 mm apart: the holes are 3.2 mm from each, so they overlap
+            {"a": Spot(SparkMax(), 0, 22.5), "b": Spot(SparkMax(), 0, -22.5)},
+            {"size": (160, 160)},
+            r"for a and b run into each other, or nearly\. Put the two 10 mm further apart",
+        ),
     ],
 )
 def test_a_device_that_a_plate_cannot_hold_is_refused(spots, shape, message):
     with pytest.raises(ValueError, match=message):
         electronics_plate(spots, **shape)
+
+
+@pytest.mark.parametrize("material", ["polycarbonate", "6061-T6"])
+def test_a_plate_that_is_not_refused_has_no_hole_that_the_checks_refuse(material):
+    """It drilled the ties of controllers 8 to 14 mm apart into each other, and 9.3 mm from the edge."""
+
+    def row(gap: float, beside: float) -> Assembly:
+        spots = {f"m{i}": Spot(SparkMax(), 0, (i - 0.5) * (inch(1.375) + gap)) for i in range(2)}
+        return electronics_plate(
+            spots, size=(160, 2 * inch(1.375) + gap + 2 * beside), material=material, name="panel"
+        )
+
+    accepted = []
+    for gap in range(8, 24, 2):
+        for beside in (6, 9, 12, 13, 16):
+            try:
+                panel = row(gap, beside)
+            except ValueError:
+                continue
+            accepted.append((gap, beside))
+            found = validate(panel, only=["manufacturing.hole-edge"]).findings()
+            assert [f.message for f in found if f.severity is Severity.ERROR] == [], (gap, beside)
+    assert min(gap for gap, _ in accepted) == 16  # 2 x 6.35 mm of holes and 1.5 mm between them are 14.2
+    assert min(beside for _, beside in accepted) == (16 if material == "polycarbonate" else 13)
 
 
 def test_a_device_may_fill_one_arm_of_a_plate():

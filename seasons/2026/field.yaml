@@ -1,9 +1,11 @@
 # The 2026 field and its game piece.
 #
 # values   sizes as the source gives them. "page" is a page of the manual unless "source" says otherwise.
+#          value: [a, b] is two numbers, such as a width and a height. range: [a, b] is one that varies.
 # solids   plain shapes in inches for the viewer and for clearance checks. Origin: carpet level, middle of the
 #          footprint. +X points from the alliance wall into the field, +Y to its left, +Z up. The sizes are the
 #          manual's; where it gives no position, the position was measured in the STEP file listed under cad.
+#          A size can be the name of a value: {sphere: diameter}. A game piece has its origin in its middle.
 # Python:  frccad.rules.field.field_element(2026, "TRENCH"), game_piece(2026, "FUEL")
 values:
   length: {value: 651.2, unit: in, page: 18, note: approximate}
@@ -45,7 +47,7 @@ elements:
     height: {value: 40.25, unit: in, page: 25}
     passage_width: {value: 50.34, unit: in, page: 25}
     passage_height: {value: 22.25, unit: in, page: 25}
-    passage_height_accepted: {value: [22.0, 22.5], unit: in, source: field_acceptance, note: what field staff accept when they build the field}
+    passage_height_accepted: {range: [22.0, 22.5], unit: in, source: field_acceptance, note: what field staff accept when they build the field}
   solids:
   - {box: [47, 12.04, 19.84], at: [0, -26.8, 9.92], note: skirt round the riser}
   - {box: [6, 11.7, 29.25], at: [0, -26.8, 14.625], note: riser}
@@ -146,13 +148,13 @@ apriltags:
 possession: Any number of FUEL after the start of the match (page 32). Up to 8 may be loaded before it (page 43).
 game_pieces:
 - id: FUEL
-  shape: sphere
   part_numbers: [am-5801]
   values:
     diameter: {value: 5.91, unit: in, page: 32}
-    mass: {value: [0.448, 0.500], unit: lb, page: 33}
+    mass: {range: [0.448, 0.500], unit: lb, page: 33}
     mass_average: {value: 216, unit: g, source: scoring_element_paper, note: mean of 210 balls}
     spring_rate: {unit: N/mm, status: unknown, note: the whitepaper says that it varies and gives no number}
+  solids: [{sphere: diameter}]
   material: high density foam
   color: "#f2c230"
   note: FUEL wears during an event, so give an intake some spare compression. The exact foam is not published.

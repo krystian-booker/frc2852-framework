@@ -1,0 +1,31 @@
+# STOCKROOM: a practice game for a Kickoff rehearsal. IT IS INVENTED. None of its rules or numbers are from FIRST,
+# and no robot may be built from them. The tests load it like a real season, to prove that a new game with an unusual
+# game piece can be entered. manual.md is the whole manual. docs/guides/season-updates.md explains these files.
+season: 2099
+game: STOCKROOM (practice)
+manual_revision: V0
+sources:
+  manual:
+    title: STOCKROOM, an invented practice game for the 2099 season
+    revision: V0
+    file: manual.md
+    sha256: b3502ecef67f345b0f28c1744749c3e4171bc52c03d2c05a88c43d3ffba1ca67
+    retrieved: 2026-12-26
+  manual_2026:
+    title: 2026 FRC Game Manual (REBUILT). R7 of STOCKROOM allows the motor types of its Table 8-1
+    url: https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf
+    retrieved: 2026-12-25
+  systemcore_date:
+    title: Systemcore On-sale Date Update (2026-11-17). R9 of STOCKROOM asks for the control system of 2027
+    url: https://www.firstinspires.org/community-blog/2026-systemcore-on-sale-date-update
+    retrieved: 2026-12-25
+perimeter:
+  zone_bottom: R6.zone_bottom
+  zone_top: R6.zone_top
+  minor_protrusion: R1.minor_protrusion_max
+# What the 2026 rules covered and this manual says nothing about. Ask before the robot is inspected.
+not_covered:
+  2026 R402 to R406: foam, backing and hard parts of bumpers. This manual gives only their height and place
+  2026 R502: the number of propulsion motors
+  2026 R601 to R622: battery, main breaker, distribution and wire sizes, apart from the breaker of each motor
+  2026 R702 and R709: robot radio and signal light, unless R9 is meant to include them

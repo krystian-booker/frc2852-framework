@@ -11,6 +11,9 @@ numbers. The game manual always decides; a package is a summary of it.
 | `amendments.yaml` | which Team Update changed which rule, and who has reviewed it |
 | `planning.yaml` | 2027 only: our estimates until the manual is out |
 
+`uv run frc-cad rules show 2026` prints the rules, the game piece and the field. Add a rule or a game piece to see all
+of it: `rules show 2026 R104`, `rules show 2026 FUEL`.
+
 ## Judging a robot
 
 ```python
@@ -127,8 +130,12 @@ rule with the manual, and give `baseline.review` the new name and date.
 
 ## A new season at Kickoff
 
-An agent may do steps 1 to 8. Step 9 needs a person. The steps are written for 2027, and
-`tests/test_rules_kickoff.py` carries out steps 3 to 5 from this page, so they work as printed.
+An agent may do steps 1 to 9. Step 10 needs a person. The steps are written for 2027, and
+`tests/test_rules_kickoff.py` carries out steps 3 to 6 from this page, so they work as printed.
+
+**On the first evening** do steps 1 to 6. Then a drivetrain can be checked by the new rules, although most rules are
+not written yet. Each rule that nobody has compared with the new manual is "not checked" for every robot, so last
+year's numbers cannot pass as this year's.
 
 1. **Download the manual**, and last year's to compare it with. If the first address does not work, take the link
    from [the season materials page](https://www.firstinspires.org/resources/library/frc/season-materials).
@@ -140,14 +147,14 @@ An agent may do steps 1 to 8. Step 9 needs a person. The steps are written for 2
    curl -fL -o build/2026GameManual.pdf https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf
    shasum -a 256 build/2027GameManual.pdf
    ```
-2. **List what changed since last year.** Keep this file open for step 6. If the command says that `pdftotext` is
-   missing, run `brew install poppler` first.
+2. **List what changed since last year.** Keep this file open for steps 6 and 7. If the command says that `pdftotext`
+   is missing, run `brew install poppler` first. If it says that a file is not a readable PDF, the download stopped
+   half-way: do it again.
 
    ```sh
    uv run python -m frccad.rules compare build/2026GameManual.pdf build/2027GameManual.pdf > build/changes.txt
    ```
-3. **Start from last year's rules, and delete our estimates.** From here to the end of step 6 the package claims last
-   year's numbers for this year, so do not judge a robot with it yet.
+3. **Start from last year's rules, and delete our estimates.** Most rules stay the same from year to year.
 
    ```sh
    cp seasons/2026/rules.yaml seasons/2027/rules.yaml
@@ -173,12 +180,13 @@ An agent may do steps 1 to 8. Step 9 needs a person. The steps are written for 2
      minor_protrusion: R101.minor_protrusion_max
    ```
 
-   Then add last year's list of rules that we leave out. Step 6 corrects it.
+   Then add last year's list of rules that we leave out. Step 7 corrects it.
 
    ```sh
    sed -n '/^not_covered:/,$p' seasons/2026/season.yaml >> seasons/2027/season.yaml
    ```
 5. **Replace `amendments.yaml` and `field.yaml`** with these. The manual of Kickoff day already contains Team Update 00.
+   `written_so_far` lists the rules that already say what the new manual says. It starts empty.
 
    ```yaml
    # seasons/2027/amendments.yaml
@@ -187,6 +195,7 @@ An agent may do steps 1 to 8. Step 9 needs a person. The steps are written for 2
      manual_date: 2027-01-09
      transcribed_by: Claude (an AI agent)
      transcribed_on: 2027-01-09
+     written_so_far: []
      review: null
    updates: []
    ```
@@ -199,9 +208,44 @@ An agent may do steps 1 to 8. Step 9 needs a person. The steps are written for 2
    game_pieces: []
    ```
 
-   Now `uv run python -m frccad.rules show 2027` must print `2027 BIOCORE, manual V0` and last year's limits. If it
-   names a mistake in a file instead, correct that first.
-6. **Go through every rule** beside the manual. These two lists show where to look:
+   Now `uv run python -m frccad.rules show 2027` must print `2027 BIOCORE, manual V0` and last year's limits, each
+   marked `[last year's]`. If it names a mistake in a file instead, correct that first.
+6. **Write the rules for a drivetrain first**, in this order. For each one, read it in the manual, with its tables and
+   blue boxes. Correct its limits, `quote`, `page` and `interpretation` in `rules.yaml`. Then add it to
+   `written_so_far`.
+
+   | Rules of 2026 | What they decide | What waits for them |
+   |---|---|---|
+   | R101, R405 | what the robot perimeter is, and how high the bumper zone | every size, reach and bumper rule |
+   | R102, R104, R103 | size at the start, and weight | the length and width of the frame |
+   | R401 to R404, R406, R408 | bumpers | the boards, which are marked DO NOT CUT until then |
+   | R501, R502, R504, R505 | motors and their controllers | which motors to order, and how many |
+   | R601, R609, R610, R621, R622 | battery, breakers and wire sizes | the wiring |
+   | R701, R702, R709 | Systemcore, radio and signal light | the electronics plate |
+
+   `git show main:seasons/2027/rules.yaml` shows what FIRST announced before Kickoff, such as 18 motors, no relays, and
+   Systemcore in place of the roboRIO. Find each of those in the manual.
+
+   At the end the list looks like this. Use the new number when a rule has one.
+
+   ```yaml
+     written_so_far: [R101, R405, R102, R104, R103, R401, R402, R403, R404, R406, R408, R501, R502, R504, R505, R601,
+       R609, R610, R621, R622, R701, R702, R709]
+   ```
+
+   Check a drivetrain, also when only some of these are done:
+
+   ```sh
+   uv run frc-cad validate drive_base --set season=2027
+   ```
+
+   The report judges the robot by the rules that are written, and lists the others as "not checked". When the manual
+   does not give a number that a rule needs, write `{unknown: true, unit: in, note: the manual does not say}`. The
+   drivetrain is then drawn with last year's number and marked as an estimate, and the rule stays "not checked".
+
+   For the first mechanism, continue with R105 to R107, how far and how high the robot may reach, and with the rule
+   about how many game pieces it may hold.
+7. **Go through every other rule** in the same way. These two lists show where to look:
 
    ```sh
    uv run python -m frccad.rules manual 2027 build/2027GameManual.pdf
@@ -209,22 +253,22 @@ An agent may do steps 1 to 8. Step 9 needs a person. The steps are written for 2
    ```
 
    - The first names each quote that is gone, on another page or in another rule, and each robot rule that the package
-     never mentions. Repeat it until it says `every quote is on its page` and names no rule.
+     never mentions. Repeat it until it says `every quote is where the package says` and names no rule.
    - It compares quotes only. A limit can change while the quote stays the same, so read the entry of every rule in
      `build/changes.txt` too, and its tables in the manual.
    - The second names the Q&A answers of last year. Delete them, and what the text says because of them.
-   - Correct the limits, `quote`, `page` and `interpretation`. Add new rules and delete rules that are gone. Write
-     `{no_limit: true}` only when the manual says that there is no limit. Compare the bumper tolerance with the
-     `checklist` numbers.
+   - Add new rules, also to `written_so_far`, and delete rules that are gone. Write `{no_limit: true}` only when the
+     manual says that there is no limit. Compare the bumper tolerance with the `checklist` numbers.
    - If a rule has a new number, change `perimeter:` in `season.yaml` and references such as `R504.motor_controllers`
      too. An unknown name stops the package from loading, and the message says which one.
-   - R701 must become Systemcore. `git show main:seasons/2027/rules.yaml` shows what FIRST announced before Kickoff,
-     such as 18 motors and no relays. Find each of those in the manual.
    - In `not_covered`, delete the rules that are gone and add new ones that a design does not decide.
-7. **Fill in `field.yaml`** like `seasons/2026/field.yaml`: field size, game piece, elements, AprilTags. Every number
-   names its page. A document other than the manual needs an entry in `sources` of `season.yaml`. Leave what you do not
-   know as `status: unknown`.
-8. **Check and commit.** Read the whole `diff`. It must show each change that you found, and no other.
+   - When `uv run python -m frccad.rules reviews 2027` no longer says that a rule is still last year's, delete the
+     whole `written_so_far` line.
+8. **Fill in `field.yaml`** like `seasons/2026/field.yaml`: field size, game piece, elements, AprilTags. Do the game
+   piece first, because every mechanism waits for it: see [A game piece of any shape](#a-game-piece-of-any-shape).
+   Every number names its page. A document other than the manual needs an entry in `sources` of `season.yaml`. Leave
+   what you do not know as `status: unknown`.
+9. **Check and commit.** Read the whole `diff`. It must show each change that you found, and no other.
 
    ```sh
    uv run python -m frccad.rules manual 2027 build/2027GameManual.pdf
@@ -234,11 +278,17 @@ An agent may do steps 1 to 8. Step 9 needs a person. The steps are written for 2
    ```
 
    Merge this branch before the first Team Update, so that `2027@main` is the version to compare with.
-9. **A person compares every rule with the manual**, and signs in `amendments.yaml`:
-   `review: {by: Ana, on: 2027-01-10}`. Until then every report on 2027 is unresolved, and
-   `uv run python -m frccad.rules reviews 2027` exits with 1.
-10. **Move the designs to the new season.** Change `season: int = 2026` to 2027 in `designs/drive_base.py` and any other
+10. **A person compares every rule with the manual**, and signs in `amendments.yaml`:
+    `review: {by: Ana, on: 2027-01-10}`. Until then every report on 2027 is unresolved, and
+    `uv run python -m frccad.rules reviews 2027` exits with 1.
+11. **Move the designs to the new season.** Change `season: int = 2026` to 2027 in `designs/drive_base.py` and any other
     design, and check them again: `uv run frc-cad validate drive_base`.
+
+A manual without page numbers, such as a web page or a text file, works too. Write `section: "4.2"` in place of `page`,
+and give the source a `file` name and its `sha256` in place of a `url`. `frccad.rules manual` reads `.md` and `.txt`.
+To practise all this before Kickoff, look at `tests/data/practice_2099`: an invented game with its manual, whose game
+piece is a cube. Copy it into `seasons/` under the name `2099`, run `uv run frc-cad validate drive_base --set
+season=2099`, and delete the copy again.
 
 ## Writing a rule
 
@@ -279,3 +329,55 @@ exact shapes, download the CAD file named in `field.yaml` into `vendor_cad/field
 `field_cad(2026, "GE-26500: Tower", only=1, centred=True)`. The same folder holds the AprilTag layout files.
 
 A real field differs from the drawings. Read the acceptance tolerance before relying on a small clearance.
+
+### A game piece of any shape
+
+A game piece is a few plain solids, like a field element. This one is invented:
+
+```yaml
+game_pieces:
+- id: CONE              # the manual's name for it
+  values:
+    height: {value: 12.0, tolerance: 0.25, unit: in, page: 45}
+    foot: {value: 8.0, unit: in, page: 45}
+    mass: {value: 1.4, unit: lb, page: 45}
+    stiffness: {unit: N/mm, status: unknown, note: not in the manual. Press one on a scale}
+  solids:               # in inches, from the middle of the piece
+  - {cone: [6, 2, height], at: [0, 0, 0.25]}
+  - {box: [foot, foot, 0.5], at: [0, 0, -6]}
+  note: The rounded edges are not drawn.
+```
+
+| Solid | Its sizes |
+|---|---|
+| `box` | along X, Y and Z |
+| `sphere` | diameter |
+| `cylinder` | diameter and length |
+| `cone` | diameter where it starts, diameter where it ends, and length |
+| `ring` | outer and inner diameter of a round bar bent to a circle |
+| `prism` | the corners of a flat shape, and `length: 10` for how far it is pushed out |
+
+`along: X` turns a solid, and `cut: true` removes it from those above it. Use the name of a value as a size, as
+`height` does here. Then `game_piece(2027, "CONE", size="largest")` has the largest size that the manual allows. A
+value can also have a `range: [1.0, 2.0]`. What the manual does not say is `status: unknown`, with a note on how to
+find out.
+
+`uv run frc-cad rules show 2027 CONE` prints what is known. Look at a picture before you use it: put it in a design
+beside the robot, and run `frc-cad render`.
+
+**Carry it through the mechanism.** `carry` moves the piece and the joints together in small steps, and tells what the
+piece touches on the way. This is the first question to ask of any claw, intake or lift:
+
+```python
+from frccad.rules.carry import Stop, carry, story
+
+way = [
+    Stop("pickup", at=Frame.at(inch(29), 0, inch(6.25))),  # on the floor, in front of the robot
+    Stop("pickup", at=Frame.at(inch(23), 0, inch(6.25))),  # straight in to here
+    Stop("score", held_by="lift/claw/back_plate"),  # then wherever that part takes it
+]
+print(story(carry(robot, game_piece(2027, "CONE", size="largest"), way)))
+```
+
+It compares shapes only. Whether wheels grip the piece is a question for [the simulation](simulation.md), which knows
+balls best, or for a real piece in a real claw.

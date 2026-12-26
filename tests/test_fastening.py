@@ -21,6 +21,7 @@ from frccad.generators.fastening import (
     mount_and_fasten,
     rivet,
 )
+from frccad.parts.battery import Battery
 from frccad.parts.electrical import PDH, Systemcore, device
 from frccad.parts.fasteners import BlindRivet, Nut, RivetNut, Screw, Washer
 from frccad.parts.gussets import Gusset, TubePlug
@@ -456,6 +457,48 @@ def test_a_rivet_into_a_base_holds_its_rail_and_not_the_pan_far_below() -> None:
     # Both named one by one: then the gap is a fault, and the message says between what.
     with pytest.raises(FastenError, match=r"gap between base/rail and base/pan .*base\[\"pan_top\"\]"):
         rivet(a, plate["top"], [base["rail_top"], base["pan_top"]], points=[(-20, 0)])
+
+    assert [n for n in a.notes if "base/pan is further on" in n]  # so that the report has it too
+
+
+def box_of_plates(apart: float) -> tuple[Assembly, Node]:
+    """A box of two plates with air between them, inside a robot."""
+    box = Assembly("box")
+    for name, z in (("lower", 0.0), ("upper", EIGHTH + apart)):
+        box.add(Plate(thickness=EIGHTH, size=(200, 80), name=name), name, at=Frame.at(z=z))
+        box.expose(name, box.nodes[name]["top"])
+    robot = Assembly("robot")
+    return robot, robot.add(box, "box", at=Frame.identity())
+
+
+def test_a_rivet_that_would_hold_one_part_only_is_refused() -> None:
+    """The far plate was left out as "further on", and the rivets then went through the near one alone."""
+    robot, box = box_of_plates(inch(0.5))
+    with pytest.raises(FastenError, match=r"12\.7 mm gap between box/upper and box/lower"):
+        rivet(robot, box["upper"], [box], points=[(-20, 0), (20, 0)])
+    assert robot.nodes.keys() == {"box"}
+    touching, box = box_of_plates(0)
+    r = rivet(touching, box["upper"], [box], points=[(20, 0)])
+    assert [layer.part for layer in r.stacks[0].layers] == ["box/upper", "box/lower"]
+
+
+def test_what_is_behind_a_gap_needs_no_hole_and_may_move() -> None:
+    """The battery and an arm behind the rail stopped a rivet that never gets there."""
+    base = base_with_pan(70)
+    battery = base.add(Battery(), "battery", at=Frame.at(100, z=-400))
+    arm = base.add(Plate(thickness=EIGHTH, size=(80, 80)), "arm")
+    hinge = Joint("arm", "revolute", -90, 90)
+    base.mount(arm["top"], base.nodes["pan"]["bottom"].shifted(x=100), joint=hinge, gap=20)
+    base.expose("battery_top", battery["top"])
+    a = Assembly("robot")
+    drive = a.add(base, "base", at=Frame.identity())
+    plate = a.add(Plate(thickness=EIGHTH, size=(80, 20)), "plate")
+    a.mount(plate["bottom"], drive["rail_top"].shifted(x=100))
+    r = rivet(a, plate["top"], [drive], points=[(0, 0)])
+    assert {layer.part for layer in r.stacks[0].layers} == {"plate", "base/rail"}
+    # Named by itself it is in the joint, so then its missing hole counts.
+    with pytest.raises(FastenError, match="base/battery is a bought part and has no hole"):
+        rivet(a, plate["top"], [drive["rail_top"], drive["battery_top"]], points=[(20, 0)])
 
 
 def test_a_part_inside_another_assembly_is_named_by_its_face() -> None:

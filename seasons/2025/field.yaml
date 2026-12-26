@@ -80,21 +80,23 @@ apriltags:
 possession: 1 CORAL and 1 ALGAE at a time (G409, page 66).
 game_pieces:
 - id: CORAL
-  shape: pipe
   part_numbers: [am-5601]
   values:
     length: {value: 11.875, unit: in, page: 33}
     inner_diameter: {value: 4.0, unit: in, page: 33}
     outer_diameter: {value: 4.5, unit: in, page: 33}
-    mass: {value: [1.1, 1.8], unit: lb, page: 33}
+    mass: {range: [1.1, 1.8], unit: lb, page: 33}
+  solids:
+  - {cylinder: [outer_diameter, length]}
+  - {cylinder: [inner_diameter, length], cut: true}
   material: 4 in Schedule 40 cellular core PVC pipe
   color: "#e8e8e8"
 - id: ALGAE
-  shape: sphere
   part_numbers: [am-5602]
   values:
     diameter: {value: 16.25, tolerance: 0.25, unit: in, page: 34}
     mass: {unit: lb, status: unknown, note: the manual gives no weight}
+  solids: [{sphere: diameter}]
   material: rubber playground ball
   color: "#3aa6a0"
   note: A 2025 Team Update says that two kinds exist, which may differ in texture, weight and size.

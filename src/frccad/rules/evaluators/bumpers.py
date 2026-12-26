@@ -41,6 +41,13 @@ def bumper_coverage(
 ) -> Iterator[Finding]:
     """Bumpers go all the way round, apart from the gaps the rule allows."""
     m = robot.bumper_map
+    share = 1 - sum(g.length for g in m.gaps) / sum(s.length for s in m.sides)
+    if small_gap.unknown and m.gaps:
+        g = max(m.gaps, key=lambda g: g.length)
+        where = _place(m, g.side, (g.start + g.end) / 2)
+        yield info(f"bumpers cover {share:.0%} of the perimeter, with {len(m.gaps)} gaps")
+        yield at_most(f"the largest gap, on the {m.sides[g.side].name} side,", g.length, small_gap, **where)
+        return
     tight, loose = small_gap.value, small_gap.at_inspection
     # "Gaps of less than 1.25 in" are legal, so exactly 1.25 in is not.
     large = sorted((g for g in m.gaps if g.length > tight * (1 - 1e-6)), key=lambda g: -g.length)
@@ -73,7 +80,6 @@ def bumper_coverage(
             )
         elif corner is not None:
             yield from _corner_cover(m, g, corner)
-    share = 1 - sum(g.length for g in m.gaps) / sum(s.length for s in m.sides)
     yield info(f"bumpers cover {share:.0%} of the perimeter, with {small} small and {len(large)} large gaps")
 
 

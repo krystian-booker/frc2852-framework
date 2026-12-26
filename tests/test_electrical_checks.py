@@ -11,8 +11,8 @@ import pytest
 from frccad.checks import electrical
 from frccad.checks.context import Context
 from frccad.checks.findings import CheckResult, Severity, run_checks
-from frccad.core.assembly import Assembly, Joint
-from frccad.core.frames import Frame
+from frccad.core.assembly import Assembly, Joint, Node, Ref
+from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Face, Interface
 from frccad.core.part import LOD, Mirrored, Origin, Part
 from frccad.generators.electronics import cable, wire_runs
@@ -34,6 +34,7 @@ from frccad.parts.motors import motor
 from frccad.parts.stock import Plate
 from frccad.parts.swerve import MK4iBody, mk4i
 from frccad.rules import Circuit, load_season
+from frccad.rules.package import parse_season, seasons_dir
 from frccad.team.profile import load_profile
 from frccad.values import MissingDataError
 
@@ -179,6 +180,21 @@ def test_2027_allows_18_motors():
     )
 
 
+def test_limits_that_were_copied_from_last_year_do_not_count_yet():
+    """A new season starts from last year's rules. Neither its motors nor its main wire are known then."""
+    texts_of = {p.name: p.read_text(encoding="utf-8") for p in (seasons_dir() / "2026").glob("*.yaml")}
+    line = "  review:"
+    assert texts_of["amendments.yaml"].count(line) == 1
+    start, _, _ = texts_of["amendments.yaml"].partition(line)
+    baseline = start + "  written_so_far: [R622]\nupdates: []\n"
+    copied = parse_season(texts_of | {"amendments.yaml": baseline}, "copied")
+    told = texts(run(bench([NEO] * 3), "motor-count", season=copied), Severity.UNRESOLVED)
+    assert "R501 is still last year's rule" in told
+    asm, circuits = wired()
+    told = texts(run(asm, "wire-sizes", circuits=circuits, season=copied), Severity.UNRESOLVED)
+    assert "the size of 1 main wire was not checked" in told
+
+
 def test_a_limit_nobody_knows_yet_stays_unknown(monkeypatch):
     nobody = SimpleNamespace(none=False, unknown=True)
     monkeypatch.setattr(electrical, "_season_motor_limit", lambda season: ("X1", nobody))
@@ -203,6 +219,9 @@ def test_a_season_with_a_table_of_wire_sizes_judges_the_wires_itself():
     bare.rules = {id: rule for id, rule in bare.rules.items() if id != "R622"}
     told = texts(run(asm, "wire-sizes", circuits=wires, season=bare), Severity.UNRESOLVED)
     assert "no table of wire sizes" in told
+    [found] = run(asm, "wire-sizes", circuits=wires, season=bare).findings
+    assert "copy the rule that has the table from last year's package" in (found.fix or "")
+    assert "season=2026" not in (found.fix or "")  # that would bring in all the other rules of 2026
 
 
 def wired(
@@ -281,7 +300,85 @@ def test_a_wire_that_is_not_drawn_is_judged_by_its_circuit_and_that_is_said():
     circuits = [Circuit(breaker_a=40, wire_awg=12, feeds={"spark_0": []})]
     outcome_, said = judged(asm, circuits)
     assert outcome_ == "pass"
-    assert "For 1 of them no wire is drawn, so only what the Circuit says was judged" in said
+    assert "For 1 of them no wire is drawn that comes from the power hub, so only what the Circuit" in said
+
+
+SPARK = Circuit(breaker_a=40, wire_awg=12, feeds={"spark": []})
+
+
+def hub_and_spark() -> tuple[Assembly, Node, Node]:
+    asm = Assembly("wired")
+    hub = asm.add(PDH(), "hub", at=Frame.identity())
+    return asm, hub, asm.add(SparkMax(), "spark", at=Frame.at(0, 500))
+
+
+def lead(asm: Assembly, start: Ref, end: Ref, awg: int, name: str, *via: Vec3) -> Node:
+    return cable(asm, start, end, gauge_awg=awg, conductors=2, name=name, via=via)
+
+
+def test_a_thin_wire_is_found_wherever_on_the_hub_it_starts():
+    """It started on the hub's top face, and the rule said that no wire was drawn."""
+    asm, hub, spark = hub_and_spark()
+    lead(asm, hub["top"].shifted(y=50), spark["leads_a"], 22, "power", (150, 50, 200), (150, 500, 60))
+    outcome_, said = judged(asm, [SPARK])
+    assert outcome_ == "fail"
+    assert "as drawn in power, uses 22 AWG wire on a 40 A breaker, which needs 12 AWG" in said
+    told = texts(run(asm, "wire-sizes", circuits=[SPARK]), Severity.ERROR)
+    assert "power is drawn, and will be bought, as 22 AWG, but its circuit says 12 AWG" in told
+
+
+def test_a_thin_wire_from_a_module_that_passes_power_on_is_found():
+    asm = Assembly("wired")
+    hub = asm.add(PDH(), "hub", at=Frame.at(0, -500))
+    module = asm.add(device("rev.mini-power-module"), "module", at=Frame.identity())
+    radio = asm.add(Radio(), "radio", at=Frame.at(0, 500))
+    lead(asm, module["top"], radio["power_in"], 22, "power", (150, 0, 200), (150, 500, 100))
+    lead(asm, hub["wires_left"], module["top"].shifted(y=-15), 14, "supply", (0, -15, 120))
+    circuits = [
+        Circuit(breaker_a=10, wire_awg=18, feeds={"radio": []}),
+        Circuit(breaker_a=20, wire_awg=14, feeds={"module": []}),
+    ]
+    outcome_, said = judged(asm, circuits)
+    assert outcome_ == "fail"
+    assert said.count("AWG wire on a") == 1  # the thin wire counts for the radio, not for the module
+    assert "the circuit of radio, as drawn in power, uses 22 AWG wire on a 10 A breaker" in said
+    told = texts(run(asm, "wire-sizes", circuits=circuits[1:], season=2026), Severity.UNRESOLVED)
+    assert told.startswith("no Circuit names what is at the other end of power, so")
+
+
+def test_a_thin_extension_of_a_thick_wire_is_found():
+    asm, hub, spark = hub_and_spark()
+    first = asm.add(Wire(gauge_awg=12, path=((0, 100, 40), (0, 250, 40))), "first", at=Frame.identity())
+    asm.mount(first["start"], hub["wires_left"], contact="clear")
+    lead(asm, first["end"], spark["leads_a"], 22, "extension", (150, 300, 60))
+    outcome_, said = judged(asm, [SPARK])
+    assert outcome_ == "fail"
+    assert "as drawn in extension, uses 22 AWG wire" in said
+    assert texts(run(asm, "wire-sizes", circuits=[SPARK], season=2026), Severity.UNRESOLVED) == ""
+
+
+def test_a_wire_on_a_fed_device_that_comes_from_nothing_we_know_is_not_passed():
+    """It could be the power wire, so the rule may not say that none is drawn."""
+    asm, _, spark = hub_and_spark()
+    block = asm.add(Plate(thickness=5, size=(40, 40)), "terminal_block", at=Frame.at(0, 250))
+    lead(asm, block["top"], spark["leads_a"], 22, "mystery", (150, 250, 100), (150, 500, 60))
+    outcome_, said = judged(asm, [SPARK])
+    assert outcome_ == "unresolved"
+    assert "has mystery drawn on it, and nothing says where that comes from" in said
+
+
+def test_signal_wires_are_not_taken_for_power_wires():
+    """CAN runs from Systemcore to a controller, and from there to the next one, in 22 AWG."""
+    asm, hub, spark = hub_and_spark()
+    other = asm.add(SparkMax(), "other", at=Frame.at(300, 500))
+    brain = asm.add(Systemcore(), "brain", at=Frame.at(300, 0))
+    lead(asm, hub["wires_left"], spark["leads_a"], 12, "power", (150, 200, 60), (150, 500, 60))
+    lead(asm, brain["can_s0"], spark["leads_b"], 22, "can_1", (300, 0, 200), (-150, 500, 200))
+    lead(asm, spark["leads_b"], other["leads_b"], 22, "can_2", (-150, 500, 200), (150, 500, 200))
+    lead(asm, hub["top"], spark["leads_b"], 22, "can_3", (0, 0, 300), (-150, 500, 300))
+    outcome_, said = judged(asm, [SPARK, Circuit(breaker_a=40, wire_awg=12, feeds={"other": []})])
+    assert outcome_ == "pass"
+    assert "For 1 of them no wire is drawn that comes from the power hub" in said
 
 
 def test_wires_between_battery_and_hub_need_the_size_of_the_main_path():

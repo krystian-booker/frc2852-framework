@@ -2,14 +2,16 @@
 
     from frccad.rules.field import apriltag_frames, field_cad, field_element, game_piece
 
-    scene.add(game_piece(2026, "FUEL"), at=Frame.at(z=300))          # a ball, centred where you put it
+    scene.add(game_piece(2026, "FUEL"), at=Frame.at(z=300))          # its middle is where you put it
+    game_piece(2025, "ALGAE", size="largest")                        # the largest that the tolerance allows
     scene.add(field_element(2026, "TRENCH"), at=Frame.at(x=2000))    # simple solids from the manual's sizes
     scene.add(field_cad(2026, "GE-26500: Tower", only=1), at=...)    # the official CAD, when it is downloaded
     apriltag_frames(2026)[1]                                         # where tag 1 is, X out of its face
 
 The field frame has its origin on the carpet at the middle of the field, +X towards the blue alliance wall
 and +Z up. This is WPILib's frame from 2027 on. Elements have their own origin: carpet level, middle of the
-footprint, +X from the alliance wall into the field.
+footprint, +X from the alliance wall into the field. To follow a game piece through a mechanism, see
+:mod:`frccad.rules.carry`.
 """
 
 from __future__ import annotations
@@ -20,8 +22,9 @@ import math
 import warnings
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, get_args
 
 import numpy as np
 
@@ -32,9 +35,11 @@ from frccad.core.part import LOD, MassProperties, Origin, Part, Representation
 from frccad.rules.package import Season, load_season
 from frccad.rules.schema import (
     CadRecord,
+    DrawnRecord,
     ElementRecord,
     Measure,
     PieceRecord,
+    Size,
     SolidRecord,
     axes_frame,
     convert,
@@ -47,19 +52,25 @@ if TYPE_CHECKING:
     Body = Solid | Compound
 
 
+Which = Literal["nominal", "smallest", "largest"]
+NO_MASS = "field.yaml gives no mass for it"
+
+
 def sourced(season: Season, measure: Measure, what: str) -> Sourced:
     """One measured field value with its document. The middle of a range is marked as calculated."""
-    if measure.value is None:
+    if measure.status is Status.UNKNOWN:
         return Sourced.unknown(measure.note or f"{what} is not published")
-    doc = season.info.sources[measure.source]
-    source = Source(
-        doc.url, "manufacturer", str(doc.retrieved), f"page {measure.page}" if measure.page else ""
-    )
     if isinstance(measure.value, list):
-        low, high = (convert(v, measure.unit) for v in measure.value)
-        note = f"the middle of {measure.value[0]:g} to {measure.value[1]:g} {measure.unit}"
-        return Sourced((low + high) / 2, Status.CALCULATED, source, note)
-    return Sourced(convert(measure.value, measure.unit), measure.status, source, measure.note)
+        raise ValueError(f"{what} is several numbers, {measure.show()}. Read them in record.values[{what!r}]")
+    doc = season.info.sources[measure.source]
+    source = Source(doc.where, "manufacturer", str(doc.retrieved), measure.place)
+    if measure.range:
+        low, high = (convert(v, measure.unit) for v in measure.range)
+        return Sourced((low + high) / 2, Status.CALCULATED, source, f"the middle of {measure.show()}")
+    assert measure.value is not None
+    spread = f"+/- {measure.tolerance:g} {measure.unit}" if measure.tolerance else ""
+    note = "; ".join(t for t in (spread, measure.note) if t)
+    return Sourced(convert(measure.value, measure.unit), measure.status, source, note)
 
 
 @dataclass(eq=False, kw_only=True)
@@ -80,48 +91,69 @@ class _FieldPart(Part):
 
 @dataclass(eq=False, kw_only=True)
 class GamePiece(_FieldPart):
-    """A game piece, centred on its own origin. A pipe lies along Z."""
+    """A game piece of any shape, centred on its own origin.
+
+    ``size`` draws the ``"smallest"`` or the ``"largest"`` one that the season's tolerances allow. Only sizes
+    that ``field.yaml`` gives to its solids by name can follow a tolerance.
+    """
 
     id: str
+    size: Which = "nominal"
+
+    def __post_init__(self) -> None:
+        if self.size not in get_args(Which):
+            raise ValueError(f"size is one of {', '.join(get_args(Which))}, not {self.size!r}")
 
     @property
     def record(self) -> PieceRecord:
         return _find(load_season(self.season).field.game_pieces, self.id, f"{self.season} game piece")
 
     def value(self, name: str) -> Sourced:
-        """A measured value, such as ``value("diameter")``, in internal units."""
+        """A number of the season's file, such as ``value("diameter")``, in internal units.
+
+        It is the nominal one, whichever ``size`` is drawn.
+        """
         found = self.record.values.get(name)
         if found is None:
             raise MissingDataError(name, f"{self.season} {self.id}")
         return sourced(load_season(self.season), found, name)
+
+    @property
+    def unknown(self) -> dict[str, str]:
+        """What nobody knows about it yet, and why: often its grip and how soft it is."""
+        values = self.record.values
+        gone = {} if "mass" in values else {"mass": NO_MASS}
+        return gone | {n: m.note for n, m in values.items() if m.status is Status.UNKNOWN}
 
     def geometry_inputs(self) -> str:
         return _fingerprint(self.record)
 
     @property
     def description(self) -> str:
-        return self.name or f"{self.season} {self.id}"
+        which = "" if self.size == "nominal" else f" ({self.size})"
+        return self.name or f"{self.season} {self.id}{which}"
 
     def build(self, lod: LOD) -> Body:
-        from build123d import Cylinder, Sphere
-
-        if self.record.shape == "sphere":
-            return Sphere(self.value("diameter").require("diameter", self.id) / 2)
-        if self.record.shape == "pipe":
-            outer, inner, length = (
-                self.value(n).require(n, self.id) for n in ("outer_diameter", "inner_diameter", "length")
-            )
-            return Cylinder(outer / 2, length) - Cylinder(inner / 2, length + 2)
-        raise MissingDataError("the shape", f"{self.season} {self.id}")
+        solids = _solids(self.record, f"{self.season} {self.id}", self.size)
+        whole, _ = next(solids)
+        for shape, cut in solids:
+            whole = whole - shape if cut else whole + shape
+        return whole
 
     def mass_properties(self) -> MassProperties:
-        return MassProperties(self.value("mass"), (0, 0, 0), Status.CALCULATED)
+        """The season's mass, spread evenly through the shape. A real one may be hollow."""
+        from build123d import CenterOf
+
+        middle = self.shape().center(CenterOf.MASS)
+        mass = self.value("mass") if "mass" in self.record.values else Sourced.unknown(NO_MASS)
+        return MassProperties(mass, (middle.X, middle.Y, middle.Z), Status.ESTIMATED)
 
 
-def game_piece(season: int, id: str) -> GamePiece:
+def game_piece(season: int, id: str, *, size: Which = "nominal") -> GamePiece:
     """A game piece by the manual's name, such as ``game_piece(2026, "FUEL")``."""
-    piece = GamePiece(season=season, id=id)
-    return GamePiece(season=season, id=id, color=piece.record.color)
+    piece = GamePiece(season=season, id=id, size=size)
+    piece.color = piece.record.color
+    return piece
 
 
 @dataclass(eq=False, kw_only=True)
@@ -151,13 +183,9 @@ class FieldElement(_FieldPart):
     def build(self, lod: LOD) -> Body:
         from build123d import Compound
 
-        if not self.record.solids:
-            raise MissingDataError("a shape", f"{self.season} {self.id}")
-        scale = convert(1.0, self.record.solids_unit)
         solids: list[Any] = []
-        for record in self.record.solids:
-            shape = _solid(record, scale)
-            solids = [s - shape for s in solids] if record.cut else [*solids, shape]
+        for shape, cut in _solids(self.record, f"{self.season} {self.id}"):
+            solids = [s - shape for s in solids] if cut else [*solids, shape]
         return solids[0] if len(solids) == 1 else Compound(children=solids)
 
 
@@ -169,19 +197,55 @@ def field_element(season: int, id: str) -> FieldElement:
     return element
 
 
-def _solid(record: SolidRecord, scale: float) -> Any:
-    from build123d import Box, Cylinder, Polygon, Pos, Rot, extrude
+def _solids(record: DrawnRecord, owner: str, which: Which = "nominal") -> Iterator[tuple[Any, bool]]:
+    """Every solid of a record in mm, and whether it is cut out of the ones before it."""
+    if not record.solids:
+        raise MissingDataError("the shape", owner)
+    scale = convert(1.0, record.solids_unit)
+    named = [record.values[s] for solid in record.solids for s in solid.sizes if isinstance(s, str)]
+    if which != "nominal" and not any(m.ends for m in named):
+        raise MissingDataError(f"how much it differs from the drawing (the {which} one)", owner)
 
-    turn = {"Z": Rot(0, 0, 0), "X": Rot(0, 90, 0), "Y": Rot(90, 0, 0)}[record.along]
+    def size(given: Size, hole: bool) -> float:
+        if not isinstance(given, str):
+            return given * scale
+        found = record.values[given]
+        if found.middle is None:
+            raise MissingDataError(given, owner)
+        if which == "nominal" or found.ends is None:
+            return convert(found.middle, found.unit)
+        big = (which == "largest") != hole  # the largest piece has the smallest hole
+        return convert(found.ends[big], found.unit)
+
+    for solid in record.solids:
+        inside = 1 if solid.ring else None  # the second size of a ring is that of its hole
+        sizes = [size(s, solid.cut != (i == inside)) for i, s in enumerate(solid.sizes)]
+        yield _solid(solid, sizes, scale), solid.cut
+
+
+def _solid(record: SolidRecord, sizes: list[float], scale: float) -> Any:
+    from build123d import Box, Cone, Cylinder, Polygon, Pos, Rot, Sphere, Torus, extrude
+
+    # A prism's points are (x, z) when it runs along Y, so it turns the other way round there.
+    turn = {"Z": Rot(0, 0, 0), "X": Rot(0, 90, 0), "Y": Rot(90 if record.prism else -90, 0, 0)}[record.along]
     if record.box:
-        shape: Any = Box(record.box[0] * scale, record.box[1] * scale, record.box[2] * scale)
+        x, y, z = sizes
+        shape: Any = Box(x, y, z)
+    elif record.sphere:
+        shape = Sphere(sizes[0] / 2)
     elif record.cylinder:
-        shape = turn * Cylinder(record.cylinder[0] / 2 * scale, record.cylinder[1] * scale)
+        shape = turn * Cylinder(sizes[0] / 2, sizes[1])
+    elif record.cone:
+        shape = turn * Cone(sizes[0] / 2, sizes[1] / 2, sizes[2])
+    elif record.ring:
+        outer, inner = sizes
+        if outer <= inner:
+            raise ValueError(f"a ring is {outer:g} mm outside and {inner:g} mm inside, which cannot be")
+        shape = turn * Torus((outer + inner) / 4, (outer - inner) / 4)
     else:
         assert record.prism
-        assert record.length
         outline = Polygon(*((x * scale, y * scale) for x, y in record.prism), align=None)
-        shape = turn * extrude(outline, record.length * scale / 2, both=True)
+        shape = turn * extrude(outline, sizes[0] / 2, both=True)
     return Pos(*(v * scale for v in record.at)) * shape
 
 
@@ -397,5 +461,11 @@ def _find(records: list[Any], id: str, what: str) -> Any:
     raise KeyError(f"no {what} {id!r}; there are: {', '.join(r.id for r in records) or 'none'}")
 
 
+@cache
+def _this_file() -> str:
+    return sha256_of(Path(__file__))
+
+
 def _fingerprint(record: Any) -> str:
-    return hashlib.sha256(record.model_dump_json().encode()).hexdigest()[:16]
+    """Changes with the record and with the code that draws it, so that no older shape is used again."""
+    return hashlib.sha256((_this_file() + record.model_dump_json()).encode()).hexdigest()[:16]
