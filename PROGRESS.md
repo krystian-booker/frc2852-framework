@@ -16,7 +16,7 @@ then checked again by running the reviewer's own example.
 | 3 Structure and fasteners | Done: Demonstration A | Yes |
 | 4 Motors, bearings, power transmission | Done | Yes |
 | 5 Interfaces and generators | Demonstrations B and C work, and so do an indexer, a shooter, an elevator, a linkage and a winch. The intake cannot get a ball over the bumper yet: being fixed | **Being reviewed now** |
-| 6 Checks and calculations | Done. `designs/defects/` has 20 designs with a planted fault: 16 are caught, and 4 gaps are being closed | Yes |
+| 6 Checks and calculations | Done. `designs/defects/` has 20 designs with a planted fault: 18 are caught. The other 2, and variants of 2 more, are gaps that are being closed | Yes |
 | 7 Viewer and pictures | Done | Used daily, but **not reviewed** on its own |
 | 8 Electrical and drivetrain | Demonstration D is built | The first version yes, the finished one is **being reviewed now** |
 | 9 Shop documents and exports | Done | Yes, except guides for plates larger than the printer, added on 2026-12-26 |
