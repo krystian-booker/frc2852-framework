@@ -52,7 +52,7 @@ def test_every_package_loads_and_says_where_its_numbers_come_from():
         assert all(r.quote and r.page for r in season.rules.values())
         manual = season.info.sources["manual"]
         assert manual.sha256
-        assert manual.url.startswith("https://")
+        assert manual.url.startswith("https://") or manual.file  # a practice game has a file and no address
 
 
 def test_a_season_without_a_manual_cannot_hold_an_official_rule():

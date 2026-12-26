@@ -85,8 +85,12 @@ def chain_cam(
     fasten(assembly, outside, [node], into="insert", reason=f"{title} cam")
 
     near, far = -slack(depth + ChainCam.OFF), slack(max(depth - ChainCam.OFF, 0.0))
+    apart = float(np.linalg.norm(ahead))
+    tight = apart + fit_loop([a, b], chain.nominal_length, 0, (-ahead[0], -ahead[1]))
     assembly.notes.append(
-        f"{name}: a printed cam sets how tight this chain is. Loosen its screw a little, turn the cam "
+        f"{name}: a printed cam sets how tight this chain is. The sprockets are drawn {apart:.2f} mm apart. "
+        f"Without the cam this chain would be tight at {tight:.2f} mm, so the difference is on purpose. "
+        f"Loosen its screw a little, turn the cam "
         f"until the chain no longer hangs loose, and tighten the screw. It makes up for sprockets that are "
         f"up to {near:.1f} mm too close together or {far:.1f} mm too far apart. The chain slides on it, so "
         "look at it for wear"

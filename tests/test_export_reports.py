@@ -320,6 +320,8 @@ def test_connecting_links_and_turnbuckles_are_pieces_and_chain_is_not():
     link, buckle = by_name["#25 connecting link"], by_name["#25 Chain Turnbuckle"]
     assert (link.needed, link.missing, link.order_number) == (8, 8, "REV-41-1366-PK5")
     assert link.to_dict()["packs_to_buy"] == 2
+    assert "[REV-41-1366-PK5]: 8 needed, sold in packs of 5;" in report.to_text()
+    assert "buy 2 packs of 5 (8 needed) for " in report.to_text()  # who types in 8 gets 40
     assert report.cost_to_buy().low["USD"] >= 12.0
     assert buckle.needed == 2
     assert not any("sold by length" in line.why for line in report.lines)

@@ -752,6 +752,7 @@ def test_a_motor_that_drives_nothing_and_a_roller_that_nothing_drives():
     found = text(run(a)["power.torque-path"])
     assert "motor does not turn any load" in found
     assert "no motor turns roller" in found
+    assert "tags={'idle'}" in found
 
 
 # Chain that pulls ---------------------------------------------------------------------------------------

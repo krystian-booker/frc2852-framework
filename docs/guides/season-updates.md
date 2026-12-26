@@ -240,7 +240,8 @@ year's numbers cannot pass as this year's.
    ```
 
    The report judges the robot by the rules that are written, and lists the others as "not checked". When the manual
-   does not give a number that a rule needs, write `{unknown: true, unit: in, note: the manual does not say}`. The
+   does not give a number that a rule needs, write `{unknown: true, unit: in, note: the manual does not say}`, and keep
+   the line under `checks` that uses it: without a check, nobody is told that the number is missing. The
    drivetrain is then drawn with last year's number and marked as an estimate, and the rule stays "not checked".
 
    For the first mechanism, continue with R105 to R107, how far and how high the robot may reach, and with the rule
@@ -355,6 +356,7 @@ game_pieces:
 | `cylinder` | diameter and length |
 | `cone` | diameter where it starts, diameter where it ends, and length |
 | `ring` | outer and inner diameter of a round bar bent to a circle |
+| `rod` | diameter of a straight round bar that points any way, such as a peg that rises. Give its `ends: [[2, 0, 18], [11, 0, 21.3]]` in place of `at` and `along` |
 | `prism` | the corners of a flat shape, and `length: 10` for how far it is pushed out |
 
 `along: X` turns a solid, and `cut: true` removes it from those above it. Use the name of a value as a size, as

@@ -291,7 +291,7 @@ Vec = tuple[float, float, float]
 Size = float | str  # a number in ``solids_unit``, or the name of one of the ``values`` beside the solids
 
 
-SHAPES = ("box", "sphere", "cylinder", "cone", "ring", "prism")
+SHAPES = ("box", "sphere", "cylinder", "cone", "ring", "rod", "prism")
 
 
 class SolidRecord(Strict):
@@ -306,6 +306,10 @@ class SolidRecord(Strict):
     cylinder: tuple[Size, Size] | None = None  # diameter, length
     cone: tuple[Size, Size, Size] | None = None  # diameter where it starts, diameter where it ends, length
     ring: tuple[Size, Size] | None = None  # a round bar bent to a circle: outer and inner diameter
+    rod: Size | None = (
+        None  # diameter of a round bar that points any way, from one of its ``ends`` to the other
+    )
+    ends: tuple[Vec, Vec] | None = None  # the middle of each end of a rod, in place of ``at`` and ``along``
     # A polygon and the length that it is pushed out to. Along Z it has (x, y) points, along Y (x, z) points.
     prism: list[tuple[float, float]] | None = None
     length: Size | None = None  # of a prism
@@ -320,6 +324,12 @@ class SolidRecord(Strict):
             raise ValueError(f"give exactly one of: {', '.join(SHAPES)}")
         if (self.prism is None) != (self.length is None):
             raise ValueError("a prism needs a length, and only a prism has one")
+        if (self.rod is None) != (self.ends is None):
+            raise ValueError("a rod needs its two ends, and only a rod has them")
+        if self.ends is not None and self.ends[0] == self.ends[1]:
+            raise ValueError("the two ends of a rod are the same point")
+        if self.rod is not None and self.model_fields_set & {"at", "along"}:
+            raise ValueError("a rod lies where its ends are, so leave out at and along")
         if self.prism is not None and self.along == "X":
             raise ValueError("a prism runs along Y or Z")
         if any(isinstance(s, float) and s <= 0 for s in self.sizes):

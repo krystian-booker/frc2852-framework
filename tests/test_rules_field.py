@@ -20,6 +20,7 @@ from frccad.rules import Outcome, available_seasons, judge, judge_rule, load_sea
 from frccad.rules import field as fields
 from frccad.rules.field import (
     FieldFileError,
+    _solid,
     apriltag_frames,
     field_cad,
     field_cad_labels,
@@ -27,6 +28,7 @@ from frccad.rules.field import (
     game_piece,
 )
 from frccad.rules.overlays import season_overlays
+from frccad.rules.schema import SolidRecord
 from frccad.units import inch, lb
 from frccad.values import MissingDataError
 
@@ -85,6 +87,25 @@ def test_elements_have_the_manuals_outside_size(year, id, expected):
     element = field_element(year, id)
     assert element.origin is Origin.REFERENCE
     assert size(element) == pytest.approx(expected, abs=0.03)
+
+
+def test_a_bar_that_rises_is_drawn_from_one_end_to_the_other():
+    """A peg that rose 20 degrees once had to be built up from five flat prisms."""
+    bar = SolidRecord.model_validate({"rod": 1.66, "ends": [[2, 0, 18], [11, 3, 21.3]]})
+    shape = _solid(bar, [inch(1.66)], inch(1))
+    length = math.dist(*bar.ends)
+    assert shape.volume == pytest.approx(math.pi / 4 * inch(1.66) ** 2 * inch(length), rel=1e-6)
+    middle = shape.center()
+    assert (middle.X, middle.Y, middle.Z) == pytest.approx((inch(6.5), inch(1.5), inch(19.65)), abs=1e-3)
+    assert shape.is_inside((inch(10.9), inch(2.96), inch(21.26)))
+    for wrong, why in (
+        ({"rod": 1}, "needs its two ends"),
+        ({"rod": 1, "ends": [[0, 0, 1], [0, 0, 1]]}, "same point"),
+        ({"rod": 1, "ends": [[0, 0, 1], [0, 0, 2]], "at": [0, 0, 1]}, "leave out at and along"),
+        ({"sphere": 1, "ends": [[0, 0, 1], [0, 0, 2]]}, "only a rod has them"),
+    ):
+        with pytest.raises(ValueError, match=why):
+            SolidRecord.model_validate(wrong)
 
 
 def test_a_robot_under_the_trench_limit_fits_and_a_taller_one_hits_it():

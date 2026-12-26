@@ -268,11 +268,14 @@ class ProcurementReport:
             for line in lines:
                 number = ", ".join(filter(None, (line.order_number, line.variant))) or "order number unknown"
                 count = "quantity unknown" if line.needed is None else f"{line.needed} needed"
+                if line.price and line.price.pack > 1:
+                    count += f", sold in packs of {line.price.pack}"
                 out.append(f"  {line.name} [{number}]: {count}; {line.why}")
                 if line.missing and line.price and need in {Need.BUY, Need.SHORT}:
                     cost = Cost.of([(line.name, line.missing, line.price)]).describe()
                     out.append(
-                        f"      buy {line.missing} for {cost}{', if it can be had' if line.supply else ''}"
+                        f"      buy {_order(line.missing, line.price)} for {cost}"
+                        f"{', if it can be had' if line.supply else ''}"
                     )
                 if line.supply and need is not Need.AVAILABLE:
                     out.append(f"      may not be for sale, so find a source first: {line.supply}")
@@ -294,6 +297,14 @@ class ProcurementReport:
 
     def _extra(self) -> str:
         return self.cost_if_nothing_is_found().describe()
+
+
+def _order(missing: int, price: Price) -> str:
+    """What to type into the shop's order form. An order number that is a pack counts packs, not pieces."""
+    if price.pack == 1:
+        return str(missing)
+    packs = price.packs(missing)
+    return f"{packs} pack{'s' if packs > 1 else ''} of {price.pack} ({missing} needed)"
 
 
 def _items(lines: Sequence[ProcurementLine]) -> str:

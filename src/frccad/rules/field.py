@@ -224,7 +224,13 @@ def _solids(record: DrawnRecord, owner: str, which: Which = "nominal") -> Iterat
 
 
 def _solid(record: SolidRecord, sizes: list[float], scale: float) -> Any:
-    from build123d import Box, Cone, Cylinder, Polygon, Pos, Rot, Sphere, Torus, extrude
+    from build123d import Align, Box, Cone, Cylinder, Plane, Polygon, Pos, Rot, Sphere, Torus, extrude
+
+    if record.ends:
+        start, end = (np.array(p) * scale for p in record.ends)
+        way, up = end - start, (Align.CENTER, Align.CENTER, Align.MIN)
+        bar = Cylinder(sizes[0] / 2, float(np.linalg.norm(way)), align=up)
+        return Plane(origin=tuple(start), z_dir=tuple(way)) * bar
 
     # A prism's points are (x, z) when it runs along Y, so it turns the other way round there.
     turn = {"Z": Rot(0, 0, 0), "X": Rot(0, 90, 0), "Y": Rot(90 if record.prism else -90, 0, 0)}[record.along]

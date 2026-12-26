@@ -1366,7 +1366,9 @@ def torque_path(ctx: Context) -> Iterator[Finding]:
             yield error(
                 f"no motor turns {load}",
                 load,
-                fix=_gap_hint(model, back) if motors else "add the motor, or tag this part 'idle'",
+                fix=_gap_hint(model, back)
+                if motors
+                else "add the motor, or add this part with tags={'idle'}",
             )
     running = {e.path for run in model.loops for e in run.ends}
     running |= {e.path for link in model.meshes for e in (link.a, link.b)}
@@ -1448,6 +1450,13 @@ def _last(reached: set[str], start: str, joined: dict[str, set[str]]) -> list[st
 
 
 def _gap_hint(model: PowerModel, reached: set[str]) -> str:
+    """What to do about a part that no motor turns."""
+    return (
+        f"{_gap(model, reached)}. If it is meant to turn freely, add it with tags={{'idle'}} and not 'load'"
+    )
+
+
+def _gap(model: PowerModel, reached: set[str]) -> str:
     """What is on the same shaft as the parts reached, but not turned by it, and why."""
     for line in model.lines:
         for r in line.riders:

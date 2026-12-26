@@ -58,6 +58,9 @@ def test_the_gearbox_moves_closer_and_the_cam_makes_up_for_what_its_note_says(dr
     assert isinstance(chain, Chain)
     (note,) = [n for n in robot.notes if "printed cam" in n]
     near, far = map(float, re.findall(r"([\d.]+) mm too", note))
+    drawn, tight = (float(re.findall(words, note)[0]) for words in (r"([\d.]+) mm apart", r"at ([\d.]+) mm,"))
+    assert drawn == pytest.approx(apart, abs=0.006)  # a mentor once compared the wrong one with the holes
+    assert tight == pytest.approx(math.hypot(*drive.motor_at), abs=0.02)
     # Away from the line between the sprockets, square to the run that the cam presses on.
     flat = wrap_loop((a, b))
     runs = [(flat.contacts[i].leave, flat.contacts[j].enter) for i, j in ((0, 1), (1, 0))]
