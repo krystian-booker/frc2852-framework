@@ -157,8 +157,8 @@ def heap(part: Part, *, low: Vec3, high: Vec3, count: int, wander: float = 4.0, 
     if (n < 1).any() or n.prod() < count:
         raise ValueError(
             f"{count} pieces do not fit loosely between {low} and {high}: there is room for "
-            f"{int(n.clip(0).prod())}. Make the box higher. Pieces may start above the hopper's walls when you "
-            "add taller ones to Scene.obstacles"
+            f"{int(n.clip(0).prod())}. Make the box higher. To start pieces above the hopper's walls, add "
+            "taller ones to Scene.obstacles"
         )
     chance = random.Random(seed)
     spare = room - size - 2 * wander - (n - 1) * step
@@ -175,9 +175,9 @@ class Count:
     """Pieces that came out, and what became of the others.
 
     ``fed`` counts every piece that was asked for and due before the end. ``per_second`` is a rate of flow
-    only when all of them came through: those after the first moment, over the time from the first to the last.
-    While any is left it is ``passed / seconds``, so that a layout that jams can never look fast. It is None
-    when none came, and when none is left but fewer than :data:`FEW` came through.
+    only when all of them came through: those after the first moment, over the time from the first to the
+    last. While any is left it is ``passed / seconds``, so that a layout that jams can never look fast. It is
+    None when none came, and when none is left but fewer than :data:`FEW` came through.
 
     ``longest_wait_s`` is the longest time in which nothing came out although a piece was inside or waiting to
     come in. It counts the time from the last piece to the end of the run when any is left.
@@ -254,11 +254,11 @@ class Count:
         return f"NOT FINISHED: {came} when the {self.seconds:g} s were over. {so_far}. Run it for longer"
 
     def _wait(self) -> str:
-        end = self.wait_from_s + self.longest_wait_s
+        start, end = self.wait_from_s, self.wait_from_s + self.longest_wait_s
         text = f"longest wait for the next one: {self.longest_wait_s:.2f} s"
         if self.longest_wait_s < JAM:
             return text
-        return f"STUCK FOR A WHILE: {text}, from {self.wait_from_s:.1f} to {end:.1f} s. Then it cleared by itself"
+        return f"STUCK FOR A WHILE: {text}, from {start:.1f} to {end:.1f} s. Then it cleared by itself"
 
 
 def count(run: Run) -> Count:
@@ -266,10 +266,8 @@ def count(run: Run) -> Count:
     if run.scene.exit is None or run.scene.feel is None:
         raise ValueError("the scene needs an exit=Frame(...) for its pieces to leave by")
     end = float(run.times[-1])
-    due = np.array([p.when for p in run.scene.pieces]) <= end
-    came = np.where(
-        due, np.maximum([p.when for p in run.scene.pieces], 0), np.inf
-    )  # when each wanted to start
+    came = np.array([p.when for p in run.scene.pieces])  # when each wanted to start
+    due = came <= end
     times = np.sort(run.left[np.isfinite(run.left)])
     left = due & np.isnan(run.left)
     left[list(run.lost)] = False
@@ -295,25 +293,22 @@ def count(run: Run) -> Count:
 
 
 def _feeder_set_pace(run: Run) -> bool:
-    """Whether every piece that arrived one by one left its place as soon as the first one did.
+    """Whether the pieces came out as fast as they were let go one by one, and never had to queue.
 
-    The first one had an empty mechanism before it. If the others had queued back to the start, they would
-    have had to wait there for longer.
+    The first one had an empty mechanism before it. If a queue had reached the start, the later ones would
+    have had to wait there for longer. If one had grown inside, they would have come out more slowly.
     """
-    places: dict[int, list[int]] = {}
-    for i, piece in enumerate(run.scene.pieces):
-        same = (k for k in places if math.dist(run.scene.pieces[k].at, piece.at) < _across(piece.part) / 2)
+    pieces, places = run.scene.pieces, dict[int, list[int]]()
+    for i, piece in enumerate(pieces):
+        same = (k for k in places if math.dist(pieces[k].at, piece.at) < _across(piece.part) / 2)
         places.setdefault(next(same, i), []).append(i)
-    found = False
-    for own in places.values():
-        when = [max(run.scene.pieces[i].when, run.released[k]) for k, i in pairwise(own)]
-        held = [float(run.released[i]) - w for i, w in zip(own[1:], when, strict=True)]
-        if len(own) < FEW:
-            continue
-        if any(not h <= 1.2 * held[0] + 0.01 for h in held):  # a piece that never started gives NaN
-            return False
-        found = True
-    return found
+    fed = [np.array(own) for own in places.values() if len(own) >= FEW]
+    for own in fed:
+        out, there = run.released[own], np.array([pieces[i].when for i in own])
+        held = out[1:] - np.maximum(out[:-1], there[1:])
+        if not (held <= 1.2 * held[0] + 0.01).all() or not np.ptp(run.left[own]) <= 1.1 * np.ptp(out):
+            return False  # also when a time is NaN, for a piece that never started or never came out
+    return bool(fed)
 
 
 def _across(part: Part) -> float:
