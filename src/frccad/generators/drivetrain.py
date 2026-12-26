@@ -539,6 +539,7 @@ def _bumper_screw(unit: Assembly, rails: dict[str, Node], bumper: Node, name: st
     assert isinstance(tube, RectTube)
     x, y, off = (unit.locate(rail) @ tube.interface("right").frame).inverse().point(mouth.origin)
     sleeve = spacer(tube.width - tube.wall, BOLT)
+    sleeve.name = f"Bumper screw sleeve, {to_inch(tube.width - tube.wall):.4g} in long"
     washer = Washer(thread=BOLT)
     held = bumper.item.interface(name).spec
     assert isinstance(held, HolePattern)

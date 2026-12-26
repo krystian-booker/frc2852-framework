@@ -10,9 +10,9 @@
 Each returns an assembly that stands on z=0 and exposes its screw holes. What the sensor sees is a ``Zone``
 called ``sensing``. The check ``electrical.beams`` reports any robot part inside it.
 
-The screws that hold a sensor to its mount are not added, because the thickness of many sensors' ears is
-unknown (see screw_seat_height in the catalog). Neither is the M3 screw that closes a beam-break clamp. The
-holes for them are there.
+``electronics.fasten_devices(eye)`` adds the screws that hold a sensor to its bracket, when the catalog knows
+how thick the sensor's ears are (``screw_seat_height``). The M3 screw that closes a beam-break clamp is not
+added. The hole for it is there.
 """
 
 from __future__ import annotations

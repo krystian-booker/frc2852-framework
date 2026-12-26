@@ -1,0 +1,247 @@
+"""Demonstration D: a complete swerve drivetrain, with bumpers, battery, control system and its main wires.
+
+- **Power panel**, one plate on top of the frame: the SB50 battery plug and the main breaker in line beside
+  the battery, and the power distribution hub behind it.
+- **Belly pan**, right side: Systemcore.
+- **Mast**, on the front crossmember: the radio, away from the motors, and the robot signal light.
+
+The panel puts the plug, breaker and hub level with the tops of the crossmembers, so the wires run straight
+over them, and it can be wired on a bench before it goes in. Nothing is above the battery: pull the plug, take
+its leads off, open the strap and lift.
+
+Not drawn: CAN wires, the wires of the CANcoders, the fuses, and the cloth of the bumpers. Each motor's power
+lead is drawn as far as the hub, and the notes say which ones need an extension.
+
+All positions here are in inches on the robot: +X forward, +Y left, Z up from the floor.
+"""
+
+from dataclasses import replace
+from typing import Literal
+
+from frccad.catalog.registry import component
+from frccad.core.assembly import Node, Ref
+from frccad.core.frames import Frame, Vec3
+from frccad.design import Design
+from frccad.generators.bumpers import BumperRules
+from frccad.generators.drivetrain import SwerveDrivetrain, swerve_drivetrain
+from frccad.generators.electronics import Spot, cable, electronics_plate, fasten_devices, radio_mast
+from frccad.generators.fastening import fasten, rivet
+from frccad.parts.electrical import PDH, BatteryConnector, MainBreaker, Systemcore, Wire
+from frccad.parts.stock import RectTube
+from frccad.rules import load_season
+from frccad.rules.robot import Circuit
+from frccad.units import inch, to_inch
+
+SMALLEST = (27.0, 27.5)  # length and width that this layout fits in
+HUB_Y = -1.1  # middle of the hub: off centre, so that its battery cables have room to turn into it
+BREAKER = (-2.45, 5.42)
+PLUG = (2.64, 4.55)
+SYSTEMCORE = (-0.6, -8.2)
+MAST_Y = -5.5
+MAIN_Y = (5.36, 5.95)  # where the negative and the positive battery cable turn into the hub
+CONTACT = 0.345  # from the middle of an SB50 to each contact: a quarter of its width (estimated)
+CAPTIVE = 450.0  # mm of power wire that comes on a SPARK Flex: power_wire in the catalog, from REV
+PLUG_TOP = 5.5  # mm from a Systemcore socket to the top of its rim. How far a plug stands above is unknown
+TERMINAL = 7.5  # mm from the middle of the hub's battery input to each terminal: they are 15 mm apart
+
+
+def design(
+    length: float = inch(27.5),
+    width: float = inch(27.5),
+    ratio: str = "L2",
+    motor: Literal["rev.neo-vortex"] = "rev.neo-vortex",
+    season: int = 2027,
+) -> Design:
+    """A swerve base that is ready to wire. Length runs front to back, width side to side, without bumpers.
+
+    Until a season's manual is out, its bumpers are planning estimates and the boards are marked DO NOT CUT.
+    """
+    if length < inch(SMALLEST[0]) - 0.01 or width < inch(SMALLEST[1]) - 0.01:
+        raise ValueError(
+            f"this layout needs a frame at least {SMALLEST[0]} in long and {SMALLEST[1]} in wide, not "
+            f"{to_inch(length):g} x {to_inch(width):g} in: the hub and its battery cables have to fit "
+            "between the modules"
+        )
+    rules = BumperRules.from_season(load_season(season), allow_estimates=True)
+    base = swerve_drivetrain(length=length, width=width, ratio=ratio, motor=motor, bumper_rules=rules)
+    base.name = "demonstration drivetrain"
+    front, back = (to_inch(base.interface(f"crossmember_{n}_top").frame.origin[0]) for n in ("front", "back"))
+
+    panel = _power_panel(base, front, back)
+    brain = _systemcore(base)
+    rail = base.nodes["crossmember_front"]
+    assert isinstance(rail.item, RectTube)
+    # The radio starts 12 in above the modules, which are the nearest things in front of it.
+    radio_mast(base, rail, at=rail.item.length / 2 - inch(MAST_Y), radio_from=inch(14.6), front="+X")
+
+    _battery_cables(base, panel, back)
+    _motor_leads(base, panel, front, back)
+    _small_wires(base, panel, brain, front)
+    circuits = [
+        *base.circuits(),
+        Circuit(feeds={"systemcore": []}, breaker_a=10, wire_awg=18),
+        Circuit(feeds={"mast_radio": []}, breaker_a=10, wire_awg=18),
+        Circuit(feeds={f"{c}/encoder": [] for c in ("fl", "fr", "bl", "br")}, breaker_a=10, wire_awg=18),
+    ]
+    return Design(base, season=season, circuits=circuits)
+
+
+def _at(x: float, y: float, z: float) -> Vec3:
+    return inch(x), inch(y), inch(z)
+
+
+def _where(base: SwerveDrivetrain, ref: Ref) -> Vec3:
+    """Where a port is on the robot, in inches."""
+    x, y, z = (base.locate(ref.node) @ ref.frame).origin
+    return to_inch(x), to_inch(y), to_inch(z)
+
+
+# What holds the devices -----------------------------------------------------------------------------------
+
+
+def _power_panel(base: SwerveDrivetrain, front: float, back: float) -> Node:
+    """One plate on top of the frame that carries the plug, the breaker and the hub.
+
+    It is an L. The long leg lies across both crossmembers, beside the battery. The hub is between the back
+    crossmember and the back rail. The corners are cut away over a bumper screw and beside a module.
+    """
+    x, rail = back - 3.2, to_inch(-base.length / 2)
+    west, east, near, far = rail + 0.06, front + 0.52, back + 0.52, x - 2.6
+    outline = [
+        (far, HUB_Y - 4.85), (back - 0.7, HUB_Y - 4.85), (back - 0.7, -6.35), (near, -6.35), (near, 3.75),
+        (east, 3.75), (east, 6.75), (back - 0.52, 6.75), (back - 0.52, 4.1), (west, 4.1), (west, -4.4),
+        (far, -4.4),
+    ]  # fmt: skip
+    plate = electronics_plate(
+        {
+            "pdh": Spot(PDH(), inch(x), inch(HUB_Y), turn=-90),
+            "breaker": Spot(MainBreaker(), inch(BREAKER[0]), inch(BREAKER[1]), turn=180),
+            "plug": Spot(BatteryConnector(mated=True), inch(PLUG[0]), inch(PLUG[1])),
+        },
+        outline=[(inch(a), inch(b)) for a, b in outline],
+        name="power panel",
+    )
+    fasten_devices(plate)
+    node = base.add(plate, "power", at=Frame.at(z=base.interface("front_top").frame.origin[2]))
+    rivets = {
+        "back_rail": [(rail + 0.62, y) for y in (-3.9, -0.1, 3.6)],
+        "crossmember_back": [(back, y) for y in (-5.8, 3.6, 6.25)],  # clear of the hub's wires
+        "crossmember_front": [(front, y) for y in (5.6, 6.25)],
+    }
+    for name, places in rivets.items():
+        points = [(inch(a), inch(b)) for a, b in places]
+        rivet(base, node["top"], [base.nodes[name]], points=points, name=f"power_{name}")
+    return node
+
+
+def _systemcore(base: SwerveDrivetrain) -> Node:
+    """Flat on the belly pan, with its sockets up and its nuts under the robot."""
+    node, pan = base.add(Systemcore(), "systemcore"), base.nodes["pan"]
+    base.mount(node["mount"], pan["top"].shifted(inch(SYSTEMCORE[0]), inch(SYSTEMCORE[1])))
+    fasten(base, node["mount"], [pan], head_on=node)
+    return node
+
+
+# Wires ----------------------------------------------------------------------------------------------------
+
+
+def _battery_cables(base: SwerveDrivetrain, panel: Node, back: float) -> None:
+    """6 AWG from the battery to its plug, through the breaker, and to the hub."""
+    pair = panel["plug_cable"]
+    positive, negative = pair.shifted(x=inch(CONTACT)), pair.shifted(x=-inch(CONTACT))
+    cable(base, positive, panel["breaker_battery_stud"], gauge_awg=6, straight=10, name="plug_to_breaker")
+
+    terminals = [panel["pdh_battery_input"].shifted(x=s * TERMINAL) for s in (1, -1)]
+    outer, inner = sorted(terminals, key=lambda r: _where(base, r)[0])
+    (x_plus, _, z), (x_minus, _, _) = _where(base, outer), _where(base, inner)
+    minus, plus = MAIN_Y
+    cable(
+        base, panel["breaker_load_stud"], outer, gauge_awg=6, straight=inch(0.45), name="breaker_to_hub",
+        via=[_at(back - 1.2, plus, z), _at(x_plus, plus, z), _at(x_plus, plus - 1.95, z)],
+    )  # fmt: skip
+    y = _where(base, negative)[1]
+    past = _where(base, panel["breaker_load_stud"])[0] - 0.3  # beyond the end of the breaker
+    cable(
+        base, negative, inner, gauge_awg=6, name="negative_to_hub",
+        via=[_at(past, y, z), _at(back - 1.2, minus, z), _at(x_minus, minus, z)],
+    )  # fmt: skip
+
+    # The battery's own two leads come off with its half of the plug. They loop up and over to its terminals.
+    size, high = component("anderson.sb50").get("mated_length"), 10.6
+    for name, side in (("positive", 1), ("negative", -1)):
+        far = replace(pair, local=Frame.at(side * inch(CONTACT), 0, -size).flipped())
+        lug = base.nodes["battery"]["terminals"].shifted(inch(2.6), side * inch(0.9))
+        x, y, low = _where(base, far)
+        out = x + 1.95  # one bend beyond the plug
+        cable(
+            base, far, lug, gauge_awg=6, name=f"battery_{name}", tags={"battery_lead", "removable"},
+            via=[_at(out, y, low), _at(out, y, high), _at(2.6, side * 0.9, high)],
+        )  # fmt: skip
+
+
+def _channel(base: SwerveDrivetrain, panel: Node, side: str, y: float) -> Ref:
+    """A place on one long side of the hub, at this Y on the robot."""
+    zone = panel[f"pdh_wires_{side}"]
+    return zone.shifted(x=inch(_where(base, zone)[1] - y))
+
+
+def _motor_leads(base: SwerveDrivetrain, panel: Node, front: float, back: float) -> None:
+    """A red and black pair of 12 AWG from every SPARK Flex to its own channel of the hub."""
+    level = _where(base, _channel(base, panel, "left", 0))[2]
+    ahead, over = front + 0.95, back + 0.38  # in front of one crossmember, and on top of the other
+    behind = back - 3.2 - 2.22 - 1.0  # between the hub and the back rail
+    routes: dict[str, tuple[str, float, list[tuple[float, float, float]]]] = {
+        # lead: (side of the hub, Y of its channel, the way there)
+        "fl_drive": ("left", 2.2, [(10.7, 2.2, 4.3)]),
+        "fl_steer": ("left", 2.55, [(ahead, 9.6, 4.1), (ahead, 2.55, 4.3)]),
+        "fr_steer": ("left", -2.2, [(10.7, -2.2, 4.3)]),
+        "fr_drive": ("left", -2.55, [(ahead, -9.6, 4.1), (ahead, -2.55, 4.3)]),
+        "bl_drive": ("left", 2.9, [(over, 9.6, 4.1), (over, 6.4, 5), (over, 4, 5), (over, 2.9, level)]),
+        "br_steer": ("left", -4.6, [(over, -9.6, 4.1), (over, -6.3, 4.1), (over, -4.6, level)]),
+        "bl_steer": ("right", 2.5, [(behind, 4.2, 4.4), (behind, 2.5, level)]),
+        "br_drive": ("right", -3.2, [(behind, -4.9, 4.4), (behind, -3.2, level)]),
+    }
+    short = []
+    for name, (side, y, way) in routes.items():
+        corner, _, job = name.partition("_")
+        node = cable(
+            base, base.nodes[corner][f"{job}_leads"], _channel(base, panel, side, y), gauge_awg=12,
+            conductors=2, straight=inch(0.75), via=[_at(*p) for p in way], name=f"{name}_power",
+        )  # fmt: skip
+        assert isinstance(node.item, Wire)
+        if node.item.length() > CAPTIVE:
+            short.append(f"{name} ({to_inch(node.item.length() - CAPTIVE):.0f} in)")
+    if short:
+        base.notes.append(
+            f"The SPARK Flex comes with {to_inch(CAPTIVE):.0f} in of power wire. These do not reach the hub, "
+            f"so join on 12 AWG wire with proper connectors, at least as long as shown: {', '.join(short)}."
+        )
+
+
+def _small_wires(base: SwerveDrivetrain, panel: Node, brain: Node, front: float) -> None:
+    """Power for Systemcore and the radio, and the signal light's wire. The mast's go up beside it."""
+    to_brain, to_radio = _channel(base, panel, "left", -4.0), _channel(base, panel, "left", -3.4)
+    level = _where(base, to_brain)[2]
+    socket, light = (brain[n].shifted(z=PLUG_TOP) for n in ("power_bridge", "rsl"))
+    x, y, _ = _where(base, socket)
+    cable(
+        base, socket, to_brain, gauge_awg=18, conductors=2, straight=inch(0.9),
+        via=[_at(x, y, level), _at(x - 1.3, -4.0, level)], name="systemcore_power",
+    )  # fmt: skip
+    radio = base.nodes["mast_radio"]["ports_end_b"].shifted(x=12)
+    x, _, z = _where(base, radio)
+    beside = MAST_Y + 1.4
+    cable(
+        base, radio, to_radio, gauge_awg=18, conductors=2, name="radio_power",
+        via=[
+            _at(x, beside, z - 2), _at(front, beside, z - 3), _at(front, beside, 6),
+            _at(front - 1.2, -3.4, level),
+        ],
+    )  # fmt: skip
+    lamp = base.nodes["mast_light"]["behind"]
+    x, y, _ = _where(base, light)
+    lx, ly, _ = _where(base, lamp)
+    cable(
+        base, light, lamp.shifted(z=inch(1.0)), gauge_awg=22, conductors=2,
+        straight=inch(0.9), via=[_at(x, y, 5), _at(lx, ly, 7)], name="signal_light_wire",
+    )  # fmt: skip

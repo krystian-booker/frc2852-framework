@@ -1,40 +1,64 @@
-"""Printed trays and cradles for the control system.
+"""Trays, plates and cradles for the control system, and the cables between the devices.
 
-    from frccad.generators.electronics import Spot, cradle, electronics_tray
-    from frccad.parts.electrical import Radio, Systemcore, device
+    from frccad.generators.electronics import (
+        Spot, cable, cradle, electronics_plate, electronics_tray, fasten_devices,
+    )
+    from frccad.parts.electrical import MainBreaker, PDH, Radio, Systemcore, device
+    from frccad.units import inch
 
     tray = electronics_tray(
         {"systemcore": Spot(Systemcore(), 0, 45), "power": Spot(device("rev.mini-power-module"), 0, -30)},
         size=(170, 180),
     )
-    robot.mount(robot.add(tray, "brain")["mount"], pan["top"])
+    fasten_devices(tray)
+    brain = robot.add(tray, "brain")
+    robot.mount(brain["mount"], pan["top"])
     radio = cradle(Radio())                       # for a part without screw holes: held with two cable ties
 
-A device with screw holes stands on posts. Its screws go down into nuts in hexagonal pockets, which are open
-at the underside, so fit the nuts before the tray goes on the robot. A device without holes lies between two
-lips, and cable ties run through slots and a groove under the tray, in line with the device's own notches. The
-tray itself is held by ``mount``:
+    shelf = electronics_plate({"pdh": Spot(PDH(), 100, 0), "breaker": Spot(MainBreaker(), -170, -5)},
+                              size=(440, 130))
+    fasten_devices(shelf)
+    power = robot.add(shelf, "power", at=Frame.at(0, 300))
+    cable(robot, power["breaker_load_stud"], power["pdh_battery_input"].shifted(7.5), gauge_awg=6,
+          name="main_positive")
+
+**Holding devices.** On a printed tray a device with screw holes stands on posts, and its screws go down into
+nuts in hexagonal pockets. The pockets are open at the underside, so fit the devices before the tray goes on
+the robot. On a plate the screws go right through to nuts underneath, so a plate needs free space under it:
+put it across two rails. A device without holes lies between two lips, and cable ties run through slots and a
+groove under the tray, in line with the device's own notches. The tray itself is held by ``mount``:
 ``fasten(robot, tray["mount"], [pan])``.
 
-Device screws are not added. Their length depends on how thick the device is under its screw heads: see
-screw_seat_height on its mount in the catalog, and measure it when it is unknown.
+:func:`fasten_devices` adds the screws and nuts when the catalog says how thick the device is under their
+heads (``screw_seat_height``). When it does not, the notes name the device, and it has no screws until someone
+measures it.
+
+**Names.** Both results expose what each device has, as ``<device>_<interface>``: ``pdh_battery_input``.
+
+**Cables.** :func:`cable` leaves each connector straight, bends no tighter than the wire allows, and says
+which corner to move when there is no room. It does not find the way by itself: ``via`` is yours.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from frccad.core.assembly import Assembly
-from frccad.core.frames import Frame
-from frccad.core.interfaces import Face, Hole, HolePattern, Interface
+from frccad.core.assembly import Assembly, Node, Ref
+from frccad.core.frames import Frame, Vec3
+from frccad.core.interfaces import Face, Hole, HolePattern, Interface, Zone
 from frccad.core.part import LOD, Part
+from frccad.generators.fastening import fasten, screw_seat
+from frccad.generators.structure import gusset_joint
 from frccad.parts.battery import PrintedPart
 from frccad.parts.bought import BoughtPart
-from frccad.parts.electrical import tie_notches
-from frccad.parts.fasteners import Nut, thread
+from frccad.parts.electrical import Radio, SignalLight, Wire, tie_notches
+from frccad.parts.fasteners import Nut, Screw, thread
+from frccad.parts.spacers import printed_slip
+from frccad.parts.stock import Plate, RectTube
+from frccad.units import inch, to_inch
 
 if TYPE_CHECKING:
     from build123d.topology import Compound, Solid
@@ -43,6 +67,8 @@ if TYPE_CHECKING:
 
 POST_WALL = 3.0  # mm of plastic round each hole or nut
 NUT_ROOM = 0.3  # mm across flats, so that a nut presses in by hand
+LEAST_PLASTIC = 3.0  # mm of post between a device and its nut
+TIP_ROOM = 0.5  # mm between the tip of a device's screw and whatever the tray stands on
 TIE = (6.0, 2.5)  # mm: slot for the common 4.8 mm cable tie
 LIP = (3.0, 6.0)  # mm: thickness and height
 
@@ -69,8 +95,10 @@ class Seat:
     holes: tuple[tuple[float, float], ...] = ()
     hole: float = 0.0
     fastener: str | None = None
-    nut: tuple[float, float] | None = None  # across flats, height
+    nut: tuple[float, float] | None = None  # across flats, and depth of the pocket
     ties: tuple[float, ...] = ()  # X of each cable tie, for a device without holes
+    height: float = 0.0  # of the posts, from the tray's underside
+    screw: float | None = None  # length, or None when nobody knows how thick the device is there
 
     @property
     def post(self) -> float:
@@ -88,22 +116,51 @@ class Seat:
 _CORNERS = ((-1, -1), (1, -1), (1, 1), (-1, 1))
 
 
-def seat_for(name: str, spot: Spot) -> Seat:
-    """Work out posts, nuts or cable ties from the device's ``mount`` interface."""
+def seat_for(name: str, spot: Spot, height: float = 12.0) -> Seat:
+    """Work out posts, nuts or cable ties from the device's ``mount`` interface.
+
+    ``height`` is the least height of the posts. They become taller when a listed screw needs it.
+    """
     lo, hi = spot.device.bounds()
     size = (hi[0] - lo[0], hi[1] - lo[1])
     if max(abs(lo[0] + hi[0]), abs(lo[1] + hi[1])) > 5:
         size = (2 * max(-lo[0], hi[0]), 2 * max(-lo[1], hi[1]))  # off centre: keep the whole of it
     mount = spot.device.interface("mount").spec
-    if isinstance(mount, HolePattern):
-        fastener = mount.hole.for_fastener
-        nut = Nut(thread=fastener) if fastener else None
-        return Seat(
-            name, spot.x, spot.y, spot.turn, size, tuple((x, -y) for x, y in mount.points),
-            mount.hole.diameter, fastener, (nut.across_flats + NUT_ROOM, nut.height + 0.5) if nut else None,
-        )  # fmt: skip
-    ties = _notches(spot.device) or (-size[0] / 4, size[0] / 4)
-    return Seat(name, spot.x, spot.y, spot.turn, size, ties=ties)
+    if not isinstance(mount, HolePattern):
+        ties = _notches(spot.device) or (-size[0] / 4, size[0] / 4)
+        return Seat(name, spot.x, spot.y, spot.turn, size, ties=ties)
+    fastener, points = mount.hole.for_fastener, tuple((x, -y) for x, y in mount.points)
+    seat = Seat(name, spot.x, spot.y, spot.turn, size, points, mount.hole.diameter, fastener, height=height)
+    if fastener is None:
+        return seat
+    nut, ear = Nut(thread=fastener), _ear(spot.device)
+    wide = nut.across_flats + NUT_ROOM
+    if ear is None:
+        return replace(seat, nut=(wide, nut.height + 0.5))
+    length, tall, pocket = _screw_and_pocket(ear, nut, height)
+    return replace(seat, nut=(wide, pocket), height=tall, screw=length)
+
+
+def _ear(device: Part) -> float | None:
+    """How high the screw heads rest above the device's base, or None when nobody has measured it."""
+    seat = screw_seat(device)
+    return None if seat is None else seat.value
+
+
+def _screw_and_pocket(ear: float, nut: Nut, height: float) -> tuple[float, float, float]:
+    """(screw length, post height, depth of the nut's pocket) for a device whose ears are ``ear`` thick.
+
+    The longest listed screw that fits in the post is best, because then the whole post is squeezed and not
+    pulled apart between its layers. When none fits, the post grows to suit the shortest that reaches.
+    """
+    past = nut.height + 1.5 * nut.info.pitch  # the nut, and the threads that come out of it
+    listed = [v for v in Screw.lengths(nut.thread, "socket") if v - ear - past >= LEAST_PLASTIC]
+    if not listed:
+        raise ValueError(f"no listed {nut.thread} screw is long enough for a device {ear:.1f} mm thick")
+    fits = [v for v in listed if v - ear + TIP_ROOM <= height]
+    length = max(fits) if fits else min(listed)
+    tall = max(height, round(length - ear + TIP_ROOM, 1))
+    return length, tall, tall - (length - ear - past)
 
 
 def _notches(device: Part) -> tuple[float, ...]:
@@ -119,12 +176,12 @@ class ElectronicsTray(PrintedPart):
     screws: tuple[tuple[float, float], ...]
     screw: str = "10-32"
     thickness: float = 4.0
-    lift: float = 8.0  # post height, which leaves room for wires under a device
+    lift: float = 8.0  # least height of the posts, which leaves room for wires under a device
 
     def __post_init__(self) -> None:
         self.color = self.color or "#4a90a4"
         for seat in self.seats:
-            if seat.nut and self.thickness + self.lift < seat.nut[1] + 3:
+            if seat.nut and seat.height < seat.nut[1] + LEAST_PLASTIC - 1e-6:
                 raise ValueError(f"the posts for {seat.name} are too short to hold a nut; raise lift")
 
     def interfaces(self) -> Mapping[str, Interface]:
@@ -138,7 +195,7 @@ class ElectronicsTray(PrintedPart):
             "top": Interface("top", Frame.at(z=self.thickness), Face(*self.size)),
         }
         for s in self.seats:
-            up = self.thickness + (self.lift if s.holes else 0.0)
+            up = s.height if s.holes else self.thickness
             spec = HolePattern(s.holes, Hole(s.hole, for_fastener=s.fastener)) if s.holes else Face(*s.size)
             out[f"seat_{s.name}"] = Interface(
                 f"seat_{s.name}", Frame.at(s.x, s.y, up).turned(s.turn), spec,
@@ -149,14 +206,14 @@ class ElectronicsTray(PrintedPart):
     def build(self, lod: LOD) -> Body:
         from build123d import Box, Cylinder, Pos, RegularPolygon, Rot, extrude
 
-        t, top = self.thickness, self.thickness + self.lift
+        t = self.thickness
         body: Any = Pos(0, 0, t / 2) * Box(*self.size, t)
         cuts, posts = [], []
         for s in self.seats:
             at = Pos(s.x, s.y, 0) * Rot(0, 0, s.turn)
             for x, y in s.holes:
-                posts.append(at * Pos(x, y, top / 2) * Cylinder(s.post / 2, top))
-                cuts.append(at * Pos(x, y, top / 2) * Cylinder(s.hole / 2, top + 2))
+                posts.append(at * Pos(x, y, s.height / 2) * Cylinder(s.post / 2, s.height))
+                cuts.append(at * Pos(x, y, s.height / 2) * Cylinder(s.hole / 2, s.height + 2))
                 if s.nut:
                     flat = RegularPolygon(s.nut[0] / 2, 6, major_radius=False)
                     cuts.append(at * Pos(x, y, -1) * extrude(flat, s.nut[1] + 1))
@@ -193,10 +250,11 @@ def electronics_tray(
 ) -> Assembly:
     """A printed tray carrying ``devices``, centred on its own origin with its underside at z=0.
 
-    ``screws`` are the holes that hold the tray down; the default is one 8 mm in from each corner. Raises
-    ``ValueError`` when two devices overlap or one hangs over the edge.
+    ``screws`` are the holes that hold the tray down; the default is one 8 mm in from each corner. ``lift`` is
+    the least height of the posts above the plate. Raises ``ValueError`` when two devices overlap or one hangs
+    over the edge.
     """
-    seats = tuple(seat_for(n, spot) for n, spot in devices.items())
+    seats = tuple(seat_for(n, spot, thickness + lift) for n, spot in devices.items())
     half = (size[0] / 2, size[1] / 2)
     if screws is None:
         screws = [(sx * (half[0] - 8), sy * (half[1] - 8)) for sx, sy in _CORNERS]
@@ -210,14 +268,7 @@ def electronics_tray(
         "tray", at=Frame.identity(),
     )  # fmt: skip
     for n, spot in devices.items():
-        node = unit.add(spot.device, n)
-        unit.mount(node["mount"], tray[f"seat_{n}"])
-        if getattr(spot.device, "provisional", False):
-            unit.notes.append(
-                f"{spot.device.description} is provisional: check it before printing this tray."
-            )
-        if guesses := getattr(spot.device, "guesses", list)():
-            unit.notes.append(f"{spot.device.description}: not in the catalog: {'; '.join(guesses)}.")
+        _add_device(unit, n, spot.device, tray[f"seat_{n}"])
     for seat in seats:
         if seat.ties and not _notches(devices[seat.name].device):
             unit.notes.append(
@@ -227,6 +278,284 @@ def electronics_tray(
     unit.expose("mount", tray["mount"])
     unit.expose("top", tray["top"])
     return unit
+
+
+def _add_device(unit: Assembly, name: str, device: Part, seat: Ref) -> Node:
+    """Place a device, offer its interfaces to the outside, and note what is not known about it."""
+    node = unit.add(device, name)
+    unit.mount(node["mount"], seat)
+    for inner in device.interfaces():
+        unit.expose(f"{name}_{inner}", node[inner])
+    if getattr(device, "provisional", False):
+        unit.notes.append(f"{device.description} is provisional: check it before making what holds it.")
+    if guesses := getattr(device, "guesses", list)():
+        unit.notes.append(f"{device.description}: not in the catalog: {'; '.join(guesses)}.")
+    return node
+
+
+def fasten_devices(unit: Assembly) -> list[str]:
+    """Add the screws and nuts that hold the devices of a tray, plate or bracket, and return their names.
+
+    Works on what :func:`electronics_tray`, :func:`electronics_plate` and
+    :func:`~frccad.generators.sensor_mounts.sensor_bracket` make, before you add it to the robot. A device
+    gets screws only when the catalog has its ``screw_seat_height``. The notes name the ones that do not.
+    """
+    done = []
+    for join in list(unit.joins):
+        node, holder = join.moving.node, join.fixed.node
+        device = node.item
+        if join.moving.name != "mount" or not isinstance(device, BoughtPart):
+            continue
+        spec = device.interface("mount").spec
+        if not isinstance(spec, HolePattern):
+            continue  # cable ties hold it
+        if spec.hole.for_fastener is None:
+            unit.notes.append(f"{device.description}: its maker names no screw for its holes. Choose one.")
+        elif _ear(device) is None:
+            unit.notes.append(
+                f"{device.description}: its screws are missing, because nobody has recorded how thick it is "
+                "under their heads. Measure from its base to where a head rests, and add screw_seat_height "
+                "to its mount in the catalog. The screws then appear."
+            )
+        else:
+            tray = holder.item
+            seats = tray.seats if isinstance(tray, ElectronicsTray) else ()
+            length = next((s.screw for s in seats if s.name == node.name), None)
+            fasten(
+                unit, node["mount"], [holder], head_on=node, name=node.name, length=length,
+                washers="none" if seats else "auto",  # the nut is in a pocket, and the head on a metal ear
+            )  # fmt: skip
+            done.append(node.name)
+    return done
+
+
+def electronics_plate(
+    devices: Mapping[str, Spot],
+    *,
+    size: tuple[float, float] | None = None,
+    outline: Sequence[tuple[float, float]] | None = None,
+    thickness: float = inch(0.125),
+    material: str = "polycarbonate",
+    name: str = "electronics plate",
+) -> Assembly:
+    """A flat plate, cut by hand, that carries ``devices`` on its top face.
+
+    Give ``size`` for a rectangle round the origin, or ``outline`` for any other shape. The underside is at
+    z=0. Call :func:`fasten_devices`, put it across two rails and rivet it down through ``top``. The nuts need
+    free space under it.
+    """
+    unit = Assembly(name)
+    sheet = Plate(
+        thickness=thickness, size=size, outline=tuple(outline or ()), material=material,
+        name=name, color="#9fb6c3",
+    )  # fmt: skip
+    plate = unit.add(sheet, "plate", at=Frame.identity())
+    seats = {n: seat_for(n, spot) for n, spot in devices.items()}
+    taken = list(seats.values())
+    for i, one in enumerate(taken):
+        for two in taken[i + 1 :]:
+            if _overlap(one.corners(), two.corners()):
+                raise ValueError(f"{one.name} and {two.name} are in the same place on the plate; move one")
+    for n, spot in devices.items():
+        _add_device(unit, n, spot.device, plate["top"].shifted(spot.x, spot.y).turned(spot.turn))
+        if seats[n].ties:
+            unit.notes.append(f"{spot.device.description} has no screw holes: hold it down with cable ties.")
+    unit.expose("top", plate["top"])
+    unit.expose("bottom", plate["bottom"])
+    return unit
+
+
+# Cables ---------------------------------------------------------------------------------------------------
+
+
+def cable(
+    assembly: Assembly,
+    start: Ref,
+    end: Ref,
+    *,
+    gauge_awg: int,
+    via: Sequence[Vec3] = (),
+    conductors: int = 1,
+    straight: float | None = None,
+    name: str,
+    tags: set[str] | None = None,
+) -> Node:
+    """A cable between two connectors, through the points ``via`` in the assembly's coordinates.
+
+    ``start`` and ``end`` are ports, or places on one: ``pdh["wires_left"].shifted(40)``. The cable leaves
+    each of them square to its face for ``straight`` mm, or one bend radius when that is not given. A corner
+    that is too tight raises ``ValueError`` and names the point to move. ``conductors=2`` is a red and black
+    pair.
+    """
+    ends = [assembly.locate(r.node) @ r.frame for r in (start, end)]
+    probe = Wire(gauge_awg=gauge_awg, path=(ends[0].origin, ends[1].origin), conductors=conductors)
+    out = probe.radius_wanted if straight is None else straight
+    first, last = (f.point((0.0, 0.0, out)) for f in ends)
+    path = (ends[0].origin, first, *via, last, ends[1].origin)
+    wire = Wire(gauge_awg=gauge_awg, path=path, conductors=conductors)
+    for (x, y, z), turn, room in wire.corners():
+        if room < wire.radius_wanted - 1e-6:
+            raise ValueError(
+                f"{name}: the {turn:.0f} degree corner at ({to_inch(x):.2f}, {to_inch(y):.2f}, "
+                f"{to_inch(z):.2f}) in has room for a bend of {to_inch(room):.2f} in, and {gauge_awg} AWG "
+                f"needs {to_inch(wire.radius_wanted):.2f} in. Move that point of via, or its neighbour, "
+                "further away"
+            )
+    node = assembly.add(wire, name, at=Frame.identity(), tags=tags)
+    for mine, ref, frame in zip(("start", "end"), (start, end), ends, strict=True):
+        assembly.mount(node[mine], ref, contact="clear")
+        for zone in _wire_zones(ref):
+            place = (assembly.locate(ref.node) @ zone.frame).inverse().point(frame.origin)
+            assembly.mount(
+                node[mine], zone.shifted(*place), contact="clear", note="the space is for this wire"
+            )
+    return node
+
+
+def _wire_zones(ref: Ref) -> list[Ref]:
+    """The spaces the same device keeps free for its wires, on the side this port is on, without ``ref``."""
+    item = ref.node.item
+    if isinstance(item, Assembly):
+        inner = item.exposed[ref.name].node
+        names = [n for n, r in item.exposed.items() if r.node is inner]
+    else:
+        names = list(item.interfaces())
+    others = [Ref(ref.node, n) for n in names if n != ref.name]
+    return [
+        o
+        for o in others
+        if isinstance(o.interface.spec, Zone)
+        and "wire" in o.interface.spec.why
+        and math.sumprod(o.frame.z_axis, ref.frame.z_axis) > 0.99
+    ]
+
+
+# Signal light ---------------------------------------------------------------------------------------------
+
+
+@dataclass(eq=False, kw_only=True)
+class LightBracket(PrintedPart):
+    """A printed shelf that holds a robot signal light beside a post, with room for its terminals under it.
+
+    Its back lies on the plane x=0, against the post, and the light stands on top at z=0. Two 10-32 screws
+    hold it, at the height ``-drop``.
+    """
+
+    light: SignalLight
+    drop: float = 13.0
+    wall: float = 5.0
+    apart: float = 24.0  # between the two screws
+
+    def __post_init__(self) -> None:
+        self.color = self.color or "#4a90a4"
+
+    @property
+    def _body(self) -> tuple[float, float]:
+        """Width and depth of the room that the light needs under its panel."""
+        room = self.light.interface("behind").spec
+        assert isinstance(room, Zone)
+        return room.size[0], room.size[2]
+
+    @property
+    def reach(self) -> float:
+        """From the post to the middle of the light: clear of the screw heads and the washers under them."""
+        return self.wall + 8.0 + self._body[0] / 2
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        hole = Hole(thread("10-32").hole("close").diameter + printed_slip(), for_fastener="10-32")
+        panel = self.light.interface("mount").spec
+        assert isinstance(panel, HolePattern)
+        back = Frame.looking((0, 0, -self.drop), "-X", "+Y")
+        return {
+            "mount": Interface("mount", back, HolePattern(((-self.apart / 2, 0), (self.apart / 2, 0)), hole)),
+            "light": Interface("light", Frame.at(self.reach), panel),
+        }
+
+    def build(self, lod: LOD) -> Body:
+        from build123d import Box, Cylinder, Plane, Polygon, Pos, Rot, extrude
+
+        wide, deep = self._body
+        t, out, across = self.wall, self.reach + wide / 2 + 1, wide + 2 * self.wall + 2
+        low = max(deep, 2 * self.drop)
+        body: Any = Pos(t / 2, 0, -low / 2) * Box(t, across, low)
+        body += Pos(out / 2, 0, -t / 2) * Box(out, across, t)
+        rib = Plane.XZ * Polygon((0, 0), (out, 0), (0, -low), align=None)
+        body += [Pos(0, s * (across - t) / 2, 0) * extrude(rib, t / 2, both=True) for s in (-1, 1)]
+        table = self.interfaces()
+        hole, panel = table["mount"].spec, table["light"].spec
+        assert isinstance(hole, HolePattern)
+        assert isinstance(panel, HolePattern)
+        cuts = [Pos(self.reach, 0, -t / 2) * Cylinder(panel.hole.diameter / 2, t + 2)]
+        cuts += [
+            Pos(t / 2, y, -self.drop) * Rot(0, 90, 0) * Cylinder(hole.hole.diameter / 2, t + 2)
+            for y, _ in hole.points
+        ]
+        return body - cuts
+
+
+def radio_mast(
+    assembly: Assembly,
+    rail: Node,
+    *,
+    at: float,
+    radio_from: float,
+    front: str,
+    radio: Radio | None = None,
+    light: SignalLight | None = None,
+    name: str = "mast",
+) -> Node:
+    """A 2 x 1 tube standing on ``rail``, with the radio on its front and the signal light behind its top.
+
+    ``at`` is the distance along the rail, whose width must be 1 in. ``radio_from`` is how far above the rail
+    the radio starts: its maker wants 12 in of free space on every side but the back, where the tube's metal
+    carries its heat away. ``front`` is the way the radio looks, such as "+X". The power end is down. Adds the
+    nodes ``<name>``, ``<name>_radio``, ``<name>_light`` and what holds them. Two cable ties hold the radio.
+    """
+    radio, light = radio or Radio(), light or SignalLight()
+    size = radio.size()
+    bolts = 13.0  # mm from the top of the tube to the light's screws
+    top = radio_from + size[0] + 2 * bolts + 4
+    tube = RectTube(length=round(top, 1), width=inch(1), height=inch(2), wall=inch(0.0625), name=name)
+    mast = assembly.add(tube, name)
+    gusset_joint(assembly, rail, mast, at=at, face="top", turn=90)
+    ahead = Frame.looking((0, 0, 0), front).z_axis
+    faces = {f: (assembly.locate(mast) @ tube.faces()[f]).z_axis for f in ("left", "right", "top", "bottom")}
+    face = max(faces, key=lambda f: math.sumprod(faces[f], ahead))
+    back = {"left": "right", "right": "left", "top": "bottom", "bottom": "top"}[face]
+    if math.sumprod(faces[face], ahead) < 0.99 or face in {"top", "bottom"}:
+        raise ValueError(f"the wide sides of {name} look across its rail, so the front cannot be {front}")
+
+    box = assembly.add(radio, f"{name}_radio")
+    spot = mast[face].shifted(x=radio_from + size[0] / 2)
+    assembly.mount(box["mount"], spot, turn=0 if _points_down(assembly, spot) else 180)
+    bracket = assembly.add(LightBracket(light=light, drop=bolts, material="PETG"), f"{name}_light_bracket")
+    high = mast[back].shifted(x=tube.length - bolts)
+    assembly.mount(bracket["mount"], high, turn=_upright(assembly, bracket, high))
+    fasten(assembly, bracket["mount"], [mast], head_on=bracket, crush="sleeve")
+    lamp = assembly.add(light, f"{name}_light")
+    assembly.mount(lamp["mount"], bracket["light"])
+    assembly.mount(lamp["behind"], bracket["light"], contact="clear", note="the panel it is mounted in")
+    assembly.notes.append(
+        f"{radio.description}: hold it to the {name} with two cable ties round the tube, in its own notches. "
+        "Its lights must stay visible."
+    )
+    return mast
+
+
+def _points_down(assembly: Assembly, spot: Ref) -> bool:
+    """Whether a part mounted here without a turn has its +X end down."""
+    return (assembly.locate(spot.node) @ spot.frame).x_axis[2] < 0
+
+
+def _upright(assembly: Assembly, bracket: Node, spot: Ref) -> float:
+    """The turn that keeps the bracket's own Z axis up."""
+    face = assembly.locate(spot.node) @ spot.frame
+    mine = bracket.item.interface("mount").frame
+    for turn in (0.0, 90.0, 180.0, 270.0):
+        placed = face @ Frame.identity().turned(turn).flipped() @ mine.inverse()
+        if placed.z_axis[2] > 0.99:
+            return turn
+    raise ValueError("the light can only stand on a tube that is upright")
 
 
 def _refuse_clashes(
