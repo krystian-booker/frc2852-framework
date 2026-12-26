@@ -16,6 +16,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import numpy as np
 from numpy.typing import NDArray
@@ -441,13 +442,17 @@ def _joined_patterns(assembly: Assembly) -> dict[str, set[str]]:
     return out
 
 
+_found: WeakKeyDictionary[Context, list[tuple[Placed, list[WorldHole]]]] = WeakKeyDictionary()
+
+
 def _all_holes(ctx: Context) -> list[tuple[Placed, list[WorldHole]]]:
-    model, used = model_of(ctx), _joined_patterns(ctx.assembly)
-    out = []
-    for p in model.at("home"):
-        if p.part.origin is not Origin.REFERENCE and (holes := _holes_of(model, p, used.get(p.path, set()))):
-            out.append((p, holes))
-    return out
+    """Every hole of every part, at home. Worked out once and shared by the checks of one run."""
+    if ctx not in _found:
+        model, used = model_of(ctx), _joined_patterns(ctx.assembly)
+        parts = [p for p in model.at("home") if p.part.origin is not Origin.REFERENCE]
+        rows = [(p, _holes_of(model, p, used.get(p.path, set()))) for p in parts]
+        _found[ctx] = [(p, holes) for p, holes in rows if holes]
+    return _found[ctx]
 
 
 def _screw(hole: Hole) -> Thread | None:
@@ -523,6 +528,7 @@ def _match(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
     ],
 )
 def hole_alignment(ctx: Context) -> Iterator[Finding]:
+    yield from _hidden_holes(ctx)
     yield from _undersized(ctx)
     reported: dict[frozenset[str], list[Vec3]] = defaultdict(list)
     frames = _home_frames(ctx)
