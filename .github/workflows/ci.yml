@@ -1,6 +1,6 @@
 # NOT PROVEN: nobody has seen this run on GitHub yet. Tried on a Mac: the commands, Python 3.12 to 3.14, a
-# copy with the line ends that Git makes on Windows, and Windows' text encoding. Never tried: Linux, real
-# Windows, a browser without a graphics card, and whether the time limits suit GitHub's computers.
+# copy with the line ends that Git makes on Windows, Windows' text encoding, and Chrome without the graphics
+# card. Never tried: Linux, real Windows, and whether the time limits suit GitHub's computers.
 # After the first run, correct this note and the limits.
 name: CI
 on:
@@ -41,7 +41,7 @@ jobs:
           - {os: macos-latest, python: "3.13", tests: "not slow"}
           - {os: windows-latest, python: "3.13", tests: "not slow"}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90  # an estimate: the whole suite takes 72 minutes of processor time on a fast Mac
+    timeout-minutes: 120  # an estimate: the whole suite takes 72 minutes of processor time on a fast Mac
     env:
       UV_PYTHON: ${{ matrix.python }}
     steps:
