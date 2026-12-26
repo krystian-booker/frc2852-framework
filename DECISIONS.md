@@ -57,3 +57,12 @@ second browser download. A small supervisor process removes the browser even if 
 on an M5 Pro: 1.2 s for the first image, then 0.01 to 0.03 s each.
 
 *Revisit if* team laptops turn out not to have a Chromium-based browser.
+
+## 10. MIT licence, and public before Kickoff
+
+FRC rule R303 (2026 manual, marked evergreen) allows designs and software made before Kickoff only if their
+source files were public before Kickoff. The 2027 Kickoff is January 9, 2027 at noon Eastern. The team chose
+the MIT licence on 2026-12-25. Work added after Kickoff is not affected, but anything written before it must
+be in the public repository by then to be used on the robot.
+
+*Revisit when* the 2027 manual is released: check that R303 still says this.

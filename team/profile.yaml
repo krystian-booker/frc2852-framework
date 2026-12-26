@@ -6,7 +6,7 @@
 # `confirmed: false` marks an assumption. Reports list every assumption a design relied on.
 
 team: 2852
-revision: 1
+revision: 2
 
 processes:
   # can: yes | limited | no.  "limited" passes with a warning that shows the note.
@@ -72,9 +72,9 @@ fasteners:
   allowed: [10-32, 1/4-20, 8-32, 5/16-18, 3/8-16, M3, M4, M5, M6]
 
 motors:
-  # "NEO" is two motors that do not interchange. V1.1 has an 8 mm keyed shaft; 2.0 has a 15-tooth spline.
-  # Both are allowed until the team says which it owns.
-  allowed: [rev.neo-vortex, rev.neo-v1-1, rev.neo-2-0, rev.neo-550]
+  # The team's NEOs are V1.1 (8 mm keyed shaft), confirmed 2026-12-25. NEO 2.0 has a 15-tooth spline and does
+  # not interchange, so it stays off this list even though both are sold as "NEO".
+  allowed: [rev.neo-vortex, rev.neo-v1-1, rev.neo-550]
 controllers:
   allowed: [rev.spark-flex, rev.spark-max]
 drivetrain:

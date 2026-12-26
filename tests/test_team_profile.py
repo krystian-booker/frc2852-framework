@@ -9,7 +9,7 @@ from frccad.units import inch
 
 def test_profile_matches_the_brief() -> None:
     p = load_profile()
-    assert p.motors.allowed == ["rev.neo-vortex", "rev.neo-v1-1", "rev.neo-2-0", "rev.neo-550"]
+    assert p.motors.allowed == ["rev.neo-vortex", "rev.neo-v1-1", "rev.neo-550"]
     for process in ("cnc_mill", "cnc_router", "laser", "waterjet", "bend", "weld"):
         assert p.can(Process(process)).can == "no"
     for process in ("saw_straight", "drill", "lathe_turn", "tap", "print_3d"):

@@ -3,6 +3,8 @@ name = "frccad"
 version = "0.1.0"
 description = "Parametric CAD framework that lets AI agents and students design manufacturable FRC robots"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "src/frccad/viewer/static/vendor/three/LICENSE*"]
 requires-python = ">=3.12,<3.15"
 dependencies = [
     "build123d>=0.15.0,<0.16",
