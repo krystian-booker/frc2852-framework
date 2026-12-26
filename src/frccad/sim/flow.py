@@ -1,21 +1,18 @@
-"""How many pieces came out of a run, how fast, and what held up the others.
+"""How many pieces came out of a run, how fast, and where they needed the most time.
 
     from frccad.sim.flow import count
 
     found = count(simulate(scene, 6))
-    print(found)                      # JAMMED, STOPS AND STARTS, SLOW BUT STEADY or NOT CLEAR, if it is so
-    found.stops[0].touching           # what the first piece that stood still pressed on, in newtons
+    print(found)                      # starts with JAMMED or SLOW IN PLACES if it is so
+    found.places[0].steps[0].touching  # what the slowest piece touched at the slowest place, in newtons
 
-**Slow, stopping and jammed are three different faults**, and each needs another repair. The verdict comes
-from what each piece did on its way (:mod:`frccad.sim.journey`), and not from how long the exit had to wait:
-an exit can wait as long for a slow piece as for one that stood still far behind it.
+**One number for each piece and place**: the seconds that the piece needed there to get on by its own size,
+with its way free (:mod:`frccad.sim.journey`). It is the same number for a piece that stands still and for one
+between slow rollers, so they stand in one list. The next piece in the row cannot come sooner.
 
-* A piece **stood** when it did not get on for :data:`JAM` or longer although its way was free, and did not
-  catch up again. It is **slow** when it needed longer than that to get on by its own size.
-* The verdict is ``STOPS AND STARTS`` or ``SLOW BUT STEADY`` when only the one or the other cost time.
-  ``JAMMED`` is a stand that lasted to the end while nothing else got on.
-* ``NOT CLEAR`` is said when both cost time, when one piece stood to the end while others passed, or when
-  the exit waited for something that is neither. Then the text lists what it saw.
+* ``JAMMED``: a piece stood still to the end, and nothing else got on.
+* ``SLOW IN PLACES``: a piece needed :data:`~frccad.sim.journey.LONG` or more at some place.
+* Without a word, no piece did. The slowest place is given all the same.
 
 The newtons hold for the grip and squash that went in. With numbers that nobody measured, only the place and
 the order of the parts mean something.
@@ -25,95 +22,68 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from statistics import median_low
 
 import numpy as np
 
 from frccad.core.frames import Vec3
-from frccad.sim.journey import LOOK, TICK, Journey, across, journeys
+from frccad.sim.journey import AHEAD, ALIKE, LONG, SHOWN, TICK, Journey, Step, across, gone, journeys
 from frccad.sim.run import Lost, Run, spot
 from frccad.sim.scene import Measured
 
-JAM = 1.0  # s: to stand still longer, or to need longer for its own size, costs a piece time. Our choice
 SAME_MOMENT = 0.05  # s: pieces that come out this close together came side by side
 FEW = 5  # pieces: fewer than this say nothing about a rate
 AGAIN = 1.5  # a stand up to this many times as long as one that cleared at the same place may clear as well
-MOST = 3.0  # stops are still the verdict when they cost this many times as much as all the rest. Our choice
-SAME_PLACE = 75.0  # mm: two pieces that stood closer than this stood at the same place
-CREPT = 20.0  # mm: a piece that moved further than this while it "stood" crept on
+SAME_PLACE = 75.0  # mm: two pieces that were closer than this were at the same place
+CREEP, STILL = 0.2, 0.1  # of its size in a second: at the end, a piece that goes slower than the first got
+# nowhere. In a slow flow the limit is half of the usual speed, but never less than the second. Our choice
 LIGHT = 0.02  # of the hardest push on a piece: anything lighter only brushes it
-SHOWN = 3  # stops, lost pieces and things that a piece touches: more than this many are only counted
+END = 0.5  # s at the end over which the pushes in an arch are taken
 
 
-@dataclass(frozen=True, slots=True)
-class Stop:
-    """A time in which a piece got nowhere, although no other piece was right before it.
+@dataclass(frozen=True, eq=False, slots=True)
+class Place:
+    """A place where pieces stood, or a stretch of the way on which they were slow.
 
-    Its middle was ``at`` a point in robot coordinates, and it moved by ``moved_mm`` in all. ``touching``
-    gives the newtons on each thing that it touched then, the hardest first. ``moving`` names the driven parts
-    among them, and ``stalled`` those whose motor could not turn them.
+    ``steps`` is what each of them did there, the slowest first. ``came`` counts these pieces and all others
+    that have come this far, by this way or another.
     """
 
-    start_s: float
-    end_s: float
-    piece: int
-    moved_mm: float
-    at: Vec3
-    touching: dict[str, float]
-    moving: tuple[str, ...] = ()
-    stalled: tuple[str, ...] = ()
+    steps: tuple[Step, ...]
+    came: int
 
     @property
-    def stood_s(self) -> float:
-        return self.end_s - self.start_s
-
-    def __str__(self) -> str:
-        what = f"got only {self.moved_mm:.0f} mm on in" if self.moved_mm > CREPT else "stood still for"
-        text = f"piece {self.piece} {what} {self.stood_s:.1f} s, with its middle at {spot(self.at)}. "
-        if not self.touching:
-            return text + "It touched nothing for long"
-        said = [
-            f"{self._forces(self.moving)} moved against it" if self.moving else "No moving part touched it"
-        ]
-        if self.stalled:
-            said.append(f"the motor could not turn {self._forces(self.stalled)}")
-        if rest := [n for n in self.touching if n not in {*self.moving, *self.stalled}]:
-            said.append(f"it pressed on {self._forces(rest)}")
-        return text + "; ".join(said)
-
-    def _forces(self, names: Sequence[str]) -> str:
-        own = [f"{n} ({f:.0f} N)" if (f := self.touching[n]) >= 1 else f"{n} (under 1 N)" for n in names]
-        return ", ".join(own[:SHOWN]) + (f" and {len(own) - SHOWN} more" if len(own) > SHOWN else "")
-
-
-@dataclass(frozen=True, slots=True)
-class Wait:
-    """A time in which nothing came out, and which the next piece does not explain by itself.
-
-    A piece comes out later than the one before it by the ``stood_s`` that it stood still, the ``step_s`` that
-    it needed for its own size, and the ``late_s`` that it started later. This one needed at least
-    :data:`JAM` more.
-    """
-
-    start_s: float
-    end_s: float
-    piece: int
-    stood_s: float
-    step_s: float
-    late_s: float = 0.0
+    def usual_s(self) -> float:
+        """What the piece in the middle needed for its own size. A row gives no more than one in that time."""
+        return median_low(s.needed_s for s in self.steps)
 
     @property
-    def rest_s(self) -> float:
-        """The part of it that has no reason."""
-        return self.end_s - self.start_s - self.stood_s - self.step_s - self.late_s
+    def share_s(self) -> float:
+        """What they needed in all, for each piece that has come this far."""
+        return sum(s.needed_s for s in self.steps) / self.came
+
+    @property
+    def ends(self) -> tuple[Vec3, Vec3]:
+        """The two ends of the longest stretch on which one of them was slow, as slow as is usual here."""
+        if self.steps[0].stood:
+            return self.steps[0].at, self.steps[0].at
+        ways = [s.way for s in self.steps if s.needed_s >= ALIKE * self.usual_s]
+        way = max(ways, key=lambda w: float(np.linalg.norm(w[-1] - w[0])))
+        first, last = way[[0, -1]].tolist()
+        return (first[0], first[1], first[2]), (last[0], last[1], last[2])
 
     def __str__(self) -> str:
-        return (
-            f"from {self.start_s:.1f} to {self.end_s:.1f} s nothing came out, and the next one, piece "
-            f"{self.piece}, does not show why: with nothing before it, it stood still for only "
-            f"{self.stood_s:.1f} s and needed {self.step_s:.1f} s for its own size. Look at the way behind "
-            "it at that time"
-        )
+        first, many, (start, end) = self.steps[0], len(self.steps), map(spot, self.ends)
+        how = "stood" if first.stood else "crept" if self.usual_s >= LONG else "went"
+        text = f"{_s(self.share_s)} s a piece: {many} of {self.came} {how} "
+        text += f"at {start}" if start == end else f"from {start} to {end}"
+        if first.needed_s > 1.2 * self.usual_s + TICK:
+            text += f". Half of them needed {_s(self.usual_s)} s or less, and one {_s(first.needed_s)} s"
+        else:
+            text += f" and needed {_s(self.usual_s)} s{' each' if many > 1 else ''}"
+        text += f". Piece {first.piece}, from {first.start_s:.1f} to {first.end_s:.1f} s"
+        return f"{text}{'' if first.stood else f' at {spot(first.at)}'}: {first.pressed}"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -125,18 +95,14 @@ class Count:
     last. While any is left it is ``passed / seconds``, so that a layout that jams can never look fast. It is
     None when none came, and when none is left but fewer than :data:`FEW` came through.
 
-    ``verdict`` is ``"JAMMED"``, ``"STOPS AND STARTS"``, ``"SLOW BUT STEADY"``, ``"NOT CLEAR"``, ``"NOT
-    FINISHED"``, or nothing when all of them came through and none stood or was slow. ``stops`` are the times
-    in which a piece stood still and went on again without catching up, and ``caught_up`` those after which it
-    did catch up. ``brief_s`` is what pieces lost that stood still for less than :data:`JAM` each, in all.
-    ``stuck`` are the pieces that stood still when the run ended, the one with the least way to
-    go first. ``arch`` is the hardest row of them that press on each other between two parts that stand still,
-    and ``arch_n`` the least push in it. ``slow`` are the numbers of the slow pieces.
+    ``verdict`` is ``"JAMMED"``, ``"SLOW IN PLACES"``, ``"NOT FINISHED"``, or nothing. ``places`` holds the
+    slowest place of every piece, and every other one where it needed :data:`~frccad.sim.journey.LONG` or
+    more. The first is the one with the largest :attr:`Place.share_s`. ``stuck`` are the pieces that got
+    nowhere when the run ended, the one with the least way to go first. ``arch`` is the hardest row of them
+    that press on each other between two parts that stand still, and ``arch_n`` the least push in it.
 
     ``longest_wait_s`` is the longest time in which nothing came out although a piece was inside or waiting to
-    come in, for whatever reason. ``unexplained`` are the waits of which no piece shows the reason.
-    ``open_m_s`` is the usual speed of a piece with nothing before it: of the slow ones, if there are any.
-    ``step_s`` is the time that these needed for their own size, and so the least between two in one row.
+    come in, for whatever reason.
     """
 
     fed: int
@@ -150,16 +116,10 @@ class Count:
     stopped_s: float = 0.0  # from the last piece out to the end, while others were left
     waiting: int = 0  # never found a free place to start
     lost: tuple[Lost, ...] = ()  # fell or flew out somewhere else
-    stops: tuple[Stop, ...] = ()
-    caught_up: tuple[Stop, ...] = ()
-    brief_s: float = 0.0
-    stuck: tuple[Stop, ...] = ()
+    places: tuple[Place, ...] = ()
+    stuck: tuple[Step, ...] = ()
     arch: tuple[str, ...] = ()
     arch_n: float = 0.0
-    slow: tuple[int, ...] = ()
-    step_s: float | None = None
-    open_m_s: float | None = None
-    unexplained: tuple[Wait, ...] = ()
     feeder_set_pace: bool = False  # the mechanism may be able to take more
     notes: tuple[str, ...] = ()
 
@@ -177,6 +137,11 @@ class Count:
         """The run ended with pieces left, none got on, and no stand as long had cleared there before."""
         return self.verdict == "JAMMED"
 
+    @property
+    def slow(self) -> tuple[Place, ...]:
+        """The places where a piece needed :data:`~frccad.sim.journey.LONG` or more for its own size."""
+        return tuple(p for p in self.places if p.steps[0].needed_s >= LONG)
+
     def __str__(self) -> str:
         return self.report(
             f'contact_sheet(run.picture(robot, at={self.look_at_s:g}), Path("out/jam.png"), section="y")'
@@ -184,30 +149,37 @@ class Count:
 
     @property
     def look_at_s(self) -> float:
-        """The best moment for a picture: the end, the longest stop, or a wait that nothing explains."""
-        if self.stuck or not (self.stops or self.unexplained):
-            return self.seconds
-        if self.stops:
-            return round(max(self.stops, key=lambda s: s.stood_s).end_s - 0.1, 1)
-        longest = max(self.unexplained, key=lambda w: w.end_s - w.start_s)
-        return round((longest.start_s + longest.end_s) / 2, 1)
+        """The best moment for a picture: the end, or when the slowest piece was at the first place."""
+        return self.seconds if self.stuck or not self.slow else round(self.places[0].steps[0].end_s - 0.1, 1)
 
     def report(self, look: str = "") -> str:
-        """The result in words. ``look`` is what to do to see a picture of a stop."""
+        """The result in words. ``look`` is what to do to see a picture of the first place."""
         lines = [self._headline()]
         if self.left:
             behind = f"left behind: {self.left - self.waiting} inside"
             if self.stuck:
                 behind += f" ({len(self.stuck)} of them got nowhere)"
             lines.append(behind + (f", and {self.waiting} never found room to start" if self.waiting else ""))
-        lines += self._why()
-        if look and (self.stuck or self.stops or self.unexplained):
-            lines.append(f"look where they stopped: {look}")
+        if not self.passed and (self.jammed or any(p.steps[0].stood for p in self.slow)):
+            lines.append("nothing ever came out: look at the direction of the rollers and of the exit first")
+        for step in self.stuck[:SHOWN]:
+            lines.append(
+                str(step) + ("" if self.jammed else ". That was at the end, while others still got on")
+            )
+        if self.arch:
+            lines.append(
+                f"the hardest row: {' > '.join(self.arch)}, each pressing with {self.arch_n:.0f} N or more. "
+                "Its two ends stand still. Where it lies across the way it is an arch: make one end move, or "
+                "the way wider"
+            )
+        lines += self._slowest()
+        if look and (self.stuck or self.slow):
+            lines.append(f"look {'where they stopped' if self.stuck else 'at the first place'}: {look}")
         for what in self.lost[:SHOWN]:
             lines.append(f"fell or flew out somewhere else: {what}")
         if len(self.lost) > SHOWN:
             lines.append(f"{len(self.lost) - SHOWN} more fell or flew out: print(*run.lost)")
-        if self.feeder_set_pace and self.verdict in ("", "NOT FINISHED", "SLOW BUT STEADY"):
+        if self.feeder_set_pace and not self.jammed:
             lines.append(
                 "THE FEEDER SET THIS PACE: no piece had to wait for the one before it, so the mechanism may "
                 "be able to take more. Start with a heap(...) to find its limit"
@@ -234,97 +206,40 @@ class Count:
             return f"{first}{came}, and then nothing for the last {self.stopped_s:.1f} s. {rate}"
         return f"{first}{came} when the {self.seconds:g} s were over. {rate}. Run it for longer"
 
-    def _slow(self) -> str:
-        who = "1 piece was" if len(self.slow) == 1 else f"{len(self.slow)} pieces were"
-        text = (
-            f"{who} slow with nothing before them, at {self.open_m_s:.2f} m/s. So each row of them gives at "
-            f"most one every {self.step_s:.1f} s. Look at the speed and the grip of the rollers"
-        )
-        if self.verdict == "STOPS AND STARTS":
-            return text + ". But the stops cost far more time, so start there"
-        if self.verdict != "SLOW BUT STEADY":
-            return text
-        none = "" if self.caught_up else f": none stood still for {JAM:g} s with nothing before it"
-        return text + ", not for an arch" + none
-
-    def _why(self) -> list[str]:
-        """What the pieces did that cost time."""
-        lines = list[str]()
-        if self.verdict in ("JAMMED", "NOT CLEAR") and not self.passed:
-            lines.append("nothing ever came out: look at the direction of the rollers and of the exit first")
-        if self.verdict == "NOT CLEAR":
-            lines.append("no one word fits. This is all that cost time, so look at each of them:")
-        for stop in self.stuck[:SHOWN]:
-            lines.append(
-                str(stop) + ("" if self.jammed else ". That was at the end, while others still got on")
+    def _slowest(self) -> list[str]:
+        """The slowest places, and the longest wait at the exit to compare them with."""
+        # The first place is given even when it is quick: it took the most time all the same.
+        shown = [p for p in self.places if p in self.slow or (p is self.places[0] and not self.jammed)]
+        if not self.places and self.left > self.waiting and not self.jammed:
+            return ["no piece has got on by its own size yet, so nothing is known of the time that they need"]
+        lines = [f"  {p}" for p in shown[:SHOWN]]
+        if len(shown) > SHOWN:
+            lines.append(f"  and {len(shown) - SHOWN} more: print(*found.places)")
+        if lines:
+            before = "before that, " if self.jammed else ""
+            lines.insert(
+                0,
+                f"{before}where pieces needed the longest to get on by their own size with nothing before "
+                "them. First all that time, shared by the pieces that came so far:",
             )
-        if self.arch:
+        if self.jammed:
+            return lines
+        if self.passed > 1:
+            until = self.wait_from_s + self.longest_wait_s
             lines.append(
-                f"the hardest row: {' > '.join(self.arch)}, each pressing with {self.arch_n:.0f} N or more. "
-                "Its two ends stand still. Where it lies across the way it is an arch: make one end move, or "
-                "the way wider"
+                f"longest wait for the next one: {self.longest_wait_s:.2f} s, from {self.wait_from_s:.1f} to "
+                f"{until:.1f} s"
             )
-        if self.stops:
+        if self.stopped_s >= LONG and self.verdict == "NOT FINISHED":
             lines.append(
-                f"{'before that, ' if self.jammed else ''}{len({s.piece for s in self.stops})} of the "
-                f"{self.fed} pieces stood still with nothing before them, for "
-                f"{sum(s.stood_s for s in self.stops):.1f} s in all. Where, the longest first:"
+                f"nothing came out for the last {self.stopped_s:.1f} s, but the pieces still moved. If they "
+                "only go round and round, a longer run does not help"
             )
-            lines += _by_place(self.stops)
-        if self.slow:
-            lines.append(self._slow())
-        if self.brief_s >= JAM:
-            lines.append(
-                f"other pieces stood still for less than {JAM:g} s each with nothing before them, but for "
-                f"{self.brief_s:.1f} s in all"
-            )
-        lines += map(str, self.unexplained[:SHOWN])
-        if self.caught_up:
-            longest = max(self.caught_up, key=lambda s: s.stood_s)
-            lines.append(
-                f"{_times(len(self.caught_up))} a piece stood still for {JAM:g} s or longer, but caught up "
-                f"with those before it, so that cost no time at the exit. The longest: from "
-                f"{longest.start_s:.1f} to {longest.end_s:.1f} s, {longest}"
-            )
-        if not self.verdict or self.verdict == "NOT FINISHED":
-            if self.stopped_s >= JAM:
-                lines.append(
-                    f"nothing came out for the last {self.stopped_s:.1f} s, but the pieces still moved. If "
-                    "they only go round and round, a longer run does not help"
-                )
-            elif self.passed > 1:
-                until = self.wait_from_s + self.longest_wait_s
-                lines.append(
-                    f"longest wait for the next one: {self.longest_wait_s:.2f} s, from "
-                    f"{self.wait_from_s:.1f} to {until:.1f} s"
-                )
         return lines
 
 
-def _times(number: int) -> str:
-    return "once" if number == 1 else f"{number} times"
-
-
-def _together(one: Stop, other: Stop) -> bool:
-    return math.dist(one.at, other.at) < SAME_PLACE
-
-
-def _by_place(stops: Sequence[Stop]) -> list[str]:
-    """The longest stop at each place, and how many more there were."""
-    places = list[list[Stop]]()
-    for stop in sorted(stops, key=lambda s: -s.stood_s):
-        near = (p for p in places if _together(p[0], stop))
-        if (place := next(near, None)) is None:
-            places.append(place := [])
-        place.append(stop)
-    lines = list[str]()
-    for first, *more in places[:SHOWN]:
-        lines.append(f"  from {first.start_s:.1f} to {first.end_s:.1f} s, {first}")
-        if more:
-            lines[-1] += f". And {_times(len(more))} more within {SAME_PLACE:g} mm of there"
-    if len(places) > SHOWN:
-        lines.append(f"  and at {len(places) - SHOWN} other places: print(*found.stops)")
-    return lines
+def _s(seconds: float) -> str:
+    return f"{seconds:.1f}" if seconds >= 1 else f"{seconds:.2f}"
 
 
 def count(run: Run) -> Count:
@@ -334,119 +249,110 @@ def count(run: Run) -> Count:
     end = round(float(run.times[-1]), 3)
     came = np.array([p.when for p in run.scene.pieces])  # when each wanted to start
     due = came <= end
-    order = [int(i) for i in np.argsort(run.left) if np.isfinite(run.left[i])]
-    left = due & np.isnan(run.left)
-    left[[g.piece for g in run.lost]] = False
+    left = due & np.isnan(gone(run))
     # Time in which nothing came out counts from when there was a piece to come out.
-    waits, before = list[tuple[float, float, int]](), 0.0  # from, to, and the piece that was next
-    for i in order:
-        there = came[(due & (run.left >= run.left[i])) | left]
-        waits.append((max(before, float(there.min())), float(run.left[i]), i))
-        before = float(run.left[i])
+    times = np.sort(run.left[np.isfinite(run.left)])
+    waits, before = list[tuple[float, float]](), 0.0  # from, and for how long
+    for at in times:
+        start = max(before, float(came[(due & (run.left >= at)) | left].min()))
+        waits.append((start, float(at) - start))
+        before = float(at)
     waits, stopped = waits[1:], 0.0  # without the way of the very first piece
-    each = {j.piece: j for j in journeys(run) if j.piece in order or left[j.piece]}
-    inside = [i for i in each if left[i]]  # the one with the least way to go first
     if left.any():
         start = max(before, float(came[left].min()))
         stopped = end - start
-        waits.append((start, end, inside[0] if inside else -1))
+        waits.append((start, stopped))
 
-    stops, stuck, jammed = _stands(run, each, inside, stopped)
-    slow = [j for j in each.values() if j.step_s >= JAM and j.moved_s >= JAM / 2]
-    feeder = _feeder_set_pace(run)
-    unexplained = list[Wait]()
-    for (a, b, i), last in zip(waits, order, strict=False):  # and the piece that came out before it
-        if i in each:
-            late = max(0.0, float(run.released[i] - run.released[last]))
-            unexplained.append(Wait(a, b, i, each[i].stood_s, each[i].step_s, late))
-    unexplained = [w for w in unexplained if w.rest_s >= JAM and not stuck]
-    seen = [j for j in each.values() if j.piece in order or j.moved_s >= JAM / 2]  # the others still wait
-    verdict = _verdict(stops, stuck, jammed, slow, unexplained, 2 * len(slow) >= len(seen))
-    times, passed, rate = run.left[order], len(order), None
+    each = journeys(run)
+    steps = [s for j in each for s in j.steps()]
+    stuck, jammed = _stuck(run, each, steps, stopped)
+    places = _places(run, each, steps)
+    passed, rate, word = len(times), None, "NOT FINISHED" if left.any() else ""
     if left.any():
         rate = passed / end if passed else None
     elif passed >= FEW and times[-1] - times[0] > SAME_MOMENT:
         rate = float((times > times[0] + SAME_MOMENT).sum() / (times[-1] - times[0]))
+    if stuck or any(p.steps[0].needed_s >= LONG for p in places):
+        word = "JAMMED" if jammed else "SLOW IN PLACES"
     arch_n, arch = _hardest_row(run, [s.piece for s in stuck]) if stuck else (0.0, ())
-    longest = max(((b - a, a) for a, b, _ in waits), default=(0.0, 0.0))
-    speeds = [j.open_m_s for j in slow or each.values() if j.open_m_s]
+    longest = max(waits, key=lambda w: w[1], default=(0.0, 0.0))
     return Count(
         fed=int(due.sum()), passed=passed, per_second=rate, measured_by=run.scene.feel.measured_by,
-        seconds=end, verdict=verdict or ("NOT FINISHED" if left.any() else ""), longest_wait_s=longest[0],
-        wait_from_s=longest[1], stopped_s=stopped,
-        waiting=int((due & np.isnan(run.released)).sum()), lost=run.lost, stops=tuple(stops),
-        caught_up=tuple(_stop(run, j, a, b) for j in each.values() for a, b in j.caught_up
-                        if (b - a) * TICK >= JAM),
-        brief_s=sum(j.stood_s for j in each.values() if j.stood_s < JAM),
-        stuck=tuple(stuck), arch=arch, arch_n=arch_n, slow=tuple(j.piece for j in slow),
-        step_s=float(np.median([j.step_s for j in slow])) if slow else None,
-        open_m_s=float(np.median(speeds)) if speeds else None, unexplained=tuple(unexplained),
-        feeder_set_pace=feeder, notes=run.notes,
+        seconds=end, verdict=word, longest_wait_s=longest[1], wait_from_s=longest[0], stopped_s=stopped,
+        waiting=int((due & np.isnan(run.released)).sum()), lost=run.lost, places=places, stuck=stuck,
+        arch=arch, arch_n=arch_n, feeder_set_pace=_feeder_set_pace(run), notes=run.notes,
     )  # fmt: skip
 
 
-def _stands(
-    run: Run, each: dict[int, Journey], inside: Sequence[int], stopped: float
-) -> tuple[list[Stop], list[Stop], bool]:
-    """The stops that cleared, the pieces that stood still at the end, and whether that is a jam."""
-    stops, still, held, going = list[Stop](), list[Stop](), list[Stop](), False
-    for i, j in each.items():
-        last = j.still_since if i in inside else len(j.times)
-        own = j.stands(j.open, last)
-        if sum(b - a for a, b in own) * TICK >= JAM:
-            stops += [_stop(run, j, a, b) for a, b in own]
-    for i in inside:
-        j = each[i]
-        if (len(j.times) - j.still_since) * TICK < JAM:
+def _stuck(
+    run: Run, each: Sequence[Journey], steps: Sequence[Step], stopped: float
+) -> tuple[tuple[Step, ...], bool]:
+    """The pieces that got nowhere at the end, and whether that is a jam."""
+    came_out = np.isfinite(run.left)
+    sizes = np.array([across(p.part) for p in run.scene.pieces])
+    pace = np.linalg.norm(run.speed_m_s, axis=2) * 1000 / sizes
+    pace = pace[:, came_out] if came_out.any() else pace
+    usual = float(np.median(own)) if len(own := pace[pace > STILL]) else math.inf
+    long = AHEAD / min(CREEP, max(STILL, usual / 2))
+    still, held, going = list[Step](), list[Step](), False
+    for j in (j for j in each if j.left):  # the one with the least way to go first
+        if j.rested_s < long:
             going |= not j.waits[-1]
             continue
-        free = max(j.still_since, j.open)  # what it waited behind others before that is not its own
-        if (len(j.times) - free) * TICK >= JAM:
-            held.append(_stop(run, j, free, len(j.times)))
-            still.append(held[-1])
-        else:
-            still.append(_stop(run, j, j.still_since, len(j.times)))
-    # One that has not stood much longer than others did at the same place may come loose as they did.
-    new = [
-        s for s in held
-        if s.stood_s > AGAIN * max((o.stood_s for o in stops if _together(o, s)), default=0.0)
-    ]  # fmt: skip
-    if new and not going and stopped >= JAM:
-        return stops, still, True
-    return [*stops, *(s for s in held if s not in new)], new, False
+        still.append(step := j.last_step())
+        # One that has not needed much longer than others did at the same place may come loose as they did.
+        others = (s for s in steps if s.piece != j.piece and _together(s, step))
+        before = max((s.needed_s for s in others), default=0.0)
+        if not j.waits[-1] and step.needed_s >= max(LONG, AGAIN * before):
+            held.append(step)
+    jammed = bool(held) and not going and stopped >= LONG
+    return tuple(_touched(run, s) for s in (still if jammed else held)), jammed
 
 
-def _verdict(
-    stops: Sequence[Stop], stuck: Sequence[Stop], jammed: bool, slow: Sequence[Journey],
-    unexplained: Sequence[Wait], most_are_slow: bool,
-) -> str:  # fmt: skip
-    """The one thing that cost nearly all of the lost time, or that there is no such thing."""
-    if jammed:
-        return "JAMMED"
-    if stuck:
-        return "NOT CLEAR"  # one piece is held, and others get past it
-    rest = sum(j.step_s - JAM for j in slow)
-    rest += sum(w.rest_s for w in unexplained)
-    if stops:
-        return "STOPS AND STARTS" if sum(s.stood_s for s in stops) >= MOST * rest else "NOT CLEAR"
-    if unexplained:
-        return "NOT CLEAR"
-    return "SLOW BUT STEADY" if slow and most_are_slow else ""
+def _together(one: Step, other: Step) -> bool:
+    """Whether the one was slow within :data:`SAME_PLACE` of where the other was the slowest."""
+    return any(
+        (np.linalg.norm(a.way - np.array(b.at), axis=1) < SAME_PLACE).any()
+        for a, b in ((one, other), (other, one))
+    )
 
 
-def _stop(run: Run, j: Journey, first: int, last: int) -> Stop:
-    """What a piece did, and what it touched, from one row of its journey to the one before another."""
-    a, b = float(j.times[first]), float(j.times[last - 1])
-    x, y, z = map(float, j.where[first:last].mean(axis=0))
-    touching = run.touching(j.piece, a, b)
+def _alike(one: Step, other: Step) -> bool:
+    """Whether two steps belong in one line: at one place, and not a quick one beside a slow one."""
+    less, more = sorted((one.needed_s, other.needed_s))
+    return one.stood == other.stood and less >= min(LONG, more / 2) and _together(one, other)
+
+
+def _places(run: Run, each: Sequence[Journey], steps: Sequence[Step]) -> tuple[Place, ...]:
+    """The steps by place, the place that took the most time for each piece first."""
+    found = list[list[Step]]()
+    for step in steps:
+        near = [any(_alike(step, s) for s in own) for own in found]
+        joined = [s for own, is_near in zip(found, near, strict=True) if is_near for s in own]
+        found = [own for own, is_near in zip(found, near, strict=True) if not is_near] + [[step, *joined]]
+    out = list[Place]()
+    for own in found:
+        slowest = dict[int, Step]()  # of each piece
+        for step in sorted(own, key=lambda s: -s.needed_s):
+            slowest.setdefault(step.piece, step)
+        first, *rest = slowest.values()
+        place = Place((_touched(run, first), *rest), len(slowest))
+        others = (j for j in each if j.piece not in slowest)
+        past = sum(bool(np.isfinite(run.left[j.piece])) or j.got_past(place.ends[1]) for j in others)
+        out.append(replace(place, came=place.came + past))
+    return tuple(sorted(out, key=lambda p: -p.share_s))
+
+
+def _touched(run: Run, step: Step) -> Step:
+    """The step with what the piece touched at that time."""
+    touching = run.touching(step.piece, step.start_s, step.end_s)
     touching = {n: f for n, f in touching.items() if f > LIGHT * max(touching.values())}
     link = {c.part: k.name for k in run.scene.mechanism.links for c in k.colliders}
-    driven = {n: float(np.abs(run.rates[link[n]][run.rows(a, b)]).mean()) for n in touching
-              if link.get(n) in run.rates}  # fmt: skip
-    return Stop(
-        a, b, j.piece, float(np.linalg.norm(j.where[last - 1] - j.where[first])), (x, y, z), touching,
-        tuple(n for n, speed in driven.items() if speed > 1),
-        tuple(n for n, speed in driven.items() if speed <= 1 and run.scene.moves(link[n]) == "volts"),
+    rows = run.rows(step.start_s, step.end_s)
+    driven = {n: float(np.abs(run.rates[link[n]][rows]).mean()) for n in touching if link.get(n) in run.rates}
+    return replace(
+        step, touching=touching, moving=tuple(n for n, speed in driven.items() if speed > 1),
+        stalled=tuple(n for n, speed in driven.items() if speed <= 1 and run.scene.moves(link[n]) == "volts"),
     )  # fmt: skip
 
 
@@ -457,7 +363,7 @@ def _hardest_row(run: Run, pieces: Sequence[int]) -> tuple[float, tuple[str, ...
     from the hardest down, until they join two parts.
     """
     end = float(run.times[-1])
-    push = {f"piece {i}": run.touching(i, end - LOOK, end) for i in pieces}
+    push = {f"piece {i}": run.touching(i, end - END, end) for i in pieces}
     link = {c.part: k.name for k in run.scene.mechanism.links for c in k.colliders}
     near: dict[str, list[str]] = {name: [] for name in push}
     feet: dict[str, list[str]] = {name: [] for name in push}
