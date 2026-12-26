@@ -16,10 +16,11 @@ from frccad.calc.motors import MotorCurve, stall_tests, stall_time, suggested_cu
 from frccad.calc.shafts import spans_of, yield_torque_nm
 from frccad.catalog.registry import component
 from frccad.checks.context import Context
+from frccad.checks.drives import gearboxes
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
 from frccad.checks.geometry import end_of
+from frccad.checks.loads import loads_of
 from frccad.checks.power import power_model
-from frccad.core.assembly import Assembly
 from frccad.core.interfaces import Shaft
 from frccad.parts.bought import BoughtPart
 from frccad.parts.collars import ToothedWheel
@@ -49,17 +50,6 @@ BESIDE = (
     "fastener",
     "misc",
 )  # may share a shaft without loading it
-
-
-def gearboxes(assembly: Assembly, prefix: str = "") -> Iterator[tuple[str, PlanetaryGearbox]]:
-    """Every MAXPlanetary in the tree, with its path."""
-    for name, node in assembly.nodes.items():
-        if isinstance(node.item, PlanetaryGearbox):
-            yield f"{prefix}{name}", node.item
-        elif isinstance(node.item, Assembly):
-            yield from gearboxes(node.item, f"{prefix}{name}/")
-    if isinstance(assembly, PlanetaryGearbox) and not prefix:
-        yield "", assembly
 
 
 def _inside(path: str, part: str) -> str:
@@ -101,6 +91,7 @@ def stack(ctx: Context) -> Iterator[Finding]:
     limits=[
         "shows only that the load can be moved, not how fast; frccad.select.gearbox works that out",
         "a roller or flywheel may leave out load_torque_nm, and is then not compared with its motor",
+        "looks at the load that the design was planned for; power.motor-strength weighs what is drawn",
         "steady torque only: shock from hitting a hard stop at speed, and side load, can break it sooner",
         "a shaft is checked in twist only where it joins the gearbox directly; bending is a separate check",
     ],
@@ -137,9 +128,10 @@ def _moves_load(ctx: Context, name: str, box: PlanetaryGearbox, push: float) -> 
     """Compare the load with what the motor gives at its current limit."""
     spec = box.spec
     if spec.load_torque_nm is None:
-        if spec.use not in NO_STEADY_LOAD:
+        if spec.use not in NO_STEADY_LOAD and loads_of(ctx).on_gearbox(box) is None:
             yield unresolved(
-                "cannot tell whether the motor can move the load: the load is not given",
+                "cannot tell whether the motor can move the load: the load is not given, and no joint that "
+                "it moves is drawn",
                 name,
                 fix="pass load_torque_nm, the largest torque the load puts on the gearbox output, or "
                 'use="roller" if it only turns freely',
@@ -221,7 +213,8 @@ def _twists(ctx: Context, path: str, box: PlanetaryGearbox) -> Iterator[tuple[st
         f"safety factor {SHAFT_SAFETY_FACTOR.value:g} on permanent twist of the output shaft (estimated)",
     ],
     limits=[
-        "needs load_torque_nm from the design, and does not work it out",
+        "knows the load from the masses that are drawn on a joint, and from load_torque_nm if that is more; "
+        "a rope with nothing declared on it has only load_torque_nm",
         "sudden loads on a stopped mechanism are not included; REV gives no figure for them",
     ],
 )
@@ -233,29 +226,38 @@ def brake(ctx: Context) -> Iterator[Finding]:
         for p in spec.problems():
             if p.about == "brake":
                 yield REPORT[p.severity](p.message, name, fix=p.fix)
-        if spec.load_torque_nm is None:
+        drawn = loads_of(ctx).on_gearbox(box)
+        if spec.load_torque_nm is None and drawn is None:
             yield unresolved(
                 "cannot tell whether the brake holds: the load is not given",
                 name,
                 fix="pass load_torque_nm, the torque the stopped load puts on the gearbox output",
             )
             continue
+        load, could = max(spec.load_torque_nm or 0.0, drawn[0] if drawn else 0.0), drawn[1] if drawn else 0.0
         most = spec.holding_limit(safety_factor=factor)
-        if spec.load_torque_nm > most:
+        if load <= most < could:
+            yield unresolved(
+                f"cannot tell whether the brake holds: it may hold {most:.1f} N-m, the parts whose mass is "
+                f"known put {load:.1f} N-m on it, and some parts have no mass",
+                name,
+                fix="weigh the parts that power.motor-strength or robot.mass names",
+            )
+        if load > most:
             better = (
                 "" if spec.brake == "motor_end" else 'put the brake at the motor end (brake="motor_end"), '
             )
             yield error(
-                f"the load puts {spec.load_torque_nm:.1f} N-m on the output; the brake and the gears after "
+                f"the load puts {load:.1f} N-m on the output; the brake and the gears after "
                 f"it may hold {most:.1f} N-m",
                 name,
                 fix=f"{better}raise the ratio, or lock the mechanism another way",
-                measured=spec.load_torque_nm,
+                measured=load,
                 limit=most,
                 unit="N-m",
             )
-        yield from _shaft_holds(ctx, path, box, spec.load_torque_nm)
-        yield from _releases(name, box, spec.load_torque_nm)
+        yield from _shaft_holds(ctx, path, box, load)
+        yield from _releases(name, box, load)
 
 
 def _shaft_holds(ctx: Context, path: str, box: PlanetaryGearbox, load: float) -> Iterator[Finding]:
