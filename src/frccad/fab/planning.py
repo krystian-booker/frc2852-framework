@@ -49,6 +49,7 @@ from frccad.fab.shop import (
     FabError,
     HolesTooCloseError,
     HoleWithoutBushingError,
+    as_drilled,
     bushing_choices,
     datum,
     hole_table,
@@ -64,6 +65,10 @@ TIP = 6.0  # mm: a clamp screw keeps this far from the end of the work
 FOOT = PAD / 2 - 2.5  # mm: radius of a clamp foot
 FOOT_OVER = 5.0  # mm of work round the middle of a clamp foot
 NUT_ROOM = 8.5  # mm from a clamp screw to a bushing's body: half a 10-32 nut, and plastic between
+PLATE_LEAD = (
+    18.0  # mm from the edge of a plate guide to its first bushing: a 1/2 in drill's bushing and a rail
+)
+FENCE_CONTACT = 60.0  # mm of straight edge that keeps a sliding plate guide from turning
 OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 
 
@@ -97,6 +102,9 @@ def drill_guides(
 
     A long part gets several guides: one at each end, then guides that are moved along with a pin through
     a hole already drilled. When a repeated pattern allows it, the same guide is moved along again.
+
+    A plate larger than the printer gets guides that slide along one of its two datum edges. A hole too far
+    from both edges is left out, and ``check_guides`` says which.
 
     A hole through both walls of a tube is drilled in one go when a normal drill reaches the far wall. If it
     does not, or the hole is large, each wall gets a bushing of its own.
@@ -428,9 +436,14 @@ class Drilled:
 Make = Callable[[Window, Drilled | None], DrillGuide]
 
 
-def _in_turn(windows: Sequence[Window], make: Make) -> list[DrillGuide]:
-    """One guide after the other, so that each pin has the size of its hole at that moment."""
-    drilled: dict[tuple[str, str], Drilled] = {}
+def _in_turn(
+    windows: Sequence[Window], make: Make, drilled: dict[tuple[str, str], Drilled] | None = None
+) -> list[DrillGuide]:
+    """One guide after the other, so that each pin has the size of its hole at that moment.
+
+    ``drilled`` holds what earlier guides made, and gets what these ones make.
+    """
+    drilled = {} if drilled is None else drilled
     out = []
     for w in windows:
         guide = _pinned(w, drilled, make)
@@ -706,48 +719,186 @@ def _plate(job: _Job, faces: Sequence[str] | None) -> list[DrillGuide]:
     for face in dict.fromkeys(s.face for s in todo):
         items = [s for s in todo if s.face == face]
         if faces is None or face in faces:
-            out.append(_plate_guide(job, face, items))
+            out += _plate_face(job, face, items)
     if not out:
         raise FabError(f"no holes are drilled from {', '.join(faces or ())}; through holes use the top face")
     return out
 
 
-def _plate_guide(job: _Job, face: str, items: Sequence[Shot]) -> PlateGuide:
+def _plate_face(job: _Job, face: str, items: Sequence[Shot]) -> list[DrillGuide]:
+    """One guide in the datum corner when the printer is large enough for it, or several along one edge."""
     d = datum(job.part, face)
     if not d.firm:
         raise FabError(
             f"{job.part.description} has no two straight edges at a right angle to push a guide against; "
             "use a paper template"
         )
-    corner, toward = (d.x0, d.y0), (d.way, d.side)
+    corner = _Corner(face, (d.x0, d.y0), (d.way, d.side), (d.end, d.edge))
+    beds = [job.printer.build_mm[0] - 6, job.printer.build_mm[1] - 6]
+    whole = _plate_guide(
+        job, corner, 0, Window("start", "stop", tuple(corner.measured(s, 0) for s in items)), None
+    )
+    if _fits_bed(whole, beds):
+        return [whole]
+    made, left, drilled = [], list(items), {}
+    for axes in ((0, 1), (0, 1)):  # along one edge, then along the other for what is left
+        if best := _best_edge(job, corner, axes, left, [s for s in items if s not in left], drilled):
+            guides, drilled = best
+            made += guides
+            left = [s for s in left if (s.tag, s.face) not in drilled]
+    if made:
+        return made
+    raise FabError(
+        f"no hole of {job.part.description} is near enough to a straight edge for a guide from "
+        f"{job.printer.name}; use a paper template, or split the plate"
+    )
+
+
+Holes = dict[tuple[str, str], "Drilled"]
+
+
+def _best_edge(
+    job: _Job,
+    corner: _Corner,
+    axes: Sequence[int],
+    items: Sequence[Shot],
+    done: Sequence[Shot],
+    drilled: Holes,
+) -> tuple[list[DrillGuide], Holes] | None:
+    """Guides along the edge that reaches the most holes, then with the fewest guides.
+
+    The printer's bed is tried both ways round. ``done`` are holes that a pin may use already.
+    """
+    beds = [b - 6 for b in job.printer.build_mm[:2]]
+    plans = []
+    for axis in axes:
+        for k in (0, 1):
+            near = [
+                s for s in (corner.measured(s, axis) for s in items) if s.y + PLATE_LEAD + SIDE <= beds[1 - k]
+            ]
+            pins = [
+                s for s in (corner.measured(s, axis) for s in done) if s.y + PLATE_LEAD + SIDE <= beds[1 - k]
+            ]
+            if not near:
+                continue
+            holes, make = dict(drilled), partial(_plate_guide, job, corner, axis)
+            try:
+                guides = _in_turn(_along_edge(near, beds[k] - PLATE_LEAD, SIDE, pins), make, holes)
+            except _LooseFenceError:
+                continue
+            plans.append(((-len(near), len(guides), len(plans)), guides, holes))
+    return min(plans, key=lambda p: p[0])[1:] if plans else None
+
+
+class _LooseFenceError(FabError):
+    """There is no straight edge where the guide would slide."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Corner:
+    """The two edges that every hole of a plate's face is measured from."""
+
+    face: str
+    at: tuple[float, float]
+    toward: tuple[int, int]  # which way the plate lies
+    edges: tuple[str, str]
+
+    def measured(self, s: Shot, axis: int) -> Shot:
+        """The hole by its distances from the two edges, the one along ``axis`` first."""
+        far = [(p - o) * way for p, o, way in zip((s.x, s.y), self.at, self.toward, strict=True)]
+        return replace(s, x=far[axis], y=far[1 - axis])
+
+    def point(self, along: float, across: float, axis: int) -> tuple[float, float]:
+        """The place on the face with these two distances."""
+        far = (along, across) if axis == 0 else (across, along)
+        x, y = (o + way * f for o, way, f in zip(self.at, self.toward, far, strict=True))
+        return round(x, 6), round(y, 6)
+
+
+def _along_edge(items: Sequence[Shot], room: float, stop: float, done: Sequence[Shot] = ()) -> list[Window]:
+    """Guides one after the other along an edge. ``room`` is from a guide's own edge to its last bushing."""
+    near = tuple(s for s in items if s.x <= room - stop)
+    left = sorted((s for s in items if s not in near), key=lambda s: (s.x, s.y))
+    out = [Window("start", "stop", near)] if near else []
+    drilled = [*done, *near]
+    while left:
+        small = [s for s in drilled if s.hole.hole.diameter <= LARGE_HOLE]
+        pins = [s for s in small if left[0].x - s.x + PLATE_LEAD <= room]
+        start = min(left[0].x, max(s.x for s in pins)) if pins else left[0].x
+        mine = tuple(s for s in left if s.x - start + PLATE_LEAD <= room)
+        pins = sorted(
+            (s for s in pins if mine[-1].x - s.x + PLATE_LEAD <= room), key=lambda s: (-round(s.x, 2), s.y)
+        )
+        out.append(Window("start", "pin" if pins else "line", mine, tuple(pins)))
+        drilled += mine
+        left = left[len(mine) :]
+    return out
+
+
+def _fits_bed(guide: PlateGuide, beds: Sequence[float]) -> bool:
+    size = [s + SIDE * there for s, there in zip(guide.size, guide.fences, strict=True)]
+    return all(s <= bed + 0.01 for s, bed in zip(sorted(size), sorted(beds), strict=True))
+
+
+def _plate_guide(job: _Job, c: _Corner, axis: int, w: Window, pinned: Drilled | None) -> PlateGuide:
+    items, work = [*w.pins, *w.shots] if pinned else list(w.shots), as_drilled(job.part)
     blank = PlateGuide(
-        **job.common(), stations=(), setups=(), chip_gap=0, roof=0, corner=corner, toward=toward, size=(0, 0),
-        edges=(d.end, d.edge),
-        thickness=float(job.part.stock()["thickness"]),
+        **job.common(), stations=(), setups=(), chip_gap=0, roof=0, corner=c.at, toward=c.toward, size=(0, 0),
+        edges=c.edges, thickness=float(job.part.stock()["thickness"]),
+        fences=(True, True) if w.locate == "stop" else (axis == 1, axis == 0),
     )  # fmt: skip
-    chosen = choose_bushings([Point("+Z", s.x, s.y, s.hole, s.tag) for s in items], blank.press)
+    points = [
+        Point("+Z", *c.point(s.x, s.y, axis), s.hole, s.tag, pinned.bore if pinned and i == 0 else None)
+        for i, s in enumerate(items)
+    ]
+    chosen = choose_bushings(points, blank.press)
     stations = tuple(
-        Station("+Z", s.x, s.y, s.hole.hole.diameter, b.part_number or "", use)
-        for s, (b, use) in zip(items, chosen, strict=True)
+        Station("+Z", p.x, p.y, p.hole.hole.diameter, b.part_number or "", use)
+        for p, (b, use) in zip(points, chosen, strict=True)
     )
     gap, roof = _heights([s.part for s in stations], blank.press)
-    radius = max(s.part.body for s in stations) / 2 + EDGE + LAND
-    need = [max(toward[k] * ((s.x, s.y)[k] - corner[k]) for s in stations) + radius for k in (0, 1)]
-    for grow in ((0.0, 0.0), (PAD, 0.0), (0.0, PAD), (PAD, PAD)):
-        size = (round(max(need[0] + grow[0], 2 * PAD), 2), round(max(need[1] + grow[1], PAD), 2))
-        pads = _pads(job.part, face, stations, corner, toward, size)
-        if pads:
-            break
-    bed = sorted(job.printer.build_mm[:2])
-    if not all(s + SIDE <= room - 6 for s, room in zip(sorted(size), bed, strict=True)):
-        raise FabError(
-            f"a guide for {job.part.description} would be {size[0]:.0f} x {size[1]:.0f} mm, too big for "
-            f"{job.printer.name}; use a paper template, or split the plate"
-        )
-    return replace(
-        blank, stations=stations, setups=(Setup(face, tags=tuple(s.tag for s in items)),), chip_gap=gap,
-        roof=roof, size=size, pads=pads,
+    radii = [s.part.body / 2 + EDGE + LAND for s in stations]
+    beds = [b - 6 for b in job.printer.build_mm[:2]]
+    first = 0.0
+    if w.locate != "stop":
+        ends = [(s.x - r, s.x + r) for s, r in zip(items, radii, strict=True)]
+        first = _slide_from(work, c, axis, min(a for a, _ in ends), max(b for _, b in ends), min(beds))
+    corner = c.point(first, 0.0, axis)
+    need = [max(way * (at - o) + r for at, r in zip(ats, radii, strict=True)) for ats, o, way in (
+        ([s.x for s in stations], corner[0], c.toward[0]), ([s.y for s in stations], corner[1], c.toward[1]),
+    )]  # fmt: skip
+    setup = Setup(
+        c.face, shift=first, locate=w.locate, chain=pinned.chain + 1 if pinned else 0,
+        from_line=pinned.from_line if pinned else w.locate == "line", tags=tuple(s.tag for s in items),
     )  # fmt: skip
+    guide = replace(
+        blank, stations=stations, setups=(setup,), chip_gap=gap, roof=roof, corner=corner,
+        size=(round(max(need[0], 2 * PAD), 2), round(max(need[1], PAD), 2)),
+    )  # fmt: skip
+    for more in ((0.0, 0.0), (PAD, 0.0), (0.0, PAD), (PAD, PAD)):
+        size = (round(guide.size[0] + more[0], 2), round(guide.size[1] + more[1], 2))
+        larger = replace(guide, size=size)
+        if pads := _fits_bed(larger, beds) and _pads(work, c.face, stations, corner, c.toward, size):
+            return replace(larger, pads=pads)
+    return guide
+
+
+def _slide_from(part: MadePart, c: _Corner, axis: int, first: float, last: float, room: float) -> float:
+    """Where a guide that is moved along starts, so that enough of its fence lies against straight edge."""
+    level = c.at[1 - axis]
+    runs = [
+        sorted((p[axis] - c.at[axis]) * c.toward[axis] for p in (e.a, e.b))
+        for e in face_outline(part, c.face)
+        if isinstance(e, Line) and max(abs(e.a[1 - axis] - level), abs(e.b[1 - axis] - level)) < 0.01
+    ]
+    for start in (first, *(last - PAD * n for n in range(4, int(room / PAD) + 1))):
+        near = round(max(0.0, min(start, first)), 2)
+        if any(min(high, last) - max(low, near) >= FENCE_CONTACT for low, high in runs):
+            return near
+    raise _LooseFenceError(
+        f"the {c.edges[1 - axis]} of {part.description} is not straight for long enough to slide a guide "
+        "along; use a paper template"
+    )
 
 
 def _pads(

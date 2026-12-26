@@ -52,6 +52,7 @@ from frccad.fab.guides import (
     SCREW_TIP,
     WEAK_WAY,
     DrillGuide,
+    PlateGuide,
     ShaftGuide,
     Station,
     TubeGuide,
@@ -59,8 +60,7 @@ from frccad.fab.guides import (
 )
 from frccad.fab.planning import drill_needed, drilled_by, not_drilled, tube_variation, work_depth
 from frccad.fab.printed import PrintedTool
-from frccad.fab.shop import hole_table, stamp
-from frccad.parts.stock import RectTube
+from frccad.fab.shop import as_drilled, hole_table, stamp
 from frccad.team.profile import Accuracy, TeamProfile, load_profile
 from frccad.units import format_length, inch
 from frccad.values import MissingDataError
@@ -131,7 +131,8 @@ def put_on(part: MadePart, guide: DrillGuide | MarkingTool, setup: int = 0) -> A
     if where.face in part.interfaces():
         length = float(part.stock().get("length", 0.0))
         far = where.end == "end"
-        seat = work[where.face].shifted(x=length - where.shift if far else where.shift)
+        shift = 0.0 if isinstance(guide, PlateGuide) else where.shift  # it is drawn where it is used
+        seat = work[where.face].shifted(x=length - shift if far else shift)
         out.mount(node["seat"], seat.turned(180) if far else seat, note="guide sits on the drilled face")
         if isinstance(guide, TubeGuide):
             wall = work[_datum_face(part, guide, setup)].shifted(
@@ -225,13 +226,6 @@ def _jobs(ctx: Context) -> Iterator[_Job]:
         ]
         setup = min(near)[1] if near else 0
         yield _Job(p.path, guide, p.frame, part, replace(work, part=as_drilled(part)), p, setup)
-
-
-def as_drilled(part: MadePart) -> MadePart:
-    """The part as it is when the guide goes on. Angled ends are cut last, because guides push on the end."""
-    if isinstance(part, RectTube) and (part.start_cut or part.end_cut):
-        return replace(part, start_cut=None, end_cut=None)
-    return part
 
 
 def _marking(ctx: Context) -> Iterator[tuple[Placed, MarkingTool, Placed, MadePart]]:
@@ -738,4 +732,4 @@ def far_wall_error(guide: DrillGuide, station: Station, depth: float) -> float:
     return DRILL_CLEARANCE * (0.5 + (guide.top - station.part.length + depth) / station.part.length)
 
 
-__all__ = ["DrillPath", "as_drilled", "check_guides", "error_stack", "far_wall_error", "hollows", "put_on"]
+__all__ = ["DrillPath", "check_guides", "error_stack", "far_wall_error", "hollows", "put_on"]

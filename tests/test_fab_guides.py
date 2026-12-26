@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 import struct
 from dataclasses import fields, replace
 from typing import Any
@@ -30,7 +31,7 @@ from frccad.fab import (
 )
 from frccad.fab import guides as guides_module
 from frccad.fab.fixtures import MiterGuide
-from frccad.fab.guides import ShaftGuide
+from frccad.fab.guides import PlateGuide, ShaftGuide
 from frccad.fab.planning import split
 from frccad.fab.printed import box, join
 from frccad.fab.shop import bushing_choices, datum
@@ -273,6 +274,89 @@ def test_large_hole_gets_a_pilot_and_shaft_and_plate_guides_pass() -> None:
     s.drill("flat2", inch(1.5), 0, NINE)
     (block,) = drill_guides(s)
     assert not failed(check_guides(s, block))
+
+
+def side_plate(shaped: bool = False) -> Plate:
+    """24 x 8 in: too long for the printer. Two rows of screws, and two bearings."""
+    x, y = inch(12), inch(4)
+    shape: Any = {"size": (2 * x, 2 * y)}
+    if shaped:  # both lower corners cut off, so that the finished lower edge starts 9 in from the left
+        shape = {"outline": ((-x, 0), (-inch(3), -y), (inch(3), -y), (x, 0), (x, y), (-x, y))}
+    p = Plate(thickness=inch(0.25), part_id="P-9", **shape)
+    for i in (-11, -8, -5.5, -3, -0.5, 2, 4.5, 7.5, 11):
+        p.drill("top", inch(i), inch(0.75), NINE)
+        p.drill("top", inch(i), inch(3.25), LOOSE)
+    p.drill("top", inch(-1.75), inch(2), inch(1.125))
+    p.drill("top", inch(6), inch(2), inch(1.125))
+    return p
+
+
+@pytest.mark.parametrize("shaped", [False, True])
+def test_a_plate_larger_than_the_printer_gets_guides_that_slide_along_its_edge(shaped: bool) -> None:
+    p = side_plate(shaped)
+    guides = drill_guides(p)
+    assert [g.setups[0].locate for g in guides] == ["stop"] + ["pin"] * (len(guides) - 1)
+    assert [g.setups[0].chain for g in guides] == list(range(len(guides)))  # each is pinned to the one before
+    report = check_guides(p, guides)
+    assert not failed(report)
+    assert not [f for f in report.findings() if "no guide here" in f.message]
+    drilled = [t for g in guides for s, t in zip(g.stations, g.setups[0].tags, strict=True) if s.use != "pin"]
+    assert sorted(drilled) == sorted(r.tag for r in hole_table(p))  # every hole, and none of them twice
+    for g in guides[1:]:
+        assert isinstance(g, PlateGuide)
+        assert g.fences == (False, True)
+        assert set(g.rests_on()) == {"the drilled face", "the lower edge"}
+
+
+def test_a_tall_plate_slides_the_other_way_and_holes_at_the_far_end_are_set_to_a_line() -> None:
+    p = Plate(thickness=inch(0.125), size=(inch(8), inch(20)), part_id="P-10")
+    for y in (-9.5, 9.5):
+        p.drill("top", -inch(3), inch(y), NINE)
+        p.drill("top", inch(3), inch(y), NINE)
+    corner, far = drill_guides(p)
+    assert isinstance(far, PlateGuide)
+    assert (corner.setups[0].locate, far.setups[0].locate) == ("stop", "line")
+    assert far.fences == (True, False)
+    # The guide starts well before the holes, so that its fence has enough edge to lie against.
+    assert far.setups[0].shift < inch(19.5) - 60
+    report = check_guides(p, [corner, far])
+    assert not failed(report)
+    [accuracy] = [f for f in report.findings() if "scribed line" in f.message]
+    assert accuracy.measured == pytest.approx(0.3 + 0.8)
+
+
+def test_holes_out_of_reach_from_both_edges_are_named() -> None:
+    p = Plate(thickness=inch(0.25), size=(inch(14), inch(13)), part_id="P-11")
+    for x, y in ((-6, -5.5), (5, -5.5), (-6, 5.5), (5, 5.5)):
+        p.drill("top", inch(x), inch(y), NINE)
+    report = check_guides(p, drill_guides(p))
+    assert not failed(report)
+    [left] = [f.message for f in report.findings() if "no guide here drills" in f.message]
+    [far] = [r for r in hole_table(p) if min(r.from_end, r.from_edge) > inch(10)]
+    assert left.split()[-1] == far.tag  # the corner across from the datum corner, and only that one
+
+
+def test_random_plates_get_guides_that_pass_every_check() -> None:
+    rng = random.Random(2852)
+    for n in range(8):
+        w, h = rng.uniform(200, 650), rng.uniform(100, 320)
+        p = Plate(thickness=inch(0.25), size=(w, h), part_id=f"R-{n}")
+        while len(p.holes) < 6:
+            x, y = rng.uniform(25 - w / 2, w / 2 - 25), rng.uniform(25 - h / 2, h / 2 - 25)
+            if all(math.hypot(x - o.x, y - o.y) > 45 for o in p.holes):
+                p.drill("top", x, y, rng.choice([NINE, LOOSE, Hole(inch(1.125))]))
+        report = check_guides(p, drill_guides(p))
+        assert not failed(report), (n, w, h, [f.message for f in report.findings()])
+
+
+def test_a_plate_guide_moved_to_the_wrong_place_is_found() -> None:
+    p = side_plate()
+    first, second, *others = drill_guides(p)
+    assert isinstance(second, PlateGuide)
+    off = replace(second, corner=(second.corner[0], second.corner[1] - 1.0))
+    assert "fixture.seating" in failed(check_guides(p, [first, off, *others]))
+    alone = [f for f in check_guides(p, second).findings() if f.check == "fixture.pins"]
+    assert [f.severity.value for f in alone] == ["unresolved"]
 
 
 def test_long_part_is_split_and_one_guide_serves_the_repeats() -> None:

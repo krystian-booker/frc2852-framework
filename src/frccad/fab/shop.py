@@ -29,6 +29,7 @@ from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Interface, Profile, Shaft
 from frccad.fab.sheets import both
 from frccad.parts.bought import BoughtPart
+from frccad.parts.stock import Plate, RectTube
 from frccad.units import inch
 from frccad.values import MissingDataError
 
@@ -150,6 +151,21 @@ def is_shaped(part: MadePart) -> bool:
     ends = [(e.a, e.b) for e in face_outline(part, "top") if not isinstance(e, Circle)]
     limits = [(f(p[k] for e in ends for p in e), k) for k in (0, 1) for f in (min, max)]
     return not all(any(abs(a[k] - v) < 0.01 and abs(b[k] - v) < 0.01 for v, k in limits) for a, b in ends)
+
+
+def as_drilled(part: MadePart) -> MadePart:
+    """The part as it is when a guide goes on it.
+
+    Angled ends are cut last, because guides push on the end. A shaped plate is drilled as its square blank.
+    """
+    if isinstance(part, RectTube) and (part.start_cut or part.end_cut):
+        return replace(part, start_cut=None, end_cut=None)
+    if isinstance(part, Plate) and is_shaped(part):
+        xs, ys = zip(*outline_corners(part, "top"), strict=True)
+        low, high = (min(xs), min(ys)), (max(xs), max(ys))
+        blank = (low, (high[0], low[1]), high, (low[0], high[1]))
+        return replace(part, size=None, outline=blank, corner_radius=0.0, cutouts=())
+    return part
 
 
 def tag_words(tags: Sequence[str], to: str = " to ") -> str:

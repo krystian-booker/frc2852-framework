@@ -280,8 +280,11 @@ def _put(part: MadePart, g: DrillGuide, s: Setup) -> str:
             return f"Put the guide on with one row of bushings over the {face} face and one over {wall}"
         return f"Put the guide on the {face} face, with its engraved side against the {wall} face"
     if isinstance(g, PlateGuide):
-        a, b = (e.upper() for e in g.edges)
-        return f"Put the guide on the {face} face, with its two inside edges tight against {a} and {b}"
+        edges = [e.upper() for e, there in zip(g.edges, g.fences, strict=True) if there]
+        tight = f"its two inside edges tight against {' and '.join(edges)}"
+        if len(edges) == 1:
+            tight = f"its inside edge tight against {edges[0]}"
+        return f"Put the guide on the {face} face, with {tight}"
     return f"Slide the guide on so that the bushing is over {face}"
 
 
@@ -300,9 +303,12 @@ def _hold(g: DrillGuide) -> str:
 
 
 def _locate(part: MadePart, g: DrillGuide, s: Setup) -> str:
+    end = f"the end marked {s.end.upper()}"
     if isinstance(g, PlateGuide):
-        return ""
-    if s.locate == "stop":
+        if all(g.fences):
+            return ""
+        end = g.edges[0 if g.fences[1] else 1].upper()  # the edge without a fence is the one to measure from
+    elif s.locate == "stop":
         return f", and push it along until the end marked {s.end.upper()} touches the stop"
     if pin := _pin(g, s):
         station, tag = pin
@@ -314,10 +320,12 @@ def _locate(part: MadePart, g: DrillGuide, s: Setup) -> str:
         if station.finished > d + 0.01:
             text += f". {tag} must still have its pilot size here"
         if s.chain > 1:  # small errors add up from place to place, so catch them on the way
-            at = next(r.from_end for r in hole_table(part) if r.tag == tag)
-            text += f". Measure from START to the pin: it must be {both(at)}"
+            row = next(r for r in hole_table(part) if r.tag == tag)
+            at = row.from_edge if isinstance(g, PlateGuide) and g.fences[0] else row.from_end
+            start = end if isinstance(g, PlateGuide) else "START"
+            text += f". Measure from {start} to the pin: it must be {both(at)}"
         return text
-    at = f"{both(s.shift)} from the end marked {s.end.upper()}"
+    at = f"{both(s.shift)} from {end}"
     return f". Scribe a line {at}, and set the near end of the guide to it"
 
 

@@ -51,10 +51,18 @@ from frccad.fab.fixtures import MiterGuide, miter_guide
 from frccad.fab.guides import DrillGuide, Setup, ShaftGuide, Style, TubeGuide
 from frccad.fab.planning import drill_guides
 from frccad.fab.sheets import GREY, MARGIN, Sheet, line_step, look, wrap
-from frccad.fab.shop import FabError, HoleWithoutBushingError, datum, hole_table, is_drilled_with_guide, stamp
+from frccad.fab.shop import (
+    FabError,
+    HoleWithoutBushingError,
+    as_drilled,
+    datum,
+    hole_table,
+    is_drilled_with_guide,
+    stamp,
+)
 from frccad.fab.steps import Step, WorkPlan, plan_work
 from frccad.fab.templates import has_template, paper_template
-from frccad.fab.validate import as_drilled, check_guides
+from frccad.fab.validate import check_guides
 from frccad.parts.stock import HexShaft, RectTube
 from frccad.team.profile import TeamProfile, load_profile
 from frccad.values import MissingDataError

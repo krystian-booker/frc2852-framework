@@ -1355,7 +1355,8 @@ Printed drill guides made from a part's own holes.
 - `TubeGuide(style, across, depth, datum_wall, datum_face, span, has_stop, slack, screws=, pads=, clamp_thread=)`: A guide for rectangular tube.
   - `.print_frame()`: A sleeve stands on its stop.
 - `print_strength(material)`: Datasheet strength in the plane of the layers, MPa.
-- `PlateGuide(thickness, corner, toward, edges, size, pads=)`: A guide that covers one corner of a plate, with a fence along its two datum edges.
+- `PlateGuide(thickness, corner, toward, edges, size, pads=, fences=)`: A guide that covers one corner of a plate, with a fence along its two datum edges.
+  - `.place(part, setup)`: A plate guide is drawn where it is used, so there is nothing to shift.
   - `.fence`: How far the fence reaches down the plate's edge.
 - `ShaftGuide(across_flats, span, has_stop, screws, peep, clamp_thread=)`: A V-block with a bushing over it, for drilling across a hex shaft.
   - `.rests_on()`: The V stops the shaft going down or to either side.
@@ -1438,6 +1439,7 @@ How a part is measured and named in the shop: datum edges, hole labels and drill
   - `.measure(x, y)`: Distances from the datum end and from the datum edge, both positive on the part.
 - `datum(part, face)`: Where to measure a face from.
 - `is_shaped(part)`: Whether a plate is more than a rectangle, so that its outline must be cut from a drawing.
+- `as_drilled(part)`: The part as it is when a guide goes on it.
 - `tag_words(tags, to=)`: Hole labels in short: `A1 to A4` when none is left out between them, else every one of them.
 - `outline_corners(part, face)`: The end points of every straight edge of a face.
 - `HoleRow(tag, face, from_end, from_edge, edge, drill, hole, hollow=)`: One line of the hole table.
@@ -1476,7 +1478,6 @@ Checking a guide against the part it is for.
 - `Ring(inner, outer, length)`: The plastic that must be there round a pocket.
 - `put_on(part, guide, setup=)`: The guide on the part, with its bushings pressed in, joined by the faces that really touch.
 - `check_guides(part, guides, team=)`: Run every fixture check on every setup of these guides.
-- `as_drilled(part)`: The part as it is when the guide goes on.
 - `Hollow(axis, diameter, low, high)`: A cylindrical hole found on a solid: a point on its axis, its direction and its diameter.
 - `hollows(part)`: Every inside cylinder of a part's solid, in the part's coordinates.
 - `check_seating(ctx)`: Joins compare the named faces.

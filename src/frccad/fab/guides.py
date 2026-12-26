@@ -528,14 +528,24 @@ def print_strength(material: str) -> float:
 
 @dataclass(eq=False, kw_only=True)
 class PlateGuide(DrillGuide):
-    """A guide that covers one corner of a plate, with a fence along its two datum edges."""
+    """A guide that covers one corner of a plate, with a fence along its two datum edges.
+
+    On a plate that is larger than the printer, more guides follow. Each has a fence along one of the edges
+    and slides along it to a pin, or to a scribed line.
+    """
 
     thickness: float  # of the plate
-    corner: tuple[float, float]  # where the datum edges meet, in the face's coordinates
+    corner: tuple[float, float]  # where the roof starts, in the face's coordinates: for the first guide, the
+    # place where the datum edges meet
     toward: tuple[int, int]  # which way the plate lies from that corner, such as (1, 1)
     edges: tuple[str, str]  # the names of the plate's edges at that corner, such as "left edge"
     size: tuple[float, float]  # how far the roof reaches from the corner
     pads: tuple[tuple[float, float], ...] = ()
+    fences: tuple[bool, bool] = (True, True)  # along the first and the second datum edge
+
+    def place(self, part: MadePart, setup: Setup) -> Frame:
+        """A plate guide is drawn where it is used, so there is nothing to shift."""
+        return part.faces()[setup.face]
 
     @property
     def fence(self) -> float:
@@ -546,8 +556,9 @@ class PlateGuide(DrillGuide):
         return self.pads
 
     def rests_on(self) -> dict[str, tuple[float, float, float]]:
-        (i, j) = self.toward
-        return super().rests_on() | {"the first datum edge": (i, 0, 0), "the second datum edge": (0, j, 0)}
+        ways = ((self.toward[0], 0, 0), (0, self.toward[1], 0))
+        fenced = {f"the {e}": w for e, w, there in zip(self.edges, ways, self.fences, strict=True) if there}
+        return super().rests_on() | fenced
 
     def interfaces(self) -> Mapping[str, Interface]:
         out = dict(super().interfaces())
@@ -555,20 +566,23 @@ class PlateGuide(DrillGuide):
         z = -self.fence / 2
         sides = {"datum_x": ((x, y + j * self.size[1] / 2, z), (i, 0, 0)),
                  "datum_y": ((x + i * self.size[0] / 2, y, z), (0, j, 0))}  # fmt: skip
-        for name, (at, way) in sides.items():
+        for (name, (at, way)), there in zip(sides.items(), self.fences, strict=True):
+            if not there:
+                continue
             out[name] = Interface(name, Frame.looking(at, way), Face(), "pushed against the plate's edge")
         return out
 
     def build(self, lod: LOD) -> Body:
         at = Frame.at(self.corner[0], self.corner[1])
         (i, j), (dx, dy) = self.toward, self.size
-        x, y = (-i * SIDE, i * dx), (-j * SIDE, j * dy)
+        before = [SIDE if there else 0.0 for there in self.fences]
+        x, y = (-i * before[0], i * dx), (-j * before[1], j * dy)
         gap, over = self.chip_gap, self.chip_gap + 0.5
-        solids = [
-            box(at, x, y, (gap, self.top)),
-            box(at, (-i * SIDE, 0), y, (-self.fence, self.top)),
-            box(at, x, (-j * SIDE, 0), (-self.fence, self.top)),
-        ]
+        solids = [box(at, x, y, (gap, self.top))]
+        if self.fences[0]:
+            solids.append(box(at, (-i * SIDE, 0), y, (-self.fence, self.top)))
+        if self.fences[1]:
+            solids.append(box(at, x, (-j * SIDE, 0), (-self.fence, self.top)))
         near, far = RELIEF, RELIEF + LAND
         solids += [
             box(at, (i * near, i * far), (j * near, j * dy), (0, over)),
@@ -576,7 +590,8 @@ class PlateGuide(DrillGuide):
             box(at, (i * (dx - LAND), i * dx), (j * near, j * dy), (0, over)),
             box(at, (i * near, i * dx), (j * (dy - LAND), j * dy), (0, over)),
         ]
-        body = join(solids) - [rod(at, 2.4, (-self.fence - 1, gap)), *self._chip_room()]
+        burr = [rod(at, 2.4, (-self.fence - 1, gap))] if all(self.fences) else []
+        body = join(solids) - [*burr, *self._chip_room()]
         return body - [*self._pocket_cuts(), *self._text()]
 
     def _chip_room(self) -> list[Any]:
@@ -599,15 +614,26 @@ class PlateGuide(DrillGuide):
         face = self.setups[0].face.upper()
         line = f"{self.part_id} {self.revision} {face} FACE  {self._legend()}".strip()
         x, y = cx + i * (dx - SIDE) / 2, cy + j * (dy - SIDE) / 2
-        out = engrave([line], Frame.at(x, cy - j * SIDE / 2, self.top), (dx, SIDE - 2), 5.0)
+        tall = self.top + self.fence - 3
+        front = Frame.at(x, cy - j * SIDE / 2, self.top)
         side = Frame.at(cx - i * SIDE / 2, y, self.top).turned(90)
-        out += engrave([self.edges[0].upper()], side, (dy, SIDE - 2), 5.0)
-        # The other edge's name goes on the outside of its fence, because the drills fill the top.
-        fence = Frame.looking((x, cy - j * SIDE, (self.top - self.fence) / 2), (0, -j, 0), (j, 0, 0))
-        out += engrave([self.edges[1].upper()], fence, (dx, self.top + self.fence - 3), 6.0)
+        # The name of an edge goes on the outside of its fence when the top is needed for the other text.
+        outside = [
+            Frame.looking((cx - i * SIDE, y, (self.top - self.fence) / 2), (-i, 0, 0), (0, -i, 0)),
+            Frame.looking((x, cy - j * SIDE, (self.top - self.fence) / 2), (0, -j, 0), (j, 0, 0)),
+        ]
+        out: list[Any] = []
+        if self.fences[1]:
+            out += engrave([line], front, (dx, SIDE - 2), 5.0)
+            out += engrave([self.edges[1].upper()], outside[1], (dx, tall), 6.0)
+            if self.fences[0]:
+                out += engrave([self.edges[0].upper()], side, (dy, SIDE - 2), 5.0)
+        else:
+            out += engrave([line], side, (dy, SIDE - 2), 5.0)
+            out += engrave([self.edges[0].upper()], outside[0], (dy, tall), 6.0)
         for px, py in self.pads:
             out += engrave(["CLAMP"], Frame.at(px, py, self.top), (PAD - 6, PAD - 6), 5.0)
-        for s, tag in zip(self.stations, self.setups[0].tags, strict=True):
+        for s, tag in zip(self.stations, self._names(), strict=True):
             r = (s.part.head or (s.part.body, 0))[0] / 2 + 3.2
             for tx, ty in ((0, r), (0, -r), (r + 1.5, 0), (-r - 1.5, 0)):
                 x, y = s.x + tx, s.y + ty
