@@ -2,7 +2,7 @@
 
 <!-- Written by `uv run frc-cad docs`. Do not edit; change the code or the catalog. -->
 
-106 checks: 52 exact, 27 mesh, 23 calculation, 4 heuristic. `docs/guides/validation.md` explains how to read a report, and lists what no check covers.
+107 checks: 52 exact, 27 mesh, 24 calculation, 4 heuristic. `docs/guides/validation.md` explains how to read a report, and lists what no check covers.
 
 - **exact**: compares numbers or exact shapes.
 - **mesh**: measures finely faceted shapes, good to about 0.05 mm.
@@ -616,6 +616,18 @@ Meshing gears are the right distance apart. *Exact.*
 Someone sets each motor's current limit in the robot code. *Exact.*
 
 - Does not see: nothing here can read the robot code: a person has to compare it with this list
+
+### `power.loop-fit`
+
+Belts and chains fit although their holes are drilled by hand. *Calculation.*
+
+- Takes for granted: each hole that one printed guide drills, and each hole that is marked by hand, is off by as much as team/profile.yaml says, and both shafts of a belt or a chain can be off in opposite directions
+- Takes for granted: a belt or a chain without an adjuster fits within the limits of `power.belt-length` and `power.chain-length`
+- Takes for granted: an idler moves as far as `Adjuster` declares. The hole of its own screw, or of a cam's, may be as far off as a mark made by hand
+- Does not see: does not try whether one guide can drill the holes for both shafts. `frc-cad package` does
+- Does not see: does not count the room of a gearbox's screws in their holes, in which it can be pushed
+- Does not see: does not move the idler or the cam, so another part may be in its way before it has gone that far
+- Does not see: a chain gets longer as it wears
 
 ### `power.motor-current-limit`
 

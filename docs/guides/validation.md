@@ -70,6 +70,9 @@ little less.
 - **`power.chain-teeth`** finds a chain between two sprockets that are both bolted down, such as the one that keeps a
   claw level, when whole links do not fit from the teeth of the one to the teeth of the other.
 - **`power.chain-adjuster`** warns of a chain that runs more than 18 in and has no turnbuckle or idler.
+- **`power.loop-fit`** says how far the shafts of each belt and chain may be from where they are drawn, and warns when
+  drilled holes are surely not good enough for that. "It fits if one printed guide drills the holes of both shafts" is
+  no pass: `uv run frc-cad package` finds out whether one can.
 - **`motion.hard-stops`** warns when a motor drives a joint into something that is not called a stop. If the part is
   made for that, put the word "stop" in its name.
 - **The size rules of a season** warn when a height or reach is inside the limit by less than two hand-made joins can be

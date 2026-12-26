@@ -22,8 +22,9 @@ There `fasten` drills 7/32 in, which forgives 0.37 mm. So:
 - **Keep gearboxes and tube plugs near a square corner of a plate**, or within about 9 in of one of its two square
   edges. A guide that is pushed against the edges puts them within 0.3 mm, or 0.7 mm where it has to move along.
   Further in, the whole group can be 0.8 to 1.4 mm off.
-- **Give every belt and chain a way to be tightened.** Even two holes from one guide can be 0.6 mm from their distance. A
-  belt allows 0.08 mm too much and a chain 0.46 mm. Without an adjuster the job card says "Do not make this part yet".
+- **Make every belt and chain fit.** Even two holes from one guide can be 0.6 mm from their distance. No belt allows that,
+  so give each one an idler. A chain does, if one guide drills both holes: keep its shafts within about 8 in. Otherwise
+  give it a cam or a turnbuckle. See [mechanisms.md](mechanisms.md#make-every-belt-and-chain-fit).
 - **Two bearings per shaft.** A third one fights the other two when holes are hand-drilled.
 - **Straight saw cuts are cheap.** Curves in plate are cut by hand from a paper template, so keep them few and gentle.
 - **Print what is complicated**: bearing blocks for light loads, spacers, pulleys, sensor mounts, drill guides. Do not
@@ -49,7 +50,8 @@ wherever a bolt squeezes it.
 - A MAXPlanetary's output shaft must not carry an arm. The arm turns on its own axle.
 - A roller that picks up from the floor should run at about twice the robot's driving speed at its surface.
 - An arm needs 30:1 to 200:1. Check the time it takes, and check what it does when it hits something.
-- #25 chain: add 0.018 in to the exact distance. #35: 0.012 in. Gears: 0.003 in. Belts: exact.
+- Gears: add 0.003 in to the exact distance. Belts: exact. Chain, with holes that are drilled by hand: 0.02 in less than
+  exact, as the generators do. More than 0.018 in too far apart is too tight for #25, and 0.012 in for #35.
 
 `frccad.select` and the generators do these sums. Give them the load and read their notes. The load that you type is a
 guess until the parts are drawn, so declare what the mechanism carries (`docs/guides/validation.md`) and let

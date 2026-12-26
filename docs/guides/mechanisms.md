@@ -170,21 +170,34 @@ def design() -> Assembly:
   that it moves with: `carried_by=robot.nodes["arm"]`. Without it the chain stays behind, and `structure.claims`
   reports it.
 
-## Every chain needs an adjuster
+## Make every belt and chain fit
 
-Holes that you drill by hand are never exact, and a new chain gets longer as it wears in. No drawing can fix that later.
+Holes that you drill by hand are never exact. One printed guide for the holes of both shafts puts them within 0.6 or
+0.7 mm of the right distance, and two marks made by hand within 1.6 mm. A belt allows 0.08 mm too far apart and 0.51 mm
+too close, and a chain 0.46 mm and 1.52 mm. So a belt needs an idler, and a chain needs its two shafts close together:
 
-| Chain | Adjuster |
+| Belt or chain | What makes it fit |
 |---|---|
-| From the gearbox to an arm or a linkage | `cam=1` or `cam=-1`: a printed cam that presses on the loose run |
+| A belt from a motor or a gearbox | an idler: `idler=1` or `idler=-1` in `plan_drive` and `plan_belt` |
+| A belt from roller to roller | an idler: `Tightened.of(link.option, plate=..., side=...)`, as in `designs/demo_intake.py` |
+| A chain from a gearbox to a roller, or from roller to roller | nothing. The generators draw it 0.5 mm closer than exact, so it may be 1.0 mm off either way. Keep both shafts in one plate, near enough for one printed guide: about 8 in |
+| A chain from a gearbox to an arm or a linkage | `cam=1` or `cam=-1`: a printed cam that presses on the loose run |
 | Along an arm, with `keep_level` | a turnbuckle, always |
 | On an elevator | a turnbuckle, always |
-| From the gearbox to a roller, or from roller to roller | none ready. Use a belt with an idler, if one is strong enough. `chain_cam` in `frccad.generators.cams` puts a cam beside any chain of two sprockets, but nobody has tried one on a chain that turns all the time, and the chain slides on it |
 
-A belt cannot get a turnbuckle. `_idler` in `designs/demo_intake.py` shows an idler for one, on a screw that can move.
+- **The belt idler** is a short tube on two bearings that presses on the back of the belt. Its screw goes through a wide
+  hole: push it against the belt, and tighten the nut. It belongs on the loose run. That is `idler=1` when the first
+  pulley turns clockwise, seen from the side of the plate that the belt is on. No check moves it, so look in the
+  pictures whether its square pads can go 4 mm (0.16 in) both ways.
+- **An idler or a cam reaches only so far.** The notes of the design say how far, and `power.loop-fit` and the job card
+  compare that with the holes. If you make an idler of your own, tell them how far it moves, in mm:
+  `declare(robot, Adjuster(pulley["axis"], travel=3))`, from `frccad.calc.shafts` and `frccad.calc.transmission`.
+- **`chain_cam`** in `frccad.generators.cams` puts a cam beside any chain of two sprockets. Nobody has tried one on a
+  chain that turns all the time, and the chain slides on it.
+- **A chain gets longer as it wears.** One without an adjuster cannot be tightened then. Fit a new one when it hangs loose.
 
-Without an adjuster, the holes would have to be right to 0.08 mm for a belt and 0.46 mm for a chain. A printed guide
-cannot do that surely. So the job card of the plate that holds both shafts says "Do not make this part yet".
+If the holes may be further off than the belt or the chain allows, the job card of the plate says "Do not make this
+part yet".
 
 ## Before you size it
 
