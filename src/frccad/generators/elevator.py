@@ -481,7 +481,10 @@ def elevator(
         ride(assembly, nodes[1], made.riders["carriage"], nodes[0]["cascade_chain_up"])
         ride(assembly, base, made.riders["anchor"], nodes[0]["cascade_chain_down"])
     lift = Lift(base, tuple(nodes), top, travel, drive, model, {n: c.pieces for n, c in chains.items()})
-    notes = (*travel_time(model, lift.motion()).notes, *_notes(chains, drive), *_hangs_low(fixed))
+    notes = (
+        *drive.gearbox.warnings, *_notes(chains), *_hangs_low(fixed),
+        *travel_time(model, lift.motion()).notes, *drive.gearbox.reasons,
+    )  # fmt: skip
     assembly.notes += [f"{name}: {note}" for note in notes]
     return replace(lift, notes=notes)
 
@@ -759,9 +762,8 @@ def _name_parts(name: str, stages: Iterable[Stage]) -> None:
             part.name = f"{name} {part.name}".replace("_", " ").capitalize()
 
 
-def _notes(chains: Mapping[str, LiftChain], drive: GearedDrive) -> Iterator[str]:
-    yield from drive.gearbox.warnings
-    yield from drive.gearbox.reasons
+def _notes(chains: Mapping[str, LiftChain]) -> Iterator[str]:
+    """What to know when building it."""
     for name, chain in chains.items():
         yield f"cut the {name.replace('_', ' ')} to {chain.cut_to}"
     yield (
