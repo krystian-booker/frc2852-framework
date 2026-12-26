@@ -1,12 +1,13 @@
 """A four-bar linkage: two bars that swing on the frame, and a coupler between their far ends.
 
+    from frccad.core.assembly import Joint
     from frccad.generators.linkage import FourBar, bars, drive_linkage, linkage, plan_linkage_drive
 
     four = FourBar(rocker_pivot=(-6, 192), crank_pin=(98, -320), rocker_pin=(154, -183))
     print(four.text(0, 95))                                   # lengths, toggles and transmission angle
 
-    crank = robot.add(bars(four.crank, over=215), "crank")    # two plates; stock="1x2" for tube
-    rocker = robot.add(bars(four.rocker, over=215, width=50), "rocker")
+    crank = robot.add(bars(four.crank, over=215, name="Crank"), "crank")   # two plates; stock="1x2" for tube
+    rocker = robot.add(bars(four.rocker, over=215, width=50, name="Rocker"), "rocker")
     made = linkage(robot, four, start=left["top"], end=right["bottom"], crank=crank, coupler=tray,
                    rocker=rocker, joint=Joint("lift", "revolute", 0, 95))
     masses, unknown = made.weigh(robot)
@@ -416,7 +417,7 @@ def bars(
     *,
     over: float,
     stock: Literal["plate", "1x2", "1x1"] = "plate",
-    width: float = 70.0,
+    width: float = inch(3),
     thickness: float = inch(0.25),
     material: str = "polycarbonate",
     end: float | None = None,
@@ -426,11 +427,12 @@ def bars(
 ) -> Assembly:
     """Two equal bars side by side, ``over`` mm wide outside, with ``length`` between the corners.
 
-    ``stock`` "1x2" is tube on edge, with a bearing in each wall. "1x1" is too narrow for a 1-1/8 in
-    bearing, so it only suits bars that are outside at both ends. ``width``, ``thickness`` and ``material``
-    are for plates. ``end`` is how far the bars go on past the near corner, where the crank carries a
-    sprocket. It is half the width for plates, and 32 mm for tubes. ``brace_at`` adds a tube between two
-    plates, that far from the near corner, which stops the pair racking.
+    ``stock`` "1x2" is tube on edge, with a bearing in each wall. "1x1" is too narrow for a 1-1/8 in bearing
+    and for a sprocket, so it only suits a rocker that is outside at both ends. ``width``, ``thickness`` and
+    ``material`` are for plates. ``end`` is how far the bars go on past the near corner. It is half the width
+    for plates, and 32 mm for tubes. A crank of plate that carries a sprocket needs 36 mm there and a width
+    of 64, so that its screws stay clear of the edges. ``brace_at`` adds a tube between two plates, that far
+    from the near corner, which stops the pair racking.
     """
     unit = Assembly(name.lower())
     sides: list[Ref] = []
@@ -889,6 +891,8 @@ def plan_linkage_drive(
     torque = max(abs(four.torque_nm(masses, t, up)) for t in turns)
     inertia = max(four.inertia_kg_m2(masses, t) for t in turns)
     total = sum(m.kg for m in masses)
+    if total <= 0:
+        raise ValueError("there is nothing to lift: give the masses that Linkage.weigh() finds")
     return plan_pivot_drive(
         mass_kg=total, reach=torque / (total * STANDARD_GRAVITY) * 1000, inertia_kg_m2=inertia,
         travel_deg=upper - lower, seconds=seconds, motor_at=motor_at, **more,
@@ -900,7 +904,8 @@ def drive_linkage(
 ) -> None:
     """Bolt a sprocket to the crank and the gearbox to the frame's end side, and run the chain between them.
 
-    A plate takes all six of the sprocket's screws. A tube takes the four that stay clear of its edges.
+    A plate takes all six of the sprocket's screws. A 1x2 tube on edge takes the four that stay clear of its
+    edges, and a 1x1 tube has room for none: see :func:`bars`.
     """
     gap, need = made.crank.span - made.crank.arm_to, SPROCKET_GAP + CHAIN_ROOM
     if gap < need - SAME:
@@ -917,7 +922,13 @@ def drive_linkage(
     if isinstance(across, RectTube):
         spin = 30.0
         rows = [(cmath.rect(1, math.radians(spin)) * complex(x, -y)).imag for x, y in pattern.points]
-        only = [i for i, y in enumerate(rows) if abs(y) < across.height / 2 - 8]
+        wide = across.height if made.crank_face.name in ("left", "right") else across.width
+        only = [i for i, y in enumerate(rows) if abs(y) < wide / 2 - 8]
+        if not only:
+            raise ValueError(
+                f"{across.description} is {wide:.1f} mm wide, and no screw of the sprocket stays clear of "
+                f"its edges: make {made.crank.arm.name} of plate, or of 1x2 tube on edge"
+            )
     mount_and_fasten(
         crank, sprocket["mount"], made.crank_face, gap=SPROCKET_GAP, turn=spin, only=only, crush="sleeve",
         reason=f"{name} sprocket",
