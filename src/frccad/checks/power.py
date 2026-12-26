@@ -23,14 +23,23 @@ from weakref import WeakKeyDictionary
 
 import numpy as np
 
+from frccad.calc.shafts import declared
 from frccad.calc.transmission import (
+    BELT_SLACK,
+    BELT_TIGHT,
+    CHAIN_SLACK,
+    CHAIN_TIGHT,
     RATING_TABLES,
+    Adjuster,
     Loop,
     LoopError,
     Pass,
+    Point,
     Wheel,
     even_links,
     fit_loop,
+    pushes,
+    take_up,
     teeth_in_mesh,
     wrap_loop,
 )
@@ -38,29 +47,27 @@ from frccad.catalog.registry import catalog
 from frccad.checks.context import Context
 from frccad.checks.fastening import _grips, _study
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
-from frccad.checks.geometry import RETAINED, kept_by_tags
+from frccad.checks.geometry import RETAINED, end_of, kept_by_tags
 from frccad.core.assembly import Assembly, Join, Placed, Ref
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Face, Fit, HolePattern, Interface, Profile, Shaft, check_fit
 from frccad.core.part import Origin, Part
 from frccad.parts.bearings import Bearing
 from frccad.parts.belts import Belt, LoopPart, with_names
-from frccad.parts.chain import Chain
+from frccad.parts.chain import Chain, ChainCam
 from frccad.parts.collars import CENTER_GUESS, Collar, ToothedWheel
+from frccad.parts.elevator import Turnbuckle
 from frccad.parts.fasteners import HARDWARE, RetainingRing, Washer
 from frccad.parts.gears import Gear
 from frccad.parts.pulleys import Pulley
 from frccad.parts.rollers import RollerTube, TubeSpacer
+from frccad.team.profile import Accuracy, TeamProfile, load_profile
 from frccad.units import inch
 from frccad.values import MissingDataError
 
 # Limits. The comment says where each one comes from.
 MISALIGNMENT = 0.25  # degrees, angular and parallel together: Gates, for synchronous belts
-BELT_TIGHT = inch(0.003)  # mm over the exact centre distance: Gates' tolerance for fixed centres
-BELT_SLACK = inch(0.020)  # mm under it: the most WCP suggests, for short roller belts
-CHAIN_TIGHT = inch(0.018)  # mm over: the most Spectrum adds for chain
 EXACTLY = 0.01  # mm: a design that uses one of these numbers itself may miss it by rounding, not by more
-CHAIN_SLACK = inch(0.060)  # mm under: our estimate of where #25 chain starts to jump
 FEW_TEETH, TOO_FEW_TEETH = 6, 3  # belt teeth in mesh: Gates derates below 6 and says to redesign under 3
 CHAIN_WRAP = 120.0  # degrees: the usual rule for roller chain
 GEAR_TIGHT, GEAR_GOOD, GEAR_LOOSE = inch(0.001), inch(0.003), inch(0.010)  # WCP adds 0.0015 to 0.003 in;
@@ -231,6 +238,10 @@ class PowerModel:
         self.lines = self._find_lines()
         self.tags = kept_by_tags(context.assembly)  # what the design says is held by something undrawn
         self.retained = {k.path for k in self.tags}
+        self.team: TeamProfile = context.team or load_profile()
+        self.travel = {  # by the wheel: how far it can be moved to tighten its belt
+            end_of(prefix, a.wheel).path: a.travel for prefix, _, a in declared(context.assembly, Adjuster)
+        }
 
     def _link(self, prefix: str, join: Join) -> Link:
         return Link(join, self._end(prefix, join.moving), self._end(prefix, join.fixed))
@@ -306,6 +317,57 @@ class PowerModel:
         return [k for k in self.links if k.join.contact == "mesh" and _both(k, Shaft)]
 
     # Questions the checks ask -----------------------------------------------------------------------------
+
+    def give(self, run: LoopRun) -> Give:
+        """How far the two shafts of a belt or a chain may be from where they are drawn, for it to fit.
+
+        Raises :class:`MissingDataError` when nobody said how far its idler or its adjuster can move.
+        """
+        more = range(len(run.ends)) if len(run.ends) > 2 else ()  # with two, an idler is one of the shafts
+        guides = [i for i in more if self._can_guide(run.ends[i])]
+        ends = [i for i in range(len(run.ends)) if i not in guides]
+        if len(ends) != 2 or len(guides) > 1:
+            raise MissingDataError(f"what tightens {run.path}, which runs over {len(run.ends)} wheels")
+        length = run.part.nominal_length
+        if guides:
+            guide = run.ends[guides[0]]
+            pressed, released = self._reach(run, guides[0])
+            low, high = take_up(run.wheels, guides[0], length, pressed, released)
+            return Give(ends[0], ends[1], low, high, guide.path)
+        a, b = run.wheels
+        way = (b.x - a.x, b.y - a.y)
+        joined = (k.other(run.path) for k in self.by_part[run.path])
+        for end in joined:
+            if isinstance(end.part, Turnbuckle):
+                low, high = (fit_loop(run.wheels, length + d * end.part.adjust, 1, way) for d in (-1, 1))
+                return Give(0, 1, -low, high, end.path)
+        shift = fit_loop(run.wheels, length, 1, way)
+        tight, slack = (BELT_TIGHT, BELT_SLACK) if isinstance(run.part, Belt) else (CHAIN_TIGHT, CHAIN_SLACK)
+        return Give(0, 1, slack - shift, tight + shift)
+
+    def _can_guide(self, end: End) -> bool:
+        return isinstance(end.part, ChainCam) or end.path in self.travel or self.is_idler(end)
+
+    def _reach(self, run: LoopRun, i: int) -> tuple[Point, Point]:
+        """Where an idler is when it is pressed into its loop as far as it goes, and when it is let go.
+
+        The hole of its screw may be as far off as a mark made by hand, and that is lost at both ends.
+        """
+        end, wheel = run.ends[i], run.wheels[i]
+        assert run.route is not None
+        x, y = pushes(run.route, i)
+        lost = self.team.accuracy[Accuracy.HAND].value
+        if isinstance(end.part, ChainCam):
+            to_cam = end.placed.frame.inverse() @ run.placed.frame
+            inside, out = (
+                (to_cam.inverse() @ Frame.at(*end.part.turned(to_cam.direction((s * x, s * y, 0))))).origin
+                for s in (1, -1)
+            )
+            return (inside[0] - lost * x, inside[1] - lost * y), (out[0] + lost * x, out[1] + lost * y)
+        if end.path not in self.travel:
+            raise MissingDataError(f"how far {end.path} can be moved to tighten {run.path}", end.path)
+        far = max(0.0, self.travel[end.path] - lost)
+        return (wheel.x + far * x, wheel.y + far * y), (wheel.x - far * x, wheel.y - far * y)
 
     def is_idler(self, end: End) -> bool:
         """Whether a wheel only guides its belt: tagged 'idle', or free to turn and fastened to nothing."""
@@ -465,6 +527,21 @@ class PowerModel:
             if sum(self.categories[p] == "motor" for p in paths) == 1
             and all(self.categories[p] in whole for p in paths)
         ]
+
+
+@dataclass(frozen=True, slots=True)
+class Give:
+    """How far two shafts may be from their drawn distance, so that a belt or a chain still fits them, in mm."""
+
+    first: int  # which wheels of the loop sit on the two shafts
+    second: int
+    closer: float
+    apart: float
+    by: str = ""  # the path of the idler, cam or turnbuckle that takes it up. "" when nothing does
+
+    @property
+    def least(self) -> float:
+        return min(self.closer, self.apart)
 
 
 def _both(link: Link, kind: type) -> bool:

@@ -943,7 +943,7 @@ def drive_linkage(
     plate = height_above(assembly, axis, made.motor_face)
     way = 1 if plate > made.crank_at else -1
     middle = made.crank_at + way * (SPROCKET_GAP + along_shaft(driven) / 2)
-    drive = drive.closer() if cam else drive  # so that the chain is slack, and the cam takes it up
+    drive = drive.closer() if cam else drive.fixed()
     first = drive.bolt_on(assembly, axis, made.motor_face, middle=abs(plate - middle), turn=turn, name=name)
     drive.run_chain(
         assembly, axis, made.motor_face.node, first, made.crank.arm[f"{name}_teeth"], middle=middle, cam=cam,

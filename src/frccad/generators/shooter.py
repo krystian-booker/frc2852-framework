@@ -60,6 +60,7 @@ from frccad.generators.drives import (
     pick_link,
 )
 from frccad.generators.fastening import fasten
+from frccad.generators.idlers import Side, Tightened
 from frccad.generators.pivots import CHAIN_ROOM, PLAY, SPROCKET_GAP, Pivot, stop_block
 from frccad.generators.rollers import Roller
 from frccad.generators.structure import brace
@@ -506,6 +507,7 @@ class BeltDrive:
     current_limit_a: float
     link: DriveOption
     motor_at: tuple[float, float]
+    idler: Side = 0  # see plan_belt
 
     @property
     def width(self) -> float:
@@ -563,7 +565,8 @@ class BeltDrive:
             stack.append((hex_spacer(room), "inner_spacer", base))
         for part, label, at in stack:
             assembly.on_shaft(assembly.add(part, f"{name}_{label}")["bore"], axis, at=at)
-        self.link.connect(assembly, first, assembly.nodes[f"{name}_driven"], name=f"{name}_belt")
+        link = Tightened.of(self.link, plate=plate.node, side=self.idler) if self.idler else self.link
+        link.connect(assembly, first, assembly.nodes[f"{name}_driven"], name=f"{name}_belt")
         assembly.notes.append(
             f"{name}: hold the pulley on the motor's shaft with a {END_SCREW} end screw, which is not drawn. "
             "Check that the spacer behind it presses on the shaft or the inner ring of the motor's bearing, "
@@ -600,13 +603,15 @@ def plan_belt(
     motors: Sequence[str] = ("rev.neo-vortex", "rev.neo-v1-1"),
     current_limit_a: float | None = None,
     plate: float = inch(0.25),
+    idler: Side = 0,
     availability: Availability | None = None,
 ) -> BeltDrive:
     """Choose a motor and a belt that turn the wheels straight from the motor's shaft.
 
     ``speed_rpm`` is the wheels' speed, ``ratio`` motor turns for each of theirs, and ``plate`` the thickness
     of the plate between motor and belt. The first of ``motors`` that can do it is used, at the lowest
-    current limit that REV suggests. The belt is sized for all the torque that this limit allows.
+    current limit that REV suggests. The belt is sized for all the torque that this limit allows. ``idler`` is
+    as in :func:`~frccad.generators.rollers.plan_drive`: give 1 or -1, unless you can move the motor.
     """
     no = []
     for name in motors:
@@ -635,7 +640,7 @@ def plan_belt(
             continue
         dx, dy = link.new_driven
         at = (motor_at[0] - dx, motor_at[1] - dy)
-        return BeltDrive(motor=name, current_limit_a=limit, link=link, motor_at=at)
+        return BeltDrive(motor=name, current_limit_a=limit, link=link, motor_at=at, idler=idler)
     raise LookupError("no motor can drive this shaft with one belt. " + ". ".join(no))
 
 

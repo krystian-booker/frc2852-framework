@@ -5,9 +5,9 @@ the bumper. One motor turns them all, through belts. The ball rolls up a small r
 the bumper's face, round its corner and over its top, and some roller presses on it all the way.
 
 The rollers' bearing holes lie too far apart for one drill guide, so the distance between two of them may be
-1.6 mm off. Each belt is therefore one size longer than its pulleys need, and an idler takes up the rest. Its
+2 mm off. Each belt is therefore one size longer than its pulleys need, and an idler takes up the rest. Its
 screw goes through a hole much wider than itself, so that it can be pushed against the belt and clamped there:
-:class:`Tightened`.
+:class:`~frccad.generators.idlers.Tightened`.
 
 :func:`intake` is the whole mechanism on two uprights. They bolt to the inside faces of a frame's side rails,
 into rivet nuts, so nothing sticks out behind the bumpers. :func:`design` puts it on a stand of two such
@@ -19,34 +19,25 @@ forward, and z is the height above the floor.
 
 import math
 from collections.abc import Callable
-from dataclasses import dataclass, field
 
 from frccad.calc.loads import Carries
 from frccad.calc.rollers import rpm_for_surface_speed
 from frccad.calc.shafts import declare
-from frccad.calc.transmission import Wheel, fit_loop
-from frccad.core.assembly import Assembly, Contact, Joint, Node, Ref
+from frccad.core.assembly import Assembly, Joint, Node, Ref
 from frccad.core.features import MadePart
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Shaft
-from frccad.core.part import Part
 from frccad.design import Design
 from frccad.generators.conveyor import Link, link_rollers, plan_link
-from frccad.generators.drives import crossing, flange_thickness
+from frccad.generators.drives import flange_thickness
 from frccad.generators.fastening import fasten
+from frccad.generators.idlers import Tightened
 from frccad.generators.pivots import pivot, plan_pivot_drive, stop_block, uprights_apart
 from frccad.generators.rollers import END_ROOM, Drum, hang, plan_drive, roller
 from frccad.generators.structure import brace, gusset_joint
 from frccad.inventory import availability
-from frccad.parts.bearings import Bearing
-from frccad.parts.belts import Belt, belt_around
-from frccad.parts.fasteners import Nut, Screw, Washer, thread
-from frccad.parts.rollers import RollerTube
-from frccad.parts.spacers import spacer
 from frccad.parts.stock import Plate, RectTube
 from frccad.rules.field import game_piece
 from frccad.rules.robot import Circuit
-from frccad.select.transmission import DriveOption
 from frccad.units import inch
 
 Point = tuple[float, float]
@@ -62,15 +53,6 @@ SPACING = 101.0  # mm between the rollers, or a little less: whatever a belt on 
 SLOPE = 45.0  # degrees of the ramp
 LIFT = 4.0  # mm that the ramp is moved up its slope, so that its lower edge keeps off the floor
 WALL = inch(1 / 16)  # of the two tubes between the side plates
-
-PAD = (inch(1.25), inch(0.125))  # the square plates that clamp an idler's screw: side and thickness
-PLAY = inch(0.5)  # the hole for that screw, which is 0.19 in thick: it can move 3.9 mm each way
-IDLER = inch(1)  # aluminium tube whose inside fits a 7/8 in bearing
-IDLER_LENGTH = 11.8  # mm: 0.1 less than there is between the flanges of its two bearings
-THREAD = inch(1 / 32)  # of a 10-32 screw
-CLAMPED = (
-    "retained: friction, when the nut of the belt's idler is tight. It slides in its wide hole until then"
-)
 
 DRAG = 90.0  # N that all balls together may pull on the rollers at full speed. A guess: nobody measured it
 
@@ -304,114 +286,9 @@ def _rollers(
     drive.install(arm, nodes[2], plate, name="roller_drive")
     # The motor pulls on one run of each belt. The idler presses on the other one: on the side away from the
     # ball for the two belts below the driven roller, and towards it for the one above.
-    for i, lane, side in ((0, 1, -1), (2, 1, 1), (1, 2, -1)):
-        option = Tightened(**vars(link.option), plate=plate_of_belts, side=side)
+    for i, lane, side in ((0, 1, 1), (2, 1, -1), (1, 2, 1)):
+        option = Tightened.of(link.option, plate=plate_of_belts, side=side)
         link_rollers(arm, nodes[i], nodes[i + 1], Link(option), lane=lane, name=f"belt{i + 1}")
-    arm.notes += [
-        "belt idlers: put each belt on, loosen the idler's nut, push the idler against the belt, and tighten "
-        "the nut. Do it again when a belt has become loose. How tight a belt must be is not in the catalog. "
-        "Try it: hold its last roller and turn its first one by hand. The belt must not jump a tooth.",
-        "belt idlers: file an end of the short tube until it turns freely with the nut tight. Too long, it "
-        "pushes the flanges of its bearings apart.",
-    ]
-
-
-@dataclass(frozen=True)
-class Tightened(DriveOption):
-    """A belt one size longer than its two pulleys need, over an idler that takes up the slack.
-
-    ``plate`` carries it. ``side`` is 1 for an idler on the left of the way from the first pulley to the
-    second, looking at the plate's inside, and -1 for one on the right.
-    """
-
-    plate: Node = field(kw_only=True)
-    side: int = field(kw_only=True)
-
-    def connect(self, assembly: Assembly, driver: Node, driven: Node, name: str = "") -> Node:
-        assert self.loop is not None
-        belt = Belt(component_id=self.loop.component_id, teeth=self.loop_teeth)
-        longer = min(row["teeth"] for row in belt.component.record.options if row["teeth"] > belt.count)
-        inside = self.plate["bottom"]
-        here = (assembly.locate(self.plate) @ inside.frame).inverse()
-        (x0, y0, z), (x1, y1, _) = (
-            (here @ assembly.locate(n)).point(middle_of_teeth(n)) for n in (driver, driven)
-        )
-        away = math.dist((x0, y0), (x1, y1))
-        across = self.side * (y0 - y1) / away, self.side * (x1 - x0) / away
-        x, y, start = (x0 + x1) / 2, (y0 + y1) / 2, 10.0  # near enough for the belt to lie on its right side
-        wheels = [
-            Wheel(x0, y0, self.driver.pitch_diameter / 2),
-            Wheel(x + start * across[0], y + start * across[1], IDLER / 2 + belt.back, outside=True),
-            Wheel(x1, y1, self.driven.pitch_diameter / 2),
-        ]
-        off = start + fit_loop(wheels, longer * belt.nominal_length / belt.count, 1, across)
-        spot = inside.shifted(x=x + off * across[0], y=y + off * across[1])
-        idler = _idler(assembly, spot, self.plate["top"], -z, f"{name}_idler")
-        return belt_around(
-            assembly, belt.component_id, teeth=longer, on=[driver, idler, driven], outside=[idler], name=name
-        )
-
-
-def middle_of_teeth(pulley: Node) -> tuple[float, float, float]:
-    """In the pulley's own coordinates."""
-    pitch = pulley["pitch"]
-    assert isinstance(pitch.interface.spec, Shaft)
-    return pitch.frame.point((0, 0, pitch.interface.spec.length / 2))
-
-
-def _idler(assembly: Assembly, spot: Ref, outside: Ref, middle: float, name: str) -> Ref:
-    """A short tube on two bearings, on a screw through a plate. Returns the face that the belt runs on.
-
-    ``spot`` is on the plate's inside, and ``middle`` is how far the belt's middle is from there. Loosen the
-    nut, push the idler against the belt, and tighten the nut again. The pads cover the wide hole, and
-    friction between them and the plate holds the screw. A small washer keeps the bearings apart inside the
-    tube, so the nut presses on their inner rings only. A wide washer under the nut would rub on the seal.
-    """
-    plate, (x, y, _), (side, thick) = spot.node.item, spot.local.origin, PAD
-    assert isinstance(plate, Plate)
-    plate.drill(spot.name, x, y, PLAY, reason=f"{name.replace('_', ' ')}, whose screw moves in it")
-
-    def add(part: Part, label: str, tags: set[str] | None = None) -> Node:
-        return assembly.add(part, f"{name}_{label}", tags=tags)
-
-    def pad(label: str, tags: set[str] | None = None) -> Node:
-        square = Plate(thickness=thick, size=(side, side), name="Idler pad")
-        square.drill("top", 0, 0, thread("10-32").hole("close"), reason="idler screw")
-        return add(square, label, tags)
-
-    def bearing() -> Bearing:
-        return Bearing(component_id="rev.bearing", part_number="REV-21-3199-PK4")
-
-    between, nut, wide = Washer(style="small"), Nut(), bearing().width
-    end = middle + between.thickness / 2 + wide
-    under, over = pad("inside_pad", {CLAMPED}), pad("outside_pad")
-    assembly.mount(under["bottom"], spot)
-    needs = thick + end + nut.height + 2 * THREAD
-    screw = add(Screw(length=next(v for v in Screw.lengths("10-32") if v > needs)), "screw")
-    assembly.mount(screw["mount"], under["top"])
-    assembly.mount(over["bottom"], crossing(assembly, screw["axis"], outside))
-
-    def put(part: Part, label: str, at: float, *, flip: bool = False, contact: Contact = "touch") -> Node:
-        """``at`` is measured from the inside of the plate."""
-        node = add(part, label)
-        assembly.on_shaft(node["bore"], screw["axis"], at=thick + at, flip=flip, contact=contact)
-        return node
-
-    out = plate.thickness + thick
-    put(spacer(round(2 * middle - end - out, 3)), "spacer", out)
-    near = put(bearing(), "near_bearing", 2 * middle - end + wide, flip=True)
-    put(between, "washer", 2 * middle - end + wide)
-    far = put(bearing(), "far_bearing", end - wide)
-    put(nut, "nut", end, contact="thread")
-    tube = RollerTube(
-        stock_id="wcp.aluminium-roller-tube", outside_diameter=IDLER, inside_diameter=inch(0.875),
-        length=IDLER_LENGTH, name="Belt idler",
-    )  # fmt: skip
-    turning = add(tube, "tube", {"idle"})
-    half = (IDLER_LENGTH + between.thickness) / 2  # from a bearing's inner end to the other end of the tube
-    assembly.on_shaft(turning["bore"], far["seat"], at=-half)
-    assembly.on_shaft(near["seat"], turning["bore"], at=IDLER_LENGTH - half, flip=True)
-    return turning["axis"]
 
 
 # What it stands on ----------------------------------------------------------------------------------------

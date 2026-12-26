@@ -70,7 +70,9 @@ STOP_SCREWS = 18.0  # mm between the two screws of a stop block
 USUAL_RATIO = 4.0  # of the chain: the smallest sprocket that carries much, and the largest that bolts on
 SAME_RATIO, ANY_RATIO = 0.05, 9.0  # how far off a chain's ratio may be, as a share of the one wanted
 CHAIN = "ansi.25-chain"
-NEARER = 1.0  # mm: how much closer the gearbox stands to the axis when a cam takes up the slack
+# mm: how much closer the gearbox stands to the axis when a cam takes up the slack. The cam then has nearly as far to
+# go one way as the other. With less it soon hangs free of the chain, and with more a short chain has no room for it
+NEARER = 3.0
 WITH = "#25 chain with a bolt-on plate sprocket"
 
 type Cam = Literal[-1, 0, 1]
@@ -244,9 +246,10 @@ class PivotDrive(GearedDrive):
         ``cam`` adds a printed cam on the end upright that sets how tight the chain is. Drilled holes are
         never exact, so this team wants one on every chain. Give 1 when the arm's weight turns it towards
         positive angles, and -1 when towards negative: the cam then presses on the run that the weight leaves
-        loose. The gearbox moves a millimetre closer for it.
+        loose. The gearbox moves :data:`NEARER` mm closer for it. Without a cam the gearbox stands where the
+        chain hangs a little slack, and only one printed guide for both shafts is good enough for it.
         """
-        drive = self.closer() if cam else self  # so that the chain is slack, and the cam takes it up
+        drive = self.closer() if cam else self.fixed()
         driven, arm = self.link.driven.part(), turning.arm.item
         assert isinstance(arm, Assembly)
         sprocket = arm.add(driven, f"{name}_sprocket")  # bolted to the arm, so it is part of the arm
@@ -276,9 +279,13 @@ class PivotDrive(GearedDrive):
         )  # fmt: skip
 
     def closer(self) -> PivotDrive:
-        """The same drive with its gearbox a little nearer to the axis than its chain needs."""
+        """The same drive with its gearbox nearer to the axis than its chain needs, for a cam to take up."""
         share = 1 - NEARER / math.hypot(*self.motor_at)
         return replace(self, motor_at=(self.motor_at[0] * share, self.motor_at[1] * share))
+
+    def fixed(self) -> PivotDrive:
+        """The same drive with its gearbox where the chain needs no cam, when the holes are good enough."""
+        return replace(self, motor_at=self.link.fixed_at(self.motor_at))
 
     def run_chain(
         self, assembly: Assembly, line: Ref, plate: Node, driver: Node, driven: Ref, *, middle: float,
@@ -298,8 +305,9 @@ class PivotDrive(GearedDrive):
             on, outside = [driver, rim, driven], [rim]
         else:
             assembly.notes.append(
-                f"{name}: nothing adjusts this chain, so it is only as tight as its holes are true. Give "
-                "cam=1 or cam=-1 for a printed cam that takes up the slack"
+                f"{name}: nothing adjusts this chain, so it is only as tight as its holes are true. One "
+                "printed guide has to drill the holes for both of its shafts: the job card says whether it "
+                "can. Give cam=1 or cam=-1 for a printed cam that takes up the slack"
             )
         chain_around(assembly, CHAIN, links=links, on=on, outside=outside, name=name)
 

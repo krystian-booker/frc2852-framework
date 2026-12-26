@@ -51,7 +51,7 @@ PER_LANE = 3  # wheels for each ball's width, evenly spread, so a ball between t
 HEADINGS = (0.0, 0.0, 90.0)
 # From a driven roller to its gearbox, in mm forward and up: the channel's second, and the floor's last.
 MOTOR_AT = (0.0, 104.0)
-FLOOR_MOTOR_AT = (-60.0, -75.0)
+FLOOR_MOTOR_AT = (-64.0, -82.0)
 
 
 def design(
@@ -86,10 +86,10 @@ def indexer(
     drive, under = (
         plan_drive(
             speed_rpm=turns, torque_nm=grip_n * across / 2000, motor_at=at, kinds=["belt"],
-            motors=["rev.neo-vortex"], current_limit_a=40, availability=availability,
+            motors=["rev.neo-vortex"], current_limit_a=40, idler=side, availability=availability,
         )
-        for turns, across, at in (
-            (rpm, wheel.diameter, MOTOR_AT), (floor_rpm, floor_roller, FLOOR_MOTOR_AT),
+        for turns, across, at, side in (  # they turn opposite ways, and each idler is on the loose run
+            (rpm, wheel.diameter, MOTOR_AT, -1), (floor_rpm, floor_roller, FLOOR_MOTOR_AT, 1),
         )
     )  # fmt: skip
     sizes = {"piece": piece, "squeeze": SQUEEZE, "wheel": wheel.diameter}

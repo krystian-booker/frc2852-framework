@@ -200,14 +200,18 @@ def wall_stiffness(
 
 @dataclass(frozen=True)
 class Link:
-    """A belt or chain between two equal rollers. ``spacing`` is the exact distance between their shafts."""
+    """A belt or chain between two equal rollers. ``spacing`` is how far apart their shafts have to be drawn.
+
+    A belt is exactly tight there. A chain hangs slack by half of what it allows, so that the holes for the
+    shafts may be off either way.
+    """
 
     option: DriveOption
     wide: float = 0.0  # give it at least this much shaft
 
     @property
     def spacing(self) -> float:
-        return self.option.center_distance
+        return self.option.fixed_distance
 
     @property
     def lane(self) -> float:

@@ -45,6 +45,7 @@ from frccad.generators.drives import (
     peak_torque_nm,
     pick_together,
 )
+from frccad.generators.idlers import Side, Tightened
 from frccad.parts.bearings import half_hex_bearing
 from frccad.parts.collars import HALF_HEX, Collar, read_bore
 from frccad.parts.rollers import RollerHub, RollerTube, SiliconeSleeve
@@ -317,8 +318,11 @@ def hang(assembly: Assembly, roller_node: Node, start: Ref, end: Ref) -> None:
 # Drive ----------------------------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, kw_only=True)
 class RollerDrive(GearedDrive):
     """A gearbox and a belt or chain for a roller. Coordinates are the roller's own."""
+
+    idler: Side = 0  # see plan_drive
 
     @property
     def width(self) -> float:
@@ -350,7 +354,10 @@ class RollerDrive(GearedDrive):
         second = put(driven, "driven", base + room)
         rest = unit.outboard + THIN - room - along_shaft(driven)
         put(hex_spacer(rest), "outer_spacer", base + room + along_shaft(driven))
-        self.link.connect(assembly, first, second, name=f"{name}_{self.link.kind}")
+        link = self.link
+        if self.idler and link.kind == "belt":
+            link = Tightened.of(link, plate=plate.node, side=self.idler)
+        link.connect(assembly, first, second, name=f"{name}_{link.kind}")
 
 
 def plan_drive(
@@ -363,13 +370,20 @@ def plan_drive(
     motors: Sequence[str] | None = None,
     current_limit_a: float | None = None,
     use: Use = "roller",
+    idler: Side = 0,
     availability: Availability | None = None,
 ) -> RollerDrive:
     """Choose a MAXPlanetary and a belt or chain that turn a roller at a speed under a load.
 
     ``speed_rpm`` and ``torque_nm`` are at the roller, at the same moment. ``motor_at`` is where the gearbox
-    should go, measured from the roller's axis; the result gives the exact place, a few millimetres away,
-    where a belt that is on sale runs tight. ``ratio`` is gearbox turns for each turn of the roller.
+    should go, measured from the roller's axis; the result gives the place, a few millimetres away, for a belt
+    or a chain that is on sale. ``ratio`` is gearbox turns for each turn of the roller.
+
+    ``idler`` makes a belt one size longer and adds an idler that tightens it, because holes that are drilled
+    by hand are not good enough for a belt alone. It presses on the run on the left of the way from the
+    gearbox to the roller, seen from the belt's side of the plate, for 1, and on the right for -1. Choose the
+    run that the motor does not pull: 1 when it turns clockwise, seen from there. It goes on the back of a
+    belt only, so a chain is drawn without it.
 
     The belt is sized for the motor stalled at its current limit, because a jammed game piece does that. The
     limit is cut to what the strongest belt or chain survives, so read it from the result.
@@ -389,5 +403,7 @@ def plan_drive(
         speed_rpm=speed_rpm * ratio, use=use, motors=motors, current_limit_a=current_limit_a,
     )  # fmt: skip
     dx, dy = link.new_driven  # the selector moves the driven shaft; here the roller stays and the motor moves
-    exact = (motor_at[0] - dx, motor_at[1] - dy)
-    return RollerDrive(gearbox=best, link=link, motor_at=exact, peak_torque_nm=peak_torque_nm(best))
+    return RollerDrive(
+        gearbox=best, link=link, motor_at=link.fixed_at((motor_at[0] - dx, motor_at[1] - dy)),
+        peak_torque_nm=peak_torque_nm(best), idler=idler,
+    )  # fmt: skip
