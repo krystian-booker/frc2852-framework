@@ -63,7 +63,8 @@ def power_panel(base: SwerveDrivetrain) -> Node:
     if min(base.length, base.width) < inch(SMALLEST) - 0.01:
         raise ValueError(
             f"this layout needs a frame at least {SMALLEST:g} in long and wide, not "
-            f"{to_inch(base.length):g} x {to_inch(base.width):g} in: the hub and its battery cables have to fit between the modules"
+            f"{to_inch(base.length):g} x {to_inch(base.width):g} in: the hub and its battery "
+            "cables have to fit between the modules"
         )
     front, back = crossmembers(base)
     x, rail = back - 3.2, to_inch(-base.length / 2)
