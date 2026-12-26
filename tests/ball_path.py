@@ -113,14 +113,15 @@ def without(model: Mechanism, name: str) -> Mechanism:
 
 def drive_at_balls(
     model: Mechanism, roller: str, *, at: Sequence[tuple[float, float]], drive_m_s: float, rpm: float,
-    grip: float, wall: float, push_n: float, front: float = 0.0, solids: dict[str, Box] | None = None,
-    seconds: float = 2.0,
+    grip: float, wall: float, push_n: float, front: float = 0.0, stays: bool = False, seconds: float = 2.0,
 ):  # fmt: skip
     """Drive the robot at balls that lie still on the carpet, and give back the run.
 
     The robot is what stays still here: the carpet slides under it, and the balls come with it. ``at`` are
     the balls' x and y. ``front`` is where the front of the frame is on the robot. ``push_n`` squashes a ball
-    by 12 mm. **Nobody has measured any of these numbers.** They are a range to try, not what FUEL does.
+    by 12 mm. A ball leaves the run inside the frame, unless it ``stays``.
+
+    **Nobody has measured any of these numbers.** They are a range to try, not what FUEL does.
     """
     pytest.importorskip("mujoco", reason="needs `uv sync --extra sim`")
     from frccad.sim.run import simulate
@@ -137,9 +138,9 @@ def drive_at_balls(
     axis = robot.place("extended")[roller]
     inwards = rpm if axis.z_axis[1] > 0 else -rpm  # the low side of a roller then moves to the robot
     scene = Scene(
-        mechanism=robot, feel=feel, pose="extended", obstacles={"bumper": box, **(solids or {})},
+        mechanism=robot, feel=feel, pose="extended", obstacles={"bumper": box},
         speeds={roller: inwards, "carpet": drive_m_s * 1000},
         pieces=[Piece(FUEL, (front + x, y, RADIUS), (-drive_m_s, 0, 0)) for x, y in at],
-        exit=None if solids else Frame.looking((front - 8, 0, 0), "-X"),
+        exit=None if stays else Frame.looking((front - 8, 0, 0), "-X"),
     )  # fmt: skip
     return simulate(scene, seconds)
