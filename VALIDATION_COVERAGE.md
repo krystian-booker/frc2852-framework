@@ -2,7 +2,7 @@
 
 <!-- Written by `uv run frc-cad docs`. Do not edit; change the code or the catalog. -->
 
-97 checks: 48 exact, 26 mesh, 20 calculation, 3 heuristic. `docs/guides/validation.md` explains how to read a report, and lists what no check covers.
+100 checks: 50 exact, 27 mesh, 20 calculation, 3 heuristic. `docs/guides/validation.md` explains how to read a report, and lists what no check covers.
 
 - **exact**: compares numbers or exact shapes.
 - **mesh**: measures finely faceted shapes, good to about 0.05 mm.
@@ -96,6 +96,12 @@ Each swerve module is a build that SDS documents. *Exact.*
 
 - Does not see: it cannot see how a real module was built: measure every Vortex screw with the depth gauge
 
+### `electrical.wire-sizes`
+
+A season says how thick each wire must be. *Exact.*
+
+- Does not see: only looks whether there is a table of wire sizes to judge by; rules.power does the judging
+
 ## fastening
 
 ### `fastening.access`
@@ -103,8 +109,9 @@ Each swerve module is a build that SDS documents. *Exact.*
 Screws go in, and a tool reaches them. *Mesh.*
 
 - Takes for granted: a straight driver needs 100 mm above the head; a hex key needs 60 degrees of swing
-- Does not see: looks at the finished assembly in its home pose; a blocked screw may still go in earlier
+- Does not see: looks at the finished assembly in its home pose
 - Does not see: treats the head as a plain cylinder
+- Does not see: a covered screw is only a note when the design comes apart in straight lines, which shows an order in which it can be built, not that the order is easy
 - Does not see: does not model hands
 
 ### `fastening.crush`
@@ -133,6 +140,18 @@ Screws reach their thread and are not too long. *Exact.*
 - Does not see: measures the full thread only; the chamfer at the tip of a real screw is not subtracted
 - Does not see: does not know the load, so enough thread is not the same as strong enough
 
+### `fastening.held`
+
+Every part is held by something other than contact. *Mesh.*
+
+- Takes for granted: a screw, rivet, thread, press fit, bearing in its hole, or hub on a shaft holds what it joins
+- Takes for granted: the screws of its own kit hold a gearbox, a Vortex or a swerve module together. They are not drawn
+- Takes for granted: what a tag such as 'retained: two cable ties' says is true. The report lists them
+- Does not see: one screw is enough here: it does not judge whether the part can turn on it, or how strong it is
+- Does not see: sliding along a shaft is judged by power.retention, and a screw without a thread by fastening.engagement
+- Does not see: does not look at wires, screws, nuts and washers
+- Does not see: misses a gearbox without screws when its output is fixed to something that is held
+
 ### `fastening.holes`
 
 Every fastener has a hole, and every fastener hole has a fastener. *Mesh.*
@@ -140,6 +159,7 @@ Every fastener has a hole, and every fastener hole has a fastener. *Mesh.*
 - Takes for granted: a hole is for a fastener when it is threaded or names one in for_fastener
 - Does not see: spare holes of bought parts are not reported
 - Does not see: looks at the home pose only
+- Does not see: a screw that cuts into a part which it does not hold is found by geometry.interference
 
 ### `fastening.nut-access`
 
@@ -161,7 +181,7 @@ Screws are locked, and threadlocker stays away from polycarbonate. *Heuristic.*
 
 - Takes for granted: a nylon locknut locks itself
 - Takes for granted: a screw in a metal thread needs threadlocker
-- Does not see: only sees polycarbonate that the screw passes through, not parts that threadlocker may drip on
+- Does not see: only sees polycarbonate that the screw goes through in a hole of about its own size, not parts that threadlocker may drip on
 
 ### `fastening.threads`
 
@@ -350,6 +370,7 @@ Printed parts fit a printer. *Exact.*
 Printed walls are thick enough to print. *Mesh.*
 
 - Takes for granted: A wall needs at least two nozzle widths, and three to be worth having.
+- Takes for granted: A floor, which is layers on top of each other, needs two (estimate).
 - Does not see: Samples the surface, so a very small thin spot can be missed.
 - Does not see: Does not judge strength.
 
@@ -407,6 +428,8 @@ Nothing collides while one joint moves. *Mesh.*
 - Does not see: pairs whose join declares an overlap, and reference parts such as game pieces, are not followed
 - Does not see: wires, hoses and game piece paths are not followed unless they are modelled as parts
 - Does not see: a hard stop that is nearest at its own end of travel is not named, even if it is close before that
+- Does not see: parts side by side are named if their gap stays under 1 mm and no join holds them together
+- Does not see: bearings, wheels, spacers, washers, belts and chain are taken to be made to run along other parts
 
 ### `motion.two-joints`
 
@@ -416,6 +439,7 @@ Nothing collides when two joints move at once. *Mesh.*
 - Takes for granted: every other joint stays at home
 - Does not see: steps are coarser than for one joint: an overlap up to about 5 mm deep can be missed
 - Does not see: three or more joints moving at once are looked at only in the named poses
+- Does not see: the ranges in a finding are a box round the collision, so some values inside them may be safe
 - Does not see: what turns full circles and is round to within 2.5 mm is left out: its angle changes nothing
 
 ## performance
@@ -604,6 +628,7 @@ Every motor turns a load, and every load is turned by a motor. *Exact.*
 - Takes for granted: wheels, rollers and flywheels are loads, and so is anything tagged 'load'; tag idlers 'idle'
 - Takes for granted: hex, spline, keyed and pressed bores carry torque; plain round bores and bearings do not
 - Takes for granted: a part bolted to a driven hub turns with it
+- Takes for granted: a part joined to a strand of a chain is pulled along when a joint moves it past the wheels
 - Does not see: does not check direction, ratio or strength
 - Does not see: does not know that a key or a coupling is missing from its slot
 
@@ -615,6 +640,17 @@ Enough teeth are engaged. *Calculation.*
 - Takes for granted: 120 degrees is the usual rule for chain, not a supplier's limit
 - Takes for granted: a wheel tagged 'idle', or free to turn on a bearing, carries no torque, so any contact is enough
 - Does not see: does not calculate load; use frccad.calc.transmission.rate_belt for that
+
+## procurement
+
+### `procurement.supply`
+
+Every bought part can be bought, or is in the shop. *Exact.*
+
+- Takes for granted: a part is for sale unless the catalog says that it is discontinued or out of stock
+- Does not see: the catalog's word is as old as the day it was read; look at the shop's page before you order
+- Does not see: does not know what other robots and projects need from the same shelf
+- Does not see: the tube, sheet, bar and filament that parts are made from are judged by manufacturing.stock
 
 ## robot
 
@@ -825,6 +861,7 @@ Every hole has something in it. *Mesh.*
 
 - Takes for granted: a hole whose reason starts with 'open' is meant to stay empty
 - Takes for granted: a bought part's holes matter only when a join uses that hole pattern
+- Takes for granted: a part with one mounting hole and room kept behind the panel, such as a light, fills that hole
 - Does not see: any material in the hole counts, so a screw that is too short or the wrong size is not noticed
 - Does not see: screws that nobody has modelled are reported as empty holes
 - Does not see: the holes of a part that comes fitted to a bought assembly are not looked at

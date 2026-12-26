@@ -266,7 +266,7 @@ def mechanism(
     }
     at_home = {FIXED: Frame.identity()}
     outline: list[tuple[str, str | None, Motion | None]] = [(FIXED, None, None)]
-    for chain in sorted(chains, key=len):
+    for chain in sorted(chains, key=lambda c: (len(c), c)):
         if chain:
             name, parent, j = chain[-1], _link_of(chain[:-1]), joints[chain[-1]]
             leader = name[: len(name) - len(j.name)] + j.follows if j.follows else None

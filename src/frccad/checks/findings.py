@@ -182,11 +182,14 @@ class Report:
 
 
 def run_checks(context: Context, only: Iterable[str] = ()) -> Report:
-    """Run every registered check, or those whose id or category is listed in ``only``.
+    """Run every check, or those whose id or category is listed in ``only``.
 
     A check that crashes is reported as unresolved. It must not hide the others, and must not look like a
     pass.
     """
+    from frccad.checks import load_all
+
+    load_all()  # or a check whose module nobody has imported yet would be left out without a word
     wanted = set(only)
     if unknown := wanted - set(REGISTRY) - {c.category for c in REGISTRY.values()}:
         raise KeyError(f"no check or category named {', '.join(sorted(unknown))}")

@@ -2,7 +2,7 @@
 
 from designs import demo_structure
 from frccad.design import Design
-from frccad.generators.electronics import Spot, electronics_tray
+from frccad.generators.electronics import Spot, electronics_tray, fasten_devices
 from frccad.generators.fastening import fasten
 from frccad.parts.electrical import device
 from frccad.units import inch
@@ -20,6 +20,7 @@ def design(fault: bool = True) -> Design:
         {"power": Spot(device("rev.mini-power-module"), 0, 0)}, size=(apart + inch(0.9), 140),
         screws=[(x, y) for x in (-apart / 2, apart / 2) for y in (-60, 60)],
     )  # fmt: skip
+    fasten_devices(tray)
     node = frame.add(tray, "tray")
     middle = tubes[0]["top"].shifted(x=inch(12) + 160)
     frame.mount(node["mount"], middle.turned(90).shifted(x=-apart / 2))

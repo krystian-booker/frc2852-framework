@@ -282,7 +282,8 @@ def electronics_tray(
 
 def _add_device(unit: Assembly, name: str, device: Part, seat: Ref) -> Node:
     """Place a device, offer its interfaces to the outside, and note what is not known about it."""
-    node = unit.add(device, name)
+    tied = not isinstance(device.interface("mount").spec, HolePattern)
+    node = unit.add(device, name, tags={"retained: cable ties"} if tied else None)
     unit.mount(node["mount"], seat)
     for inner in device.interfaces():
         unit.expose(f"{name}_{inner}", node[inner])
@@ -472,7 +473,7 @@ class LightBracket(PrintedPart):
         return self.wall + 8.0 + self._body[0] / 2
 
     def interfaces(self) -> Mapping[str, Interface]:
-        hole = Hole(choose_rivet(self.wall + inch(0.0625)).hole_range[1], for_fastener="3/16 in rivet")
+        hole = Hole(choose_rivet(self.wall + inch(0.0625)).hole_range[1], for_fastener="0.1875 in rivet")
         panel = HolePattern(((0.0, 0.0),), self.light.panel_hole)
         back = Frame.looking((0, 0, -self.drop), "-X", "+Y")
         return {
@@ -534,7 +535,7 @@ def radio_mast(
     if math.sumprod(faces[face], ahead) < 0.99 or face in {"top", "bottom"}:
         raise ValueError(f"the wide sides of {name} look across its rail, so the front cannot be {front}")
 
-    box = assembly.add(radio, f"{name}_radio")
+    box = assembly.add(radio, f"{name}_radio", tags={"retained: two cable ties round the mast"})
     spot = mast[face].shifted(x=radio_from + size[0] / 2)
     assembly.mount(box["mount"], spot, turn=0 if _points_down(assembly, spot) else 180)
     bracket = assembly.add(

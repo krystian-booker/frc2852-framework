@@ -48,7 +48,10 @@ cannot open it.
 
 A tube is measured from its START end and one side. A plate is measured from the two edges of one square corner,
 and the drawing, the card, the template and the guide all name the same two, such as RIGHT EDGE and LOWER EDGE.
-A plate with no square corner is measured from the edges of its rectangular blank, and gets no guide.
+A plate with no square corner is measured from the edges of its rectangular blank. Its
+guide sits on those edges, so drill it before you cut the outline.
+
+A sheet that its screws hold in a curve is drawn, drilled and exported flat. TOP is the side that becomes the inside.
 
 A shaped plate is drilled first, while it is still a rectangle, and its outline is cut last. The drawing lists
 every corner, and the template has the outline at full size.

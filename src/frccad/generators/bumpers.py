@@ -258,7 +258,10 @@ def bumpers(
         "Press a tee nut into the outer side of each board, over its hole, before the foam goes on. "
         "The screws go in from inside the frame. Take them out and each half slides straight off."
     )
-    both.notes.append("Glue and screw the boards together at the corners, and cover both halves with cloth.")
+    both.notes.append(
+        "Glue or staple the foam to its board. Glue and screw the boards together at the corners, and cover "
+        "both halves with cloth."
+    )
     return both
 
 
@@ -337,7 +340,8 @@ def _half(
             length = soft / pieces
             strip = unit.add(
                 BumperFoam(component_id=foam, length=length),
-                f"{name}_foam" + (f"_{i + 1}" if pieces > 1 else ""), tags={"bumper_padding"},
+                f"{name}_foam" + (f"_{i + 1}" if pieces > 1 else ""),
+                tags={"bumper_padding", "retained: glued or stapled to its board"},
             )  # fmt: skip
             middle = shift + (i + 0.5) * length - soft / 2
             unit.mount(strip["back"], node["top"].shifted(middle))

@@ -667,7 +667,7 @@ def bend_radius(ctx: Context) -> Iterator[Finding]:
     for p in ctx.examine([p for p in ctx.parts if isinstance(p.part, Wire)]):
         assert isinstance(p.part, Wire)
         bend = p.part.tightest_bend()
-        limit = bend_radius_min(p.part.gauge_awg)
+        limit = p.part.smallest_bend
         if bend is None:
             continue
         if limit.value is None:

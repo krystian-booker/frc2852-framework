@@ -60,14 +60,14 @@ def test_open_holes_need_a_reason() -> None:
 
 
 def lamp(hole: float, *, off: float = 0.0, light: bool = True, part: Part | None = None) -> list[Finding]:
-    """A signal light on a plate with a hole for its neck, which is not in its model."""
+    """A signal light on a plate with a hole for its neck."""
     plate = Plate(thickness=3.0, size=(80, 80))
     plate.drill("top", off, 0, Hole(hole))
     a = Assembly("lamp")
     panel = a.add(plate, "panel", at=Frame.at(z=100))
     if light:
         a.mount(a.add(part or SignalLight(), "light")["mount"], panel["top"])
-    return check(a, "structure.empty-holes").findings(WARNING)
+    return check(a, "structure.empty-holes", "geometry.interference").findings(WARNING, ERROR)
 
 
 def test_a_light_fills_the_hole_that_its_neck_goes_through() -> None:
@@ -76,13 +76,17 @@ def test_a_light_fills_the_hole_that_its_neck_goes_through() -> None:
 
 
 @pytest.mark.parametrize(
-    "change",
-    [{"light": False}, {"hole": 30.0}, {"hole": 20.0}, {"off": 15.0}, {"part": SignalLight(mount_hole=30.0)}],
-    ids=["no light", "too large", "too small", "beside it", "another light"],
+    ("change", "says"),
+    [
+        ({"light": False}, "nothing in"),
+        ({"hole": 20.0}, "share space"),
+        ({"off": 15.0}, "share space"),
+        ({"part": SignalLight(mount_hole=30.0)}, "share space"),
+    ],
+    ids=["no light", "too small", "beside it", "a larger light"],
 )
-def test_a_hole_that_no_neck_goes_through_is_still_empty(change: dict[str, Any]) -> None:
-    [found] = [f for f in lamp(**{"hole": 22.5, **change}) if "panel" in f.parts]
-    assert "nothing in" in found.message
+def test_a_hole_that_the_neck_does_not_fit_is_reported(change: dict[str, Any], says: str) -> None:
+    assert [f for f in lamp(**{"hole": 22.5, **change}) if "panel" in f.parts and says in f.message]
 
 
 @pytest.mark.parametrize(("miss", "bad"), [(0.10, False), (0.30, True)])

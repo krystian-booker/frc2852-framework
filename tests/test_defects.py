@@ -13,8 +13,8 @@ from frccad.design import Design, available, load_design, project_root
 from frccad.export.reports import procurement_report
 from frccad.units import inch
 
-# These give no error, so they are not in the table. Each has its own test below that says what is reported.
-NO_ERROR = {"discontinued_part", "not_fastened"}
+# This gives no error, so it is not in the table. It has its own test below that says what is reported.
+NO_ERROR = {"discontinued_part"}
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,8 @@ FAULTS = [
     Fault("wrong_bolt_circle", "structure.hole-alignment", "1.59 mm out of line",
           "drill both holes from the same reference", "left_plate",
           ("fastening.holes", "geometry.interference")),
+    Fault("not_fastened", "fastening.held", "nothing holds plate to middle_cross",
+          "fasten() or rivet() it after mount()", "plate"),
     Fault("intersecting_parts", "geometry.interference", "roller/wheel1 and front_brace share space",
           "move or resize one of them", "front_brace"),
     Fault("inaccessible_battery", "robot.access", "upright_brace is in the way at every pose",
@@ -80,8 +82,8 @@ SAME = [
      "not_sold"],
     ["inaccessible_battery", "mid_travel_collision", "over_extension"],
     ["missing_hard_stop", "gearbox_over_torque"],
-    ["intersecting_parts"], ["cnc_pocket"], ["print_too_large"], ["hole_near_edge"], ["thin_wire"],
-    ["too_many_motors"], ["not_in_stock"],
+    ["not_fastened"], ["intersecting_parts"], ["cnc_pocket"], ["print_too_large"], ["hole_near_edge"],
+    ["thin_wire"], ["too_many_motors"], ["not_in_stock"],
 ]  # fmt: skip
 
 
@@ -185,11 +187,6 @@ def test_a_discontinued_part_is_a_question_in_the_report_and_in_the_buying_list(
     assert (found.check, found.severity) == ("procurement.supply", Severity.UNRESOLVED)
     assert found.parts == ("drive_gearbox/motor",)
     assert "discontinued" not in " ".join(f.message for f in good("discontinued_part").validate().findings())
-
-
-def test_a_part_that_nothing_fastens_is_reported() -> None:
-    found = [f for f in spoiled("not_fastened").validate().findings() if f.severity is not Severity.INFO]
-    assert [f.message for f in found if "plate" in f.parts]
 
 
 def test_a_thin_wire_is_reported_without_a_season() -> None:

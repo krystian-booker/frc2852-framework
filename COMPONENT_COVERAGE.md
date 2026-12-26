@@ -134,7 +134,7 @@ Numbers that a maker does not publish, or that nobody has found yet.
 
 ### Encoder
 
-- `ctre.cancoder`: height, mass, public step link, price
+- `ctre.cancoder`: height, mass, public step link, price, height at which the wires leave
 - `rev.maxspline-encoder`: exact hole coordinates, center of mass
 - `rev.through-bore-encoder-v1`: center of mass, shaft axial retention
 - `rev.through-bore-encoder-v2`: center of mass, shaft axial retention

@@ -1,6 +1,6 @@
 """A plate that lies on its tube with nothing to hold it: it was mounted, and nobody bolted it down.
 
-``frc-cad validate`` does NOT report this yet. It counts a part that touches another as held.
+It touches the tube, so it looks finished in the picture.
 """
 
 from designs import demo_structure

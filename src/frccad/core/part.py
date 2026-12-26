@@ -74,6 +74,7 @@ class Part:
     color: str = field(default="", metadata={"key": False})  # "#rrggbb"; empty uses the material colour
 
     default_origin: ClassVar[Origin] = Origin.BOUGHT
+    is_hardware: ClassVar[bool] = False  # screws, nuts and the like, which join parts of any subsystem
 
     @property
     def origin(self) -> Origin:

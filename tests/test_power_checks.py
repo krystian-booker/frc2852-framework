@@ -136,7 +136,7 @@ def drive(
     f.low.item.drill("top", 0, 0, 25, reason="motor boss and pulley")  # type: ignore[union-attr]
     p1 = a.add(
         Pulley(component_id="wcp.htd-5m-pulley", teeth=motor_teeth, bore=motor_bore, belt_width=15),
-        "p1", tags={"retained"} if pinned else None,
+        "p1", tags={"retained: a pin"} if pinned else None,
     )  # fmt: skip
     a.on_shaft(p1["bore"], neo["output"], at=THICK + first - 0.4 + slide)  # 0.4 lower, to fit the shaft
 

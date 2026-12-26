@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
@@ -66,11 +66,9 @@ from frccad.generators.structure import brace
 from frccad.parts.bearings import half_hex_bearing
 from frccad.parts.collars import HALF_HEX
 from frccad.parts.curved_sheet import Bend, CurvedSheet, TooTightError
-from frccad.parts.fasteners import Washer
 from frccad.parts.motors import motor
 from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import HexShaft, Plate, drill_all
-from frccad.select.fasteners import NoFastenerError
 from frccad.select.transmission import Availability, DriveOption, select_drive
 from frccad.units import inch, rad_s_to_rpm
 from frccad.values import Sourced
@@ -436,7 +434,6 @@ def swinging_hood(
     for plate in cheeks:
         drillable(plate["top"]).drill("top", 0, 0, hole, reason=f"{name} journal")
     fit_hood(hood, path, right["top"], left["bottom"], thickness=thickness, lead_in=lead_in, name=name)
-    assembly.notes.extend(hood.notes)  # only the notes of the whole design are printed
     hood.expose("axis_right", right["bottom"])
     hood.expose("axis_left", left["top"])
     left.tags |= {"load"}  # what the motor is meant to turn
@@ -495,6 +492,7 @@ def edge_at(
 
 SHAFTS = {"rev.neo-vortex": ("15t", "8 mm SplineXS (15T)"), "rev.neo-v1-1": (None, "8 mm keyed")}
 END_SCREW = "REV-21-2805"  # 10-32 x 1/2 in, with a wide head
+END_HELD = f"retained: end screw {END_SCREW} in the motor's shaft"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -541,7 +539,7 @@ class BeltDrive:
             spot.name, *spot.local.origin[:2], SHAFT_HOLE, through="all", reason=f"{name} motor shaft"
         )
         assembly.mount(unit_motor["mount"], spot, turn=turn)
-        _screw_on(assembly, unit_motor["mount"], spot.node, f"{name} motor")
+        fasten(assembly, unit_motor["mount"], [spot.node], reason=f"{name} motor")
 
         low = unit.outboard_at + (unit.outboard - along_shaft(driver)) / 2 - unit.gap
         mount = unit_motor["mount"].interface.spec
@@ -549,9 +547,9 @@ class BeltDrive:
         ring = TurnedSpacer(
             length=round(low - base, 3), bore=8.5, outside_diameter=13.0, printed=True, material="PETG"
         )
-        first = assembly.add(driver, f"{name}_driver", tags={"retained"})
+        first = assembly.add(driver, f"{name}_driver", tags={END_HELD})
         assembly.on_shaft(first["bore"], unit_motor["output"], at=low)
-        behind = assembly.add(ring, f"{name}_motor_spacer", tags={"retained"})
+        behind = assembly.add(ring, f"{name}_motor_spacer", tags={END_HELD})
         assembly.on_shaft(behind["bore"], unit_motor["output"], at=base)
 
         base = unit.outboard_at - unit.shaft_start
@@ -572,23 +570,6 @@ class BeltDrive:
             "and not on the motor's face"
         )
         declare_speed(roller_node, self.power)
-
-
-def _screw_on(assembly: Assembly, mount: Ref, plate: Node, reason: str) -> None:
-    """Screw a motor to a plate, with standard washers if no screw suits the usual wide ones.
-
-    A Vortex has 1/4 in of thread. Under a wide washer on a 1/4 in plate, a 1/2 in screw comes 6 thousandths
-    of a millimetre too close to the bottom, and a standard washer is thicker. ``fasten`` takes the widest
-    washer that fits between the holes, so this shows it one more place that gets no screw.
-    """
-    try:
-        fasten(assembly, mount, [plate], reason=reason)
-    except NoFastenerError:
-        holes = mount.interface.spec
-        assert isinstance(holes, HolePattern)
-        x, y = holes.points[0]
-        crowded = replace(holes, points=(*holes.points, (x + Washer(thread="10-32").outer_diameter + 0.1, y)))
-        fasten(assembly, mount, [plate], points=crowded, only=range(len(holes.points)), reason=reason)
 
 
 def declare_speed(roller_node: Node, power: Drive) -> None:

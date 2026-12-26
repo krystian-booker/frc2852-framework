@@ -1,13 +1,12 @@
 # Simulation
 
 This puts a design into a physics engine, turns its rollers and arms, and drops game pieces in. It uses
-[MuJoCo](https://mujoco.org), which is free (Apache 2.0). Install it once:
+[MuJoCo](https://mujoco.org), which is free (Apache 2.0). `uv sync` installs it with the other development tools.
+Everything else in the framework works without it.
 
-```sh
-uv sync --extra sim
-```
-
-A later `uv sync` without `--extra sim` takes it out again. Everything else in the framework works without it.
+Start with `uv run frc-cad simulate demo_intake`. It prints the links, joints and motors that it found, names what is
+missing, and writes files for MuJoCo and AdvantageScope. `--speed`, `--volts`, `--mass` and `--seconds` run it. The rest
+of this page does the same from Python, with game pieces.
 
 ## What to believe
 
@@ -118,7 +117,7 @@ feel = Feel(  # made-up numbers: measure yours
     bounce=0.3,
     friction=0.5,
     surfaces={
-        "arm/roller/wheel*": Surface(friction=1.0, squash=Squash(force_n=30, mm=18)),
+        "arm/*roller/*_sleeve": Surface(friction=1.0, squash=Squash(force_n=30, mm=18)),
         "*": Surface(friction=0.4),  # everything else
     },
     measured_by=NOT_MEASURED,
@@ -150,7 +149,7 @@ the engine used in place of your parts. If a shape there fills a space that a ba
 - **`speeds`** turns a roller at that speed whatever happens. **`volts`** uses the real motor, gearbox and current
   limit instead, with a number or `hold_speed(actuator, rpm)`. It needs the mass of everything that it moves.
 - **"Not known"** lists parts with no published mass. Weigh them and pass
-  `mechanism(robot, masses={"arm/roller_drive_belt": 0.03})`, in kg. Nothing is filled in for you.
+  `mechanism(robot, masses={"arm/belt1": 0.03})`, in kg. Nothing is filled in for you.
 
 To compare two layouts, run both with several `feed(..., seed=...)` values, and again with each friction 30 % lower
 and higher. Trust the winner only if it wins every time.

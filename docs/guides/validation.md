@@ -40,7 +40,8 @@ A clear report does not mean that the robot works. Nothing here checks:
   MAXPlanetary gearboxes have strength checks;
 - fatigue, shock from a collision, vibration, and heat, except the current limits of motors;
 - how wires run, unless you declare their paths, and whether the robot's software works;
-- the order of assembly. `fastening.access` tests one screw at a time in the finished robot;
+- the order of assembly, step by step. `fastening.access` says only that a covered screw can go in first, in some
+  order, and not that the order is easy;
 - the rules marked "a person must check", which every season report lists.
 
 Test on scrap, measure the first part, and let a mentor look at anything that lifts, launches or stores energy.

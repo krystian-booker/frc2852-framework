@@ -39,6 +39,8 @@ has looked at those results yet.
 
 - Many limits are our own estimates, such as the room a hand needs. The report calls those checks *heuristic*.
 - Collisions that need two joints to move at once are warnings, not errors, because the software may prevent them.
+  The warning gives the range of each joint, so that a programmer can write the interlock.
+- `procurement.supply` knows only what the catalog said on the day that it was read.
 - Bought parts are simple shapes. A clash of less than about 0.5 mm with one may not be real, and a missing bump may be.
 - Plates, tubes and printed parts have no strength check.
 - In the drivetrain the screws of the battery tray are the lowest thing on the robot.

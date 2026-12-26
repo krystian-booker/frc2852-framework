@@ -22,7 +22,8 @@ cure it, no other check reports an unrelated error, and the design without the f
 | `unsupported_shaft` | A gearbox shaft carries a belt with no plate or bearing at its outer end | `power.shaft-support`: "drive_gearbox/output_shaft is held by 1 fixed bearing". `power.retention` adds what can slide off the open end |
 | `impossible_belt` | A 125 tooth belt on shafts that were placed for 130 | `power.belt-length`: "drive_belt is too short", and the centre distance that would fit |
 | `not_sold` | A 130 tooth belt from a maker whose list has no 130 | `power.belt-length`: "rev.gt2-3mm-belt is not sold with 130 teeth. Use one of 85, 105, 120, 145" |
-| `wrong_bolt_circle` | Gearbox holes on a 1.875 in circle, where the gearbox has 2 in | `structure.hole-alignment`: "1.59 mm out of line". `fastening.holes` calls the same holes too small: move them, do not drill them larger |
+| `wrong_bolt_circle` | Gearbox holes on a 1.875 in circle, where the gearbox has 2 in | `structure.hole-alignment`: "1.59 mm out of line". `fastening.holes` says the same of each screw: move the holes, do not drill them larger |
+| `not_fastened` | A plate that was put on a tube, and never screwed down | `fastening.held`: "nothing holds plate to middle_cross: no screw, rivet, press fit or shaft joins them" |
 | `intersecting_parts` | A brace runs through the edge of the roller's wheels | `geometry.interference`: "roller/wheel1 and front_brace share space", and how deep |
 | `too_little_thread` | 3/8 in gearbox screws through a 1/4 in plate | `fastening.engagement`: "3.0 threads in drive_gearbox/base_kit. 5 are wanted" |
 | `inaccessible_battery` | A brace 2 in above the battery | `robot.access`: "upright_brace is in the way at every pose". `electrical.battery-removal` says so too |
@@ -37,20 +38,13 @@ cure it, no other check reports an unrelated error, and the design without the f
 | `too_many_motors` | 19 motors on a 2027 robot | `rules.motors`, 2027-P01: "the number of motors is 19; the maximum is 18" |
 | `over_extension` | An arm that reaches 13.2 in past the frame | `rules.extension`, 2026 R105: "the maximum is 12.00 in, so 1.22 in too much" |
 
-## What is not caught yet
+## What gives a question and not an error
 
-These gaps were found by planting faults. Look for them by hand. The tests hold each one as an expected failure,
-so the day a check learns to find it, the test says so.
+- `discontinued_part` uses a NEO V1.1, which REV no longer makes. `procurement.supply` reports it as **not checked**,
+  because the shop may still have one. The buying list of `uv run frc-cad bom` says so too.
 
-- **A part that nothing fastens.** The plate of `not_fastened` lies on a tube with no screw, and `validate` has no
-  word about it: it counts a part that touches another as held. A gearbox with no screws gets only a warning about
-  its empty holes. After every `mount`, ask what holds the part: `fasten`, `rivet` or a shaft.
-- **A bought part that is no longer made.** `discontinued_part` uses a NEO V1.1, which REV has discontinued, and
-  `validate` says nothing about it. `uv run frc-cad bom defects/discontinued_part` does: read its buying list.
-- **Wire that is too thin, in a design that names no season.** The rule comes from the season, so without one the
-  wire is not checked, and the report does not say so. Give `Design(..., season=2026)`.
-- **An arm that breaks the extension limit only while it passes from one named pose to another.** The report has a
-  warning, not an error, and says that software prevents it. It cannot, because the arm has to go that way.
+Every fault that has been planted so far is caught. That does not mean that every fault is: see
+`docs/guides/validation.md` for what no check covers.
 
 ## Adding one
 

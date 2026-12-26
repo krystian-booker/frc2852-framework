@@ -590,9 +590,7 @@ class _Layout:
         for side, outer in (("right", "top"), ("left", "bottom")):
             spot = frame.face(f"high_bar_{side}_plate", outer, (PROP_AT[0], 0, self.high_bar + PROP_AT[1]))
             frame.expose(f"{side}_prop", spot)
-        idler(
-            frame, high, "right", self.loop, out=self.out, name="drive_idler", tags={"load"}
-        )  # the checks follow torque only through what turns, so this sprocket stands for the load
+        idler(frame, high, "right", self.loop, out=self.out, name="drive_idler", tags={"idle"})
         if self.stages > 1:
             self.riders["anchor"] = chain_tab(
                 frame, high, "right", -self.loop - self.radius, out=self.far_out, beside=-1, name="anchor",
@@ -612,6 +610,7 @@ class _Layout:
         for label in ("bottom", "top"):
             tube = carriage.nodes[label]
             carriage.expose(f"{label}_front", tube["right"].shifted(x=carriage.inside / 2))
+        carriage.nodes["bottom"].tags |= {"load"}  # what the motor lifts
         out = [carriage]
         if self.stages > 1:
             self.riders["carriage"] = chain_tab(

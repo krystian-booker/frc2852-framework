@@ -123,7 +123,7 @@ def _is_design_file(path: Path) -> bool:
 _PYTHON = Path(ast.__file__).resolve().parent
 
 
-def _entry(part: Part, lod: LOD) -> str:
+def cache_name(part: Part, lod: LOD) -> str:
     inputs = part.geometry_inputs()
     extra = "-" + hashlib.sha256(inputs.encode()).hexdigest()[:12] if inputs else ""
     return f"{part.key}-{_code_fingerprint(frozenset(_classes(part)))}{extra}-{int(lod)}"
@@ -131,7 +131,7 @@ def _entry(part: Part, lod: LOD) -> str:
 
 def shape(part: Part, lod: LOD = LOD.MECHANICAL) -> Body:
     """The part's geometry in its own coordinates. Treat it as read-only: it is shared."""
-    entry = _entry(part, lod)
+    entry = cache_name(part, lod)
     if entry in _shapes:
         stats["memory"] += 1
         return _shapes[entry]
@@ -164,7 +164,7 @@ def _require_solid(built: Body, part: Part) -> None:
 
 
 def bounds(part: Part) -> tuple[Vec3, Vec3]:
-    entry = _entry(part, LOD.MECHANICAL)
+    entry = cache_name(part, LOD.MECHANICAL)
     if entry not in _bounds:
         box = shape(part, LOD.MECHANICAL).bounding_box()
         _bounds[entry] = ((box.min.X, box.min.Y, box.min.Z), (box.max.X, box.max.Y, box.max.Z))
@@ -173,7 +173,7 @@ def bounds(part: Part) -> tuple[Vec3, Vec3]:
 
 def mesh(part: Part, lod: LOD = LOD.MECHANICAL, tolerance: float = 0.1, angle_deg: float = 15) -> Mesh:
     """Triangles for display and collision. ``tolerance`` is the largest gap from the true surface."""
-    entry = f"{_entry(part, lod)}-{tolerance:g}-{angle_deg:g}"
+    entry = f"{cache_name(part, lod)}-{tolerance:g}-{angle_deg:g}"
     if entry in _meshes:
         return _meshes[entry]
     path = cache_dir() / "mesh" / f"{entry}.npz"

@@ -19,6 +19,7 @@ Look at one before you write your own: `uv run frc-cad viewer demo_roller` opens
 | Lift straight up | `demo_elevator` | `elevator`: `elevator`, or its parts `stage`, `bearing_blocks`, `chain_loop` |
 | Lift and keep level, or fold flat | `demo_linkage` | `linkage`: `FourBar`, `linkage`, `drive_linkage` |
 | Pull with rope, or climb | `demo_linkage:winch` | `winch`: `plan_winch` |
+| Be a whole robot | `demo_robot` | `docs/guides/integration.md` |
 | Drive | `demo_drivetrain`, `drive_base` | `drivetrain`: `swerve_drivetrain`, and `bumpers` |
 | Carry electronics and sensors | `demo_drivetrain` | `electronics`, `sensor_mounts` |
 
@@ -102,6 +103,12 @@ test that moves the mechanism, with the game piece in it:
 - **Look at a section**: `uv run frc-cad render demo_indexer --section y --view left` shows the way through.
 - **Simulate it** when touching is not enough: `docs/guides/simulation.md`. A simulation needs measured grip and squash,
   or its numbers mean nothing.
+
+## Bolt it to the robot
+
+`docs/guides/integration.md` shows how, with the whole of demonstration E. Three things tell a design about the drivetrain
+without reading its source: `uv run frc-cad inspect drive_base`, `drive.describe()`, and `drive.free("left_top")`, which
+gives the stretches of a rail where nothing is in the way.
 
 ## Make something new
 

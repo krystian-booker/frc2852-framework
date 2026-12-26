@@ -105,6 +105,9 @@ def load_design(target: str, settings: Mapping[str, str] | None = None) -> Desig
         raise DesignError(f"{target} returned {type(made).__name__}; return an Assembly or a Design")
     if not made.assembly.nodes:
         raise DesignError(f"{target} returned an assembly with nothing in it")
+    if (folder := source_folder(target)) and folder.name == "defects":
+        note = "DO NOT MAKE: this design has a mistake in it on purpose, to test the checks"
+        made.assembly.notes.insert(0, f"{note}. See docs/guides/defective-designs.md")
     return made
 
 

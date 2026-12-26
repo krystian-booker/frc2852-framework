@@ -945,32 +945,33 @@ def access(ctx: Context) -> Iterator[Finding]:
 
 def _reach(study: _Study, free: list[tuple[_Fastener, set[str]]]) -> Iterator[Finding]:
     """Whether a tool gets to what goes in. With each fastener come the parts that go on after it."""
-    hidden: dict[str, list[_Fastener]] = defaultdict(list)
-    pullers: dict[str, list[_Fastener]] = defaultdict(list)
+    hidden: dict[tuple[str, ...], list[_Fastener]] = defaultdict(list)
+    pullers: dict[tuple[str, ...], list[_Fastener]] = defaultdict(list)
     tool: dict[str, list[_Fastener]] = defaultdict(list)
     for f, later in free:
         item, held = f.item, _held(f)
         top, radius = _head(f)
         straight = [p for p in _in_the_way(study, f, radius, -top - STRAIGHT_TOOL, -0.02) if p not in later]
         if inside := held & set(straight):
-            hidden[_short(sorted(inside))].append(f)
+            hidden[tuple(sorted(inside))].append(f)
         elif isinstance(item, BlindRivet):
             if straight:
-                pullers[_short(sorted(straight))].append(f)
+                pullers[tuple(sorted(straight))].append(f)
         elif item.head != "hex":  # a hex head is turned with a socket, like a nut
             reached = _tool_reaches(study, f, item.key_size, top, later)
             if reached is not True:
                 tool["unknown" if reached is None else "no"].append(f)
-    for path, who in hidden.items():
+    for paths, who in hidden.items():
         yield warning(
-            f"the heads of {_names(who)} face the inside of {path}, where no straight tool reaches",
-            *(f.path for f in who), path, at=who[0].at,
+            f"the heads of {_names(who)} face the inside of {_short(list(paths))}, where no straight tool "
+            "reaches",
+            *(f.path for f in who), *paths, at=who[0].at,
             fix="turn them round with head_on=, or make an access hole",
         )  # fmt: skip
-    for path, who in pullers.items():
+    for paths, who in pullers.items():
         yield warning(
-            f"{path} leaves no straight line for a rivet tool on {_names(who)}",
-            *(f.path for f in who), path, at=who[0].at,
+            f"{_short(list(paths))} leaves no straight line for a rivet tool on {_names(who)}",
+            *(f.path for f in who), *paths, at=who[0].at,
             fix="set these rivets before that part goes on, or use screws",
         )  # fmt: skip
     if who := tool["no"]:
@@ -1187,7 +1188,7 @@ def nut_access(ctx: Context) -> Iterator[Finding]:
     study = _study(ctx)
     sockets = {_size_of(k): float(v) for k, v in ctx.options.get("socket_od_mm", {}).items()}
     tight: list[tuple[float, _Fastener, str]] = []
-    hidden: dict[str, list[tuple[_Fastener, str]]] = defaultdict(list)
+    hidden: dict[tuple[str, ...], list[tuple[_Fastener, str]]] = defaultdict(list)
     nuts = {p.path: p for p in study.parts if isinstance(p.part, Nut)}
     pairs = [(f, h, nuts[h.path]) for f in study.screws for h in f.holders if h.kind == "nut"]
     for f, h, placed in ctx.examine(pairs):
@@ -1206,7 +1207,7 @@ def nut_access(ctx: Context) -> Iterator[Finding]:
             continue
         beyond = _in_the_way(study, f, nut.across_flats / 2, h.end + 0.05, h.end + TOOL_BEHIND_NUT)
         if inside := set(beyond) & _held(f):
-            hidden[_short(sorted(inside))].append((f, h.path))
+            hidden[tuple(sorted(inside))].append((f, h.path))
             continue
         if pocket:
             continue  # its flat walls hold the nut, so it needs no wrench
@@ -1229,11 +1230,11 @@ def nut_access(ctx: Context) -> Iterator[Finding]:
                 else (middle, high)
             )
         tight.append((2 * low, f, h.path))
-    for path, cases in hidden.items():
+    for paths, cases in hidden.items():
         names = [name for _, name in cases]
         yield warning(
-            f"{_short(names)} inside {path}, where only a wrench through an open end reaches",
-            *names, path, at=cases[0][0].at,
+            f"{_short(names)} inside {_short(list(paths))}, where only a wrench through an open end reaches",
+            *names, *paths, at=cases[0][0].at,
             fix="use a rivet nut or tapped hole, or go through both walls with a crush sleeve",
         )  # fmt: skip
     if tight:

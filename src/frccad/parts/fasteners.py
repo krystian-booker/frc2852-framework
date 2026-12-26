@@ -237,8 +237,14 @@ class UnlistedLengthError(ValueError):
     """A screw length no listed supplier makes."""
 
 
+class _Hardware(BoughtPart):
+    """Loose hardware: it belongs to no subsystem of a contract."""
+
+    is_hardware = True
+
+
 @dataclass(eq=False, kw_only=True)
-class Screw(BoughtPart):
+class Screw(_Hardware):
     """A machine screw. ``length`` is from under the head to the tip; for a flat head, the overall length.
 
     ``head`` is "socket", "button", "flat", "hex" or "shaft_end" (REV's wide-head screw for tapped shaft
@@ -487,7 +493,7 @@ def _fraction(inches: float) -> str:
 
 
 @dataclass(eq=False, kw_only=True)
-class ShoulderScrew(BoughtPart):
+class ShoulderScrew(_Hardware):
     """A screw with a ground shoulder that parts can turn on. ``length`` is the shoulder length.
 
     ``shoulder`` is the nominal size, such as "1/4" or "8 mm". A standard 1/4 in shoulder has a **10-24**
@@ -650,7 +656,7 @@ _NUTS: dict[tuple[str, str], str] = {
 
 
 @dataclass(eq=False, kw_only=True)
-class Nut(BoughtPart):
+class Nut(_Hardware):
     """A hex nut resting on z=0. ``style`` is "nylon" (locking, the default), "plain" or "flange"."""
 
     component_id: str = ""
@@ -737,7 +743,7 @@ WasherStyle = Literal["standard", "large", "small"]
 
 
 @dataclass(eq=False, kw_only=True)
-class Washer(BoughtPart):
+class Washer(_Hardware):
     """A flat washer resting on z=0.
 
     "standard" is the SAE or DIN 125 size. "large" spreads load on plastic, and "small" fits the common
@@ -830,7 +836,7 @@ RIVETS = {
 
 
 @dataclass(eq=False, kw_only=True)
-class BlindRivet(BoughtPart):
+class BlindRivet(_Hardware):
     """A set (already pulled) blind rivet holding ``stack`` mm of material.
 
     Choose one with ``frccad.select.fasteners.choose_rivet(stack)``, which reads the grip ranges.
@@ -934,7 +940,7 @@ class BlindRivet(BoughtPart):
 
 
 @dataclass(eq=False, kw_only=True)
-class RivetNut(BoughtPart):
+class RivetNut(_Hardware):
     """A threaded rivet set in a wall ``stack`` mm thick. Its flange sits outside, on z=0.
 
     Choose one with ``frccad.select.fasteners.choose_rivet_nut(wall, thread="10-32")``.
@@ -965,7 +971,11 @@ class RivetNut(BoughtPart):
     @property
     def hole(self) -> Hole:
         """What to drill in the wall."""
-        return Hole(row_value(self.option, self.component_id, "drill"), for_fastener=self.part_number)
+        return Hole(
+            row_value(self.option, self.component_id, "drill"),
+            for_fastener=self.part_number,
+            screw=self.thread,
+        )
 
     @property
     def flange_diameter(self) -> float:
@@ -1012,7 +1022,7 @@ class RivetNut(BoughtPart):
 
 
 @dataclass(eq=False, kw_only=True)
-class HeatSetInsert(BoughtPart):
+class HeatSetInsert(_Hardware):
     """A brass insert melted flush into a printed part. It fills z=0 down to z=``length``.
 
     The hole belongs to the insert, not to the thread: a tapered 10-32 insert needs a different hole.
@@ -1056,7 +1066,9 @@ class HeatSetInsert(BoughtPart):
         """The printed hole, two thread pitches deeper than the insert so melted plastic has room."""
         extra = component("spirol.heat-set-insert-straight").get("hole_depth_extra")
         size = row_value(self._row, self.component_id, "hole_dia")
-        return Hole(size, self.length + extra * self.info.pitch, for_fastener=self.description)
+        return Hole(
+            size, self.length + extra * self.info.pitch, for_fastener=self.description, screw=self.thread
+        )
 
     @property
     def boss_diameter(self) -> float:
@@ -1121,7 +1133,7 @@ def insert_lengths(thread_name: str) -> tuple[str, tuple[float, ...]]:
 
 
 @dataclass(eq=False, kw_only=True)
-class RetainingRing(BoughtPart):
+class RetainingRing(_Hardware):
     """An external snap ring in its groove, from z=0 up to its thickness.
 
     Turn the groove on the lathe: ``HexShaft(..., grooves=(ring.groove(at=10),))``.
@@ -1208,7 +1220,7 @@ def hex_key_reach(key_size: float) -> float | None:
 
 
 @dataclass(eq=False, kw_only=True)
-class TeeNut(BoughtPart):
+class TeeNut(_Hardware):
     """A tee nut pressed into wood. Its flange lies on z=0, outside the wood, and its barrel goes in along +Z.
 
     The screw comes from the far side of the wood and pulls the flange against it.
@@ -1243,7 +1255,7 @@ class TeeNut(BoughtPart):
     @property
     def hole(self) -> Hole:
         """What to drill through the wood."""
-        return Hole(self.dim("drill"), for_fastener=self.description)
+        return Hole(self.dim("drill"), for_fastener=self.part_number, screw=self.thread)
 
     @property
     def description(self) -> str:

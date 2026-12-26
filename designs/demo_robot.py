@@ -195,10 +195,10 @@ def _small_wires(base: SwerveDrivetrain, panel: Node, brain: Node) -> None:
         via=[at(x, y, 8), at(x, -3.4, level)],
     )  # fmt: skip
     x, y, _ = where(base, light)
-    lamp = base.nodes["mast_light"]["behind"]
+    lamp = base.nodes["mast_light"]["terminals"]
     lx, ly, _ = where(base, lamp)
     cable(
-        base, light, lamp.shifted(z=inch(1.0)), gauge_awg=22, conductors=2, straight=inch(0.9),
+        base, light, lamp, gauge_awg=22, conductors=2, straight=inch(0.9),
         via=[at(x, y, 5), at(lx, ly, 8)], name="signal_light_wire",
     )  # fmt: skip
 

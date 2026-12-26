@@ -5,6 +5,7 @@ Run every command from the repository, with `uv run` in front. Add `--help` to a
 | Command | What it does |
 |---|---|
 | `designs` | Lists the designs, with their parameters and normal values |
+| `new <name>` | Writes `designs/<name>.py`, a small design that passes its checks, to change into your own |
 | `build <design>` | Makes every part's shape, and a model for the viewer. Only parts that changed are made again |
 | `validate <design>` | Runs the checks. See `docs/guides/validation.md` |
 | `render <design>` | Writes pictures without opening a window |
@@ -13,6 +14,7 @@ Run every command from the repository, with `uv run` in front. Add `--help` to a
 | `export <design> --to step` | CAD files: `step`, `glb`, `parts`, `stl`, `3mf` or `dxf` |
 | `bom <design>` | Parts list, cut list, print list, hardware, and what to buy after looking at the inventory |
 | `package <design>` | What students build from: job cards, drill guides, 1:1 templates, drawings |
+| `simulate <design>` | Links, joints and motors, with files for MuJoCo and AdvantageScope. Nothing is compared with a real robot |
 | `components search <words>` | Finds parts. Without words it lists the categories |
 | `components show <id>` | Everything known about one part, with the source of each number |
 | `components verify` | Checks the catalog's data and the downloaded CAD |

@@ -39,6 +39,7 @@ class Hole:
     depth: float | None = None
     thread: str | None = None  # "10-32" when tapped; ``diameter`` is then the tap drill
     for_fastener: str | None = None  # the screw a clearance hole is meant for
+    screw: str | None = None  # the screw that goes into what sits here, such as a rivet nut
     set_by: str = ""  # the maker whose drawing puts it there, so its edge distance is their choice
 
 

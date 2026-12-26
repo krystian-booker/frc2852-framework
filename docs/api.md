@@ -18,6 +18,7 @@ Assemblies: parts joined by their interfaces.
 - `Join(moving, fixed, link, style, places, joint=, contact=, note=)`: A relationship between two interfaces.
 - `Node(name, item, parent, fixed_at=, placed_by=, tags=)`: A part or subassembly in its place in the tree.
 - `Placed(path, part, frame, node, moves_with, tags)`: One part instance in world coordinates, at one pose.
+- `Note(text, said_by)`: Something a person must know, and the assemblies that say it: `"fl/drive"`, or `""` for the top.
 - `Assembly`: A named group of parts and other assemblies.
   - `.add(item, name=, *, at=, tags=)`: Put a part or subassembly in the tree.
   - `.mount(moving, onto, *, gap=, turn=, joint=, contact=, note=)`: Put one face against another, their Z axes opposed.
@@ -31,6 +32,8 @@ Assemblies: parts joined by their interfaces.
   - `.parts(pose=, at=)`: Every part instance in world coordinates.
   - `.find(path)`: The node at a path such as `"intake/roller/shaft"`.
   - `.all_joins(prefix=)`: Every join in the tree, with the path of the assembly that owns it.
+  - `.describe()`: What someone who builds on this has to know, for generators that can tell.
+  - `.all_notes()`: The notes of this assembly and of every one inside it.
   - `.claim_error(join, pose=, prefix=)`: How far a join is from being true: (distance in mm, angle in degrees).
   - `.axial_overlap(join)`: Length of shaft actually inside the bore, or None when the join is not a shaft in a bore.
 
@@ -55,7 +58,7 @@ Rigid placement in space, without loading the CAD kernel.
 Named mechanical interfaces: how parts say what connects to what.
 
 - `Profile`: Cross-section of a shaft or bore.
-- `Hole(diameter, depth=, thread=, for_fastener=, set_by=)`: One hole as it exists in a part.
+- `Hole(diameter, depth=, thread=, for_fastener=, screw=, set_by=)`: One hole as it exists in a part.
 - `Face(size_x=, size_y=)`: A flat mounting face, centred on the frame.
 - `HolePattern(points, hole, pilot_diameter=, pilot_height=)`: Holes in a flat face, at (x, y) in the frame.
   - `.grid(nx, ny, dx, dy, hole)`: A rectangular grid centred on the frame.
@@ -98,6 +101,7 @@ Parts the team makes, described by the operations that make them.
   - `.stock()`: What to take from the rack: at least `form` and `length`.
   - `.processes()`: Every process needed to make this part.
   - `.drill(face, x, y=, hole=, *, through=, reason=, process=)`: Add a hole.
+  - `.as_cut()`: The part as it lies on the bench: what the shop cuts, measures and drills.
   - `.mirror_image()`: The other hand of this part, reflected in its own XZ plane, as a part of the same kind.
   - `.other_hand()`: Fields, other than holes, that differ in the mirror image.
 - `made(part)`: The part the shop makes: the part itself, or the other hand of a :class:`Mirrored` one.
@@ -114,6 +118,7 @@ A design file: one Python function that returns an assembly, and what the checks
 - `project_root(start=)`: The nearest folder, here or above, that holds `designs` or `team`.
 - `output_folder(target)`: `out/<design>` in the project.
 - `source_folder(target)`: The folder whose files a design is written in, for watching.
+- `how_to_start(root)`: What to do in a folder without designs.
 - `arguments(function, settings)`: Turn typed text into the arguments of `function`, following its annotations and defaults.
 
 ### `frccad.units`
@@ -138,11 +143,6 @@ Bumpers for a rectangular frame: two U-shaped halves of plywood and foam that bo
   - `.from_season(season, *, allow_estimates=)`: Read the limits from a season package.
 - `BumperFoam(component_id=, length)`: A length of bumper foam lying along X, with its inner face at z=0 and its height along Y.
 - `GapPad(thickness, hole, size=)`: A printed pad that fills the gap between the frame and the board at a bolt.
-- `TeeNut(component_id=, part_number=)`: A tee nut pressed into wood.
-  - `.for_board(thickness)`: The longest one that leaves 1/8 in of wood in front of its barrel.
-  - `.barrel`: Length of thread, from the wood's surface inwards.
-  - `.hole`: What to drill through the wood.
-  - `.mass()`: From its drawn shape, without the four small prongs.
 - `bumpers(*, length, width, rules, front_bolts, side_bolts, bolt_height, foam=, backing=, gap=, split=, backing_material=)`: Two equal halves, front and back, round a `length` x `width` frame (outside sizes, X and Y).
 
 ### `frccad.generators.conveyor`
@@ -171,10 +171,6 @@ Rollers in a row that move game pieces along a wall, linked so that one motor tu
   - `.runs()`: The straight parts: (first roller, last roller, heading), with rollers counted from 0.
   - `.beside(roller, heading, along, out)`: The point `along` mm further than a roller, and `out` mm from the row towards the wall.
   - `.path(*, before=, after=, step=)`: Where the middle of a ball goes while it touches the wall.
-- `CurvedSheet(radius, angle, width, thickness, stations, material=)`: A flat polycarbonate rectangle that its screws hold in a curve.
-  - `.flat_length`: Along the curve before bending, at the middle of the thickness, which does not stretch.
-  - `.as_cut()`: The part as it lies on the bench: a flat plate, with `top` the side that will be the back.
-- `tightest_curve(thickness)`: The smallest radius that cold polycarbonate may be held in, from a sheet supplier's guide.
 - `flat_wall(assembly, start, end, line, *, thickness=, every=, name=)`: A polycarbonate sheet between two side plates, on tubes that hold it from behind.
 - `curved_wall(assembly, start, end, *, centre, radius, angles, thickness=, name=)`: A polycarbonate sheet sprung into part of a circle, on tubes behind it.
 - `wall(assembly, channel, *, thickness=, curve_thickness=, name=)`: The wall opposite a row: a flat sheet beside each straight part, and a curved one round each bend.
@@ -198,7 +194,8 @@ A gearbox bolted to a plate, with a pulley or sprocket on its shaft and a bearin
 - `pick_link(choice, wanted, what)`: The first of `wanted` that has no problem, or a LookupError that says what to change.
 - `GearedDrive(gearbox, link, motor_at, peak_torque_nm)`: A gearbox and a belt or chain that fit together.
   - `.driven_rpm(torque_nm)`: Speed of the driven shaft under a steady torque on it, at the current limit or below.
-  - `.bolt_on(assembly, line, plate, *, middle, turn, name)`: Bolt the gearbox to `plate`, with its shaft through it, and return the driver on that shaft.
+  - `.bolt_on(assembly, line, plate, *, middle, turn, name, far_plate=)`: Bolt the gearbox to `plate`, with its shaft through it, and return the driver on that shaft.
+  - `.plate_on_posts(assembly, line, spot, *, gap, edge, name)`: A small plate round the gearbox's shaft, parallel to the plate of `spot`, on three posts.
 
 ### `frccad.generators.drivetrain`
 
@@ -207,6 +204,9 @@ A swerve drivetrain from its outside size: frame, belly pan, four modules, batte
 - `Area(centre, size)`: A free rectangle on top of the belly pan, in drivetrain coordinates.
 - `SwerveDrivetrain`: What :func:`swerve_drivetrain` returns: an assembly that also knows its main sizes, in mm.
   - `.circuits(prefix=, *, breaker_a=, wire_awg=)`: One circuit for each motor that carries its own controller.
+  - `.faces`: The exposed faces of the rails and crossmembers, to mount other mechanisms on.
+  - `.free(face, *, above=, inside=)`: The stretches of an exposed face with nothing on them or behind them, in mm along its X axis.
+  - `.describe()`: Where to mount other mechanisms, and what to keep clear of.
   - `.wheel_contacts`: Where the wheels touch the floor, for `calc.stability`.
   - `.lowest`: The lowest part that is not a wheel, screws included, and its height above the floor on new tread.
   - `.ground_clearance`: Free height above the floor under everything but the wheels.
@@ -226,7 +226,7 @@ Trays, plates and cradles for the control system, and the cables between the dev
 - `electronics_tray(devices, *, size, screws=, screw=, thickness=, lift=, material=, name=)`: A printed tray carrying `devices`, centred on its own origin with its underside at z=0.
 - `fasten_devices(unit)`: Add the screws and nuts that hold the devices of a tray, plate or bracket, and return their names.
 - `electronics_plate(devices, *, size=, outline=, thickness=, material=, name=)`: A flat plate, cut by hand, that carries `devices` on its top face.
-- `cable(assembly, start, end, *, gauge_awg, via=, conductors=, straight=, name, tags=)`: A cable between two connectors, through the points `via` in the assembly's coordinates.
+- `cable(assembly, start, end, *, gauge_awg=, ready_made=, via=, conductors=, straight=, name, tags=)`: A cable between two connectors, through the points `via` in the assembly's coordinates.
 - `LightBracket(light, drop=, wall=, apart=)`: A printed shelf that holds a robot signal light beside a post, with room for its terminals under it.
   - `.reach`: From the post to the middle of the light, which leaves room for a rivet tool.
 - `radio_mast(assembly, rail, *, at, radio_from, front, radio=, light=, name=)`: A 2 x 1 tube standing on `rail`, with the radio on its front and the signal light behind its top.
@@ -272,6 +272,7 @@ Bolting and riveting parts together: holes, screws, nuts and washers from one ho
 - `screw_seat(part)`: How high above its mounting face a boxed device holds the head of a screw.
 - `ear(seat, point, direction)`: The material a screw goes through in a boxed device, along a line in the device's coordinates.
 - `declared_hole(leaf, axis, *, within=, wall=)`: The hole that a part says it has on a line: (hole, where it starts, which way it opens).
+- `nearest_hole(leaf, axis, wall)`: How far beside a line the nearest hole is that runs along it through this wall, and that hole.
 - `fasten(assembly, pattern, through, *, points=, only=, thread=, head=, into=, head_on=, near_wall=, fit=, washers=, nut=, crush=, length=, threadlocker=, only_here=, reason=, name=)`: Screw parts together through a hole pattern.
 - `rivet(assembly, pattern, through, *, points=, only=, diameter=, body=, head_on=, only_here=, name=)`: Rivet parts together through a hole pattern, one wall of each part.
 - `mount_and_fasten(assembly, moving, onto, *, also_through=, gap=, turn=, **options)`: `assembly.mount(moving, onto)`, then `fasten` the two together.
@@ -316,7 +317,7 @@ An arm that swings on a fixed axle, turned by a chain and a sprocket bolted to t
 - `pivot(assembly, arm, *, start, end, arm_start, arm_end, joint, axle_thread=, name=)`: Hang an arm between two uprights that are already placed.
 - `uprights_apart(width)`: The least room between the uprights for an arm `width` mm wide over its two plates.
 - `PivotDrive()`: A gearbox, a chain and a plate sprocket for a pivot.
-  - `.install(assembly, turning, plate, *, turn=, name=)`: Bolt the sprocket to the arm, and the gearbox to the **outside** face of the end upright.
+  - `.install(assembly, turning, plate, *, turn=, name=)`: Bolt the sprocket to the arm, and the gearbox to the end upright.
 - `plan_pivot_drive(*, mass_kg, reach, travel_deg, seconds, motor_at, ratio=, inertia_kg_m2=, hold_unpowered=, motors=, current_limit_a=, availability=)`: Choose a MAXPlanetary, a #25 chain and a sprocket that swing an arm in a given time.
 - `stop_block(assembly, turning, *, angle, edge, facing, size=, material=, name=)`: A printed block, screwed to the start upright, that the arm's plate lands on at `angle`.
 
@@ -363,12 +364,6 @@ Flywheel shooters: a hood that a ball rolls along, a drive for the wheels, and t
   - `.piece_at(angle)`: The middle of the ball when it is `angle` degrees round from x towards y.
   - `.pull_needed_n(*, piece_mass_kg, exit_speed_m_s, piece_inertia_factor=)`: Average pull of the wheels on the ball for it to stop slipping just as it leaves.
   - `.clear_beyond(diameter)`: How far from the ball's middle, along the shaft, a disc this big is out of its reach.
-- `CurvedSheet(radius, sweep, bays, width, lead_in=, thickness=, material=)`: Thin polycarbonate, cut and drilled flat, that its screws then hold in a curve.
-  - `.tightest`: Inside radius of the curve between two rows.
-  - `.rows`: (distance along the flat sheet, degrees round the curve) of each row of screws.
-  - `.length`: Of the flat sheet.
-  - `.row_at(i, above=)`: At row `i`, from 0, and `above` mm outside the inner surface: X along the sheet, Z outwards.
-  - `.flat()`: The part to cut and drill, before it is curved.
 - `HoodJournal(stand_off, plate=, material=)`: A printed flange with a stub that the side of a hood turns on.
   - `.stub`: Diameter that the hood turns on: a sliding fit in the hole for a bearing.
 - `hood_sheet(path, *, width, thickness=, lead_in=, name=)`: The sheet for a path, with as many rows of screws as it needs.
@@ -653,6 +648,23 @@ Motor controllers, and which one can drive which motor.
 - `SparkMax(component_id=, color=)`: SPARK MAX: a box lying on z=0, with its length along X.
 - `VortexBack(component_id=, color=)`: What bolts to a Vortex and carries its mounting face: a SPARK Flex or a Solo Adapter.
 
+### `frccad.parts.curved_sheet`
+
+Thin sheet that is cut and drilled flat, and that its screws then hold in a curve.
+
+- `TooTightError`: The sheet would crack, at once or some weeks later.
+- `tightest_curve(thickness, material=)`: The smallest radius that a sheet may be held in without heat, from a sheet supplier's guide.
+- `Bend(radius, angle)`: A round stretch of a sheet: its radius on the hollow side, in mm, and the degrees it turns.
+- `FlatSheet(radius)`: A curved sheet as it lies on the bench.
+  - `.how_it_curves`: For a drawing of a flat sheet whose picture in the robot is curved.
+- `CurvedSheet(stretches, rows, width, thickness, flat=, material=)`: A rectangle of sheet that turns one way only, as a row of `stretches`: straight lengths and bends.
+  - `.radius`: Of its tightest bend, on the hollow side.
+  - `.length`: Of the flat sheet, along the curve.
+  - `.at(along)`: Where a point of the flat sheet ends up: on the hollow side, X along the sheet and Z out of it.
+  - `.interfaces()`: Every face, and `edge`: the corner where the sheet starts, on its -Z edge, with X along it.
+  - `.as_cut()`: The flat plate to saw and drill.
+  - `.mirror_image()`: The other hand: the same sheet from its other end.
+
 ### `frccad.parts.electrical`
 
 Control system parts: Systemcore, power distribution, radio, breaker, signal light, connectors and wire.
@@ -678,14 +690,16 @@ Control system parts: Systemcore, power distribution, radio, breaker, signal lig
   - `.model()`: The case at its body size, and a terminal strip along each long side at the size over terminals.
 - `PDH(**fields)`: REV Power Distribution Hub.
 - `Radio(component_id=)`: The VH-109 robot radio.
-  - `.ports()`: One port for all the sockets of an end.
+  - `.ports()`: One port for all the sockets of an end, and then the two that a robot uses, which are in end B.
 - `MainBreaker(component_id=, hand_room=)`: The 120 A main breaker.
   - `.ports()`: Where each cable leaves the breaker, in line with its stud.
 - `BatteryConnector(component_id=, mated=, pull_room=)`: One half of an SB50 battery connector, mating face at +X.
 - `SignalLight(component_id=, diameter=, height=, mount_hole=)`: The robot signal light.
+  - `.model()`: The light on the panel, and the neck and terminals that go through its hole.
 - `device(component_id, **fields)`: The part for a boxed device in the catalog, such as `device("rev.mini-power-module")`.
-- `Wire(component_id=, gauge_awg, path, bend_radius=, conductors=)`: A run of wire along straight lines through `path`, with a round bend at each corner.
+- `Wire(component_id=, gauge_awg=, ready_made=, path, bend_radius=, conductors=)`: A run of wire along straight lines through `path`, with a round bend at each corner.
   - `.diameter`: Over the insulation, using the thicker listed wire.
+  - `.smallest_bend`: The tightest bend that the catalog allows, to the middle of the wire.
   - `.turning_points()`: The path without the points that lie on a straight run, such as a clip or a grommet.
   - `.corners()`: Each corner: where it is, the turn in degrees, and the largest radius its straight parts allow.
   - `.tightest_bend()`: The sharpest corner as it will really be bent: (where, radius).
@@ -714,7 +728,7 @@ Parts of an elevator: bearing blocks between its stages, and what joins a chain 
 
 ### `frccad.parts.fasteners`
 
-Screws, nuts, washers, rivets, rivet nuts, heat-set inserts and retaining rings.
+Screws, nuts, washers, rivets, rivet nuts, tee nuts, heat-set inserts and retaining rings.
 
 - `row_value(row, owner, *names)`: The first of `names` present in a catalog option row, in internal units.
 - `Thread(name, major, pitch, pitch_diameter, stress_area, tap_drill=, close=, free=)`: One screw thread.
@@ -758,6 +772,11 @@ Screws, nuts, washers, rivets, rivet nuts, heat-set inserts and retaining rings.
   - `.thrust_load`: The maker's groove rating in newtons, for a round steel shaft.
   - `.groove(at)`: The groove to turn, with its near edge `at` mm from the shaft's start.
 - `hex_key_reach(key_size)`: The longest short arm of a standard hex key, in mm, or None when the catalog does not list it.
+- `TeeNut(component_id=, part_number=)`: A tee nut pressed into wood.
+  - `.for_board(thickness)`: The longest one that leaves 1/8 in of wood in front of its barrel.
+  - `.barrel`: Length of thread, from the wood's surface inwards.
+  - `.hole`: What to drill through the wood.
+  - `.mass()`: From its drawn shape, without the four small prongs.
 
 ### `frccad.parts.gears`
 
@@ -887,6 +906,7 @@ Sensors: encoders, limit switches, distance sensors and beam breaks.
   - `.connector_end`: How far the connector end is from the shaft axis.
   - `.body_width`: Width of the body, without the ears.
 - `CANcoder(component_id=, included_in=)`: CTRE CANcoder: an absolute encoder that reads a magnet on the axis under it, through z=0.
+  - `.ports()`: Its wires are soldered on.
 - `LimitSwitch(component_id=)`: REV Magnetic Limit Switch (`rev.magnetic-limit-switch`) or Touch Sensor (`rev.touch-sensor`).
 - `RangeSensor(sees=, beam_width=)`: A distance or colour sensor that looks out of its lid, along +Z.
 - `BeamBreakHalf(component_id=, diameter=, length=, beam=, beam_width=, port_room=)`: One half of a beam break: a round barrel along +Z whose lens is at z=0, looking along +Z.
@@ -898,6 +918,7 @@ Spacers, standoffs and crush supports for bolted joints.
 - `Spacer(component_id=, length, material=, outside_diameter=)`: A stocked round spacer for a #10 screw, standing on z=0 along +Z.
   - `.lengths(material=, outside_diameter=)`: Listed lengths in mm, shortest first.
 - `TurnedSpacer(length, bore, outside_diameter=, printed=)`: A round spacer made to any length: turned on the lathe, or printed with `printed=True`.
+  - `.print_frame()`: A printed one stands on its end, so that the layers are pressed together.
 - `spacer(length, thread_name=)`: An aluminium spacer of exactly this length: a stocked one when it exists, else one to turn.
 - `Standoff(component_id=, length)`: A hex standoff, drilled through and tapped 10-32 at both ends, standing on z=0 along +Z.
   - `.thread_depth`: Depth of thread in each end.
@@ -1470,7 +1491,7 @@ What a check reports, and how checks are registered and run.
 - `Finding(severity, message, parts=, fix=, measured=, limit=, unit=, at=, pose=, data=, check=, repeats=)`: One result.
 - `Check(id, title, method, assumptions, limitations, run)`: A registered check and the documentation every check must carry.
 - `check(id, title, method, *, assumes=, limits)`: Register a check.
-- `run_checks(context, only=)`: Run every registered check, or those whose id or category is listed in `only`.
+- `run_checks(context, only=)`: Run every check, or those whose id or category is listed in `only`.
 - `covers(told, again)`: Whether `told` already reports the fault in `again`: the same parts and holes, and no milder.
 
 ### `frccad.checks.interference`
@@ -1728,14 +1749,18 @@ How a part is measured and named in the shop: datum edges, hole labels and drill
 - `FabError`: A guide, template or sheet cannot be made for this part.
 - `HoleWithoutBushingError`: One hole cannot have a bushing.
 - `HolesTooCloseError`: Two holes leave no room for two bushings.
+- `refuse_to_make(assembly)`: Stop when a design says that nobody may build it, in a note that starts with `DO NOT MAKE`.
 - `stamp(part)`: The six characters that tie a printed guide or a sheet to one exact version of a part.
-- `Datum(end, edge, x0, y0, side, way=, firm=)`: The two edges that a face is measured from.
+- `tag_list(tags)`: Hole labels for a sentence, with three or more in a row in short: `A1, A2, B1 to B14, C3`.
+- `place_list(places)`: The same for (hole, wall) pairs.
+- `Datum(end, edge, x0, y0, side, way=)`: The two edges that a face is measured from.
   - `.measure(x, y)`: Distances from the datum end and from the datum edge, both positive on the part.
 - `datum(part, face)`: Where to measure a face from.
 - `is_shaped(part)`: Whether a plate is more than a rectangle, so that its outline must be cut from a drawing.
 - `as_drilled(part)`: The part as it is when a guide goes on it.
 - `tag_words(tags, to=)`: Hole labels in short: `A1 to A4` when none is left out between them, else every one of them.
 - `outline_corners(part, face)`: The end points of every straight edge of a face.
+- `face_limits(part, face)`: The least and the greatest X, and the same for Y, of a face with straight or round edges.
 - `HoleRow(tag, face, from_end, from_edge, edge, drill, hole, hollow=)`: One line of the hole table.
   - `.is_for(part, hole)`: Whether this line is that hole of the part.
   - `.action`: What to do, in the words a student sees.
@@ -1746,6 +1771,7 @@ How a part is measured and named in the shop: datum edges, hole labels and drill
   - `.head`: (diameter, height) of the head, or None for a headless bushing.
 - `bushing_choices(diameter)`: Bushings whose bore is this drill size, best first.
 - `pilot_choices(hole)`: Bushings for a pilot hole, when no bushing matches the finished size.
+- `is_drilled_on_lathe(part, hole)`: Whether a hole is in the middle of the end of a round bar, where the lathe drills it.
 
 ### `frccad.fab.steps`
 

@@ -27,6 +27,9 @@ Each layer may import the ones above it in this table, and never the ones below.
 | Output | `fab`, `export`, `viewer`, `sim` | Shop packages, files, pictures, simulation models. |
 | Entry | `cli` | The `frc-cad` command. |
 
+One exception: `checks/procurement.py` reads prices and stock through `export/bom.py`, so that a report and a buying
+list never disagree.
+
 Outside the package:
 
 | Folder | Holds |

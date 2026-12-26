@@ -15,7 +15,7 @@ from __future__ import annotations
 import heapq
 import math
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from itertools import pairwise
@@ -71,6 +71,13 @@ PRESSED = (
 BEYOND = 10.0  # mm past the end of a shaft where a washer or screw head still counts as on it
 
 POWERED = frozenset({"motor", "gearbox", "gear_stage", "motor_controller", "swerve_module"})
+
+
+def retained(tags: Iterable[str]) -> bool:
+    """Whether the design says that something undrawn holds a part, as in "retained: an end screw"."""
+    return any(tag.partition(":")[0] == "retained" for tag in tags)
+
+
 LOOSE_HARDWARE = tuple(h for h in HARDWARE if h not in (RetainingRing, Washer))
 LOADS = frozenset({"wheel", "roller", "flywheel", "swerve_module"})
 
@@ -1206,7 +1213,7 @@ class Stack:
 
     def _held(self) -> None:
         for r in self.line.riders:
-            part, tagged = r.part, "retained" in r.placed.tags
+            part, tagged = r.part, retained(r.placed.tags)
             if self.model.is_gearbox(r):
                 self._socket(r)
             elif isinstance(part, Collar) or self.model.categories[r.path] == "collar":
@@ -1218,7 +1225,7 @@ class Stack:
         if self.line.fixed:  # the motor's face is where its shaft starts
             for r in self.line.riders:
                 self.stops[r.path, -1].append((GROUND, max(0.0, r.low)))
-        if "retained" in self.line.tags:
+        if retained(self.line.tags):
             self._rigid(self.line.path, GROUND)
 
     def _faces(self) -> None:

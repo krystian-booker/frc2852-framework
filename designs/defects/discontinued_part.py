@@ -1,6 +1,7 @@
 """A gearbox with a motor that REV no longer makes: the NEO V1.1, listed as discontinued and out of stock.
 
-``frc-cad validate`` does NOT report this yet. The buying list of ``frc-cad bom`` does.
+``procurement.supply`` reports it as not checked, because the shop may still have one. The buying list of
+``frc-cad bom`` says so too.
 """
 
 from designs import demo_roller

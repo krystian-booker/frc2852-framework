@@ -387,7 +387,8 @@ export class Stage {
 
   /** Points to fit for a close look at one place: enough to recognise the parts, without losing it among them. */
   closeUp(at, parts) {
-    const middle = at ? new Vector3(...at) : this.bounds(parts).getCenter(new Vector3());
+    if (!at) return this.bounds(parts);
+    const middle = new Vector3(...at);
     const sizes = parts.map((p) => p.shape.min.distanceTo(p.shape.max));
     const reach = Math.min(Math.max(0.35 * Math.min(...sizes, 300), 20), 110);
     return new Box3().setFromCenterAndSize(middle, new Vector3(2, 2, 2).multiplyScalar(reach));

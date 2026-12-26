@@ -222,7 +222,7 @@ def _code() -> str:
 
 
 def _digest(part: MadePart, *settings: Any) -> str:
-    shape = geometry._entry(part, LOD.MECHANICAL)  # changes with the file that the part's class is in
+    shape = geometry.cache_name(part, LOD.MECHANICAL)  # changes with the file that the part's class is in
     words = [part.key, part.part_id, _code(), shape]
     words += [s.model_dump_json() if isinstance(s, TeamProfile) else repr(s) for s in settings]
     return hashlib.sha256("\n".join(words).encode()).hexdigest()[:20]

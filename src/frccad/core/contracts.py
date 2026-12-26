@@ -553,7 +553,8 @@ class Contract(Strict):
                 for pose, parts in everything.items()
             }
             out += self._check(name, node.item, robot.locate(node), mine)
-        if strangers := [n for n in robot.nodes if n not in self.subsystems]:
+        real = [n for n, node in robot.nodes.items() if not getattr(node.item, "is_hardware", False)]
+        if strangers := [n for n in real if n not in self.subsystems]:
             out.append(
                 Breach(
                     "contract",
@@ -809,7 +810,7 @@ def _drilled_pattern(m: Mount, assembly: Assembly, mine: Interface, base: Frame)
         left = [h for h in open_here if h not in chosen]
         if left:
             chosen.append(min(left, key=lambda h: math.dist((px, py), h[:2])))
-    odd = next((h for _, _, h in chosen if (h.thread or h.for_fastener) != m.holes.screw), chosen[0][2])
+    odd = next((h for _, _, h in chosen if _screw_for(h) != m.holes.screw), chosen[0][2])
     return HolePattern(tuple((x, y) for x, y, _ in chosen), odd)
 
 
@@ -862,6 +863,11 @@ def _check_mount_frame(m: Mount, name: str, mine: Interface, host: bool) -> list
     return []
 
 
+def _screw_for(hole: Hole) -> str | None:
+    """The screw that a hole takes: straight in, through it, or into a rivet nut that sits in it."""
+    return hole.thread or hole.screw or hole.for_fastener
+
+
 def _check_mount_holes(m: Mount, name: str, mine: Interface, spec: HolePattern) -> list[Breach]:
     from scipy.optimize import linear_sum_assignment
 
@@ -898,7 +904,7 @@ def _check_mount_holes(m: Mount, name: str, mine: Interface, spec: HolePattern) 
             )
         )
     if m.holes.screw:
-        named = spec.hole.thread or spec.hole.for_fastener
+        named = _screw_for(spec.hole)
         if named is None:
             out.append(
                 Breach(

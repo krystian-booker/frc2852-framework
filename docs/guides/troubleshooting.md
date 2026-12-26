@@ -20,6 +20,7 @@
 |---|---|
 | Hundreds of findings | One part is misplaced. Fix the first `structure` error and run it again |
 | `structure.fits`: play, so this bore does not locate the shaft | True for a spacer. Write `contact="clear"` only when the shaft really just passes through |
+| `fastening.held` | Nothing but contact holds that part. `fasten()` or `rivet()` it, or tag it `"retained: two cable ties"` when something that is not drawn holds it |
 | `structure.empty-holes` | Fill it, remove it, or give it a reason that starts with "open" |
 | `power.torque-path`: nothing is turned | Tag the part that the motor is meant to turn with `load` |
 | `power.retention` | Add a collar, a retaining ring or a shaft-end screw on both sides |

@@ -20,9 +20,6 @@ from frccad.sim.mechanism import mechanism
 from frccad.units import inch
 
 FRONT = inch(27.5) / 2  # x of the front of the frame
-# The check of a mount reads the number of a rivet nut as if it were another screw. This rivet nut takes the
-# 10-32 screws that the contract asks for.
-RIVET_NUT = "is agreed for 10-32 screws, not 94020A335"
 
 
 @pytest.fixture(scope="module")
@@ -53,7 +50,7 @@ def data(report: Report, check: str, key: str) -> dict:
 
 
 def broken(contract, robot: Assembly) -> list[str]:
-    return [str(b) for b in contract.check_robot(robot) if b.known and RIVET_NUT not in b.message]
+    return [str(b) for b in contract.check_robot(robot) if b.known]
 
 
 def test_the_contract_can_be_kept_and_every_subsystem_keeps_it(robot, source) -> None:
@@ -82,7 +79,7 @@ def test_a_part_in_the_wrong_place_breaks_the_contract(robot, source) -> None:
 
 def test_the_only_rule_it_breaks_is_known_and_written_down(report) -> None:
     """R701 of 2026 asks for a roboRIO. This robot has the controller that replaces it from 2027."""
-    wrong = [f.message for f in report.findings(Severity.ERROR) if RIVET_NUT not in f.message]
+    wrong = [f.message for f in report.findings(Severity.ERROR)]
     assert len(wrong) == 1
     assert "R701" in wrong[0]
     assert "systemcore" in wrong[0]

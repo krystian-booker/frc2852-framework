@@ -354,7 +354,7 @@ class WinchPlan:
             component_id=self.rope_id[0], part_number=self.rope_id[1], drum=self.drum,
             turns=self.turns_at(drawn_in), to=(to[0], -to[1]), wound="cw" if wound == "ccw" else "ccw",
         )  # fmt: skip
-        rope = assembly.add(cord, f"{name}_rope", tags={"retained"})
+        rope = assembly.add(cord, f"{name}_rope", tags={"retained: a knot at the drum"})
         plane = assembly.locate(near.node) @ near.frame
         barrel = assembly.locate(tube) @ tube["axis"].frame
         ax, ay, _ = barrel.inverse().direction(plane.x_axis)

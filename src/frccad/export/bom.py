@@ -512,7 +512,7 @@ def _length_text(length: float, metric: bool) -> str:
 def run_length(part: Part) -> float | None:
     """The length in mm cut from a roll, such as for a wire or a chain, or None for anything else."""
     length = getattr(part, "length", None)
-    if callable(length):
+    if callable(length) and not getattr(part, "ready_made", ""):  # a network cable is one piece
         return float(cast(Any, length)()) * int(getattr(part, "conductors", 1))
     along = getattr(part, "nominal_length", length)
     rolled = isinstance(part, BoughtPart) and part.component.category in SOLD_BY_LENGTH

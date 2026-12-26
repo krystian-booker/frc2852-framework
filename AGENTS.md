@@ -16,7 +16,8 @@ uv run frc-cad designs       # the designs in designs/, with their parameters
 ## The loop
 
 1. **Read** `team/profile.yaml` (tools, stock, permitted motors) and, for a season, `seasons/<year>/`.
-2. **Write** `designs/<name>.py` with a function `design(...)`. Start from the nearest demonstration.
+2. **Write** `designs/<name>.py` with a function `design(...)`. Start from the nearest demonstration, or from
+   `uv run frc-cad new <name>`.
 3. **Check**: `uv run frc-cad validate <name>`. Fix what it says, and run it again.
 4. **Look**: `uv run frc-cad render <name>`, then open the PNG. Do this every time. Checks cannot see that a
    mechanism is pointless, upside down, or does not reach the game piece.
@@ -66,6 +67,7 @@ def design(length: float = inch(20)) -> Assembly:
 | You want to | Look in |
 |---|---|
 | Copy a working mechanism | `designs/demo_*.py`, and `docs/guides/mechanisms.md` |
+| Bolt a mechanism to the robot, or design one robot together | `docs/guides/integration.md` |
 | Understand frames, joins, joints and names | `docs/guides/conventions.md` |
 | Know what this team can make well | `docs/guides/designing.md` |
 | Find a part, or add one | `uv run frc-cad components search <words>`, `docs/guides/catalog.md` |

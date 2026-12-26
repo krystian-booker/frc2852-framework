@@ -381,7 +381,7 @@ def test_a_hood_without_its_stop_is_found() -> None:
 
 def test_the_builder_is_told_to_measure_the_sheet_flat() -> None:
     (sheet,) = {p.part for p in demo().parts() if isinstance(p.part, CurvedSheet)}
-    assert any(f"flat, {sheet.length:.1f} mm long" in note for note in demo().notes)
+    assert any(f"flat, {sheet.length:.1f} mm long" in note.text for note in demo().all_notes())
 
 
 def test_the_demonstrations_hood_leaves_the_wheels_on_two_bearings() -> None:
