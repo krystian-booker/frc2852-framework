@@ -6,7 +6,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from functools import cached_property
 from typing import Any
 
-from frccad.core.assembly import Assembly, Placed
+from frccad.core.assembly import Assembly, AssemblyError, Placed
 
 
 class Context:
@@ -26,8 +26,10 @@ class Context:
         self.team = team
         self.season = season
         self.poses: dict[str, dict[str, float]] = {"home": assembly.pose()}
-        if "home" in (poses or {}):
-            raise ValueError('"home" is every joint at its own home; give this pose another name')
+        if "home" in {*assembly.configurations, *(poses or {})}:
+            raise AssemblyError(
+                '"home" is every joint at its own home; give this pose another name, or set Joint(home=...)'
+            )
         self.poses |= {name: assembly.pose(name) for name in assembly.configurations}
         self.poses |= {name: assembly.pose(values) for name, values in (poses or {}).items()}
         self.options = dict(options or {})

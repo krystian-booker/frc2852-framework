@@ -39,6 +39,7 @@ from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Interface, Profile, Shaft, check_fit
 from frccad.core.part import LOD, Origin
 from frccad.units import UnitError, parse_length, to_internal
+from frccad.values import MissingDataError
 
 FRAME_TOLERANCE = 0.1  # mm. A contract frame is exact; this only absorbs rounding in the file
 ANGLE_TOLERANCE = 0.1  # degrees
@@ -302,7 +303,10 @@ class Shared(Strict):
 
 @dataclass(frozen=True, slots=True)
 class Breach:
-    """One broken promise. ``known`` is False when something could not be checked."""
+    """One broken promise. ``known`` is False when something could not be checked.
+
+    ``minor`` marks one to look at that does not stop the robot going together.
+    """
 
     subsystem: str
     message: str
@@ -314,6 +318,7 @@ class Breach:
     unit: str = ""
     at: Vec3 | None = None
     pose: str = ""
+    minor: bool = False
 
     def __str__(self) -> str:
         head = "" if self.known else "not checked: "
@@ -684,8 +689,21 @@ def _check_mount(m: Mount, name: str, assembly: Assembly, base: Frame) -> list[B
     found = assembly.interface(m.name)
     mine, want = Interface(m.name, base @ found.frame, found.spec), m.interface
     host = name == m.host
-    if m.holes and isinstance(mine.spec, Face) and (drilled := _drilled_pattern(m, assembly, mine, base)):
-        mine = Interface(m.name, mine.frame, drilled)
+    if m.holes and isinstance(mine.spec, Face):
+        try:
+            drilled = _drilled_pattern(m, assembly, mine, base)
+        except MissingDataError as problem:
+            return [
+                Breach(
+                    name,
+                    f"the holes of mount {m.name} were not checked: {problem}",
+                    "give the part's class an other_hand() method, or write the other hand as its own part",
+                    known=False,
+                    at=mine.frame.origin,
+                )
+            ]
+        if drilled:
+            mine = Interface(m.name, mine.frame, drilled)
     kind = type(want.spec).__name__
     if m.is_axial:
         needed = kind if host else {"Shaft": "Bore", "Bore": "Shaft"}[kind]
@@ -707,21 +725,56 @@ def _check_mount(m: Mount, name: str, assembly: Assembly, base: Frame) -> list[B
     if isinstance(mine.spec, HolePattern) and isinstance(want.spec, HolePattern):
         return out + _check_mount_holes(m, name, mine, mine.spec)
     if isinstance(mine.spec, (Shaft, Bore)) and isinstance(want.spec, (Shaft, Bore)):
-        if host:
-            a, b = mine.spec, want.spec
-            same = a.profile is b.profile and a.standard == b.standard and abs(a.size - b.size) <= 0.05
-            if not same or a.length < b.length - FRAME_TOLERANCE:
-                out.append(
-                    Breach(
-                        name,
-                        f"mount {m.name} should be {b.profile} {b.size:.2f} mm, {b.length:.1f} mm long; "
-                        f"it is {a.profile} {a.size:.2f} mm, {a.length:.1f} mm long",
-                        "use the size in the contract",
-                    )
-                )
-        elif not (fit := check_fit(mine, want)).ok:
-            out.append(Breach(name, f"mount {m.name}: {fit.reason}", "use a size that fits the contract"))
+        out += _check_mount_size(m, name, mine, mine.spec, want.spec, host)
+        if not host and not out:
+            out += _check_mount_length(m, name, mine.frame, mine.spec.length, want.spec.length)
     return out
+
+
+def _check_mount_size(
+    m: Mount, name: str, mine: Interface, own: Shaft | Bore, agreed: Shaft | Bore, host: bool
+) -> list[Breach]:
+    if not host:
+        fit = check_fit(mine, m.interface)
+        if fit.ok:
+            return []
+        return [Breach(name, f"mount {m.name}: {fit.reason}", "use a size that fits the contract")]
+    same = own.profile is agreed.profile and own.standard == agreed.standard
+    if same and abs(own.size - agreed.size) <= 0.05 and own.length >= agreed.length - FRAME_TOLERANCE:
+        return []
+    return [
+        Breach(
+            name,
+            f"mount {m.name} should be {agreed.profile} {agreed.size:.2f} mm, {agreed.length:.1f} mm long; "
+            f"it is {own.profile} {own.size:.2f} mm, {own.length:.1f} mm long",
+            "use the size in the contract",
+        )
+    ]
+
+
+def _check_mount_length(m: Mount, name: str, frame: Frame, length: float, agreed: float) -> list[Breach]:
+    """Whether a bore and shaft on one line really meet. ``length`` is the guest's own."""
+    way = sum(a * b for a, b in zip(m.frame.z_axis, frame.z_axis, strict=True))
+    start = m.frame.inverse().point(frame.origin)[2]
+    low, high = sorted((start, start + math.copysign(length, way)))
+    held, most = min(high, agreed) - max(low, 0.0), min(length, agreed)
+    if held >= most - FRAME_TOLERANCE:
+        return []
+    meets = held > FRAME_TOLERANCE
+    what = f"only {held:.1f} mm of" if meets else "no part of"
+    return [
+        Breach(
+            name,
+            f"{what} its {length:.1f} mm is on mount {m.name}, which is {agreed:.1f} mm long; "
+            f"it goes from {low:.1f} to {high:.1f} mm along the mount",
+            f"move it along the axis to between 0 and {agreed:.1f} mm, or agree on a longer mount",
+            minor=meets,
+            measured=max(held, 0.0),
+            limit=most,
+            unit="mm",
+            at=frame.origin,
+        )
+    ]
 
 
 def _drilled_pattern(m: Mount, assembly: Assembly, mine: Interface, base: Frame) -> HolePattern | None:
@@ -729,15 +782,15 @@ def _drilled_pattern(m: Mount, assembly: Assembly, mine: Interface, base: Frame)
 
     A part may have other holes in the same face, so only the nearest one to each agreed hole is used.
     """
-    from frccad.core.features import MadePart
+    from frccad.core.features import made
 
     ref, path = assembly.exposed[m.name], ""
     while isinstance(ref.node.item, Assembly):
         path += f"{ref.node.name}/"
         ref = ref.node.item.exposed[ref.name]
     path += ref.node.name
-    part = ref.node.item
-    if not isinstance(part, MadePart) or m.holes is None:
+    part = made(ref.node.item)  # a mirrored part has its holes on the other side
+    if part is None or m.holes is None:
         return None
     at = next(p.frame for p in assembly.parts() if p.path == path)
     seen = mine.frame.inverse() @ base @ at

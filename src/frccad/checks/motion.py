@@ -26,7 +26,7 @@ from numpy.typing import NDArray
 
 from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
-from frccad.checks.geometry import Model, counted, end_of, listed, mesh_tree, model_of, parts_at
+from frccad.checks.geometry import SAME_AXIS, Model, counted, end_of, listed, mesh_tree, model_of, parts_at
 from frccad.checks.interference import UncheckedPairError, intended_contacts, near_pairs
 from frccad.core.assembly import Assembly, Joint, Placed
 from frccad.core.frames import Frame
@@ -43,6 +43,10 @@ SLIDING_EFFORT = 60  # the same for parts that are close together from the start
 JOINT_EFFORT = 20_000  # measurements spent on one joint before the rest is reported as not checked
 MOST_JOINT_PAIRS = 12
 FULL_TURN = 360.0
+ROUND = (
+    2.5  # mm: a part this close to round about its axis is the same at every angle, for two joints at once
+)
+SWEPT_STEPS = 8  # positions of each joint used to bound the space that a part sweeps
 STOP_GAP = 0.5  # mm: a stop this close at the end of travel counts as touching
 OVERTRAVEL = {"revolute": 10.0, "prismatic": 25.0}  # how far past its limit a stop is looked for. Estimated.
 
@@ -122,14 +126,14 @@ class Kinematics:
 
 def _travel(joint: Joint) -> tuple[float, float]:
     """The range to search. A joint that turns a full circle or more is searched for one turn."""
-    if joint.kind == "revolute" and joint.upper - joint.lower >= FULL_TURN:
+    if is_continuous(joint):
         start = joint.lower if math.isfinite(joint.lower) else joint.home
         return start, start + FULL_TURN
     return joint.lower, joint.upper
 
 
 def is_continuous(joint: Joint) -> bool:
-    """A roller or wheel: it turns a full circle or more, so it has no end of travel."""
+    """It turns a full circle or more: a roller, a wheel, a swerve module's steering or a turret."""
     return joint.kind == "revolute" and joint.upper - joint.lower >= FULL_TURN
 
 
@@ -188,6 +192,7 @@ class Searcher:
         self._home_clashes: set[tuple[str, str]] | None = None
         self._index = {p.path: i for i, p in enumerate(self.parts)}
         self._home_gap: dict[tuple[int, int], float] = {}
+        self._swept: dict[tuple[int, tuple[str, ...]], NDArray[np.float64]] = {}
         self.home_boxes = model.boxes(self.parts)
 
     def _collider(self, part: Placed, frame: Frame) -> Any:
@@ -224,9 +229,27 @@ class Searcher:
             if driven & {*own_a, *own_b}:
                 out += list(product(groups[one], groups[two]))
         keep = [
-            (i, j) for i, j in out if frozenset((self.parts[i].path, self.parts[j].path)) not in self.intended
+            (i, j)
+            for i, j in out
+            if frozenset((self.parts[i].path, self.parts[j].path)) not in self.intended
+            and not self._runs_in(self.parts[i], self.parts[j])
         ]
         return np.array(keep, dtype=np.int64).reshape(-1, 2)
+
+    def _runs_in(self, a: Placed, b: Placed) -> bool:
+        """Whether one part only turns in the other's bearing or socket. What it runs in turns with it."""
+        spin = self.model.spin(a, b)
+        if spin is None or not spin.centred:
+            return False
+        return all(
+            self.moves.joints[k].kind == "revolute" and _one_line(spin.axis, self.moves.axes[k])
+            for k in _apart_flat(a.moves_with, b.moves_with)
+        )
+
+    def jams(self, a: str, b: str) -> bool:
+        """Whether two parts are a hex or splined shaft and its bore, which cannot turn in each other."""
+        one, two = (self.parts[self._index[path]] for path in (a, b))
+        return self.model.interlocked(one, two)
 
     def _group(self, pairs: NDArray[np.int64]) -> list[Group]:
         """Sort pairs by the joints that separate them, so that speeds are worked out once for each kind."""
@@ -292,12 +315,68 @@ class Searcher:
                 moved += (reach + moved) * math.radians(size[k])
         return moved
 
+    def driven(self, *joints: str) -> set[str]:
+        """These joints and those that follow them."""
+        return {j for f in joints for j, s in self.moves.slopes[f].items() if s}
+
+    def is_round(self, joint: str) -> bool:
+        """Whether everything a joint turns is round about its axis, so that turning it changes nothing."""
+        driven = self.driven(joint)
+        around = np.radians(np.arange(0, 360, 15))
+        for p in self.parts:
+            own = driven & {*p.moves_with}
+            if not own:
+                continue
+            last = p.moves_with[-1]
+            if own != {last} or self.moves.joints[last].kind != "revolute":
+                return False
+            points = self.moves.axes[last].inverse().points(p.frame.points(self.model.outline(p.part)))
+            for tilt in np.radians((0, 30, 60, -30, -60)):  # how far it reaches in each direction
+                flat = np.cos(tilt) * np.array((np.cos(around), np.sin(around)))
+                reach = (points[:, :2] @ flat + np.sin(tilt) * points[:, 2:]).max(axis=0)
+                if np.ptp(reach) > ROUND:
+                    return False
+        return True
+
+    def meeting(self, joints: tuple[str, ...]) -> NDArray[np.int64]:
+        """Pairs of parts whose distance depends on every one of two joints, and that can reach each other."""
+        found = self._both_matter(self.moving_pairs(self.driven(*joints)), joints)
+        boxes = np.array([self._sweep_box(i, joints) for i in range(len(self.parts))])
+        one, two = boxes[found[:, 0]], boxes[found[:, 1]]
+        return found[((one[:, :3] <= two[:, 3:]) & (two[:, :3] <= one[:, 3:])).all(axis=1)]
+
+    def _sweep_box(self, i: int, joints: tuple[str, ...]) -> NDArray[np.float64]:
+        """A box around everywhere a part can be while these joints move."""
+        chain = self.parts[i].moves_with
+        used = tuple(f for f in joints if self.driven(f) & {*chain})
+        if not used:
+            return self.home_boxes[i]
+        if (i, used) not in self._swept:
+            ranges = [_travel(self.moves.joints[f]) for f in used]
+            half = [(high - low) / 2 / SWEPT_STEPS for low, high in ranges]
+            size = {
+                j: sum(abs(self.moves.slopes[f][j]) * h for f, h in zip(used, half, strict=True))
+                for j in self.driven(*used)
+            }
+            low, high = np.full(3, np.inf), np.full(3, -np.inf)
+            for at in product(range(SWEPT_STEPS), repeat=len(used)):
+                values = [r[0] + (2 * n + 1) * h for r, n, h in zip(ranges, at, half, strict=True)]
+                pose = self.moves.values(dict(zip(used, values, strict=True)))
+                points = self.moves.place(self.parts[i], pose).frame.points(
+                    self.model.outline(self.parts[i].part)
+                )
+                extra = self._drift(np.array([i]), chain, size, pose)[0]
+                low, high = (
+                    np.minimum(low, points.min(axis=0) - extra),
+                    np.maximum(high, points.max(axis=0) + extra),
+                )
+            self._swept[i, used] = np.concatenate((low, high))
+        return self._swept[i, used]
+
     def search(self, joints: tuple[str, ...], finest: float, skip: set[tuple[str, str]]) -> Search:
         """Look for clashes over the whole travel of one joint, or of two joints together."""
-        driven = {j for f in joints for j, s in self.moves.slopes[f].items() if s}
-        found = self.moving_pairs(driven)
-        if len(joints) > 1:
-            found = self._both_matter(found, joints)
+        driven = self.driven(*joints)
+        found = self.meeting(joints) if len(joints) > 1 else self.moving_pairs(driven)
         keep = [n for n, (i, j) in enumerate(found) if (self.parts[i].path, self.parts[j].path) not in skip]
         pairs = found[keep]
         result = Search(joints, pairs=len(pairs))
@@ -380,16 +459,7 @@ class Searcher:
         effort: NDArray[np.int64],
     ) -> NDArray[np.int64]:
         chosen, drift = pairs[active], drift[active]
-        moved = {c: self.moves.carry(c, pose) for c in {p.moves_with for p in self.parts}}
-        boxes, frames = self.home_boxes.copy(), {}
-        for i in np.unique(chosen).tolist():
-            p = self.parts[i]
-            frames[i] = moved[p.moves_with] @ p.frame
-            if p.moves_with:
-                v = frames[i].points(self.model.outline(p.part))
-                boxes[i, :3], boxes[i, 3:] = v.min(axis=0), v.max(axis=0)
-        one, two = boxes[chosen[:, 0]], boxes[chosen[:, 1]]
-        room = np.linalg.norm(np.maximum(two[:, :3] - one[:, 3:], one[:, :3] - two[:, 3:]).clip(0), axis=1)
+        frames, room = self._apart_at(chosen, pose)
         again = []
         for k in np.flatnonzero(room <= drift + self.clearance):
             i, j = int(chosen[k, 0]), int(chosen[k, 1])
@@ -412,6 +482,22 @@ class Searcher:
             else:
                 result.blind = max(result.blind, float(drift[k]))
         return np.array(again, dtype=np.int64)
+
+    def _apart_at(
+        self, pairs: NDArray[np.int64], pose: Mapping[str, float]
+    ) -> tuple[dict[int, Frame], NDArray[np.float64]]:
+        """Where the parts of these pairs are, and how far apart the boxes of each pair are."""
+        moved = {c: self.moves.carry(c, pose) for c in {p.moves_with for p in self.parts}}
+        boxes, frames = self.home_boxes.copy(), {}
+        for i in np.unique(pairs).tolist():
+            p = self.parts[i]
+            frames[i] = moved[p.moves_with] @ p.frame
+            if p.moves_with:
+                v = frames[i].points(self.model.outline(p.part))
+                boxes[i, :3], boxes[i, 3:] = v.min(axis=0), v.max(axis=0)
+        one, two = boxes[pairs[:, 0]], boxes[pairs[:, 1]]
+        room = np.maximum(two[:, :3] - one[:, 3:], one[:, :3] - two[:, 3:]).clip(0)
+        return frames, np.linalg.norm(room, axis=1)
 
     def _close_at_home(self, i: int, j: int) -> bool:
         """Whether two parts run close together from the start, such as a carriage and its rail."""
@@ -521,6 +607,73 @@ class Searcher:
             out.append((self.model.distance(a, b), a.path, b.path, value))
         return sorted(out)
 
+    def closest(self, result: Search) -> tuple[float, str, str, float] | None:
+        """The nearest approach over the travel of one joint: (gap, part, part, joint value).
+
+        Stretches that could hold a smaller gap than the best one so far are halved until they cannot. Left
+        out are pairs that collide, hard stops, and pairs whose gap stays the same, as in ``near_misses``.
+        """
+        [joint] = result.joints
+        low, high = _travel(self.moves.joints[joint])
+        out = {*result.clashes, *self.home_clashes()}
+        pairs = self.moving_pairs(self.driven(joint))
+        pairs = pairs[
+            [(self.parts[i].path, self.parts[j].path) not in out for i, j in pairs]
+            if len(pairs)
+            else np.zeros(0, dtype=bool)
+        ]
+        groups, everything = self._group(pairs), np.arange(len(pairs))
+        best: tuple[float, int, float] = (math.inf, 0, 0.0)
+        usable = np.ones(len(pairs), dtype=bool)
+
+        def gap_at(k: int, value: float) -> float:
+            pose = self.moves.values({joint: value})
+            a, b = (self.moves.place(self.parts[i], pose) for i in pairs[k])
+            return self.gap(a, b)
+
+        half = (high - low) / 2 / 8
+        middles = (low + half * np.arange(1, 16, 2)).tolist()
+
+        def changes(k: int) -> bool:
+            gaps = [gap_at(k, v) for v in (low, high, *middles)]
+            return min(gaps[:2]) > STOP_GAP and max(gaps) - min(gaps) > self.clearance
+
+        stretches = [
+            (low, 0.0, everything),
+            (high, 0.0, everything),
+            *((v, half, everything) for v in middles),
+        ]
+        while stretches:
+            left = []
+            for value, wide, active in stretches:
+                pose = self.moves.values({joint: value})
+                drift = self._speeds(pairs, groups, (joint,), pose, (wide,))[active]
+                frames, room = self._apart_at(pairs[active], pose)
+                for n in np.argsort(room - drift):
+                    k = int(active[n])
+                    if room[n] - drift[n] >= best[0]:
+                        break
+                    if not usable[k]:
+                        continue
+                    a, b = (replace(self.parts[i], frame=frames[i]) for i in pairs[k].tolist())
+                    gap = self.gap(a, b)
+                    if gap < best[0]:
+                        usable[k] = changes(k)
+                        best = (gap, k, value) if usable[k] else best
+                    if usable[k]:
+                        left.append((value, wide, k, gap - drift[n], drift[n]))
+            stretches, again = [], defaultdict(list)
+            for value, wide, k, least, drift in left:
+                if usable[k] and least < best[0] - FINEST and drift > FINEST:
+                    again[value, wide / 2].append(k)
+            for (value, wide), active in again.items():
+                stretches += [(value + way * wide, wide, np.array(active)) for way in (-1, 1)]
+        if math.isinf(best[0]):
+            return None
+        pose = self.moves.values({joint: best[2]})
+        a, b = (self.moves.place(self.parts[i], pose) for i in pairs[best[1]])
+        return self.model.distance(a, b), a.path, b.path, best[2]
+
 
 def _apart(one: tuple[str, ...], two: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The joints of each chain after the part they have in common, which moves both alike."""
@@ -528,6 +681,11 @@ def _apart(one: tuple[str, ...], two: tuple[str, ...]) -> tuple[tuple[str, ...],
     while n < min(len(one), len(two)) and one[n] == two[n]:
         n += 1
     return one[n:], two[n:]
+
+
+def _one_line(a: Frame, b: Frame) -> bool:
+    off, tilt = a.axis_offset(b)
+    return off <= SAME_AXIS and tilt <= 0.1
 
 
 def _apart_flat(one: tuple[str, ...], two: tuple[str, ...]) -> tuple[str, ...]:
@@ -624,12 +782,17 @@ def _clash_findings(searcher: Searcher, result: Search) -> Iterator[Finding]:
             spans.append(f"{name} {min(values):.1f} to {max(values):.1f} {_unit(j)}")
         where = " and ".join(spans)
         worst = ", ".join(f"{name}={v:.1f}" for name, v in zip(result.joints, clash.worst, strict=True))
-        fix = (
-            "shorten the travel, move or trim one part, or, if another joint must move first, say so in the "
-            "robot's code and check that order"
-            if single
-            else "keep these joints apart with a rule in the robot's code, or move one part"
-        )
+        fix = "keep these joints apart with a rule in the robot's code, or move one part"
+        if searcher.jams(clash.a, clash.b):
+            fix = (
+                "a hex or splined shaft cannot turn in this bore. Put the joint between the shaft and its "
+                "bearing, and join this part to the shaft so that they turn together"
+            )
+        elif single:
+            fix = (
+                "shorten the travel, move or trim one part, or, if another joint must move first, say so in "
+                "the robot's code and check that order"
+            )
         yield report(
             f"{clash.a} hits {clash.b} during travel ({where}); worst at {worst}, "
             f"{clash.depth:.1f} mm deep on average",
@@ -705,9 +868,9 @@ def travel(ctx: Context) -> Iterator[Finding]:
         low, high = _travel(j)
         ranges.append(f"{name} from {low:g} to {high:g} {_unit(j)} ({counted(result.pairs, 'pair')})")
         hidden, sliding = max(hidden, result.blind), max(sliding, result.blind_sliding)
-        closest = searcher.near_misses(result)
-        nearest += [(gap, a, b, f"{name}={value:.1f}") for gap, a, b, value in closest[:1]]
-        tight = [c for c in closest if needed is not None and c[0] < needed]
+        if closest := searcher.closest(result):
+            nearest.append((*closest[:3], f"{name}={closest[3]:.1f}"))
+        tight = [c for c in searcher.near_misses(result) if needed is not None and c[0] < needed]
         for gap, a, b, value in tight[:3]:
             yield warning(
                 f"{a} passes {gap:.1f} mm from {b} when {name} is at {value:.1f}, closer than the "
@@ -737,34 +900,36 @@ def travel(ctx: Context) -> Iterator[Finding]:
     limits=[
         f"steps are coarser than for one joint: an overlap up to about {FINEST_TWO:g} mm deep can be missed",
         "three or more joints moving at once are looked at only in the named poses",
-        "rollers and wheels that turn full circles are left out",
+        f"what turns full circles and is round to within {ROUND:g} mm is left out: its angle changes nothing",
     ],
 )
 def two_joints(ctx: Context) -> Iterator[Finding]:
-    movable = [n for n in _movable(ctx)[0] if not is_continuous(ctx.assembly.joints()[n])]
-    if len(movable) < 2:
+    joints, names = ctx.assembly.joints(), _movable(ctx)[0]
+    if len(names) < 2:
         return
     searcher = _searcher(ctx)
-    drives = {f: {j for j, s in searcher.moves.slopes[f].items() if s} for f in movable}
+    plain = [n for n in names if is_continuous(joints[n]) and searcher.is_round(n)]
+    movable = [n for n in names if n not in plain]
     chains = {p.moves_with for p in searcher.parts}
     related = [
         (f, g)
-        for f, g in combinations(movable, 2)
+        for f, g in ctx.examine(combinations(movable, 2))
         if any(
-            drives[f] & {*_apart_flat(a, b)} and drives[g] & {*_apart_flat(a, b)}
+            searcher.driven(f) & {*_apart_flat(a, b)} and searcher.driven(g) & {*_apart_flat(a, b)}
             for a, b in combinations(chains, 2)
         )
+        and len(searcher.meeting((f, g)))
     ]
     alone = searcher.home_clashes() | {
         pair for f in movable for a, b in searcher.single(f).clashes for pair in ((a, b), (b, a))
     }
-    for joints in ctx.examine(related[:MOST_JOINT_PAIRS]):
-        result = searcher.search(joints, FINEST_TWO, alone)
+    for pair in related[:MOST_JOINT_PAIRS]:
+        result = searcher.search(pair, FINEST_TWO, alone)
         yield from _clash_findings(searcher, result)
         yield from _doubt_findings(searcher, result)
         if result.pairs:
             yield info(
-                f"{joints[0]} and {joints[1]} were searched together over {result.pairs} pairs of parts. "
+                f"{pair[0]} and {pair[1]} were searched together over {result.pairs} pairs of parts. "
                 f"An overlap up to {result.blind:.1f} mm deep could hide between samples",
                 data={"hidden_depth_mm": result.blind, "measurements": result.measured},
             )
@@ -773,6 +938,11 @@ def two_joints(ctx: Context) -> Iterator[Finding]:
             f"{len(related) - MOST_JOINT_PAIRS} joint pairs were not searched: "
             f"{listed([f'{f} with {g}' for f, g in related[MOST_JOINT_PAIRS:]])}",
             fix="validate each mechanism on its own as well as the whole robot",
+        )
+    if plain and movable:
+        yield info(
+            f"left out, because what they turn is round about its own axis: {listed(plain, 12)}",
+            data={"round": plain},
         )
 
 
@@ -783,7 +953,7 @@ def two_joints(ctx: Context) -> Iterator[Finding]:
     assumes=[
         "whatever the moving side meets first at, or just past, the limit is the hard stop",
         "a stop may sit up to 10 degrees or 25 mm past the limit used by the software (estimated)",
-        "joints that turn 360 degrees or more need no stop",
+        "a joint that turns 360 degrees and no more is taken to turn for ever, and needs no stop",
     ],
     limits=[
         "does not check that the stop is strong enough, or that it loads the frame instead of a shaft",
@@ -793,11 +963,13 @@ def two_joints(ctx: Context) -> Iterator[Finding]:
 )
 def hard_stops(ctx: Context) -> Iterator[Finding]:
     joints = ctx.assembly.joints()
-    names = [n for n in _movable(ctx)[0] if not is_continuous(joints[n])]
-    if not names:
+    movable = _movable(ctx)[0]
+    if not movable:
         return
     searcher = _searcher(ctx)
-    for name in ctx.examine(names):
+    turning = [n for n in movable if is_continuous(joints[n])]
+    yield from _endless(searcher, [n for n in turning if not searcher.is_round(n)])
+    for name in ctx.examine(n for n in movable if n not in turning):
         j, found = joints[name], {}
         for which, limit, way in (("lower", j.lower, -1.0), ("upper", j.upper, 1.0)):
             stop = _first_contact(searcher, name, limit, way)
@@ -818,6 +990,31 @@ def hard_stops(ctx: Context) -> Iterator[Finding]:
                 f"{name} is stopped by contact: {'; '.join(words)}. Check that these are meant to do it",
                 *(p for _, a, b in found.values() for p in (a, b)),
             )
+
+
+def _endless(searcher: Searcher, names: list[str]) -> Iterator[Finding]:
+    """What to say about joints that turn a full circle or more and carry something that is not round."""
+    endless = []
+    for name in names:
+        turn = searcher.moves.joints[name].upper - searcher.moves.joints[name].lower
+        if turn <= FULL_TURN + 1e-6 or math.isinf(turn):
+            endless.append(name)
+            continue
+        yield unresolved(
+            f"{name} turns {turn:g} degrees, which is more than a full circle but has an end. Whether "
+            "something stops it there cannot be seen from contact between parts",
+            fix="if it may turn for ever, give it limits of -180 and 180. If not, check its stop by hand, or "
+            "keep its travel under 360 degrees and add a hard stop",
+            measured=turn,
+            limit=FULL_TURN,
+            unit="deg",
+        )
+    if endless:
+        yield info(
+            f"taken to turn for ever, so no stop was looked for: {listed(endless, 12)}. If a wire or hose "
+            "runs through one of these, limit its travel and add a stop",
+            data={"endless": endless},
+        )
 
 
 def _first_contact(searcher: Searcher, name: str, limit: float, way: float) -> tuple[float, str, str] | None:

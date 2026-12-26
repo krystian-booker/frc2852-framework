@@ -2,12 +2,16 @@
 
 import math
 import time
+from dataclasses import dataclass
 
 import pytest
 
+from frccad.checks.context import Context
+from frccad.checks.geometry import DEEPEST_INTENDED, Model
 from frccad.checks.interference import find_overlaps, intended_contacts, motion_overlaps, near_pairs, sweep
 from frccad.core.assembly import Assembly, Joint
 from frccad.core.frames import Frame
+from frccad.core.part import Part
 from frccad.parts.stock import HexShaft, Plate, RectTube, TurnedEnd
 from frccad.units import inch
 
@@ -145,3 +149,68 @@ def test_large_assembly_is_checked_quickly() -> None:
     assert {o.a for o in found} | {o.b for o in found} >= {"bad"}
     assert all("bad" in (o.a, o.b) for o in found)
     assert seconds < 30, f"took {seconds:.1f} s"
+
+
+# A clash beside a long fit ----------------------------------------------------------------------------------
+
+
+@dataclass(eq=False, kw_only=True)
+class Sleeve(Part):
+    """A 2 in tube with a 1.6 mm wall."""
+
+    length: float
+
+    def interfaces(self):
+        return {}
+
+    def build(self, lod):
+        from build123d import Cylinder, Pos
+
+        return Pos(0, 0, self.length / 2) * (Cylinder(25.4, self.length) - Cylinder(23.8, self.length))
+
+
+@dataclass(eq=False, kw_only=True)
+class Core(Part):
+    """Fills the sleeve. A key 6 x 6 mm stands out of the middle of it, into the wall."""
+
+    length: float
+    proud: float
+
+    def interfaces(self):
+        return {}
+
+    def build(self, lod):
+        from build123d import Box, Cylinder, Pos
+
+        body = Pos(0, 0, self.length / 2) * Cylinder(23.8, self.length)
+        if self.proud:
+            body += Pos(22.8 + self.proud / 2, 0, self.length / 2) * Box(self.proud + 2, 6, 6)
+        return body
+
+
+@pytest.mark.parametrize(("length", "proud"), [(100, 1.5), (350, 1.5), (150, 0.5), (900, 1.0)])
+def test_a_clash_is_not_hidden_by_a_long_fit(length: float, proud: float) -> None:
+    """The key shares 6 x 6 x proud mm with the wall, whatever the length of the fit around it."""
+    (hit,) = overlaps(
+        (Core(length=length, proud=proud), Frame.identity()), (Sleeve(length=length), Frame.identity())
+    )
+    assert hit.volume == pytest.approx(36 * proud, rel=0.15)
+    assert hit.depth == pytest.approx(2 * 36 * proud / (72 + 24 * proud), rel=0.25)
+    assert abs(hit.at[2] - length / 2) < 3
+
+
+@pytest.mark.parametrize("turn", [0, 7])
+def test_a_long_fit_alone_is_contact(turn: float) -> None:
+    core = Core(length=900, proud=0)
+    assert overlaps((core, Frame.identity()), (Sleeve(length=900), Frame.identity().turned(turn))) == []
+
+
+def test_a_press_fit_explains_only_a_press_fit() -> None:
+    """The same key, on a join that says press: reported, because 0.25 mm of press does not explain 1.5 mm."""
+    a = Assembly("t")
+    a.add(Core(length=350, proud=1.5), "core", at=Frame.identity())
+    a.add(Sleeve(length=350), "sleeve", at=Frame.identity())
+    model = Model(Context(a))
+    hit = model.overlap(*model.at("home"), "press")
+    assert hit is not None
+    assert hit.depth > DEEPEST_INTENDED["press"]

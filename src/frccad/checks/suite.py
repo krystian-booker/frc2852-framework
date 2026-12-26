@@ -36,6 +36,7 @@ from frccad.checks.findings import (
     error,
     run_checks,
     unresolved,
+    warning,
 )
 from frccad.checks.geometry import counted
 from frccad.core.assembly import Assembly, AssemblyError
@@ -309,7 +310,7 @@ def _plain(value: Any) -> Any:
 
 
 def _as_finding(ctx: Context, breach: Breach) -> Finding:
-    make = error if breach.known else unresolved
+    make = (warning if breach.minor else error) if breach.known else unresolved
     return make(
         f"{breach.subsystem}: {breach.message}",
         *breach.parts,
@@ -326,7 +327,11 @@ def _as_finding(ctx: Context, breach: Breach) -> Finding:
     "contract.subsystems",
     "Each subsystem keeps its contract",
     Method.MESH,
-    assumes=["CAN ids are needed only by motor controllers", "current is the sum of motor current limits"],
+    assumes=[
+        "CAN ids are needed only by motor controllers",
+        "current is the sum of motor current limits",
+        "a hub may sit anywhere along an agreed shaft, as long as all of it is on the shaft",
+    ],
     limits=[
         "runs only when a contract is given",
         "space is checked at home and the named poses, not between them",

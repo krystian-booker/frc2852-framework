@@ -38,6 +38,7 @@ def test_warnings_alone_leave_the_code_at_zero() -> None:
     [
         ({"only": ["geometri"]}, "no check or category named geometri. Categories: .*geometry"),
         ({"poses": {"up": {"elbow": 3}}}, "elbow"),
+        ({"poses": {"home": {"pivot": 80}}}, '"home" is every joint at its own home; give this pose another'),
         ({"contract": "no/such/file.yaml"}, "no/such/file.yaml"),
         ({"subsystem": "base"}, "needs contract="),
         ({"subsystem": "arm", "contract": parse_contract(SMALL)}, "no subsystem 'arm'; it has: base, lifter"),
@@ -46,6 +47,14 @@ def test_warnings_alone_leave_the_code_at_zero() -> None:
 def test_bad_requests(change: dict, says: str) -> None:
     with pytest.raises(BadRequestError, match=says):
         validate(arm_rig(), **change)
+
+
+def test_a_configuration_named_home_is_a_bad_request() -> None:
+    """It would stand in for the joints' own home, which every motion check starts from."""
+    design = arm_rig()
+    design.configurations["home"] = {"pivot": 80.0}
+    with pytest.raises(BadRequestError, match="set Joint"):
+        validate(design)
 
 
 def test_an_empty_design_is_a_bad_request() -> None:
