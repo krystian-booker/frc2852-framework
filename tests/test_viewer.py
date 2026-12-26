@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from build123d import Box, Cone, Cylinder, GeomType, Plane, Pos
+from build123d import Box, Cone, Cylinder, GeomType, Plane, Pos, RegularPolygon, extrude
 from PIL import Image
 from typer.testing import CliRunner
 
@@ -1236,6 +1236,75 @@ def test_measure_takes_the_front_one_of_two_holes_for_one_screw(bench) -> None:
     places = [[x, (x, 0, 6), (lean, 0, 1), 3.4, [0.5, 2]] for x in (-12.7, 12.7) for lean in (0, 0.05, 0.2)]
     clicks = bench.run(INTO.replace("PLACES", json.dumps(places)))
     assert not [c for c in clicks if [*c[-2], c[-1]] != pytest.approx([c[0], 0, 6, 6.8], abs=0.03)]
+
+
+@dataclass(eq=False, kw_only=True)
+class Slotted(Part):
+    """A block with its top at z=0 and two holes that have no round floor: one ends halfway in a slot from the
+    side, and the other in a pocket for a nut."""
+
+    def interfaces(self):
+        return {}
+
+    def build(self, lod):
+        block = Pos(0, 0, -20) * Box(120, 60, 40) - Pos(-30, 30, -10) * Box(30, 60, 10)
+        block -= Pos(-30, 0, -4) * Cylinder(5, 8) + Pos(-30, 0, -7) * Cylinder(5, 2)
+        return block - Pos(30, 0, -2) * Cylinder(9, 4) - Pos(30, 0, -10) * extrude(RegularPolygon(7, 6), 10)
+
+
+@pytest.mark.browser
+def test_measure_gives_the_middle_and_the_depth_of_a_floor_that_is_not_round(bench) -> None:
+    a = Assembly("a")
+    a.add(Slotted(), "part", at=Frame.identity())
+    bench.start(a)
+    bench.run(PROBE)
+    look = """(async () => {
+      const [probe, out] = [await prober(), []];
+      for (const [x, y, z] of [[-30.4, -1, -8], [-30, -4.7, -8], [31, 1, -10]]) {
+        for (const pixels of [8, 30, 120]) for (const from of [[0, 0, 1], [0.05, 0.02, 1]]) {
+          probe.aim([x, y, z], from, 5, pixels, false);
+          const place = probe.beside([[x, y, z], [0, 0, 1]], 0, 0);
+          out.push([[Math.round(x / 30) * 30, 0, z], pixels, probe.click(place).at]);
+        }
+      }
+      return out;
+    })()"""
+    assert not [c for c in bench.run(look) if c[2] != pytest.approx(c[0], abs=0.02)]
+
+
+@pytest.mark.browser
+def test_measure_takes_the_corner_of_a_small_part_behind_a_wide_opening(bench) -> None:
+    """The part is not in the opening as a screw is in its hole, so its corners count."""
+    a = Assembly("a")
+    a.add(Opening(), "opening", at=Frame.at(60, 0, 0))
+    a.add(Plate(thickness=5, size=(30, 20)), "plate", at=Frame.at(80, 10, -60))
+    bench.start(a)
+    bench.key("5")
+    bench.key("m")
+    for x in (-14.7, 14.7):
+        bench.click(*bench.where("plate", x, 9.7, 5))
+    assert bench.text("#distance") == "1.181 in (30.00 mm)"
+
+
+@pytest.mark.browser
+def test_measure_takes_the_near_end_of_a_hole_whose_middle_is_just_outside_the_picture(bench) -> None:
+    """In perspective the middle of the far end is still in the picture then."""
+    a = Assembly("a")
+    plate = Plate(thickness=6, size=(100, 100))
+    plate.drill("top", 0, 0, 20, reason="open: for the test")
+    a.add(plate, "plate", at=Frame.at(z=-6))
+    bench.start(a)
+    bench.run(PROBE)
+    look = """(async () => {
+      const [probe, { stage }] = [await prober(), viewer];
+      probe.aim([-(stage.height / 2 + 5) / 10, 0, 0], [0, 0, 1], 1, 10, true); // X points up on the page
+      const vector = (x, z) => stage.target.clone().set(x, 0, z);
+      const inside = (z) => stage.project(vector(0, z)).y >= 0;
+      return [inside(0), inside(-6), probe.click(vector(-7, 0)).at];
+    })()"""
+    near, far, at = bench.run(look)
+    assert (near, far) == (False, True)
+    assert at == pytest.approx([0, 0, 0], abs=0.02)
 
 
 @pytest.mark.browser

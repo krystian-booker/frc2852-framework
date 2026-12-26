@@ -34,7 +34,9 @@ export function snap(stage, x, y) {
   const counts = (c) => !inside || ((c.diameter || !filled) && (c.onCut || fromAxis(c.point, hole) < hole.radius - LOOSE));
   const isSeen = (c) => c.seen.some((p) => isDrawn(stage, p));
   const parts = hit ? [hit.part] : stage.visibleParts().filter((p) => isNear(view, p));
-  const found = parts.flatMap((p) => [...edgePoints(view, p), ...roundEdges(view, p)]).filter(counts).sort((a, b) => a.away - b.away);
+  const found = parts.flatMap((p) => [...edgePoints(view, p), ...roundEdges(view, p)]).filter(counts);
+  if (inside && hit.part === hole.part && isSquare(face, hole)) found.push(middleOf(view, hole)); // a floor may have no round edge
+  found.sort((a, b) => a.away - b.away);
   // The floor was clicked, so it is in sight, although its edge can lie exactly behind the edge of the hole.
   const floors = found.filter((c) => inside && c.diameter && isInLine(c.point, hole));
   const floor = floors.find(isSeen) ?? floors[0];
@@ -46,7 +48,6 @@ export function snap(stage, x, y) {
   }
   if (filled) return pickOf(view, hole);
   if (!hit) return null;
-  if (inside && hit.part === hole.part && isSquare(face, hole)) return pickOf(view, { ...hole, point: atDepth(hole, hit.point), face: face.normal });
   return pickOf(view, { ...hit, kind: face ? `point${face.normal ? "" : " on a curved face"}` : "point on the cut face", onCut: !face, rough: face && !face.normal });
 }
 
@@ -149,6 +150,12 @@ const fromAxis = (point, hole) => point.clone().sub(hole.point).projectOnPlane(h
 const isInLine = (point, hole) => fromAxis(point, hole) < LOOSE;
 const isSquare = ({ normal }, hole) => Math.abs(normal.clone().transformDirection(hole.part.drawn()).dot(hole.inward)) > PARALLEL;
 const atDepth = (hole, point) => hole.point.clone().addScaledVector(hole.inward, point.clone().sub(hole.point).dot(hole.inward));
+
+/** The middle of a hole in the flat face that was clicked in it. */
+function middleOf(view, hole) {
+  const point = atDepth(hole, view.hit.point);
+  return { ...hole, point, face: view.face.normal, away: awayFrom(view, point), seen: [] };
+}
 
 /** Whether another part sits in a hole in line with it, as a screw, a bearing or a shaft does. */
 function isFilling(part, hole) {
