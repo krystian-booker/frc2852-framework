@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 BLOCK = "rev.clamping-elevator-block"
 CHAIN = "ansi.25-chain"
 PIN_DRILL = inch(3 / 32)  # the drill just above the 0.091 in pin of #25 chain
-CHAIN_AIR = 1.0  # mm between a chain and the block that holds its tab
+CHAIN_AIR = 2.0  # mm between a chain and the block that holds its tab
 
 
 # Bearing block --------------------------------------------------------------------------------------------
