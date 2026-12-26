@@ -460,6 +460,17 @@ def test_a_turned_spacer_has_its_sizes_and_the_accuracy_of_the_lathe(turned_spac
     assert "cut length" not in holds
 
 
+def test_a_tube_and_a_plate_are_cut_to_the_sizes_they_have(tmp_path: Path) -> None:
+    rail = papers(RectTube(length=inch(6), part_id="T-1"), tmp_path)
+    panel = papers(plate(((0, 0), (5, 0), (5, 3), (0, 3))), tmp_path)
+    for text in (rail.front, rail.drawing):
+        says(text, "Cut length #", 6)
+    says(rail.steps, "cut it square, # long", 6)
+    for text in (panel.front, panel.drawing):
+        says(text, "Blank size # x #", 5, 3)
+    says(panel.steps, "Cut a blank # x #", 5, 3)
+
+
 def test_each_accuracy_on_the_card_belongs_to_its_own_way_of_working(tmp_path: Path) -> None:
     saw, guide, hand = (OWN[k] / 25.4 for k in (Accuracy.SAW, Accuracy.GUIDE, Accuracy.HAND))
     t = RectTube(length=inch(6), part_id="T-1")
