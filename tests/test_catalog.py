@@ -1,6 +1,7 @@
 import pytest
 
-from frccad.catalog.registry import CatalogError, read_file
+from frccad.catalog.editing import editing
+from frccad.catalog.registry import DATA, CatalogError, read_file
 from frccad.values import MissingDataError, Status
 
 GOOD = """
@@ -87,3 +88,20 @@ def test_every_data_file_in_the_repository_parses() -> None:
     assert files
     for path in files:
         assert yaml.safe_load(path.read_text()) is not None, path
+
+
+def test_editing_a_catalog_file_changes_only_what_was_asked(tmp_path) -> None:
+    for path in DATA.glob("*.yaml"):
+        (tmp_path / path.name).write_text(path.read_text())
+    with editing(tmp_path):
+        pass
+    for path in DATA.glob("*.yaml"):
+        assert (tmp_path / path.name).read_text() == path.read_text(), path.name
+    with editing(tmp_path) as parts:
+        parts["rev.pdh"]["values"]["mass"]["value"] = 1.2
+        parts.add({"id": "x.new", "category": "misc", "name": "New", "manufacturer": "X"}, like="rev.pdh")
+    changed = [p.name for p in DATA.glob("*.yaml") if (tmp_path / p.name).read_text() != p.read_text()]
+    assert changed == ["control-system.yaml"]
+    with pytest.raises(CatalogError, match="was not changed"), editing(tmp_path) as parts:
+        parts["rev.pdh"]["values"]["mass"]["status"] = "sure"
+    assert "status: sure" not in (tmp_path / "control-system.yaml").read_text()
