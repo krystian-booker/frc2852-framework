@@ -234,7 +234,7 @@ class Assembly:
         if places and (inner := self._moved_by(moving)):
             raise AssemblyError(
                 f"{moving} is moved by {moving.node.name}'s own joint {', '.join(inner)}, so it cannot place "
-                f"{moving.node.name}. Place it by a side that stays still, and join the moving side after that"
+                f"{moving.node.name}. Place it by a side that stays still, and join the moving side later"
             )
         join = Join(moving, fixed, link, style, places, joint, contact, note)
         if places:
