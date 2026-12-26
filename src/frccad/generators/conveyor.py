@@ -6,9 +6,10 @@
                      carries=[wheel] * 3)                                # drive=... turns them
     lane = Channel(row, piece=150, squeeze=14, lead_in=hopper_lead_in(**ball, slope=29), lead_out=45)
     wall(a, lane)                                                        # flat, and curved at the bend
-    under = floor_rollers(a, lane, slope=29, torque_nm=3.6, speed_rpm=900)   # these turn the other way
-    front = front_rollers(a, lane, under, torque_nm=3.6, speed_rpm=900)  # and these, which break up a heap
-    driven_hopper(a, lane, under, front=front, length=480, height=500)   # walls that hold a heap of balls
+    turning = {"torque_nm": 3.6, "speed_rpm": 900}                       # the other way from the row above
+    under = floor_rollers(a, lane, slope=29, front=True, **turning)      # they carry a heap to the channel
+    front = front_rollers(a, lane, under, **turning)                     # they lift it, against arches
+    driven_hopper(a, lane, under, front=front, length=480, height=500)   # the walls round the heap
     print(piece_flow(surface_speed_m_s=2.4, piece=150, lanes=2).text())  # the most that can pass
 
 **Directions.** Positions are x and y on the start plate's inside face, from the first roller's axis. A
@@ -66,8 +67,8 @@ FLAT = inch(1)  # of a curved sheet, where a screw pulls it flat against its tub
 JOINT = 1.0  # mm between two sheets that follow each other
 CURVE_STEP = 45.0  # degrees between the tubes behind a curved wall
 OVER_ROLLER = 6.0  # mm between the first roller and the front wall of a hopper
-FLOOR_APART = 65.0  # mm between two rollers beside a heap, at most. At 80, soft balls slipped through between
-# them in simulation. Never tried on a robot.
+# mm between two rollers beside a heap, at most. At 80, a few balls were drawn through them in simulation.
+FLOOR_APART = 65.0
 FLOOR_FIRST = 30.0  # mm from the end of the channel's wall to the first of them: room for its bearing
 FRONT_FIRST = 45.0  # mm up the front wall of a hopper to its first roller, at most
 FRONT_PROUD = 20.0  # mm that the front rollers stand out of that wall. Both were tried in simulation only
@@ -787,10 +788,19 @@ def front_rollers(
     simulation, rollers that pressed the heap down into the entrance jammed it more often than none at all.
 
     ``lean`` is how far the wall leans over the heap, in degrees, and must be the same in
-    :func:`driven_hopper`, which puts a still sheet above them.
+    :func:`driven_hopper`, which puts a still sheet above them. With an upright wall the chain touches the end
+    of the channel's first roller, as the interference check then says.
     """
-    drum = floor.rollers[0].item
-    assert isinstance(drum, Roller)
+    first_under = floor.rollers[0].item
+    assert isinstance(first_under, Roller)
+    if first_under.start_outboard < floor.link.room(2) - 1e-6:
+        raise ValueError("make the floor_rollers(...) with front=True, so that the chain has room on them")
+    if channel.row.link.lane > floor.link.lane + 0.05:
+        raise ValueError(
+            f"the chain to the front rollers would rub on the channel's {channel.row.link.option.kind}: that "
+            f"takes {channel.row.link.lane:.1f} mm of shaft, and the floor's {floor.link.lane:.1f} mm. Link "
+            'the channel with plan_link(..., kinds=["chain"])'
+        )
     r, a, heading = floor.wheel / 2, math.radians(lean), channel.row.headings[0]
     up, out = (
         (-math.sin(a), math.cos(a)),

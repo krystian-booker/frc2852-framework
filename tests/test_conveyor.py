@@ -27,6 +27,7 @@ from frccad.generators.conveyor import (
     driven_hopper,
     flat_wall,
     floor_rollers,
+    front_rollers,
     grip_needed,
     hopper,
     hopper_lead_in,
@@ -48,6 +49,7 @@ from frccad.parts.curved_sheet import CurvedSheet
 from frccad.parts.stock import Plate
 from frccad.parts.wheels import Wheel
 from frccad.rules.field import game_piece
+from frccad.sim.mechanism import mechanism
 from frccad.units import inch
 
 FUEL = inch(5.91)  # the 2026 manual
@@ -80,8 +82,10 @@ def sides(size: tuple[float, float] = (900, 900)) -> tuple[Assembly, Node, Node]
     )
 
 
-def row_of(link: Link, headings: list[float], **options: Any) -> tuple[Assembly, Row]:
-    a, left, right = sides()
+def row_of(
+    link: Link, headings: list[float], size: tuple[float, float] = (900, 900), **options: Any
+) -> tuple[Assembly, Row]:
+    a, left, right = sides(size)
     settings: dict[str, Any] = {"carries": [soft()] * 3, "at": [57, GAP / 2, 105], **options}
     return a, roller_row(a, left["bottom"], right["top"], link=link, headings=headings, **settings)
 
@@ -435,6 +439,57 @@ def test_a_driven_hopper_says_what_size_it_needs(link: Link) -> None:
         driven_hopper(a, short, under, length=480, height=500)
 
 
+@pytest.fixture(scope="module")
+def chain() -> Link:
+    nearest = longest_spacing(piece=FUEL, squeeze=SQUEEZE, wheel=WHEEL)
+    return plan_link(spacing=nearest, torque_nm=2.0, speed_rpm=900, kinds=["chain"])
+
+
+def over_a_channel(link: Link, *, heading: float = 0.0, side: Any = "right", front: bool = True) -> Any:
+    """A channel with driven rollers behind its entrance, and what the front rollers of its hopper need."""
+    sizes = {"piece": FUEL, "squeeze": SQUEEZE, "wheel": WHEEL}
+    a, row = row_of(link, [heading], size=(1200, 1200))
+    channel = Channel(row, FUEL, SQUEEZE, side=side, lead_in=hopper_lead_in(**sizes, slope=29))
+    under = floor_rollers(a, channel, slope=29, torque_nm=2, speed_rpm=900, front=front)
+    return a, channel, under, {"torque_nm": 2, "speed_rpm": 900}
+
+
+@pytest.mark.parametrize(("heading", "side"), [(0.0, "right"), (180.0, "left")])
+@pytest.mark.parametrize("lean", [10.0, 15.0, 25.0])
+def test_the_front_rollers_stand_in_the_front_wall_and_leave_the_way_free(
+    chain: Link, heading: float, side: Any, lean: float
+) -> None:
+    a, channel, under, turning = over_a_channel(chain, heading=heading, side=side)
+    front = front_rollers(a, channel, under, lean=lean, **turning)
+    feed = driven_hopper(a, channel, under, front=front, length=480, height=500, lean=lean)
+    sheet = a.locate(feed.front)
+    for node in front.rollers:  # each stands 20 mm out of the plane of the sheet above them
+        middle = sheet.inverse().point(a.locate(node).origin)
+        assert abs(middle[2]) + front.wheel / 2 == pytest.approx(20, abs=4)  # and the sheet has a thickness
+    lowest = min(a.locate(n).origin[2] for n in front.rollers)
+    first = a.locate(channel.row.rollers[0]).origin[2]
+    assert lowest - first > (WHEEL + front.wheel) / 2 + 5  # clear of the channel's first roller
+    ball = game_piece(2026, "FUEL")
+    steps = walk(a, channel.row, ball, feed.path, across=GAP / 2)
+    assert not any(s.blocked_by for s in steps)
+    assert [e for e in errors(a) if "no motor turns" not in e] == []
+
+
+def test_front_rollers_say_what_is_wrong(link: Link, chain: Link) -> None:
+    a, channel, under, turning = over_a_channel(link)  # a belt, and wider than the chain of the floor
+    with pytest.raises(ValueError, match=r"would rub on the channel's belt: that takes 17\.0 mm"):
+        front_rollers(a, channel, under, **turning)
+    a, channel, under, turning = over_a_channel(chain, front=False)
+    with pytest.raises(ValueError, match=r"make the floor_rollers\(\.\.\.\) with front=True"):
+        front_rollers(a, channel, under, **turning)
+    a, channel, under, turning = over_a_channel(chain)
+    front = front_rollers(a, channel, under, lean=15, **turning)
+    with pytest.raises(ValueError, match=r"front_rollers\(\.\.\.\) with the same lean=5 as this wall"):
+        driven_hopper(a, channel, under, front=front, length=480, height=500, lean=5)
+    with pytest.raises(ValueError, match=r"and height=4\d\d or more"):
+        driven_hopper(a, channel, under, front=front, length=480, height=400)
+
+
 def test_the_example_at_the_top_of_each_module_runs() -> None:
     """New designs start from them."""
     for module, gap in ((conveyor, 320.0), (rollers, inch(20)), (shooter, 210.0)):
@@ -494,3 +549,31 @@ def test_one_motor_turns_every_wheel_of_the_indexer() -> None:
     wheels = [p.path for p in robot.parts() if "/wheel" in p.path]
     assert len(wheels) == 4 * 6
     assert set(wheels) <= turned
+
+
+def test_the_other_motor_turns_the_floor_and_the_front_wall_of_the_indexer() -> None:
+    robot = load_design("demo_indexer", {}).assembly
+    turned = turned_by(robot, "floor_drive_gearbox/motor/motor")
+    drums = {
+        p.path for p in robot.parts() if p.path.endswith("/shaft") and p.path.startswith(("floor", "front"))
+    }
+    assert len(drums) == 6 + 3
+    assert drums <= turned
+
+
+def test_the_side_of_the_front_rollers_toward_the_heap_moves_up_while_the_floor_carries_it_in() -> None:
+    """Turned the other way they press the heap into the entrance, and it jams more often."""
+    model = mechanism(load_design("demo_indexer", {}).assembly)
+    place, turns = model.place(), {k.name: k.motion for k in model.links if k.motion}
+
+    def surface(name: str, side: tuple[float, float, float]) -> Any:
+        """Which way that side of a roller goes, when the floor's motor turns it by plus one."""
+        joint = turns[f"{name}/shaft"]
+        assert (joint.follows or f"{name}/shaft") == "floor6/shaft"
+        return np.cross(np.array(place[f"{name}/shaft"].z_axis) * joint.ratio, side)
+
+    forward = np.sign(surface("floor1", (0, 0, 1))[0])
+    for i in range(1, 7):
+        assert surface(f"floor{i}", (0, 0, 1))[0] * forward == pytest.approx(1)
+    for i in range(1, 4):  # the heap is behind them
+        assert surface(f"front{i}", (-1, 0, 0))[2] * forward == pytest.approx(1)
