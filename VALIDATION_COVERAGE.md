@@ -2,7 +2,7 @@
 
 <!-- Written by `uv run frc-cad docs`. Do not edit; change the code or the catalog. -->
 
-105 checks: 52 exact, 27 mesh, 22 calculation, 4 heuristic. `docs/guides/validation.md` explains how to read a report, and lists what no check covers.
+106 checks: 52 exact, 27 mesh, 23 calculation, 4 heuristic. `docs/guides/validation.md` explains how to read a report, and lists what no check covers.
 
 - **exact**: compares numbers or exact shapes.
 - **mesh**: measures finely faceted shapes, good to about 0.05 mm.
@@ -570,6 +570,18 @@ Each chain closes and fits its sprockets. *Calculation.*
 - Does not see: new chain stretches as it wears in, so leave a way to adjust it
 - Does not see: looks at the home pose only
 - Does not see: does not know about a tensioner or turnbuckle that is not drawn
+
+### `power.chain-teeth`
+
+A chain between two sprockets that are both bolted down meets the teeth of both. *Calculation.*
+
+- Takes for granted: whole links have to fit from a tooth of the one sprocket to a tooth of the other. A sprocket on a motor or on a bearing turns until they do, and one that is bolted to an arm, a claw or the frame cannot
+- Takes for granted: under 0.5 degrees is less than what holes that are drilled by hand give anyway (our own estimate)
+- Takes for granted: a turnbuckle or a cam takes up what is left over in its own run, and not in the other one
+- Does not see: looks at the pose at home. With the right ratio, all other poses are the same
+- Does not see: looks at one chain at a time, and not at two that are tied to one shaft
+- Does not see: does not know which way round a sprocket is really bolted on: it can fit its holes in several ways
+- Does not see: chain that wears gets longer, and then what it holds sinks
 
 ### `power.coplanar`
 

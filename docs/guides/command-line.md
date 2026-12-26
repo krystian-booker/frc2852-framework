@@ -12,8 +12,8 @@ Run every command from the repository, with `uv run` in front. Add `--help` to a
 | `inspect <design> [part]` | The tree of parts; or one part's sizes, interfaces, holes and joins; or a gap, with `--to` |
 | `viewer <design>` | Opens the model in a browser and follows your changes as you save. See `docs/guides/viewer-and-rendering.md` |
 | `export <design> --to step` | CAD files: `step`, `glb`, `parts`, `stl`, `3mf` or `dxf` |
-| `bom <design>` | Parts list, cut list, print list, hardware, and what to buy after looking at the inventory |
-| `package <design>` | What students build from: job cards, drill guides, 1:1 templates, drawings |
+| `bom <design>` | Parts list, cut list, print list, hardware with bushings and guide screws, and what to buy after looking at the inventory |
+| `package <design>` | What students build from. They start with `READ-FIRST.pdf`; then job cards, drill guides, 1:1 templates, drawings, and `ASSEMBLY.pdf` for putting it together |
 | `simulate <design>` | Links, joints and motors, with files for MuJoCo and AdvantageScope. Nothing is compared with a real robot |
 | `components search <words>` | Finds parts. Without words it lists the categories |
 | `components show <id>` | Everything known about one part, with the source of each number |

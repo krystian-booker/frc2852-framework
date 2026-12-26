@@ -18,6 +18,7 @@ from frccad.checks.context import Context
 from frccad.checks.findings import Severity, run_checks
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly
+from frccad.core.frames import Frame
 from frccad.generators import elevator as elevators
 from frccad.generators import pivots
 from frccad.generators.drives import efficiency, peak_torque_nm
@@ -381,7 +382,7 @@ def test_the_chain_is_sized_for_the_jam_that_the_checks_assume() -> None:
 
     strong = MaxPlanetary(motor=NEO, stages=(9, 5), current_limit_a=80, use="other", output_shaft=inch(4))
     robot = Assembly("jam")
-    robot.add(strong.assembly(), "gearbox")
+    robot.add(strong.assembly(), "gearbox", at=Frame.identity())
     report = run_checks(Context(robot), only=["power.planetary-torque"])
     twisted = next(f for f in report.findings() if "on the output shaft" in f.message)
     option = replace(drive.gearbox, gearbox=strong)

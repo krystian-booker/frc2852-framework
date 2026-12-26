@@ -17,7 +17,8 @@ uv run frc-cad designs       # the designs in designs/, with their parameters
 
 1. **Read** `team/profile.yaml` (tools, stock, permitted motors) and, for a season, `seasons/<year>/`.
 2. **Write** `designs/<name>.py` with a function `design(...)`. Start from the nearest demonstration, or from
-   `uv run frc-cad new <name>`.
+   `uv run frc-cad new <name>`. Say what each mechanism carries, or nobody can judge its motor:
+   `declare(robot, Carries(...))`, explained in `docs/guides/validation.md`.
 3. **Check**: `uv run frc-cad validate <name>`. Fix what it says, and run it again.
 4. **Look**: `uv run frc-cad render <name>`, then open the PNG. Do this every time. Checks cannot see that a
    mechanism is pointless, upside down, or does not reach the game piece.

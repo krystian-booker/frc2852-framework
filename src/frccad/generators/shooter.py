@@ -624,15 +624,10 @@ def plan_belt(
             motor_at, (0.0, 0.0), ratio=ratio, torque_nm=curve.torque_at(0, current_limit_a=limit),
             speed_rpm=speed_rpm * ratio, kinds=["belt"], driver_bore=SHAFTS[name][1], driven_bore=HALF_HEX,
             ratio_tolerance=0.1, availability=availability, limit=200,
+            driver_ok=lambda w: w.adapter is None, driven_ok=lambda w: w.adapter is None,
         )  # fmt: skip
         sticks_out = _shaft_length(name) - plate - HEAD_ROOM
-        fits = [
-            o
-            for o in links.options
-            if o.driver.adapter is None
-            and o.driven.adapter is None
-            and along_shaft(o.driver.part()) <= sticks_out
-        ]
+        fits = [o for o in links.options if along_shaft(o.driver.part()) <= sticks_out]
         try:
             link = pick_link(links, fits, f"belt on the shaft of {name}")
         except LookupError as problem:

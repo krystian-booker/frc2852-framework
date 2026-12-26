@@ -284,7 +284,7 @@ An elevator of nested 1x2 tube stages on REV bearing blocks, lifted by chain fro
   - `.inside`: Between the uprights.
   - `.uprights`: Each upright, and which way along Y is outward from it.
   - `.face(node, name, point)`: The spot on a part's face nearest to a point in this stage's coordinates.
-- `stage(name, *, outside, length, crosses, number=)`: A frame of 1x2 tube.
+- `stage(name, *, outside, length, crosses, number=, landing=)`: A frame of 1x2 tube.
 - `bearing_blocks(frame, at, *, inward)`: A pair of REV bearing blocks on each upright, reaching towards the next stage in or out.
 - `stop_pucks(frame, at, *, inward, over_end=)`: A stop puck on each upright, in the gap to the next stage.
 - `slide(assembly, moving, landing, *, joint, gap=)`: Let a stage slide straight up from `landing`, the top of a cross tube it comes to rest on.
@@ -328,7 +328,8 @@ Bolting and riveting parts together: holes, screws, nuts and washers from one ho
 
 A claw that stays level while its arm swings, without a motor of its own.
 
-- `level_length(about)`: The distance from pivot to wrist nearest to `about` that a level chain fits, in mm.
+- `LevelBuckle()`: REV's turnbuckle, set to an odd number of links.
+- `level_length(about)`: The distance from pivot to wrist nearest to `about` that a level chain fits: whole links, in mm.
 - `level_gap(ear=)`: The `start_gap` that :func:`~frccad.generators.pivots.pivot` needs, for an ear this thick.
 - `ears_apart(width)`: The room between the claw's ears, for an arm `width` mm wide over its two plates.
 - `keep_level(assembly, turning, claw, *, arm_faces, ears, mass_kg, reach, teeth=, name=)`: Hang a claw on the end of an arm and run the chain that keeps it level.
@@ -467,8 +468,9 @@ A winch: rope on a drum between two plates, turned by a MAXPlanetary.
   - `.run`: From the drum to the load, in x and y.
 - `DrumFlange(bore=, printed=, material=, rope=)`: A printed disc that keeps the rope on the drum, with a collar over the end of the drum's tube.
 - `DrumHub()`: The hub in the end of a winch's drum.
+  - `.screws`: Which screws hold it in the drum: those of its kit, or shorter ones when those reach the shaft.
   - `.longest_screw`: Under the head, for a screw through the drum's tube that must not reach the shaft.
-- `WinchPlan(rope, rope_id, drum, gearbox, mass_kg, travel, layers, spare_turns, safety_factor)`: A winch that does a job.
+- `WinchPlan(rope, rope_id, drum, gearbox, mass_kg, travel, layers, spare_turns, safety_factor, eased_a=)`: A winch that does a job.
   - `.load_n`: The weight on the rope, standing still.
   - `.pull_at_limit_n`: The hardest that the winch pulls: the motor stalled at its current limit, on the first layer.
   - `.breaks_at_n`: Where the rope breaks with a good knot in it, on this drum.
@@ -679,6 +681,7 @@ Roller chain as a closed loop, built from the sprockets it runs on.
   - `.band_width`: Width over the pins.
   - `.height`: Height of the link plates.
   - `.between_plates`: Space between the inner plates, where the sprocket teeth go.
+- `roller_seat(wheel)`: The direction from a sprocket's middle to a place where a roller sits, in degrees from its X axis.
 - `chain_around(assembly, chain=, *, links, on, outside=, name=, half_link=, carried_by=)`: Run a chain round sprockets that are already on their shafts, and return its node.
 - `chain_wheels(assembly, plain, on, outside=)`: The faces that a chain runs on, and the wheels they make: see :func:`chain_around`.
 - `ChainCam(middle, material=)`: A printed disc with its screw off-centre, for the back of a chain.
@@ -1196,7 +1199,7 @@ Flywheels and anything else that spins: inertia, energy, spin-up and recovery.
 
 What a mechanism carries that is not drawn as a part of it: a game piece in a claw, or a robot on a hook.
 
-- `Carries(at, mass_kg, what)`: A mass at a point that moves with a part.
+- `Carries(at, mass_kg, what, planned=)`: A mass at a point that moves with a part.
 
 ### `frccad.calc.motors`
 
@@ -1320,6 +1323,7 @@ Belt, chain and gear geometry, belt tension, and belt load ratings.
 - `Pass(between, wheel, gap, covered)`: Where a loop goes past a wheel that it does not touch there.
 - `Loop(wheels, contacts, spans, order)`: A closed belt or chain path, drawn anticlockwise, with one contact per wheel in the order given.
   - `.wraps`: Degrees of contact on each wheel, in the order the wheels were given.
+  - `.teeth_off(first, second, seats, pitch)`: How far a chain's rollers miss the teeth of one wheel when they sit in another's, in pitches.
   - `.passes`: How near each straight and each arc comes to every wheel that it does not touch.
 - `LoopError`: No belt can run round these wheels as described.
 - `wrap_loop(wheels, length=)`: The path of a tight belt or chain round two or more wheels, in the order it visits them.

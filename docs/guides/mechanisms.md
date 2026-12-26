@@ -15,7 +15,7 @@ Look at one before you write your own: `uv run frc-cad viewer demo_roller` opens
 | Turn a roller | `demo_roller` | `rollers`: `roller`, `hang`, `plan_drive` |
 | Swing an arm or an intake | `demo_intake` | `pivots`: `plan_pivot_drive`, `pivot`, `stop_block` |
 | Swing an arm and keep its claw level | the example below | `level`: `keep_level` |
-| Move pieces through the robot | `demo_indexer` | `conveyor`: `roller_row`, `wall`, `hopper` |
+| Move pieces through the robot | `demo_indexer` | `conveyor`: `roller_row`, `wall`, `floor_rollers`, `front_rollers`, `driven_hopper` |
 | Shoot | `demo_shooter` | `shooter`: `HoodPath`, `plan_belt`, `fit_hood` or `swinging_hood`, `forecast` |
 | Lift straight up | `demo_elevator` | `elevator`: `elevator`, or its parts `stage`, `bearing_blocks`, `chain_loop` |
 | Lift and keep level, or fold flat | `demo_linkage` | `linkage`: `FourBar`, `linkage`, `drive_linkage` |
@@ -299,6 +299,7 @@ gives the stretches of a rail where nothing is in the way.
 
 - Losses in belts, chains and bearings, beyond the gearbox efficiency in the team profile.
 - How much a frame bends, how strong plates and printed parts are, or what a crash does.
-- Jams, wear, and how a mechanism feels to drive.
+- Wear, and how a mechanism feels to drive. For jams, try a heap of balls in the simulation: see "A hopper of
+  your own" in [simulation.md](simulation.md).
 
 `KNOWN_ISSUES.md` and the notes that `uv run frc-cad validate` prints have more.

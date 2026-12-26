@@ -1022,6 +1022,10 @@ class PlanetaryShaft(BoughtPart):
     component_id: str = OUTPUT_SHAFT
     color: str = "#111827"
 
+    @property
+    def description(self) -> str:
+        return self.name or f"{self.component.name}, {self.option['length_in']:g} in long"
+
     def interfaces(self) -> Mapping[str, Interface]:
         length, across = inch(self.option["length_in"]), self.dim("across_flats")
         socket = component(OUTPUT_STAGE).get("socket_depth")

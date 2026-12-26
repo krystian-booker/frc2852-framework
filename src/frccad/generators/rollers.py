@@ -379,9 +379,10 @@ def plan_drive(
         found = select_drive(
             motor_at, (0.0, 0.0), ratio=ratio, torque_nm=torque, speed_rpm=speed_rpm * ratio, kinds=kinds,
             driver_bore=HALF_HEX, driven_bore=HALF_HEX, availability=availability, limit=2000,
+            # A wheel on an adapter hub is left out: one that fits the shaft has fewer parts to go wrong.
+            driver_ok=lambda w: w.adapter is None, driven_ok=lambda w: w.adapter is None,
         )  # fmt: skip
-        # A wheel that needs an adapter hub is left out: one that fits the shaft has fewer parts to go wrong.
-        return found, [o for o in found.options if o.driver.adapter is None and o.driven.adapter is None]
+        return found, list(found.options)
 
     best, link = pick_together(
         links, f"{' or '.join(kinds)} on 1/2 in hex shaft", torque_nm=torque_nm / ratio,

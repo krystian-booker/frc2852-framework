@@ -5,6 +5,8 @@ two brass flywheels through a belt. A NEO 550 turns the hood. Robot axes: the wh
 front is +X and the floor is z = 0.
 """
 
+from frccad.calc.loads import Carries
+from frccad.calc.shafts import declare
 from frccad.core.assembly import Assembly, Node
 from frccad.core.frames import Frame
 from frccad.design import Design
@@ -85,6 +87,7 @@ def design(
         motors=["rev.neo-550"], availability=availability,
     )  # fmt: skip
     hood_drive.install(robot, turning, left["top"], name="hood_drive")
+    declare(robot, Carries(turning.arm["axis_right"], mass_kg=0, what="nothing"))  # balls only roll along it
     robot.configure("starting", hood=0)
     robot.configure("lowest shot", hood=travel_deg)
 

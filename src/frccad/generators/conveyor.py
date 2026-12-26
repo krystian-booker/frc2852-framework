@@ -239,10 +239,11 @@ def plan_link(
         (0.0, 0.0), (spacing, 0.0), ratio=1.0, torque_nm=torque_nm, speed_rpm=speed_rpm, kinds=kinds,
         driver_bore=HALF_HEX, driven_bore=HALF_HEX, max_shift=8.0, ratio_tolerance=0.0,
         availability=availability, limit=400,
+        driver_ok=lambda w: w.adapter is None, driven_ok=lambda w: w.adapter is None,
     )  # fmt: skip
     closer = [
         o for o in found.options
-        if o.shift <= 1e-6 and o.driver.adapter is None and o.driven.adapter is None
+        if o.shift <= 1e-6
         and (beside is None or Link(o).lane <= beside.lane + 1e-6)
     ]  # fmt: skip
     option = pick_link(found, closer, f"{' or '.join(kinds)} for rollers {spacing:.1f} mm apart or less")
