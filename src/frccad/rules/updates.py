@@ -214,15 +214,24 @@ def _entries(season: Season) -> dict[tuple[str, str], Any]:
 
 FOOTER = re.compile(r"(TU|V)(\d+)\s+\d+ of \d+\s*$")
 RULE_START = re.compile(r"^ {0,3}([GRIEHT]\d{3})\s+\*?\s*(\S.*)$")
+TEXT_RULE = re.compile(
+    r"^ {0,3}(?:[-*] +)?\**([A-Z]\d{1,3})\b[.:]?\**[.:]?\s+(\S.*)$"
+)  # "- **R1** At the start"
+HEADING = re.compile(r"^(?:#+ *)?(\d+(?:\.\d+)*)\.?\s+[A-Z]")
+TEXT_FILES = {".md", ".txt"}
 
 
 @dataclass(frozen=True)
 class ManualText:
-    """A game manual as text, one entry per page."""
+    """A game manual as text, one entry per page. A text file has no pages, so it is one entry."""
 
     path: Path
     sha256: str
     pages: list[str]
+
+    @property
+    def is_text(self) -> bool:
+        return self.path.suffix.lower() in TEXT_FILES
 
     @property
     def version(self) -> str:
@@ -238,19 +247,31 @@ class ManualText:
             for line in page.splitlines():
                 if FOOTER.search(line.rstrip()):
                     continue
-                if (m := RULE_START.match(line)) and m.group(1) not in out:
+                if (m := (TEXT_RULE if self.is_text else RULE_START).match(line)) and m.group(1) not in out:
                     current = out.setdefault(m.group(1), [])
-                if re.match(r"^\d+(\.\d+)*\s+[A-Z]", line):  # a section heading ends a rule
+                if HEADING.match(line):  # a section heading ends a rule
                     current = None
                 if current is not None:
                     current.append(line)
         return {id: " ".join(" ".join(lines).split()) for id, lines in out.items()}
 
+    def sections(self) -> dict[str, str]:
+        """The text under each numbered heading, without that of the headings below it."""
+        out: dict[str, list[str]] = {}
+        current: list[str] = []
+        for line in "\n".join(self.pages).splitlines():
+            if m := HEADING.match(line):
+                current = out.setdefault(m.group(1), [])
+            current.append(line)
+        return {number: "\n".join(lines) for number, lines in out.items()}
+
 
 def read_manual(path: str | Path) -> ManualText:
-    """Read a manual PDF with ``pdftotext`` (part of poppler)."""
+    """Read a manual: a PDF with ``pdftotext`` (part of poppler), or a text file (.md or .txt)."""
     path = Path(path)
     data = path.read_bytes()
+    if path.suffix.lower() in TEXT_FILES:
+        return ManualText(path, hashlib.sha256(data).hexdigest(), [data.decode("utf-8", errors="replace")])
     try:
         done = subprocess.run(
             ["pdftotext", "-layout", str(path.resolve()), "-"], capture_output=True, check=True
@@ -258,7 +279,10 @@ def read_manual(path: str | Path) -> ManualText:
     except FileNotFoundError:
         raise RuntimeError("pdftotext is not installed; on a Mac run: brew install poppler") from None
     except subprocess.CalledProcessError as problem:
-        raise ValueError(f"{path} is not a readable PDF: {problem.stderr.decode(errors='replace')}") from None
+        raise ValueError(
+            f"{path} is not a readable PDF: {problem.stderr.decode(errors='replace').strip()}. A manual can "
+            "also be a text file, with a name that ends in .txt or .md"
+        ) from None
     pages = done.stdout.decode("utf-8", errors="replace").split("\f")
     return ManualText(path, hashlib.sha256(data).hexdigest(), pages)
 
@@ -272,10 +296,11 @@ class ManualCheck:
     moved: dict[str, str] = field(default_factory=dict)  # quote found, but in another rule or on another page
     missing: dict[str, str] = field(default_factory=dict)  # quote not found: read this rule again
     unlisted: tuple[str, ...] = ()  # robot rules that neither the package nor its not_covered list mentions
+    numbered: int = 0  # how many numbered rules the file has
 
     @property
     def ok(self) -> bool:
-        return self.same_file and not (self.moved or self.missing or self.unlisted)
+        return self.same_file and self.numbered > 0 and not (self.moved or self.missing or self.unlisted)
 
     def text(self) -> str:
         lines = [
@@ -293,13 +318,18 @@ class ManualCheck:
             f"{id}: the package does not mention this rule; add it, or list it in not_covered"
             for id in self.unlisted
         ]
+        if not self.numbered:
+            lines.append(
+                "no line of this file starts with a rule number such as R101, so nothing can say which rules "
+                "the package forgets: go through the manual by hand"
+            )
         if not self.moved and not self.missing:
-            lines.append("every quote is on its page")
+            lines.append("every quote is where the package says")
         return "\n".join(lines) + "\n"
 
 
 def check_manual(season: Season, path: str | Path) -> ManualCheck:
-    """Compare the package with a manual file: the same file, and every quote on its page?"""
+    """Compare the package with a manual file: the same file, and every quote in its place?"""
     manual = read_manual(path)
     source = season.info.sources.get("manual")
     if source is None:
@@ -307,17 +337,27 @@ def check_manual(season: Season, path: str | Path) -> ManualCheck:
             f"the {season.year} package has no source called 'manual'; add it to sources in season.yaml"
         )
     pages = [_plain(p) for p in manual.pages]
+    sections = {number: _plain(text) for number, text in manual.sections().items()}
     texts = {id: _plain(text) for id, text in manual.rules().items()}
     moved, missing = {}, {}
     for rule in season.rules.values():
         if rule.source != "manual" or rule.standing is not Standing.OFFICIAL:
             continue
-        first, _, last = rule.page.partition("-")
         quote = _plain(rule.quote)
         holders = [id for id, text in texts.items() if quote in text]
         if holders and rule.id not in holders:
             moved[rule.id] = f"the quote is in {holders[0]} now; give this rule its new number and page"
             continue
+        if not rule.page:
+            found = [number for number, text in sections.items() if quote in text]
+            if not found:
+                missing[rule.id] = rule.quote
+            elif not any(f"{number}.".startswith(f"{rule.section}.") for number in found):
+                moved[rule.id] = (
+                    f"the quote is in section {found[0]}, not {rule.section or 'named in the package'}"
+                )
+            continue
+        first, _, last = rule.page.partition("-")
         cited = range(int(first) - 1, int(last or first))
         if any(quote in pages[i] for i in cited if i < len(pages)) or quote in "".join(
             pages[i] for i in cited if i < len(pages)
@@ -329,8 +369,9 @@ def check_manual(season: Season, path: str | Path) -> ManualCheck:
         else:
             missing[rule.id] = rule.quote
     known = {*season.rules, *season.info.not_covered}
-    unlisted = tuple(id for id in manual.rules() if id.startswith("R") and id not in known)
-    return ManualCheck(manual.sha256 == source.sha256, manual.version, moved, missing, unlisted)
+    unlisted = tuple(id for id in texts if id.startswith("R") and id not in known)
+    same = manual.sha256 == source.sha256
+    return ManualCheck(same, manual.version, moved, missing, unlisted, len(texts))
 
 
 def _plain(text: str) -> str:

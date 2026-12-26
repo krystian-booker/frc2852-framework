@@ -42,6 +42,7 @@ from frccad.values import MissingDataError, Sourced, Status
 if TYPE_CHECKING:
     from build123d.topology import Compound, Solid
 
+    from frccad.rules.limits import Limit
     from frccad.rules.package import Season
 
     Body = Solid | Compound
@@ -65,7 +66,7 @@ class BumperRules:
     """The season's bumper limits, in mm. ``None`` means that the season sets no such limit.
 
     Heights are above the floor and depths are outwards from the frame perimeter. ``estimates`` names the
-    entries of the season package that are our own planning values and not rules.
+    limits that are our own planning values and not rules of the season.
     """
 
     zone_bottom: float
@@ -87,29 +88,60 @@ class BumperRules:
     def from_season(cls, season: Season, *, allow_estimates: bool = False) -> BumperRules:
         """Read the limits from a season package. A limit nobody knows yet raises ``MissingDataError``.
 
-        So does one that is only our planning estimate, unless ``allow_estimates`` is given. Bumpers made from
-        estimates say so in their notes and in the names of their boards.
+        So does one that is only our planning estimate, unless ``allow_estimates`` is given. A limit that the
+        season's manual does not give, written as ``{unknown: true}``, is then planned as in the last season
+        that has it. Bumpers made from estimates say so in their notes and in the names of their boards, and
+        the rule itself stays "not checked".
         """
+        limits = _limits(season)
+        owner = f"the {season.year} season package"
+        if missing := [f.name for f in fields(cls) if f.name not in limits and f.name != "estimates"]:
+            raise MissingDataError(
+                f"the rule for {', '.join(missing)} of the bumpers (if the manual does not say, write "
+                "{unknown: true, unit: in} in rules.yaml, with the check that uses it)",
+                owner,
+            )
         found: dict[str, float | None] = {}
         guessed: set[str] = set()
-        for rule_id in season.rules:
-            for bound in season.checks(rule_id):
-                for argument, limit in bound.arguments.items():
-                    name = _FROM_SEASON.get((bound.evaluator.name, argument))
-                    if name:
-                        found[name] = None if limit.none else limit.value
-                        owner = limit.name.rpartition(".")[0]
-                        guessed |= {i for i in (rule_id, owner) if season.rule(i).standing == "estimate"}
-        if missing := [f.name for f in fields(cls) if f.name not in found and f.name != "estimates"]:
-            raise MissingDataError(f"bumper limits {', '.join(missing)}", f"the {season.year} season package")
+        for name, (limit, rules) in limits.items():
+            if limit.unknown:
+                found[name], year = _planned(season, name)
+                as_then = "no limit" if (then := found[name]) is None else f"{to_inch(then):.2f} in"
+                guessed.add(f"{limit.name} ({as_then}, as in {year})")
+            else:
+                found[name] = None if limit.none else limit.value
+                guessed |= {i for i in rules if season.rule(i).standing == "estimate"}
         if guessed and not allow_estimates:
             names = ", ".join(sorted(guessed))
             raise MissingDataError(
                 f"the official size of the bumpers (it has only our planning estimates, {names}; pass "
                 "allow_estimates=True to draw a practice layout, and do not cut bumpers from it)",
-                f"the {season.year} season package",
+                owner,
             )
         return cls(**found, estimates=tuple(sorted(guessed)))  # type: ignore[arg-type]
+
+
+def _limits(season: Season) -> dict[str, tuple[Limit, set[str]]]:
+    """Each bumper limit by its name here, with the rules that it comes from."""
+    return {
+        name: (limit, {rule_id, limit.name.rpartition(".")[0]})
+        for rule_id in season.rules
+        for bound in season.checks(rule_id)
+        for argument, limit in bound.arguments.items()
+        if (name := _FROM_SEASON.get((bound.evaluator.name, argument)))
+    }
+
+
+def _planned(season: Season, name: str) -> tuple[float | None, int]:
+    """What the newest earlier manual said about a limit that this season's does not give, and its year."""
+    from frccad.rules.package import available_seasons, load_season
+
+    for year in sorted(available_seasons(), reverse=True):
+        if year < season.year and not (earlier := load_season(year)).provisional:
+            limit, _ = _limits(earlier).get(name, (None, set()))
+            if limit is not None and not limit.unknown:
+                return (None if limit.none else limit.value), year
+    raise MissingDataError(f"{name} of the bumpers, now and in every earlier season", "seasons/")
 
 
 @dataclass(eq=False, kw_only=True)
@@ -246,8 +278,8 @@ def bumpers(
     both = Assembly("bumpers")
     if rules.estimates:
         both.notes.append(
-            "PLANNING ESTIMATE, NOT A RULE. Do not cut boards or order foam from this design. These "
-            f"numbers are not from a game manual: {', '.join(rules.estimates)}."
+            "PLANNING ESTIMATE, NOT A RULE. Do not cut boards or order foam from this design. This season's "
+            f"manual does not give these numbers: {', '.join(rules.estimates)}."
         )
     for name, turn in (("front", 0), ("back", 180)):
         node = both.add(half(f"{name} bumper"), name, at=Frame.identity().turned(turn))

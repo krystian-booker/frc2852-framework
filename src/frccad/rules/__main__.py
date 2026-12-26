@@ -2,6 +2,7 @@
 
     uv run python -m frccad.rules show 2026            # every limit, with its page
     uv run python -m frccad.rules show 2026 R104       # one rule in full
+    uv run python -m frccad.rules show 2026 FUEL       # a game piece: its sizes, and what nobody knows
     uv run python -m frccad.rules diff 2025 2026
     uv run python -m frccad.rules diff 2026@main 2026  # what this branch changed
     uv run python -m frccad.rules manual 2026 build/2026GameManual.pdf
@@ -23,9 +24,10 @@ import typer
 from frccad.cli.output import Answer, Commands, Json, respond
 from frccad.rules import evaluators as _registered  # noqa: F401  (importing it fills EVALUATORS)
 from frccad.rules import updates
-from frccad.rules.package import Season, load_season, seasons_dir
+from frccad.rules.package import Season, SeasonDataError, load_season, seasons_dir
 from frccad.rules.registry import EVALUATORS
-from frccad.rules.schema import Parameter, RuleRecord
+from frccad.rules.schema import DrawnRecord, ElementRecord, Parameter, RuleRecord
+from frccad.values import Status
 
 app = typer.Typer(
     cls=Commands,
@@ -34,7 +36,10 @@ app = typer.Typer(
 )
 
 Year = Annotated[int, typer.Argument(help="the season, such as 2026")]
-Pdf = Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="a game manual PDF")]
+Manual = Annotated[
+    Path, typer.Argument(exists=True, dir_okay=False, help="a game manual: a PDF, or a .txt or .md file")
+]
+GUESSED = {Status.CALCULATED, Status.ESTIMATED}
 Which = Annotated[str, typer.Argument(help="a season such as 2026, or 2026@main for a git revision")]
 
 
@@ -52,15 +57,22 @@ def _number(p: Parameter) -> str:
 @app.command()
 def show(
     year: Year,
-    rule: Annotated[str, typer.Argument(help="a rule such as R104")] = "",
+    which: Annotated[
+        str, typer.Argument(metavar="[RULE]", help="a rule such as R104, or a game piece such as FUEL")
+    ] = "",
     as_json: Json = False,
 ) -> None:
-    """The limits of a season, or everything about one rule."""
+    """The limits, game pieces and field of a season, or everything about one of them."""
 
     def work() -> Answer:
         season = _season(year)
-        if rule:
-            r = season.rule(rule)
+        drawn = {d.id: d for d in (*season.field.game_pieces, *season.field.elements)}
+        if which in drawn:
+            return Answer(drawn[which].model_dump(mode="json", exclude_defaults=True), _drawn(drawn[which]))
+        if which:
+            if which not in season.rules and drawn:
+                raise SeasonDataError(f"{year} has no {which}; it has: {', '.join([*season.rules, *drawn])}")
+            r = season.rule(which)
             return Answer(_as_data(season, r), _in_full(season, r))
         lines = [season.label, *([season.info.warning.strip()] if season.info.warning else [])]
         for r in season.rules.values():
@@ -68,11 +80,25 @@ def show(
             mark = "" if r.standing == "official" else f" [{r.standing}]"
             lines.append(f"\n{r.id} {r.title}{mark} ({r.how}{page})")
             lines += [f"  {name}: {updates.show_parameter(p)}" for name, p in r.parameters.items()]
+        lines += [f"\n{_drawn(d)}" for d in drawn.values()]
         rules = [_as_data(season, r) for r in season.rules.values()]
-        data = {"season": season.label, "warning": season.info.warning, "rules": rules}
+        field = season.field.model_dump(mode="json", exclude_defaults=True)
+        data = {"season": season.label, "warning": season.info.warning, "rules": rules, "field": field}
         return Answer(data, "\n".join(lines))
 
     respond(as_json, work)
+
+
+def _drawn(d: DrawnRecord) -> str:
+    """Everything the season says about a game piece or a field element."""
+    kind = f"field element: {d.title}" if isinstance(d, ElementRecord) else "game piece"
+    lines = [f"{d.id} ({kind})"]
+    for name, m in d.values.items():
+        notes = ", ".join(t for t in (m.place, m.status if m.status in GUESSED else "", m.note) if t)
+        lines.append(f"  {name}: {m.show()}{f'  ({notes})' if notes else ''}")
+    lines += ["  not drawn: it has no solids"] if not d.solids else []
+    lines += [f"  {d.note.strip()}"] if d.note else []
+    return "\n".join(lines)
 
 
 def _as_data(season: Season, r: RuleRecord) -> dict[str, Any]:
@@ -117,18 +143,18 @@ def diff(old: Which, new: Which, as_json: Json = False) -> None:
 
 
 @app.command()
-def manual(year: Year, pdf: Pdf, as_json: Json = False) -> None:
-    """Check that a manual is the one the package was written from, and that every quote is on its page."""
+def manual(year: Year, file: Manual, as_json: Json = False) -> None:
+    """Check that a manual is the one the package was written from, and that every quote is in its place."""
 
     def work() -> Answer:
-        found = updates.check_manual(_season(year), pdf)
+        found = updates.check_manual(_season(year), file)
         return Answer(asdict(found), found.text(), 0 if found.ok else 1)
 
     respond(as_json, work)
 
 
 @app.command()
-def compare(old: Pdf, new: Pdf, as_json: Json = False) -> None:
+def compare(old: Manual, new: Manual, as_json: Json = False) -> None:
     """Every rule whose text differs between two manual files, with the changed words."""
 
     def work() -> Answer:

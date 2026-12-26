@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from frccad.catalog.registry import component
 from frccad.checks.findings import Finding, Method, Severity, error, info, unresolved
 from frccad.core.assembly import Placed
-from frccad.generators.electronics import hub_wires
+from frccad.generators.electronics import circuit_wires
 from frccad.rules.limits import Items, Limit, at_most
 from frccad.rules.registry import evaluator
 from frccad.rules.robot import CannotJudgeError, Circuit, RobotView, mass_of, order_number, paths
@@ -20,6 +20,10 @@ from frccad.units import to_inch, to_lb
 from frccad.values import MissingDataError
 
 WIRING = "It judges the circuits as described, not as wired. Check the real robot against the same list."
+JOIN_IT = (
+    "draw it with generators.electronics.cable(), from a port of the power hub, or from the end of the wire "
+    "that it makes longer, such as node['end']"
+)
 LISTED = "It compares catalog ids and order numbers. A motor or device with neither is unresolved."
 
 
@@ -277,6 +281,8 @@ def breakers(
         WIRING,
         "It does not check wire length, voltage drop, or wires that come fitted to a device.",
         "It checks the wire from the distribution device, not the wire that goes on from an adapter board.",
+        "It follows a wire that ends on another wire, but not one that ends on a splice or a connector.",
+        "It takes a wire between two devices that only use power for a signal wire.",
         "A wire that is not drawn is judged by the wire_awg of its Circuit alone.",
     ],
 )
@@ -292,14 +298,20 @@ def wire_size(
     tables = {"breaker": sorted(zip(breakers.values, wires.values, strict=True)), "fuse": []}
     if fuses and fuse_wires:
         tables["fuse"] = sorted(zip(fuses.values, fuse_wires.values, strict=True))
-    clean, circuits, drawn = True, _need_circuits(robot), hub_wires(robot.assembly)
+    clean, circuits = True, _need_circuits(robot)
+    drawn, _ = circuit_wires(robot.assembly, [c.feeds for c in circuits])
     on_paper = 0
     yield from _unwired(robot)
-    for c in circuits:
+    for c, wires_of in zip(circuits, drawn, strict=True):
         what = f"the circuit of {', '.join(c.feeds)}"
-        ends = [*c.feeds, *(m for group in c.feeds.values() for m in group)]
-        mine = [run for path in dict.fromkeys(ends) for run in drawn.get(path, ())]
+        mine = wires_of.power
         on_paper += not mine
+        if unclear := [run.path for run in wires_of.unclear]:
+            clean = False
+            yield unresolved(
+                f"{what} has {', '.join(unclear)} drawn on it, and nothing says where that comes from, so "
+                "its size was not judged", *unclear, fix=JOIN_IT,
+            )  # fmt: skip
         if unsized := [run.path for run in mine if run.wire.gauge_awg is None]:
             clean = False
             yield unresolved(
@@ -346,7 +358,10 @@ def wire_size(
                 unit="AWG",
             )
     if clean:
-        only = f". For {on_paper} of them no wire is drawn, so only what the Circuit says was judged"
+        only = (
+            f". For {on_paper} of them no wire is drawn that comes from the power hub, so only what the "
+            "Circuit says was judged"
+        )
         yield info(f"all {len(circuits)} circuits have thick enough wire{only if on_paper else ''}")
 
 

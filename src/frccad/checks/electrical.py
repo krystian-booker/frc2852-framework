@@ -32,7 +32,7 @@ from frccad.core.assembly import Placed
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import HolePattern, Interface, Port, Zone
 from frccad.core.part import Mirrored, Origin
-from frccad.generators.electronics import hub_wires, main_wires, wire_runs
+from frccad.generators.electronics import circuit_wires, main_wires, wire_runs
 from frccad.parts.battery import Battery
 from frccad.parts.controllers import how_to_drive
 from frccad.parts.electrical import Connector, Device, PowerDistribution, Wire, bend_radius_min
@@ -43,6 +43,12 @@ from frccad.values import MissingDataError
 PROBE = 8.0  # mm: side of the square column tested in front of a single wire, and the least for a plug
 SKIN = 0.5  # mm: a zone is made this much smaller all round, so that touching it does not count
 REMOVAL, REMOVABLE = "removal", "removable"
+NAME_SEASON = "name the season whose rules hold: Design(..., season=2026), or --season on the command line"
+COPY_TABLE = (
+    "read what this season's manual says about wire sizes. Then copy the rule that has the table from last "
+    "year's package (R622 in seasons/2026/rules.yaml), and put in this manual's numbers. Do not name another "
+    "season instead, because all its other rules would then count too"
+)
 
 
 # Finding parts --------------------------------------------------------------------------------------------
@@ -395,6 +401,7 @@ def _main_wire(season: Any) -> tuple[str, Any]:
     limits=[
         "rules.power judges the wire of each circuit by its breaker; this only looks whether it can",
         "wires that are not drawn between battery, breaker and hub are not judged at all",
+        "a wire between two devices that only use power is taken for a signal wire",
     ],
 )
 def wire_sizes(ctx: Context) -> Iterator[Finding]:
@@ -408,20 +415,16 @@ def wire_sizes(ctx: Context) -> Iterator[Finding]:
         yield unresolved(
             f"wire and breaker sizes were not checked for {counted(len(circuits), 'circuit')}, because {why}",
             *dict.fromkeys(path for circuit in circuits for path in circuit.feeds),
-            fix="name the season whose rules hold: Design(..., season=2026), or --season on the command line",
+            fix=NAME_SEASON if ctx.season is None else COPY_TABLE,
         )
 
 
 def _as_described(ctx: Context, circuits: list[Any]) -> Iterator[Finding]:
     """A wire is bought as it is drawn, so its circuit may not say something else."""
-    circuit_of = {p: c for c in circuits for path, motors in c.feeds.items() for p in (path, *motors)}
-    nobody: list[str] = []
-    for path, runs in hub_wires(ctx.assembly).items():
-        circuit = circuit_of.get(path)
-        if circuit is None:
-            nobody += [run.path for run in ctx.examine(runs)]
-            continue
-        for run in runs:
+    drawn, others = circuit_wires(ctx.assembly, [c.feeds for c in circuits])
+    nobody = [run.path for run in ctx.examine(others)]
+    for circuit, wires in zip(circuits, drawn, strict=True):
+        for run in wires.power:
             awg = run.wire.gauge_awg
             if awg is None or circuit.wire_awg is None or awg == circuit.wire_awg:
                 continue
@@ -429,7 +432,7 @@ def _as_described(ctx: Context, circuits: list[Any]) -> Iterator[Finding]:
             yield (error if thin else warning)(
                 f"{run.path} is drawn, and will be bought, as {awg} AWG, but its circuit says "
                 f"{circuit.wire_awg:g} AWG",
-                run.path, path, measured=awg, limit=circuit.wire_awg, unit="AWG",
+                run.path, *circuit.feeds, measured=awg, limit=circuit.wire_awg, unit="AWG",
                 fix="draw the wire that you will use, and write the same size in its Circuit",
             )  # fmt: skip
     if nobody and circuits:
@@ -457,7 +460,8 @@ def _main_path(ctx: Context) -> Iterator[Finding]:
         yield unresolved(
             f"the size of {counted(len(runs), 'main wire')} was not checked ({listed(paths)}), because "
             f"{'no season is named' if ctx.season is None else 'this season gives no size for them'}",
-            *paths, fix="name the season whose rules hold, or add main_wire to its rule for the main power",
+            *paths, fix="name the season whose rules hold" if ctx.season is None else "read the size in this "
+            "season's manual, and add main_wire to its rule for the main power, as R609 of 2026 has it",
         )  # fmt: skip
         return
     for run in runs:

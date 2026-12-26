@@ -46,15 +46,14 @@ bought in the gauge that you draw, so give it the gauge that its ``Circuit`` has
 from __future__ import annotations
 
 import math
-from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import permutations
 from typing import TYPE_CHECKING, Any
 
+from frccad.catalog.registry import component
 from frccad.core.assembly import Assembly, Node, Ref
 from frccad.core.frames import Frame, Vec3
-from frccad.core.interfaces import Face, Hole, HolePattern, Interface, Zone
+from frccad.core.interfaces import Face, Hole, HolePattern, Interface, Port, Zone
 from frccad.core.part import LOD, Part
 from frccad.generators.fastening import _way_down, fasten, rivet, screw_seat, washer_reach
 from frccad.generators.structure import gusset_joint
@@ -87,6 +86,9 @@ TIE = (6.0, 2.5)  # mm: slot for the common 4.8 mm cable tie
 TIE_HOLE = inch(0.25)  # the same tie through a plate, where the shop drills a round hole
 LIP = (3.0, 6.0)  # mm: thickness and height
 LIP_GAP = 0.3  # mm between a lip and the device
+PASSES_ON = {
+    "rev.mini-power-module"
+}  # one circuit of the hub goes in, and several with their own fuses come out
 
 
 TIES_ARE_OURS = (
@@ -504,31 +506,124 @@ def wire_runs(assembly: Assembly) -> list[WireRun]:
         way = _way_down(join.fixed)
         path = prefix + "/".join(r.node.name for r in way)
         out[run.path] = replace(run, ends={**run.ends, join.moving.name: (path, way[-1].name)})
+        if (other := out.get(path)) and way[-1].name not in other.ends:  # it ends on another wire
+            out[path] = replace(other, ends={**other.ends, way[-1].name: (run.path, join.moving.name)})
     return list(out.values())
 
 
-def hub_wires(assembly: Assembly) -> dict[str, list[WireRun]]:
-    """The wires that leave the power hub, by the path of the part that each one goes to."""
-    hubs = {p.path for p in assembly.parts() if isinstance(p.part, PowerDistribution)}
-    out: dict[str, list[WireRun]] = defaultdict(list)
-    for run in wire_runs(assembly):
-        for (here, port), (there, _) in permutations(run.ends.values(), 2):
-            if here in hubs and port.startswith("wires_"):
-                out[there].append(run)
-    return dict(out)
+@dataclass(frozen=True, slots=True)
+class CircuitWires:
+    """The drawn wires of one circuit."""
+
+    power: tuple[WireRun, ...] = ()  # they carry its current: from the power hub, or on to its motor
+    unclear: tuple[WireRun, ...] = ()  # they end on a device that it feeds, but not on anything we know
+
+
+def circuit_wires(
+    assembly: Assembly, feeds: Sequence[Mapping[str, Sequence[str]]]
+) -> tuple[list[CircuitWires], list[WireRun]]:
+    """The drawn wires of each circuit, in order, and the wires from the power hub that no circuit explains.
+
+    A wire is followed on to the wires that it ends on, so an extension counts too. A wire between two devices
+    that only take power, such as a controller and a CANcoder, is taken for a signal wire.
+    """
+    parts = {p.path: p.part for p in assembly.parts()}
+    strings = [s for s in _strings(assembly) if not any(_is_main(parts[p], port) for p, port in s.ends)]
+    out = [_wires_of(parts, strings, f) for f in feeds]
+    named = {path for f in feeds for device, motors in f.items() for path in (device, *motors)}
+    nobody: list[WireRun] = []
+    for s in strings:
+        givers = _givers(parts, s)
+        takers = {p for p, port in s.ends if p not in givers and not _is_signal(parts[p], port)}
+        if givers and takers and not takers & named:
+            nobody += s.runs
+    return out, nobody
 
 
 def main_wires(assembly: Assembly) -> list[WireRun]:
     """The wires that carry the current of the whole robot: battery, plug, main breaker and hub."""
     parts = {p.path: p.part for p in assembly.parts()}
+    main = [s for s in _strings(assembly) if any(_is_main(parts[p], port) for p, port in s.ends)]
+    return [run for s in main for run in s.runs]
 
-    def is_main(path: str, port: str) -> bool:
-        part = parts.get(path)
-        if isinstance(part, PowerDistribution):
-            return port == "battery_input"
-        return isinstance(part, Battery | BatteryConnector | MainBreaker)
 
-    return [run for run in wire_runs(assembly) if any(is_main(*end) for end in run.ends.values())]
+@dataclass(frozen=True, slots=True)
+class _String:
+    """Wires that are joined end to end, and what they end on: a part's path, and its interface there."""
+
+    runs: tuple[WireRun, ...]
+    ends: tuple[tuple[str, str], ...]
+
+
+def _strings(assembly: Assembly) -> list[_String]:
+    runs = {run.path: run for run in wire_runs(assembly)}
+    group = {path: frozenset({path}) for path in runs}
+    for run in runs.values():
+        for there, _ in run.ends.values():
+            if there in runs:
+                joined = group[run.path] | group[there]
+                group.update(dict.fromkeys(joined, joined))
+    out = []
+    for paths in dict.fromkeys(group.values()):
+        mine = tuple(runs[p] for p in runs if p in paths)
+        ends = dict.fromkeys(end for run in mine for end in run.ends.values() if end[0] not in runs)
+        out.append(_String(mine, tuple(ends)))
+    return out
+
+
+def _wires_of(
+    parts: Mapping[str, Part], strings: Sequence[_String], feeds: Mapping[str, Sequence[str]]
+) -> CircuitWires:
+    mine = {path for device, motors in feeds.items() for path in (device, *motors)}
+    to_motor: list[WireRun] = []
+    from_hub: list[WireRun] = []
+    likely: list[WireRun] = []  # from a face of the hub, so this could also be its CAN wire
+    unclear: list[WireRun] = []
+    for s in strings:
+        paths = {p for p, _ in s.ends}
+        ends = [(p, port) for p, port in s.ends if p in mine and not _is_signal(parts[p], port)]
+        givers = _givers(parts, s)
+        if ends and givers - mine:
+            named = any(
+                p in givers and (port.startswith("wires_") or parts[p].catalog_id in PASSES_ON)
+                for p, port in s.ends
+            )
+            (from_hub if named else likely).extend(s.runs)
+        elif any(d in paths and m in paths for d, motors in feeds.items() for m in motors):
+            to_motor += s.runs
+        elif ends and (len(s.ends) == 1 or not all(_only_takes(parts[p], port) for p, port in s.ends)):
+            unclear += s.runs
+    return CircuitWires((*(from_hub or likely), *to_motor), tuple(unclear))
+
+
+def _givers(parts: Mapping[str, Part], s: _String) -> set[str]:
+    """What these wires bring power from: the hub, or else a module that passes the hub's power on."""
+    hubs = {p for p, _ in s.ends if isinstance(parts[p], PowerDistribution)}
+    return hubs or {p for p, _ in s.ends if parts[p].catalog_id in PASSES_ON}
+
+
+def _is_main(part: Part, port: str) -> bool:
+    if isinstance(part, PowerDistribution):
+        return port == "battery_input"
+    return isinstance(part, Battery | BatteryConnector | MainBreaker)
+
+
+def _is_signal(part: Part, port: str) -> bool:
+    """Whether a port has no power on it. Only a device with a port of its own for power can say so."""
+    ports = {name: i.spec for name, i in part.interfaces().items() if isinstance(i.spec, Port)}
+    if port not in ports or not any(name.startswith("power") for name in ports):
+        return False
+    return not port.startswith("power") and "terminal" not in ports[port].connector
+
+
+def _only_takes(part: Part, port: str) -> bool:
+    """Whether no power comes out here: a signal port, or a device that uses power or passes it on."""
+    if _is_signal(part, port) or part.catalog_id in PASSES_ON:
+        return True
+    if any(name.startswith("power") for name in part.interfaces()):
+        return True
+    id = part.catalog_id
+    return id is not None and component(id).category in {"motor", "motor_controller", "sensor", "encoder"}
 
 
 # Signal light ---------------------------------------------------------------------------------------------

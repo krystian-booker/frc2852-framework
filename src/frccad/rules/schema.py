@@ -94,8 +94,12 @@ class Cited(Strict):
     @classmethod
     def _as_text(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            places = {k: str(data[k]) for k in ("page", "section") if type(data.get(k)) in {int, float}}
-            return {**data, **places}
+            if isinstance(data.get("section"), float):
+                raise ValueError(
+                    f"put the section in quotation marks, section: '{data['section']}', because 8.10 without "
+                    "them is read as 8.1"
+                )
+            return {**data, **{k: str(data[k]) for k in ("page", "section") if type(data.get(k)) is int}}
         return data
 
     @property
@@ -263,7 +267,7 @@ class Measure(Cited):
         if self.value is None and self.range is None:
             return "unknown"
         if isinstance(self.value, list):
-            number = " x ".join(f"{v:g}" for v in self.value)
+            number = ", ".join(f"{v:g}" for v in self.value)
         else:
             number = f"{self.range[0]:g} to {self.range[1]:g}" if self.range else f"{self.value:g}"
         more = f" +/- {self.tolerance:g}" if self.tolerance else ""

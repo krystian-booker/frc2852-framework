@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from itertools import pairwise
 
 import pytest
 
@@ -50,7 +51,7 @@ def test_a_ball_that_rests_on_something_touches_it_with_no_depth():
 
 
 def test_a_pipe_slides_over_a_post_that_stands_in_its_hole():
-    """CORAL is 4 in inside. A post of 3 in goes through it, and one of 4.25 in goes 0.125 in into its wall."""
+    """CORAL is 4 in inside. A post of 3 in goes through it, and one of 4.25 in cuts 0.125 in into it."""
     way = [Stop(at=Frame.at(z=400)), Stop(at=Frame.at())]
     for across, deep in ((3.0, None), (4.25, inch(0.125))):
         robot = Assembly("post")
@@ -95,7 +96,7 @@ def test_a_whole_turn_is_looked_at_although_it_ends_where_it_began():
 
 def test_nothing_moves_further_than_the_step_between_two_looks():
     steps = carry(arm(), FUEL, [Stop("level", at=Frame.at(300)), Stop("up", held_by="paddle")], step=8)
-    gaps = [a.at.distance_to(b.at) for a, b in zip(steps, steps[1:], strict=False)]
+    gaps = [a.at.distance_to(b.at) for a, b in pairwise(steps)]
     assert max(gaps) <= 8
     still = carry(arm(), FUEL, [Stop("level", at=Frame.at(300)), Stop(at=Frame.at(300))])
     assert [s.leg for s in still] == [1, 1]

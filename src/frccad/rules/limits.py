@@ -14,7 +14,20 @@ from frccad.checks.findings import Finding, error, info, unresolved, warning
 from frccad.rules.schema import Parameter, convert
 from frccad.values import MissingDataError
 
+ASK = (
+    "look for it in the game manual, and ask FIRST in the Q&A when the manual does not say. Then enter it in "
+    "the season package"
+)
 ROUNDING = 1e-6  # relative; keeps 279.4000001 mm from failing a 279.4 mm limit
+
+
+class UnknownLimitError(MissingDataError):
+    """A rule needs one of its numbers, and the season package says that nobody knows it."""
+
+    fix = ASK
+
+    def __init__(self, name: str, record: Parameter) -> None:
+        super().__init__(f"{name}{f' ({record.note})' if record.note else ''}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,14 +49,14 @@ class Limit:
     @property
     def value(self) -> float:
         if not isinstance(self.record.value, float):
-            raise MissingDataError(self.name)
+            raise UnknownLimitError(self.name, self.record)
         return convert(self.record.value, self.record.unit)
 
     @property
     def values(self) -> list[float]:
         """The numbers of a list or a range."""
         if not isinstance(self.record.value, list):
-            raise MissingDataError(self.name)
+            raise UnknownLimitError(self.name, self.record)
         return [convert(v, self.record.unit) for v in self.record.value]
 
     @property
@@ -101,7 +114,7 @@ def _judge(
         return unresolved(
             f"{what} is {shown}, and the limit is not known{note}",
             *parts,
-            fix="wait for the game manual, then enter the limit in the season package",
+            fix=ASK,
             measured=measured,
             **more,
         )
