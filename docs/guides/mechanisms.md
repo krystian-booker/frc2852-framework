@@ -200,6 +200,9 @@ A belt cannot get a turnbuckle. `_idler` in `designs/demo_intake.py` shows an id
 A report without errors says that parts fit, turn and hold. It does not say that the mechanism is any use. So write a
 test that moves the mechanism, with the game piece in it.
 
+To see what a game piece touches on its way through a mechanism, use `frccad.rules.carry`: see
+[A game piece of any shape](season-updates.md#a-game-piece-of-any-shape).
+
 Here is a complete one. It is for `demo_indexer`, and it carries a ball from the hopper to the top. Put yours in
 `tests/test_<name>.py` and run it with `uv run frc-cad test tests/test_<name>.py`:
 

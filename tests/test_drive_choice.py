@@ -9,12 +9,14 @@ from itertools import combinations_with_replacement
 
 import numpy as np
 import pytest
+from test_pivots import hung
 
 from frccad.calc.motors import MotorCurve, suggested_current_limit
 from frccad.calc.transmission import LoopError, chain_center_distance
 from frccad.catalog.registry import CatalogError, component, of_category
 from frccad.checks.context import Context
-from frccad.checks.findings import run_checks
+from frccad.checks.findings import Severity, run_checks
+from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly
 from frccad.generators import elevator as elevators
 from frccad.generators import pivots
@@ -26,6 +28,7 @@ from frccad.parts.planetary import MaxPlanetary, best_order, ratios_sold
 from frccad.parts.sprockets import Sprocket
 from frccad.select import gearbox as gearboxes
 from frccad.select.gearbox import Move, NoGearboxError, gear_sets, select_gearbox, shaft_limit
+from frccad.select.transmission import select_drive
 from frccad.team.profile import load_profile
 from frccad.units import inch
 from frccad.values import MissingDataError
@@ -288,6 +291,29 @@ def test_another_sprocket_on_the_shelf_never_makes_a_lift_or_an_arm_impossible(c
     arm = plan_pivot_drive(**SIX_KG, availability=stock).link
     assert arm.driver.adapter is None
     assert "mount" in arm.driven.part().interfaces()
+
+
+def test_a_sprocket_with_two_rows_never_carries_one_chain() -> None:
+    """The team may count only those. Their middle, where the chain is laid, has no teeth: 4.57 mm off."""
+
+    def stock(part: str, number: str | None) -> float:
+        return 0.0 if number == "REV-21-2012" else 3.0
+
+    robot, turning, left = hung()
+    drive = plan_pivot_drive(
+        mass_kg=3, reach=200, travel_deg=90, seconds=0.6, motor_at=(-130, 40), availability=stock
+    )
+    drive.install(robot, turning, left["top"])
+    report = validate(robot, only=["power.coplanar", "power.chain-length", "geometry"])
+    assert [str(f) for f in report.findings(Severity.ERROR)] == []
+    for bore in ("1/2 in hex", "MAXSpline"):
+        found = select_drive(
+            (0, 0), (200, 0), ratio=1, ratio_tolerance=4, torque_nm=2, speed_rpm=200, kinds=["chain"],
+            driver_bore="1/2 in hex", driven_bore=bore, availability=stock, limit=2000,
+        )  # fmt: skip
+        wheels = [w.part() for o in found.options for w in (o.driver, o.driven)]
+        assert wheels
+        assert {w.rows for w in wheels if isinstance(w, Sprocket)} == {1}
 
 
 # The current limit ------------------------------------------------------------------------------------------

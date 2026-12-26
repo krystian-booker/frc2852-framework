@@ -1,5 +1,7 @@
 """A good robot to spoil: the standard drive base with an arm that swings from straight up to level."""
 
+from frccad.calc.loads import Carries
+from frccad.calc.shafts import declare
 from frccad.core.assembly import Assembly, Joint, Node
 from frccad.core.frames import Frame
 from frccad.design import Design
@@ -48,7 +50,8 @@ def arm_robot(reach: float = 415.0, brace_at: tuple[float, float] = (60.0, -90.0
         robot, robot.add(_arm(reach), "arm"), start=right["top"], end=left["bottom"],
         arm_start="pivot_right", arm_end="pivot_left", joint=Joint("arm_angle", "revolute", 0, 90),
     )  # fmt: skip
-    drive.install(robot, turning, left["top"], name="arm_drive")
+    drive.install(robot, turning, left["top"], cam=1, name="arm_drive")
+    declare(robot, Carries(turning.arm["pivot_right"], mass_kg=0, what="nothing"))
     stop_block(robot, turning, angle=-1.5, edge=(75, -HALF), facing=-90, name="up_stop")
     stop_block(robot, turning, angle=91.5, edge=(75, HALF), facing=90, name="down_stop")
     robot.configure("starting", arm_angle=0)

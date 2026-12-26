@@ -1818,8 +1818,8 @@ def _without_locker(plan: _Plan) -> str:
     if plan.target is None or not plan.target.threaded:
         return "Use a nylon locknut instead"
     return (
-        f"The thread is in {plan.target.name}, so no locknut fits: put lock washers under the heads, or make "
-        f"the polycarbonate part from aluminium"
+        f"The thread is in {plan.target.name}, so no locknut fits: make the polycarbonate part from "
+        f"aluminium, or paint a line across each head and look at the lines before every match"
     )
 
 

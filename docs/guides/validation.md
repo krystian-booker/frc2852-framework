@@ -42,8 +42,11 @@ declare(elevator, Carries(elevator.nodes["tray"]["front"], mass_kg=2.5, what="a 
 print(summary(validate(elevator, only=["power.motor-strength"])))
 ```
 
-Write `mass_kg=0` for a mechanism that carries nothing. For a climber, declare the whole robot at the hook or at the
-end of the winch's rope. A game piece that is drawn in the subassembly that moves counts by itself.
+Write `mass_kg=0` for a mechanism that carries nothing. Several loads on one mechanism add up. A game piece that is
+drawn in the subassembly that moves counts by itself.
+
+A winch is judged with the mass that `plan_winch` was given, until you declare a load at the end of its rope or draw
+what the rope pulls. For a climber that you draw, declare the whole robot at the hook.
 
 | The motor gives | Report |
 |---|---|

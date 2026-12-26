@@ -422,3 +422,39 @@ def test_what_the_brake_holds_does_not_wait_for_a_current_limit() -> None:
     assert says in one([f for f in with_limit if says in f.message], ERROR).message
     assert says in one(without, ERROR).message
     assert any("release the brake: no current limit is given" in f.message for f in without)
+
+
+# The demonstrations ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("design", "chain"),
+    [
+        ("demo_intake", "deploy_drive_chain"),
+        ("demo_linkage", "lift_drive_chain"),
+        ("defects/mid_travel_collision", "arm_drive_chain"),
+        ("demo_elevator", ""),  # it has turnbuckles
+        ("demo_linkage:winch", ""),
+    ],
+)
+def test_a_demonstration_says_what_it_carries_and_has_a_chain_that_can_be_tightened(
+    design: str, chain: str
+) -> None:
+    robot = load_design(design, {}).assembly
+    said = [f for f in look(robot) if f.severity is not INFO]
+    assert [f.message for f in said if "nothing says what" in f.message] == []
+    assert [f.message for f in said if f.severity in (ERROR, WARNING)] == []
+    assert [n for n in robot.notes if "nothing adjusts this chain" in n] == []
+    if chain:
+        assert f"{chain}_cam" in robot.nodes
+
+
+def test_the_intake_uses_all_that_its_chain_may_carry_and_no_more() -> None:
+    """25:1 at 26 A. Its rollers take 50 A, and the robot's contract gives both together 80 A."""
+    robot = load_design("demo_intake", {}).assembly
+    asked = one(look(robot), UNRESOLVED)  # nobody has weighed the silicone sleeves
+    assert asked.data["margin"] == pytest.approx(1.43, abs=0.01)
+    assert asked.message.count("whose mass is not known") == 1
+    pulls = [f for f in look(robot, "power.belt-load") if "deploy_drive_chain" in f.message]
+    assert [f.severity for f in pulls] == [INFO]
+    assert 0.9 < pulls[0].data["pull_n"] / pulls[0].data["rated_n"] < 1

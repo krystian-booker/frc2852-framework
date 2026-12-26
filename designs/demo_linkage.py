@@ -70,7 +70,7 @@ def design(width: float = 170.0, seconds: float = 2.0) -> Design:
         FOUR, masses, 0, TRAVEL, seconds=seconds, motor_at=(-75, -150), motors=["rev.neo-vortex"],
         availability=availability,
     )  # fmt: skip
-    drive_linkage(robot, made, drive, name="lift_drive")
+    drive_linkage(robot, made, drive, cam=-1, name="lift_drive")
     robot.configure("down", lift=0)
     robot.configure("half", lift=TRAVEL / 2)
     robot.configure("up", lift=TRAVEL)

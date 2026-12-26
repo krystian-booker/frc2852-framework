@@ -126,9 +126,12 @@ class Stage(Assembly):
 
 
 def stage(
-    name: str, *, outside: float, length: float, crosses: Mapping[str, float], number: str = ""
-) -> Stage:
+    name: str, *, outside: float, length: float, crosses: Mapping[str, float], number: str = "",
+    landing: str = "",
+) -> Stage:  # fmt: skip
     """A frame of 1x2 tube. ``crosses`` names each cross tube and gives the height of its middle.
+
+    ``landing`` is the cross tube that the next stage comes to rest on. Its name says that it is the stop.
 
     Each cross tube has a tapped REV plug in both ends. Three screws hold each plug, through the upright.
     ``right_side`` and ``left_side`` are the outside faces of the uprights, with X up from their lower end.
@@ -148,7 +151,11 @@ def stage(
         if not DEEP / 2 <= height <= length - DEEP / 2:
             raise ValueError(f"cross tube {label!r} at {height:.0f} mm does not lie on the uprights")
         cross = tube if i == 0 else replace(tube, name=f"{title} {label} tube", part_id="", holes=[])
+        if label == landing:
+            cross = replace(cross, name=f"{cross.name} and lower stop", holes=[])
         node = frame.add(cross, label)
+        if label == landing:
+            frame.expose("landing", node["top"].shifted(x=frame.inside / 2))
         ends = [frame.face(u, "right", (0, 0, height)) for u in (frame.right, frame.left)]
         _put(frame, node["start"], ends[0], x_to=(-1, 0, 0))
         _put(frame, node["end"], ends[1], x_to=(-1, 0, 0))
@@ -594,8 +601,8 @@ class _Layout:
             length=self.fixed_length,
             crosses={"base": self.legs + DEEP / 2},
             number="ELV-1",
+            landing="base",
         )
-        frame.expose("landing", frame.nodes["base"]["top"].shifted(x=frame.inside / 2))
         if self.stages > 1:
             bearing_blocks(frame, frame.length - BLOCK_AT, inward=True)
         highest = self.rest + self.each + REST  # of the first moving stage's lower end
@@ -649,10 +656,9 @@ class _Layout:
         length = self.middle_length
         frame = stage(
             "stage", outside=self.width - 2 * (WIDE + ElevatorBlock.gap()), length=length,
-            crosses={"bottom": CROSS_AT, "top": length - DEEP / 2}, number="ELV-2",
+            crosses={"bottom": CROSS_AT, "top": length - DEEP / 2}, number="ELV-2", landing="bottom",
         )  # fmt: skip
         low, high = frame.nodes["bottom"], frame.nodes["top"]
-        frame.expose("landing", low["top"].shifted(x=frame.inside / 2))
         bearing_blocks(frame, BLOCK_AT, inward=False)
         on = [
             idler(frame, tube, "left", -self.loop, out=self.out, name=f"{which}_idler", tags={"idle"})
