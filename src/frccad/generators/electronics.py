@@ -473,8 +473,7 @@ class LightBracket(PrintedPart):
 
     def interfaces(self) -> Mapping[str, Interface]:
         hole = Hole(choose_rivet(self.wall + inch(0.0625)).hole_range[1], for_fastener="3/16 in rivet")
-        panel = self.light.interface("mount").spec
-        assert isinstance(panel, HolePattern)
+        panel = HolePattern(((0.0, 0.0),), self.light.panel_hole)
         back = Frame.looking((0, 0, -self.drop), "-X", "+Y")
         return {
             "mount": Interface("mount", back, HolePattern(((-self.apart / 2, 0), (self.apart / 2, 0)), hole)),

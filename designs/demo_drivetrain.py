@@ -89,6 +89,10 @@ def design(
     _network_cable(base, brain)
     _can_buses(base, brain, front, back)
     base.notes.append(
+        "Set every rivet before Systemcore, the signal light and the wires go on: they are in the way of the "
+        "tool."
+    )
+    base.notes.append(
         "Not drawn, and not in the lists, because no source gives their place or size: the power wires of "
         "the CANcoders, the CAN wires of the hub, the 120 ohm resistor at the end of each CAN bus, and the "
         "fuses. Leave room for them. Tie every wire down so that it cannot reach a wheel, a sharp edge or "
@@ -270,11 +274,11 @@ def _small_wires(base: SwerveDrivetrain, panel: Node, brain: Node, front: float)
             _at(front - 1.2, -3.4, level),
         ],
     )  # fmt: skip
-    lamp = base.nodes["mast_light"]["behind"]
+    lamp = base.nodes["mast_light"]["terminals"]
     x, y, _ = _where(base, light)
     lx, ly, _ = _where(base, lamp)
     cable(
-        base, light, lamp.shifted(z=inch(1.0)), gauge_awg=22, conductors=2,
+        base, light, lamp, gauge_awg=22, conductors=2,
         straight=inch(0.9), via=[_at(x, y, 5), _at(lx, ly, 7)], name="signal_light_wire",
     )  # fmt: skip
 

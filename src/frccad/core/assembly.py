@@ -444,6 +444,10 @@ class Assembly:
             if isinstance(node.item, Assembly):
                 yield from node.item.all_joins(f"{prefix}{node.name}/")
 
+    def describe(self) -> str:
+        """What someone who builds on this has to know, for generators that can tell. Otherwise nothing."""
+        return ""
+
     def all_notes(self) -> list[Note]:
         """The notes of this assembly and of every one inside it. Equal ones are listed once."""
         said: dict[str, list[str]] = {}

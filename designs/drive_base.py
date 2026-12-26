@@ -22,4 +22,6 @@ def design(
     """
     rules = BumperRules.from_season(load_season(season), allow_estimates=True)
     base = swerve_drivetrain(length=length, width=width, ratio=ratio, motor=motor, bumper_rules=rules)
-    return Design(base, season=season)
+    # A NEO needs a SPARK MAX somewhere on the robot, and this base does not say where, so its wiring is open.
+    circuits = base.circuits() if motor == "rev.neo-vortex" else None
+    return Design(base, season=season, circuits=circuits)

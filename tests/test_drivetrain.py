@@ -253,6 +253,62 @@ def test_a_bracket_rivets_onto_an_exposed_rail_face():
     assert _clashes(d) == []
 
 
+def _on_a_face(face: str, x: float, length: float, rules: BumperRules) -> list:
+    """Clashes when a 1 in high block is riveted on a face, with its middle at ``x``."""
+    d = swerve_drivetrain(length=SIDE, width=SIDE, ratio="L2", motor=VORTEX, bumper_rules=rules)
+    tube = d.exposed[face].node
+    foot = d.add(Plate(thickness=inch(0.125), size=(length, inch(0.9))), "foot")
+    d.mount(foot["bottom"], d.exposed[face].shifted(x=x))
+    ends = [(-length / 2 + inch(0.3), 0), (length / 2 - inch(0.3), 0)]
+    rivet(d, foot["top"], [tube], points=ends)
+    block = d.add(Plate(thickness=inch(0.7), size=(length, inch(0.9)), cutouts=()), "block")
+    d.mount(block["bottom"], foot["top"], gap=inch(0.17))  # over the heads of the rivets
+    return _clashes(d)
+
+
+def test_free_stretches_of_the_frame_are_free(drive, rules):
+    assert {f"{r}_{f}" for r in ("front", "back", "left", "right") for f in ("top", "inside", "outside")} <= {
+        *drive.faces
+    }
+    for face in ("left_top", "front_inside", "crossmember_front_outside"):
+        for low, high in drive.free(face):
+            assert _on_a_face(face, (low + high) / 2, high - low - 1, rules) == [], face
+    assert drive.free("left_outside") == []  # the bumpers are there
+    # Hand check: the crossmembers are at +-4.78 in and the rail starts at -9.5, so their gussets are around
+    # 4.7 and 14.3 in along it, and the middle is free.
+    [(low, high)] = drive.free("left_top")
+    assert (low + high) / 2 == pytest.approx(inch(9.5), abs=1)
+    assert inch(5) < low < inch(7)
+
+
+def test_a_place_that_is_not_free_really_is_taken(drive, rules):
+    [(low, _)] = drive.free("left_top")
+    clashes = _on_a_face("left_top", low - inch(1), inch(1.5), rules)
+    assert any("gusset" in o.a + o.b for o in clashes)
+
+
+def test_more_room_leaves_less_that_is_free(drive):
+    """A bolt right through the rail meets the bumper sleeves, which a rivet in its top does not."""
+
+    def total(**room) -> float:
+        return sum(b - a for a, b in drive.free("front_top", **room))
+
+    assert total() > total(inside=inch(1.9)) > 0
+    with pytest.raises(ValueError, match="left_top"):
+        drive.free("top_left")
+
+
+def test_the_drivetrain_tells_where_to_mount_things(drive):
+    text = drive.describe()
+    low, high = drive.free("left_top")[0]
+    line = next(row for row in text.splitlines() if row.strip().startswith("left_top"))
+    assert f"{to_inch(low):.2f} to {to_inch(high):.2f}" in line
+    assert "runs +X" in line
+    assert "looks +Z" in line
+    assert all(f"area_{name}" in text for name in drive.areas)
+    assert f"{to_inch(drive.bumper_screws[0][0]):.2f}" in text
+
+
 # Refusals -------------------------------------------------------------------------------------------------
 
 
@@ -509,8 +565,10 @@ def test_the_radio_has_the_free_space_its_maker_asks_for(demo):
 def test_the_signal_light_is_above_everything_else(demo):
     """So it is seen from every side. In 2026 a robot could be 30 in tall at the start."""
     boxes = {p.path: _world_box(p) for p in demo.parts()}
-    bottom, top = boxes["mast_light"][0][2], boxes["mast_light"][1][2]
-    assert [n for n, (_, b) in boxes.items() if b[2] > bottom + 0.1 and n != "mast_light"] == []
+    lamp = demo.nodes["mast_light"]
+    panel = (demo.locate(lamp) @ lamp.item.interface("mount").frame).origin[2]  # it shines above this
+    top = boxes["mast_light"][1][2]
+    assert [n for n, (_, b) in boxes.items() if b[2] > panel + 0.1 and n != "mast_light"] == []
     assert to_inch(top) < 30
 
 

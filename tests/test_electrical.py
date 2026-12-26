@@ -110,6 +110,17 @@ def test_screw_for_a_hole(hole, screw):
     assert screw_for(hole) == screw
 
 
+def test_the_signal_light_fills_its_hole_and_is_wired_from_below():
+    """The data sheet: 48 mm above the panel, and 33 mm below it with the terminal block."""
+    light = SignalLight()
+    box = light.shape().bounding_box()
+    assert (box.min.Z, box.max.Z) == pytest.approx((-33, 48))
+    assert light.shape().is_inside((10, 0, -5))
+    assert not light.shape().is_inside((11.25, 0, -5))  # it goes through a 22.5 mm hole
+    assert light.interface("terminals").frame.origin == pytest.approx((0, 0, -33))
+    assert "drawn" in light.guesses()[0]
+
+
 def test_unknown_sizes_are_asked_for():
     assert SignalLight().shape().is_valid
     assert SignalLight(diameter=70, height=100).shape().bounding_box().size.X == pytest.approx(70)

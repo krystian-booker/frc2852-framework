@@ -52,6 +52,9 @@ def whole(design: Design, pose: At = None) -> Answer:
         "exposed": sorted(a.exposed), "notes": note_data(a), "mass_kg_known": round(sum(known), 3),
         "parts_without_mass": len(rows) - len(known),
     }  # fmt: skip
+    inside = {n: node.item for n, node in a.nodes.items() if isinstance(node.item, Assembly)}
+    about = {path: text for path, sub in {"": a, **inside}.items() if (text := sub.describe())}
+    data["how_to_build_on_it"] = about
     kinds = Counter(p.part.origin.value for p in parts)
     lines = [f"{a.name}: {counted(len(parts), 'part')} ({', '.join(f'{n} {k}' for k, n in kinds.items())})"]
     lines += [_tree(a)]
@@ -67,6 +70,7 @@ def whole(design: Design, pose: At = None) -> Answer:
         lines.append(f"\nConfigurations: {', '.join(a.configurations)}")
     if a.exposed:
         lines.append(f"\nInterfaces to join from outside: {', '.join(sorted(a.exposed))}")
+    lines += [f"\n{path or a.name}: how to build on it\n{text}" for path, text in about.items()]
     unknown = data["parts_without_mass"]
     lines.append(
         f"\nKnown mass {data['mass_kg_known']:g} kg"

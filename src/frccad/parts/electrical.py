@@ -589,11 +589,15 @@ class BatteryConnector(Device):
             yield Interface("plug", Frame.looking((length / 2, 0, height / 2), "+X", "+Y"), grip)
 
 
+NECK_ROOM = 0.5  # mm that the light's neck is drawn smaller than its hole
+
+
 @dataclass(eq=False, kw_only=True)
 class SignalLight(BoughtPart):
     """The robot signal light. Pass sizes that you measured yourself to replace the catalog's.
 
-    ``mount`` is the hole in a panel. ``behind`` is the room its body and terminals need under the panel.
+    ``mount`` lies on a panel that has a ``panel_hole`` for its neck. ``behind`` is the room its body and
+    terminals need under the panel, and the wire is joined at ``terminals``, under that.
     """
 
     component_id: str = "rockwell.855pb-b12me522"
@@ -605,23 +609,35 @@ class SignalLight(BoughtPart):
         value = getattr(self, name)
         return self.dim(name) if value is None else value
 
+    @property
+    def panel_hole(self) -> Hole:
+        return Hole(self._need("mount_hole"))
+
     def interfaces(self) -> Mapping[str, Interface]:
         d, h = self._need("diameter"), self._need("height")
-        hole = Hole(self._need("mount_hole"))
+        deep = self.dim("depth_behind_panel")
+        wire = Port("two wires", bend_radius_min(CONTROL_WIRE_AWG).value)
         return {
-            "mount": Interface("mount", Frame.looking((0, 0, 0), "-Z", "+X"), HolePattern(((0, 0),), hole)),
+            "mount": Interface("mount", Frame.looking((0, 0, 0), "-Z", "+X"), Face(d, d)),
             "top": Interface("top", Frame.at(z=h), Face(d, d)),
             "behind": Interface(
                 "behind", Frame.looking((0, 0, 0), "-Z", "+X"),
-                Zone((d, d, self.dim("depth_behind_panel")), "the light's body, terminals and wires"),
+                Zone((d, d, deep), "the light's body, terminals and wires"),
             ),
+            "terminals": Interface("terminals", Frame.looking((0, 0, -deep), "-Z", "+X"), wire),
         }  # fmt: skip
 
+    def guesses(self) -> list[str]:
+        return [f"width of the part behind the panel (drawn {NECK_ROOM:g} mm smaller than its hole)"]
+
     def model(self) -> Body:
+        """The light on the panel, and the neck and terminals that go through its hole. Not its nut."""
         from build123d import Cylinder, Pos
 
-        h = self._need("height")
-        return Pos(0, 0, h / 2) * Cylinder(self._need("diameter") / 2, h)
+        h, deep = self._need("height"), self.dim("depth_behind_panel")
+        neck = Pos(0, 0, -deep / 2) * Cylinder((self._need("mount_hole") - NECK_ROOM) / 2, deep)
+        body: Any = Pos(0, 0, h / 2) * Cylinder(self._need("diameter") / 2, h) + neck
+        return body
 
 
 # REV draws these parts standing on edge: the file's Y is our Z. The hub's battery terminals are at the
