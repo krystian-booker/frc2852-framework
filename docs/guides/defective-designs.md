@@ -29,7 +29,7 @@ cure it, no other check reports an unrelated error, and the design without the f
 | `inaccessible_battery` | A brace 2 in above the battery | `robot.access`: "upright_brace is in the way at every pose". `electrical.battery-removal` says so too |
 | `mid_travel_collision` | An arm is clear when up and when level, and hits a brace in between | `motion.travel`: "upright_brace hits arm/arm_plate_left during travel (arm_angle 7.6 to 73.3 deg)" |
 | `missing_hard_stop` | An intake with no block at the bottom of its travel | `motion.hard-stops`: "nothing stops deploy at its upper limit of 114.859 deg" |
-| `gearbox_over_torque` | 81:1 where 9:1 was enough, on the same 80 A limit | `power.planetary-torque`: "a jam puts 107 N-m on the output shaft; it may carry 71 N-m". It gives the current limit that is safe |
+| `gearbox_over_torque` | 81:1 where 9:1 was enough, on the same 80 A limit | `power.planetary-torque`: "a jam puts 107 N-m on the output shaft; it may carry 71 N-m". It gives the current limit that is safe. `power.belt-load` also says that the chain would be pulled with 6600 N |
 | `cnc_pocket` | A plate with a milled pocket | `manufacturing.process`: "needs cnc mill, which the team cannot do" |
 | `print_too_large` | A 315 mm printed tray | `manufacturing.print-size`: "too big to print. Split it into pieces that bolt together" |
 | `hole_near_edge` | A hole 0.15 in from the edge of a plate | `manufacturing.hole-edge`, and the least distance that is safe |

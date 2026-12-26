@@ -817,7 +817,8 @@ def test_polycarbonate_on_a_motor_is_not_told_to_use_a_nut() -> None:
     a.mount(shield["bottom"], neo["mount"])
     text = fasten(a, neo["mount"], [shield]).text()
     assert "locknut instead" not in text
-    assert "lock washers" in text
+    assert "make the polycarbonate part from aluminium, or paint a line across each head" in text
+    assert "lock washer" not in text  # none is in the catalog, and no source says that one holds
 
 
 # Shaft ends --------------------------------------------------------------------------------------------

@@ -7,6 +7,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from frccad.checks.findings import Severity
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Joint, Node, Ref
 from frccad.core.features import MadePart
@@ -339,6 +340,17 @@ def test_the_stop_pucks_meet_first_at_the_top(two) -> None:
     said = " ".join(f.message for f in validate(robot, only=["motion.hard-stops"]).findings())
     assert "right_stop meets elevator_fixed/right_stop" in said
     assert re.search("elevator_stage/right (meets|against) elevator_fixed/base", said)
+
+
+@pytest.mark.parametrize("stages", [1, 2])
+def test_the_tube_that_a_stage_lands_on_is_called_a_stop(stages: int) -> None:
+    """The uprights rest on it, so it is one. A tube that nothing lands on is not."""
+    robot, _ = build(stages=stages)
+    found = validate(robot, only=["motion.hard-stops"]).findings(Severity.WARNING, Severity.ERROR)
+    assert [f.message for f in found] == []
+    named = {p.path: p.part.name for p in robot.parts() if p.path.endswith(("/base", "/bottom", "/top"))}
+    landing = {path for path, name in named.items() if name.endswith("lower stop")}
+    assert landing == {"elevator_fixed/base", *(["elevator_stage/bottom"] if stages > 1 else [])}
 
 
 def test_a_missing_stop_is_found(monkeypatch) -> None:

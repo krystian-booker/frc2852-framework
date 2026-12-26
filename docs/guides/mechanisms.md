@@ -96,7 +96,7 @@ from frccad.parts.stock import Plate
 from frccad.units import inch
 
 THICK, WIDE = inch(0.25), inch(8)  # of every plate, and over the arm's two plates
-LONG = level_length(inch(20))  # from pivot to wrist: the nearest length that a chain of whole links fits
+LONG = level_length(inch(20))  # from pivot to wrist: the nearest length that is whole links of chain
 UP, DOWN = 60, 40  # degrees that the arm swings from level
 ALONG = Frame.looking((0, 0, 0), "+Y", "+X")  # a plate that stands along the robot. Its y points down
 
@@ -158,7 +158,11 @@ def design() -> Assembly:
     return robot
 ```
 
-- **Take the length of the arm from `level_length`.** A chain has only whole links, so not every length works.
+- **Take the length of the arm from `level_length`.** Both sprockets are bolted down, so neither can turn to let the
+  chain fit. Whole links have to go from the teeth of the one to the teeth of the other, or the claw hangs up to
+  3.75 degrees off level. Drill both hole circles with the drill guides. `power.chain-teeth` checks the drawing.
+- **As the chain wears it gets longer, and the claw sinks**, by about 1.2 degrees for each mm. The turnbuckle cannot
+  correct that, because it is in the loose run. Fit a new chain when it matters.
 - **The level chain sweeps the whole right side here.** So the hard stops stand on the left upright, with `on=`.
 - **It is one piece with a turnbuckle between its ends**, because its sprockets never turn all the way round. The notes
   that `uv run frc-cad validate` prints say how long to cut it.
@@ -195,6 +199,9 @@ A belt cannot get a turnbuckle. `_idler` in `designs/demo_intake.py` shows an id
 
 A report without errors says that parts fit, turn and hold. It does not say that the mechanism is any use. So write a
 test that moves the mechanism, with the game piece in it.
+
+To see what a game piece touches on its way through a mechanism, use `frccad.rules.carry`: see
+[A game piece of any shape](season-updates.md#a-game-piece-of-any-shape).
 
 Here is a complete one. It is for `demo_indexer`, and it carries a ball from the hopper to the top. Put yours in
 `tests/test_<name>.py` and run it with `uv run frc-cad test tests/test_<name>.py`:

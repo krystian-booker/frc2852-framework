@@ -22,12 +22,14 @@ alone is far weaker than the rope. By default the winch has a brake that holds t
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Literal
 
 from frccad.calc.beams import Strength, hex_bar
+from frccad.calc.loads import Carries
 from frccad.calc.rope import Drum, Rope, line_pull_n
 from frccad.calc.shafts import PartLoad, ShaftDuty, declare
 from frccad.catalog.registry import component
@@ -59,7 +61,14 @@ from frccad.parts.planetary import OUTPUT_SHAFT
 from frccad.parts.rollers import RollerHub
 from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import Plate
-from frccad.select.gearbox import AFTER, SHAFT_MATERIAL, GearboxOption, Move, select_gearbox
+from frccad.select.gearbox import (
+    AFTER,
+    SHAFT_MATERIAL,
+    GearboxOption,
+    Move,
+    NoGearboxError,
+    select_gearbox,
+)
 from frccad.units import STANDARD_GRAVITY, inch, to_inch
 from frccad.values import Sourced
 
@@ -224,6 +233,29 @@ class DrumHub(RollerHub):
         return ["threaded holes: not drawn; mark them from the hub itself before you drill"]
 
     @property
+    def screws(self) -> str:
+        """Which screws hold it in the drum: those of its kit, or shorter ones when those reach the shaft."""
+        kit = self.component.text("tube_screws") or ""
+        said = re.search(r"x (\S+) in ", kit)
+        if said is None or inch(float(Fraction(said[1]))) <= self.longest_screw:
+            return kit
+        fits = Fraction(math.floor(to_inch(self.longest_screw) * 16), 16)
+        return kit.replace(said[0], f"x {fits} in ").replace(" from its kit", "")
+
+    @property
+    def held_by(self) -> str:
+        return f"{self.screws}, in each hub"
+
+    @property
+    def fitting(self) -> str:
+        kit = self.component.text("tube_screws")
+        short = "" if self.screws == kit else ". Those in its kit are longer and reach the shaft: buy these"
+        return (
+            f"{self.component.text('tube_hole_marking')}. Hold each hub with {self.screws}{short}. The maker "
+            "does not say how far the holes are from the flange, so mark them from the hub"
+        )
+
+    @property
     def longest_screw(self) -> float:
         """Under the head, for a screw through the drum's tube that must not reach the shaft."""
         plug, bore = self.interface("plug").spec, self.bore_size
@@ -244,6 +276,7 @@ class WinchPlan:
     layers: int
     spare_turns: float
     safety_factor: float
+    eased_a: float | None = None  # a lower current limit at which some gearbox lifts it without that squeeze
 
     # The rope
 
@@ -305,18 +338,29 @@ class WinchPlan:
         return (LAYERED if self.layers > 1 else 1.0) * self.pull_at_limit_n / (self.drum.rope * wall)
 
     @property
+    def _gentler_a(self) -> float | None:
+        """The current limit at which this gearbox does not crush the drum, or None when it does not now."""
+        holds = Strength.of("6061-T6").yield_strength.value
+        if holds is None or self.crush_mpa <= holds:
+            return None
+        return math.floor(self.gearbox.current_limit_a * holds / self.crush_mpa)
+
+    @property
     def problems(self) -> list[str]:
         """What a person should change or accept."""
         out = list(self.gearbox.warnings)
         if self.gearbox.gearbox.brake == "none":
             out.append("there is no brake, so the load comes down when the power goes off")
-        crush = self.crush_mpa
         holds = Strength.of("6061-T6").yield_strength.value
-        if holds is not None and crush > holds:
-            limit = math.floor(self.gearbox.current_limit_a * holds / crush)
+        if holds is not None and self._gentler_a is not None:
             out.append(
-                f"the rope squeezes the drum's wall to {crush:.0f} MPa and 6061-T6 yields at {holds:.0f}, so "
-                f"the tube may settle on its core: try current_limit_a={limit}"
+                f"the rope squeezes the drum's wall to {self.crush_mpa:.0f} MPa and 6061-T6 yields at "
+                f"{holds:.0f}, so the tube may settle on its core: "
+                + (
+                    f"try current_limit_a={self.eased_a:g}"
+                    if self.eased_a
+                    else "no lower current limit helps"
+                )
             )
         if self.layers > 1:
             out.append(
@@ -453,11 +497,13 @@ class WinchPlan:
         ax, ay, _ = barrel.inverse().direction(plane.x_axis)
         assembly.on_shaft(rope["drum"], tube["axis"], at=self._end, turn=math.degrees(math.atan2(ay, ax)))
         self._declare(assembly, rope, cord, name)
+        what = "what the winch was planned for"
+        declare(assembly, Carries(rope["load"], mass_kg=self.mass_kg, what=what, planned=True))
         assembly.notes += [f"{name}: {note}" for note in (*self.problems, *self._notes(cord, drawn_in))]
         return rope
 
     def _notes(self, cord: WoundRope, drawn_in: float) -> Iterator[str]:
-        run, most = math.hypot(*cord.run), math.floor(to_inch(DrumHub().longest_screw) * 16)
+        run = math.hypot(*cord.run)
         yield f"cut the rope {cord.cut_to} long, and longer by what the knots at both ends take"
         if cord.beyond:
             yield f"that is with {run:.0f} mm to the pulley, and {cord.beyond:.0f} mm from there to the load"
@@ -479,7 +525,6 @@ class WinchPlan:
             "collar of that flange. Turn the flange so that no hub screw is in that slot before you drill "
             "the collar"
         )
-        yield f"use 10-32 screws no longer than {Fraction(most, 16)} in for the hubs, or they reach the shaft"
         yield (
             f"keep {self.spare_turns:g} turns on the drum at all times, and stop the winch in software "
             "before they come off"
@@ -590,10 +635,21 @@ def plan_winch(
         hold_unpowered=hold_unpowered,
         max_output_nm=breaks.require("breaking load", rope[0]) * drum.diameter_at(1) / 2000,
     ).best
-    return WinchPlan(
+    plan = WinchPlan(
         rope=cord, rope_id=rope, drum=drum, gearbox=best, mass_kg=mass_kg, travel=travel, layers=layers,
         spare_turns=spare_turns, safety_factor=safety_factor,
     )  # fmt: skip
+    if (limit := plan._gentler_a) is None:
+        return plan
+    try:  # another gearbox may be the best one at that limit, and squeeze harder, so plan it
+        eased = plan_winch(
+            mass_kg=mass_kg, travel=travel, seconds=seconds, rope=rope, layers=layers,
+            spare_turns=spare_turns, safety_factor=safety_factor, hold_unpowered=hold_unpowered,
+            motors=motors, current_limit_a=limit,
+        )  # fmt: skip
+    except NoGearboxError:
+        return plan
+    return replace(plan, eased_a=eased.eased_a if eased._gentler_a else limit)
 
 
 def _size_drum(rope: float, travel: float, layers: int, spare_turns: float) -> Drum:

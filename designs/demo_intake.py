@@ -21,7 +21,9 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from frccad.calc.loads import Carries
 from frccad.calc.rollers import rpm_for_surface_speed
+from frccad.calc.shafts import declare
 from frccad.calc.transmission import Wheel, fit_loop
 from frccad.core.assembly import Assembly, Contact, Joint, Node, Ref
 from frccad.core.features import MadePart
@@ -118,15 +120,20 @@ def intake(frame_width: float = inch(27.5), surface_speed_m_s: float = 3.2) -> A
     left = _upright(robot, "left", between / 2)
     node = robot.add(_arm(width, surface_speed_m_s), "arm")
 
-    drive = plan_pivot_drive(  # a higher current limit would pull harder than #25 chain may
+    drive = plan_pivot_drive(  # at 27 A it would pull harder than #25 chain may
         mass_kg=ARM_KG, reach=ARM_REACH, travel_deg=TRAVEL, seconds=1.2, motor_at=(0, -DEPLOY_MOTOR),
-        motors=["rev.neo-vortex"], current_limit_a=25, availability=availability,
+        motors=["rev.neo-vortex"], current_limit_a=26, availability=availability,
     )  # fmt: skip
     turning = pivot(
         robot, node, start=right["top"], end=left["bottom"], arm_start="pivot_right", arm_end="pivot_left",
         joint=Joint("deploy", "revolute", 0, TRAVEL),
     )  # fmt: skip
-    drive.install(robot, turning, left["bottom"], name="deploy_drive")
+    drive.install(robot, turning, left["bottom"], cam=1, name="deploy_drive")
+    declare(robot, Carries(node["pivot_right"], mass_kg=0, what="nothing"))
+    robot.notes.append(
+        "deploy: run the rollers until they are empty before the arm folds. A ball that is still between "
+        "them and the ramp is lifted too, and its weight is not counted"
+    )
     # The arm's top edge lands on one block when it folds, and its lower edge on the other when it is out.
     # Both stand a degree past where the software stops the arm.
     for name, corner, share, angle in (("up_stop", 1, 0.85, -1), ("down_stop", 14, 0.9, TRAVEL + 1)):

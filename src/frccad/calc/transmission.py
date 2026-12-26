@@ -138,7 +138,7 @@ class Loop:
 
     wheels: tuple[Wheel, ...]
     contacts: tuple[Contact, ...]
-    spans: tuple[float, ...]  # straight lengths; spans[i] leaves wheel i in drawing order
+    spans: tuple[float, ...]  # straight lengths, in drawing order: spans[k] leaves wheel order[k]
     order: tuple[int, ...]  # wheel indices in the order the loop visits them
 
     @cached_property
@@ -153,6 +153,32 @@ class Loop:
     def wraps(self) -> tuple[float, ...]:
         """Degrees of contact on each wheel, in the order the wheels were given."""
         return tuple(c.wrap_deg for c in self.contacts)
+
+    def teeth_off(self, first: int, second: int, seats: tuple[float, float], pitch: float) -> float:
+        """How far a chain's rollers miss the teeth of one wheel when they sit in another's, in pitches.
+
+        Zero is a fit, and half a pitch, either way, is the worst. Only the part of the loop that goes from
+        ``first`` to ``second``, in drawing order, is looked at. ``seats`` is the direction, in degrees from
+        +X, from the middle of each of the two to a place where a roller sits. A turn of a sprocket takes as
+        many links as it has teeth, and the runs between are straight, so whole links have to fit from seat
+        to seat. The bend in the link where a run begins is left out: at most p (1 - cos(180/T)) at each end,
+        which is 0.01 mm for #25 chain on 48 teeth and 0.12 mm on 16.
+        """
+
+        def arc(i: int, start: float, end: float) -> float:
+            w = self.wheels[i]
+            return (-1 if w.outside else 1) * math.radians(end - start) * (w.length_radius or w.radius)
+
+        def leaves(i: int) -> float:
+            c = self.contacts[i]
+            return c.start_deg + (-1 if self.wheels[i].outside else 1) * c.wrap_deg
+
+        k = self.order.index(first)
+        gone = arc(first, seats[0], leaves(first)) + self.spans[k]
+        while (i := self.order[k := (k + 1) % len(self.order)]) != second:
+            gone += arc(i, self.contacts[i].start_deg, leaves(i)) + self.spans[k]
+        gone = (gone + arc(second, self.contacts[second].start_deg, seats[1])) / pitch
+        return gone - round(gone)
 
     @cached_property
     def passes(self) -> tuple[Pass, ...]:

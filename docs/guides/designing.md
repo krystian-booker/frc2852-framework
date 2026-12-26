@@ -71,6 +71,9 @@ report hid a roller that only skimmed the ball and a guide that blocked it. So p
 `frccad.rules.field.game_piece(2026, "FUEL")`, place it along its whole path, and measure what it touches with
 `frccad.checks.interference.find_overlaps`. `tests/test_designs.py` shows how for the intake.
 
+To see what a game piece touches on its way through a mechanism, use `frccad.rules.carry`: see
+[A game piece of any shape](season-updates.md#a-game-piece-of-any-shape).
+
 ## Weight and balance
 
 Keep the battery and the drive low. Fill in every mass, because a total with gaps is too low, and the report names

@@ -303,6 +303,7 @@ def select_drive(
     from the driver, in mm. The diameters and width are the room there is, with flanges and chain included.
     ``reverses`` keeps only drives that do, or do not, change direction. ``availability(component_id,
     part_number)`` returns a rank, lower for easier to get, such as :func:`frccad.inventory.availability`.
+    A sprocket with two rows of teeth is never offered, because this is about one chain.
     ``driver_ok`` and ``driven_ok`` say whether a :class:`WheelChoice` may be used on that shaft. Only one
     wheel is offered for each number of teeth, the easiest to get, so filter with these and not afterwards.
 
@@ -448,6 +449,10 @@ def _choices(
             wheel.interfaces()  # every size the drawing needs, so that nothing fails later
         except (CatalogError, MissingDataError):
             job.rejected["the catalog does not describe the wheel well enough"] += 1
+            continue
+        if isinstance(wheel, Sprocket) and wheel.rows > 1:
+            # One chain is laid out on the middle of the sprocket, and this one has no teeth there.
+            job.rejected["the sprocket has two rows of teeth, and there is one chain"] += 1
             continue
         notes = (owner.record.notes or "").lower()
         out.append(

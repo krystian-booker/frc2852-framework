@@ -54,6 +54,7 @@ class Spinner:
     body: Body
     axis: Frame  # at home
     fixed: bool
+    round: bool = False  # all of it is round about its axis, so it does not matter how far it is turned
 
 
 @dataclass(frozen=True, slots=True)
@@ -366,8 +367,9 @@ class Drives:
                 seen |= new
                 todo.extend(new)
             body = self.parts[path].moves_with
-            fixed = bool(seen & self._joined) or not all(self._is_round(p, axis) for p in seen)
-            whole = Spinner(path, frozenset(seen), body, axis, fixed)
+            wheel = all(self._is_round(p, axis) for p in seen)
+            fixed = bool(seen & self._joined) or not wheel
+            whole = Spinner(path, frozenset(seen), body, axis, fixed, wheel)
             self._spinners |= dict.fromkeys(seen, whole)
         return self._spinners[path]
 

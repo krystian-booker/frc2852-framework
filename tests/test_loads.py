@@ -119,13 +119,97 @@ def test_a_claw_that_a_chain_keeps_level_weighs_at_its_wrist() -> None:
 
 def test_a_winch_lifts_what_is_said_to_hang_on_its_rope() -> None:
     a = load_design("demo_linkage:winch", {}).assembly
-    asked = one(look(a), UNRESOLVED)
-    assert asked.message.startswith("nothing says what winch_rope (room for about 52.7 kg")
+    planned = one(look(a), INFO)  # the 55 kg that plan_winch was asked for
+    assert "winch_rope, with what the winch was planned for, 55 kg, needs 539 N" in planned.message
+    drum = 31.75 + 3  # mm: the tube, and half a rope on each side
+    assert planned.data["gives"] == pytest.approx(PUSH * 1000 * 20 * 0.9**3 / (drum / 2), rel=1e-6)  # 808 N
     declare(a, Carries(a.nodes["winch_rope"]["load"], mass_kg=50, what="the robot"))
     data = one(look(a), INFO).data
-    assert data["load"] == pytest.approx(50 * G)
-    drum = 31.75 + 3  # mm: the tube, and half a rope on each side
-    assert data["gives"] == pytest.approx(PUSH * 1000 * 16 * 0.9**3 / (drum / 2), rel=1e-6)  # 646 N
+    assert data["load"] == pytest.approx(50 * G)  # what was said takes the place of what was planned
+    declare(a, Carries(a.nodes["winch_rope"]["load"], mass_kg=4, what="CRATE"))
+    both = one(look(a), INFO)
+    assert both.data["load"] == pytest.approx(54 * G)  # and two loads that were said add up
+    assert "with the robot, 50 kg and CRATE, 4 kg," in both.message
+
+
+def test_a_winch_is_planned_with_the_margin_that_the_check_wants() -> None:
+    """16:1 lifts 55 kg with 1.20 times what it takes, and moves it in time. It is not the first choice."""
+    data = one(look(load_design("demo_linkage:winch", {}).assembly), INFO, WARNING, ERROR).data
+    assert data["margin"] == pytest.approx(0.9**3 * PUSH * 20 / (55 * G * 0.03475 / 2), rel=1e-3)  # 1.50
+    assert data["margin"] > 1.25
+
+
+def test_what_a_winch_was_planned_for_does_not_speak_for_a_hook_that_is_drawn() -> None:
+    """Nobody can tell whether the hook's own weight is in the 55 kg, so the design is asked."""
+    asked = one(look(climber()), UNRESOLVED)
+    assert asked.message.startswith("nothing says what rise ")
+
+
+def climber(*said: tuple[str, float], joint: bool = True) -> Assembly:
+    """The demonstration's winch, whose rope pulls a hook plate up. ``said`` is where so many kg hang."""
+    a = load_design("demo_linkage:winch", {}).assembly
+    rope = a.nodes["winch_rope"]
+    end = (a.locate(rope) @ rope["load"].frame).origin
+    hook = a.add(Plate(thickness=6.35, size=(100, 100), name="Hook plate"), "hook")
+    a.mount(
+        hook["bottom"], a.nodes["left_rail"]["top"].shifted(x=100), gap=end[2] - 120, contact="clear",
+        joint=Joint("rise", "prismatic", 0, 400) if joint else None,
+    )  # fmt: skip
+    a.mount(rope["load"], hook["bottom"])
+    places = {"rope": rope["load"], "hook": hook["top"]}
+    for where, kg in said:
+        declare(a, Carries(places[where], mass_kg=kg, what="the robot"))
+    return a
+
+
+def test_a_load_at_the_end_of_a_rope_is_on_what_the_rope_pulls() -> None:
+    """The guide says to declare a climber's robot there. A drawn hook must not make that vanish."""
+    hook = one(look(climber(("hook", 200))), ERROR)
+    for said in ((("rope", 200),), (("rope", 200), ("hook", 0))):
+        rope = one(look(climber(*said)), ERROR)
+        assert rope.data["load"] == pytest.approx(hook.data["load"], rel=1e-6)  # 200 kg x 9.81, and the hook
+        assert rope.data["load"] == pytest.approx((200 + 0.0635 * 2.7) * G, rel=1e-3)
+        assert "rise, with the robot, 200 kg," in rope.message
+        assert not [f for f in look(climber(*said)) if f.severity is UNRESOLVED]
+
+
+def test_a_load_on_a_hook_that_cannot_move_hangs_on_the_rope() -> None:
+    """The bar that a robot climbs stands still in the drawing. Then the winch lifts what is said."""
+    found = one(look(climber(("rope", 200), joint=False)), ERROR)
+    assert "winch_rope, with the robot, 200 kg," in found.message
+
+
+def test_a_load_that_nothing_lifts_is_named() -> None:
+    a, bar = rig.arm()
+    declare(a, Carries(bar["top"], mass_kg=0, what="nothing"))
+    declare(a, Carries(a.nodes["post"]["top"], mass_kg=20, what="CRATE"))
+    asked = one(look(a), UNRESOLVED)
+    assert asked.message.startswith("CRATE, 20 kg, is declared on post, which nothing moves")
+    assert "draw the joint" in asked.fix
+    still, hold = rig.post()  # an arm that was drawn without its joint
+    flap = still.add(Plate(thickness=6, size=(400, 50)), "flap")
+    still.mount(flap["bottom"], hold["top"], gap=20)
+    declare(still, Carries(flap["top"], mass_kg=10, what="CRATE"))
+    assert "declared on flap" in one(look(still), UNRESOLVED).message
+
+
+def test_two_motors_that_are_not_alike_give_what_both_can() -> None:
+    """A NEO at 40 A and one at 20 A, each through 5:1 and 3:1 with 90 %, on one arm."""
+
+    def pair(*amps: float) -> Finding:
+        a, bar = rig.arm(stages=(5,), amps=amps[0])
+        wheel = a.add(rig.sprocket(rig.BOLTED), "wheel2")
+        a.mount(wheel["mount"], bar["top"].shifted(x=rig.FIRST), gap=20)
+        for limit in amps[1:]:
+            rig.drive(a, wheel, stages=(5,), amps=limit, name="second")
+        declare(a, Carries(bar["top"].shifted(x=300), mass_kg=2.9, what="CRATE"))
+        return one(look(a), ERROR, WARNING, INFO)
+
+    both = pair(40, 20)
+    curve = MotorCurve.from_catalog(rig.NEO)
+    assert both.data["gives"] == pytest.approx((PUSH + curve.torque_at(0, 20)) * 15 * 0.9, rel=1e-6)  # 19.2
+    assert both.data["gives"] == pytest.approx(pair(40).data["gives"] + pair(20).data["gives"])
+    assert both.severity is WARNING  # 18.6 N-m are needed. It used to say that the motors cannot
 
 
 # By simulation ---------------------------------------------------------------------------------------------
@@ -271,6 +355,49 @@ def test_a_counterweight_that_nobody_weighed_does_not_turn_into_an_error() -> No
     assert "nobody can tell" in maybe.message
 
 
+@dataclass(eq=False, kw_only=True)
+class Odd(Part):
+    """A part from poor CAD that nobody weighed: ``gaps`` has a loose sheet in it, ``broken`` no shape."""
+
+    kind: str
+
+    def interfaces(self) -> dict[str, Interface]:
+        return {"foot": Interface("foot", Frame.looking((0, 0, 0), "-Z"), Face())}
+
+    def build(self, lod: LOD):
+        from build123d import Box, Compound, Pos, Shell
+
+        if self.kind == "broken":
+            raise ValueError("no such shape")
+        box = Pos(0, 0, 30) * Box(60, 60, 60)
+        if self.kind == "whole":
+            return box
+        return Compound([box, Shell((Pos(100, 0, 0) * box).faces()[:5])])  # pyright: ignore
+
+
+def with_odd(kind: str, **more) -> Assembly:
+    """The rig's arm at 64 A with a claw that a chain keeps level, and an odd part halfway along the arm."""
+    a, bar = rig.arm(amps=64, **more)
+    rig.claw(a, bar)
+    lump = a.add(Odd(kind=kind), "lump")
+    a.mount(lump["foot"], bar["top"].shifted(x=50))
+    return a
+
+
+@pytest.mark.parametrize("kind", ["whole", "gaps", "broken"])
+def test_a_part_of_unknown_shape_on_the_arm_does_not_hide_an_overloaded_level_chain(kind) -> None:
+    """The part sits on the arm, and the chain that keeps the claw level does not carry it."""
+    found = [f for f in look(with_odd(kind), "power.belt-load") if "level_chain" in f.parts]
+    assert [f.severity for f in found] == [ERROR]
+    assert "pulls on level_chain with 891 N, and #25 chain may work at 623 N" in found[0].message
+
+
+@pytest.mark.parametrize("kind", ["gaps", "broken"])
+def test_a_part_whose_shape_cannot_be_built_is_named_and_the_rest_is_judged(kind) -> None:
+    found = [f for f in look(with_odd(kind)) if "nobody can tell" in f.message]
+    assert "too little to be sure of lump, whose mass is not known" in one(found, UNRESOLVED).message
+
+
 # Brakes ----------------------------------------------------------------------------------------------------
 
 
@@ -285,3 +412,49 @@ def test_the_brake_has_to_hold_what_is_drawn() -> None:
     assert not [f for f in braked(most * 0.98, **typed) if f.severity is ERROR]
     found = one(braked(most * 1.02, **typed), ERROR)
     assert "it may hold 16.9 N-m" in found.message
+
+
+def test_what_the_brake_holds_does_not_wait_for_a_current_limit() -> None:
+    """0.514 kg at 0.3 m and 20 kg at 0.6 m are 119 N-m, a third of it at the output. The power is off."""
+    typed = {"load_torque_nm": 1.0}
+    with_limit, without = braked(20, **typed), braked(20, amps=None, **typed)
+    says = "the load puts 39.7 N-m on the output"
+    assert says in one([f for f in with_limit if says in f.message], ERROR).message
+    assert says in one(without, ERROR).message
+    assert any("release the brake: no current limit is given" in f.message for f in without)
+
+
+# The demonstrations ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("design", "chain"),
+    [
+        ("demo_intake", "deploy_drive_chain"),
+        ("demo_linkage", "lift_drive_chain"),
+        ("defects/mid_travel_collision", "arm_drive_chain"),
+        ("demo_elevator", ""),  # it has turnbuckles
+        ("demo_linkage:winch", ""),
+    ],
+)
+def test_a_demonstration_says_what_it_carries_and_has_a_chain_that_can_be_tightened(
+    design: str, chain: str
+) -> None:
+    robot = load_design(design, {}).assembly
+    said = [f for f in look(robot) if f.severity is not INFO]
+    assert [f.message for f in said if "nothing says what" in f.message] == []
+    assert [f.message for f in said if f.severity in (ERROR, WARNING)] == []
+    assert [n for n in robot.notes if "nothing adjusts this chain" in n] == []
+    if chain:
+        assert f"{chain}_cam" in robot.nodes
+
+
+def test_the_intake_uses_all_that_its_chain_may_carry_and_no_more() -> None:
+    """25:1 at 26 A. Its rollers take 50 A, and the robot's contract gives both together 80 A."""
+    robot = load_design("demo_intake", {}).assembly
+    asked = one(look(robot), UNRESOLVED)  # nobody has weighed the silicone sleeves
+    assert asked.data["margin"] == pytest.approx(1.43, abs=0.01)
+    assert asked.message.count("whose mass is not known") == 1
+    pulls = [f for f in look(robot, "power.belt-load") if "deploy_drive_chain" in f.message]
+    assert [f.severity for f in pulls] == [INFO]
+    assert 0.9 < pulls[0].data["pull_n"] / pulls[0].data["rated_n"] < 1

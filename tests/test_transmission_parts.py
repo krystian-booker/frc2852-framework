@@ -464,3 +464,15 @@ def test_only_an_assembly_can_carry_a_loop() -> None:
     a, wheels = on_shafts((sprocket(24), 0, 0), (sprocket(24), 20 * inch(0.25), 0))
     with pytest.raises(AssemblyError, match="give the subassembly that moves"):
         chain_around(a, links=64, on=wheels, carried_by=a.nodes["shaft1"])
+
+
+def test_only_what_somebody_measured_says_where_the_teeth_are():
+    """In REV's CAD a roller sits in line with a screw hole, and square to a flat of the hex."""
+    from frccad.parts.chain import roller_seat
+
+    plate = Sprocket(component_id="rev.25-sprocket", part_number="REV-21-1964")
+    hexed = Sprocket(component_id="rev.25-sprocket", part_number="REV-21-2016")
+    splined = Sprocket(component_id="rev.25-sprocket", part_number="REV-21-2019")
+    other = Sprocket(component_id="rev.35-sprocket", part_number="REV-21-3707")
+    assert [roller_seat(s) for s in (plate, hexed, splined, other)] == [0.0, 0.0, None, None]
+    assert plate.interface("mount").spec.points[0][1] == pytest.approx(0)  # and a hole is on the X axis

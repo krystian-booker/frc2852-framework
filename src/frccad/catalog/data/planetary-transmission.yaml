@@ -991,9 +991,12 @@
       name: 'ION #25 Sprockets', manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/ION-25-Sprockets/', sources: {
         cad: {url: 'https://revrobotics.com/content/cad/REV-21-2016.STEP', kind: cad, retrieved: 2026-12-25}, s1: {url: 'https://www.revrobotics.com/ION-25-Sprockets/',
           kind: product_page, retrieved: 2026-12-25}, cad2: {url: 'https://www.revrobotics.com/content/cad/REV-21-3382.STEP', kind: cad,
-          retrieved: 2026-12-26, note: REV-21-1972 and REV-21-3374 have the same six holes}}, values: {tooth_position: {value: centered,
+          retrieved: 2026-12-26, note: REV-21-1972 and REV-21-3374 have the same six holes}, cad3: {url: 'https://revrobotics.com/content/cad/REV-21-1964.STEP',
+          kind: cad, retrieved: 2026-12-26, note: the files of the other 13 sizes show the same}}, values: {tooth_position: {value: centered,
           unit: text, status: measured_from_cad, source: cad}, tooth_width: {value: 3.0, unit: mm, status: measured_from_cad, source: cad,
-          note: billet rows are 3.175}, chain_pitch: {value: 0.25, unit: in, status: manufacturer_verified, source: s1}}, interfaces: [
+          note: billet rows are 3.175}, chain_pitch: {value: 0.25, unit: in, status: manufacturer_verified, source: s1}, roller_seat_angle: {
+          value: 0.0, unit: deg, status: measured_from_cad, source: cad3, note: 'from the line through a screw hole of the plates and
+            billets, or square to a flat of the hex, to a place where a roller sits. The splines were not compared'}}, interfaces: [
         {name: plate_and_billet_mount, kind: bolt_circle, values: {diameter: {value: 2.0, unit: in, status: manufacturer_verified, source: s1},
             hole_diameter: {value: 5.0, unit: mm, status: measured_from_cad, source: cad2, note: bigger sizes have more holes further
                 out}}, hole: '5.0 mm clearance for #10, six at 60 degrees', count: 6}], options: [{teeth: 12, bore: 1/2 in hex, part_number: REV-21-2014,
