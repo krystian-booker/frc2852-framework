@@ -130,7 +130,7 @@ class Browser:
         log, text = self.folder / "browser.log", ""
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
-            text = log.read_text(errors="replace") if log.exists() else text
+            text = log.read_text("utf-8", errors="replace") if log.exists() else text
             if found := re.search(r"DevTools listening on (ws://\S+)", text):
                 return found[1]
             if self._keeper.poll() is not None:

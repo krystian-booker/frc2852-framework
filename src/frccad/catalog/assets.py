@@ -103,7 +103,7 @@ def _placement(component_id: str, entry: dict[str, Any]) -> Frame:
 @cache
 def _index(folder: Path) -> dict[str, dict]:
     path = folder / "index.json"
-    return json.loads(path.read_text()) if path.exists() else {}
+    return json.loads(path.read_text("utf-8")) if path.exists() else {}
 
 
 def record_asset(component_id: str, entry: dict[str, Any]) -> None:

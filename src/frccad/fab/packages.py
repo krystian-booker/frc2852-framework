@@ -172,7 +172,7 @@ def part_package(
             "version": stamp(part), "key": part.key, "digest": digest, "index": index, "files": files,
             "guides": writer.guide_facts(), "notes": notes, "history": history,
         }  # fmt: skip
-        (work / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+        (work / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", "utf-8")
         _install(work, home, old)
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -486,7 +486,7 @@ def _digest(part: MadePart, *settings: Any) -> str:
 
 def _read(path: Path) -> dict[str, Any]:
     try:
-        found = json.loads(path.read_text())
+        found = json.loads(path.read_text("utf-8"))
     except (OSError, ValueError):
         return {}
     wanted = {"digest", "files", "index", "revision", "version", "notes", "key", "history"}

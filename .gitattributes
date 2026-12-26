@@ -1,0 +1,8 @@
+# The same bytes on every computer. Without this, Git on Windows changes the line ends, and the files that are
+# checked by their sha256 (season manuals, the viewer's libraries) look like other files.
+* text=auto eol=lf
+
+# Files of other people, kept as they came.
+src/frccad/viewer/static/vendor/** -text
+*.step -text
+*.stp -text

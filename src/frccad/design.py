@@ -135,7 +135,7 @@ def load_design(target: str, settings: Mapping[str, str] | None = None) -> Desig
     if not made.assembly.nodes:
         raise DesignError(f"{target} returned an assembly with nothing in it")
     made.target, made.settings, made.files = short_name(target), dict(settings), files
-    if (path := _path_of(target.partition(":")[0])) and path.parent.name == "defects":
+    if (path := _path_of(_split(target)[0])) and path.parent.name == "defects":
         note = f"{FORBIDDEN}: this design has a mistake in it on purpose, to test the checks"
         made.assembly.notes.insert(0, f"{note}. See docs/guides/defective-designs.md")
     return made
@@ -152,6 +152,13 @@ def available(root: Path | None = None) -> dict[str, Path]:
             continue
         out[_name_of(path, folder)] = path
     return out
+
+
+def _split(target: str) -> tuple[str, str]:
+    """The file or name, and the function after its colon. The colon of ``C:\\`` belongs to the file."""
+    drive = target[:2] if re.match(r"[A-Za-z]:[\\/]", target) else ""
+    where, _, function = target.removeprefix(drive).partition(":")
+    return drive + where, function
 
 
 def _name_of(path: Path, folder: Path) -> str:
@@ -172,7 +179,7 @@ def project_root(start: Path | None = None) -> Path:
 
 def short_name(target: str) -> str:
     """The shortest thing to type for this design: ``roller`` for ``/home/me/robots/designs/roller.py``."""
-    where, _, function = target.partition(":")
+    where, function = _split(target)
     path, root = _path_of(where), project_root()
     if path is not None and path.is_relative_to(root / "designs"):
         where = _name_of(path, root / "designs")
@@ -187,7 +194,7 @@ def output_folder(target: str) -> Path:
     Another function of a file adds ``@function``. A design outside ``designs``, or one whose plain name
     another design there has too, gets six more characters.
     """
-    where, _, function = target.partition(":")
+    where, function = _split(target)
     path, root = _path_of(where), project_root()
     home, name = root / "designs", where
     if path is not None:
@@ -216,7 +223,7 @@ def stamp(target: str) -> dict[Path, tuple[int, ...]]:
     """
     path, root = None, project_root()
     with contextlib.suppress(DesignError):  # a file that was deleted is a change too
-        path = _path_of(target.partition(":")[0])
+        path = _path_of(_split(target)[0])
     found = [f.rglob for f in (root / "designs", root / "team", root / "seasons", Path(__file__).parent)]
     kinds = [look(kind) for kind in ("*.py", "*.yaml", "*.csv") for look in found]
     if path is not None:  # its own folder, but no deeper, because that may be somebody's home folder
@@ -230,7 +237,7 @@ def stamp(target: str) -> dict[Path, tuple[int, ...]]:
 
 
 def find_function(target: str) -> Callable[..., Any]:
-    where, _, name = target.partition(":")
+    where, name = _split(target)
     path = _path_of(where)
     module = _import_file(path) if path else _import_name(where)
     name = name or DEFAULT_FUNCTION

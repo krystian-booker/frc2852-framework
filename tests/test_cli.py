@@ -204,10 +204,19 @@ def test_a_design_named_like_a_library_hides_nothing(project, monkeypatch) -> No
     assert hasattr(importlib.import_module("random"), "randint")
 
 
+@pytest.mark.parametrize(
+    "target", [r"C:\robots\claw.py", r"C:\robots\claw.py:lift", "c:/robots/claw.py:lift"]
+)
+def test_the_drive_of_a_windows_path_is_part_of_the_file(project, target) -> None:
+    file = target.removesuffix(":lift")
+    message = answer("build", target)["error"]["message"]
+    assert message.startswith(f"there is no file {file}. Designs here")
+
+
 def test_a_syntax_error_names_the_line_in_the_design(project) -> None:
     (project / "designs" / "typo.py").write_text("x = 1\ndef design(:\n    pass\n")
     error = answer("build", "designs/typo.py")["error"]
-    assert error["where"].endswith("designs/typo.py:2")
+    assert error["where"].replace("\\", "/").endswith("designs/typo.py:2")
     assert error["message"].startswith("SyntaxError")
 
 
@@ -519,7 +528,7 @@ def test_a_benchmark_without_saved_times_says_that_it_compared_nothing(tmp_path,
 def test_maker_cad_that_is_not_here_is_said(project, monkeypatch) -> None:
     monkeypatch.setenv("FRCCAD_VENDOR_CAD", str(project / "vendor_cad"))
     root = Path(__file__).resolve().parents[1]
-    (project / "designs" / "demo_structure.py").write_text((root / "designs/demo_structure.py").read_text())
+    (project / "designs/demo_structure.py").write_bytes((root / "designs/demo_structure.py").read_bytes())
     said = answer("export", "demo_structure", "--to", "glb", "--maker-cad")["warnings"]
     assert "maker CAD is here for 0 of 128 bought parts" in said[0]
     assert "frc-cad components download --design demo_structure" in said[0]

@@ -107,7 +107,7 @@ def test_every_fault_is_in_the_table_and_in_the_guide() -> None:
     files = {name.removeprefix("defects/") for name in available() if name.startswith("defects/")}
     assert files == {f.name for f in FAULTS} | NO_ERROR
     assert sorted(n for names in SAME for n in names) == sorted(f.name for f in FAULTS)
-    guide = (project_root() / "docs/guides/defective-designs.md").read_text()
+    guide = (project_root() / "docs/guides/defective-designs.md").read_text("utf-8")
     assert [name for name in sorted(files) if f"`{name}`" not in guide] == []
 
 

@@ -61,7 +61,7 @@ def test_the_contract_can_be_kept_and_every_subsystem_keeps_it(robot, source) ->
 
 def test_a_part_in_the_wrong_place_breaks_the_contract(robot, source) -> None:
     """The check is not blind: move one mount, take away some space, or put a keep-out where the hopper is."""
-    text = source.CONTRACT.read_text()
+    text = source.CONTRACT.read_text("utf-8")
     for old, new, says in (
         ("at: [-0.125 in, -12.75", "at: [-2.175, -12.75", "intake_right are up to 1.00 mm"),
         ("max: [25.75 in, 13.75 in, 20.5 in]", "max: [24 in, 13.75 in, 20.5 in]", "out of its subsystem's"),

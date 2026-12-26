@@ -135,6 +135,7 @@ def test_a_build_that_breaks_down_is_a_failure_and_not_an_endless_wait(project, 
     monkeypatch.setattr("frccad.cli.watching.sys.executable", "/no/such/python")
     viewer = Viewer(project / "one")
     try:
-        assert "/no/such/python" in viewer.until("failed")
+        said = viewer.until("failed")
+        assert "/no/such/python" in said or "WinError 2" in said  # Windows does not say which file is missing
     finally:
         viewer.close()

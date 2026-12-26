@@ -190,4 +190,4 @@ def find_profile(start: Path | None = None) -> Path:
 
 @cache
 def load_profile(path: Path | None = None) -> TeamProfile:
-    return TeamProfile.model_validate(yaml.safe_load((path or find_profile()).read_text()))
+    return TeamProfile.model_validate(yaml.safe_load((path or find_profile()).read_text("utf-8")))
