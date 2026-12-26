@@ -9,8 +9,8 @@ from dataclasses import fields
 from typing import Any
 
 from frccad.checks.context import Context
-from frccad.checks.geometry import model_of
-from frccad.cli.output import Answer, table
+from frccad.checks.geometry import counted, model_of
+from frccad.cli.output import Answer, note_data, note_lines, table
 from frccad.core.assembly import Assembly, Placed
 from frccad.core.features import MadePart
 from frccad.core.interfaces import Interface
@@ -49,11 +49,11 @@ def whole(design: Design, pose: At = None) -> Answer:
     known = [r["mass_kg"] for r in rows if r["mass_kg"] is not None]
     data = {
         "design": a.name, "parts": rows, "joints": joints, "configurations": a.configurations,
-        "exposed": sorted(a.exposed), "notes": a.notes, "mass_kg_known": round(sum(known), 3),
+        "exposed": sorted(a.exposed), "notes": note_data(a), "mass_kg_known": round(sum(known), 3),
         "parts_without_mass": len(rows) - len(known),
     }  # fmt: skip
     kinds = Counter(p.part.origin.value for p in parts)
-    lines = [f"{a.name}: {len(parts)} parts ({', '.join(f'{n} {k}' for k, n in kinds.items())})"]
+    lines = [f"{a.name}: {counted(len(parts), 'part')} ({', '.join(f'{n} {k}' for k, n in kinds.items())})"]
     lines += [_tree(a)]
     if joints:
         unit = {"revolute": "deg", "prismatic": "mm"}
@@ -67,10 +67,12 @@ def whole(design: Design, pose: At = None) -> Answer:
         lines.append(f"\nConfigurations: {', '.join(a.configurations)}")
     if a.exposed:
         lines.append(f"\nInterfaces to join from outside: {', '.join(sorted(a.exposed))}")
+    unknown = data["parts_without_mass"]
     lines.append(
-        f"\nKnown mass {data['mass_kg_known']:g} kg; {data['parts_without_mass']} parts have no known mass"
+        f"\nKnown mass {data['mass_kg_known']:g} kg"
+        + (f"; the mass of {counted(unknown, 'part')} is not known" if unknown else "")
     )
-    lines += [f"Note: {n}" for n in dict.fromkeys(a.notes)]
+    lines += note_lines(a)
     return Answer(data, "\n".join(lines))
 
 

@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from frccad.team.profile import TeamProfile
 
 DEFAULT_FUNCTION = "design"
+FAULTY = "defects/"  # the names of designs that are wrong on purpose, to test the checks
 
 
 class DesignError(ValueError):
@@ -102,7 +103,9 @@ def available(root: Path | None = None) -> dict[str, Path]:
     folder = (root or project_root()) / "designs"
     out = {}
     for path in sorted(folder.rglob("*.py")):
-        if path.name.startswith("_") or not re.search(r"^def design\(", path.read_text(), re.MULTILINE):
+        if path.name.startswith("_") or not re.search(
+            r"^def design\(", path.read_text("utf-8"), re.MULTILINE
+        ):
             continue
         name = path.relative_to(folder).with_suffix("")
         out[str(name.parent if name.name == DEFAULT_FUNCTION else name)] = path
@@ -157,6 +160,7 @@ def _path_of(where: str) -> Path | None:
     root = project_root()
     choices = [Path(where), root / where, root / "designs" / where, root / "designs" / f"{where}.py"]
     choices += [root / "designs" / where / f"{DEFAULT_FUNCTION}.py"]
+    choices += [root / f"{where.replace('.', '/')}.py"]  # designs.roller, as Python writes it
     for path in choices:
         if path.suffix == ".py" and path.is_file():
             return path.resolve()
@@ -168,54 +172,58 @@ def _path_of(where: str) -> Path | None:
 
 
 def _known(root: Path) -> str:
-    names = available(root) if (root / "designs").is_dir() else {}
-    return f". Designs here: {', '.join(names)}" if names else ""
+    names = [n for n in available(root) if not n.startswith(FAULTY)] if (root / "designs").is_dir() else []
+    if names:
+        return f". Designs here: {', '.join(names)}. frc-cad new <name> starts another"
+    return (
+        f". There are none in {root / 'designs'}: go to the repository, or start one with frc-cad new <name>"
+    )
 
 
 def _import_file(path: Path) -> ModuleType:
-    """Import by dotted name when the file is inside the project, so that designs can import each other."""
+    """Import by dotted name when the file is in a folder of the project, so designs can import each other.
+
+    A file that stands alone is loaded by its path, because it may be called ``random.py``.
+    """
     root = project_root(path.parent)
     parts = path.relative_to(root).with_suffix("").parts
-    if all(p.isidentifier() for p in parts):
-        if str(root) not in sys.path:
-            sys.path.insert(0, str(root))
-        _forget_other_project(parts[0], root)
+    if str(root) not in sys.path:
+        sys.path.append(str(root))  # last, so that a file here never hides a library
+    if len(parts) > 1 and all(p.isidentifier() for p in parts):
         importlib.invalidate_caches()
-        if len(parts) > 1:
-            _claim(parts[0], root)
+        _claim(parts[0], root)
         return importlib.import_module(".".join(parts))
-    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+    return _load("design_file_" + re.sub(r"\W", "_", path.stem), path)
+
+
+def _load(name: str, path: Path, folder: list[str] | None = None) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path, submodule_search_locations=folder)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
 
-def _forget_other_project(package: str, root: Path) -> None:
-    """Drop a ``designs`` package that was imported from another project's folder."""
+def _claim(package: str, root: Path) -> None:
+    """Make ``package`` mean this project's folder, and drop one that was imported from anywhere else.
+
+    Without this, a ``designs`` that is installed or in another project could hide this one: Python takes the
+    first on its path, and prefers a folder with an ``__init__.py``, wherever it is.
+    """
+    here = str(root / package)
     loaded = sys.modules.get(package)
-    if loaded is None or str(root / package) in map(str, getattr(loaded, "__path__", ())):
+    if loaded is not None and list(getattr(loaded, "__path__", ()))[:1] == [here]:
         return
     for name in [n for n in sys.modules if n == package or n.startswith(f"{package}.")]:
         del sys.modules[name]
-    sys.path.remove(str(root))
-    sys.path.insert(0, str(root))
-
-
-def _claim(package: str, root: Path) -> None:
-    """Make ``package`` mean this project's folder.
-
-    Python prefers a folder with an ``__init__.py``, wherever it is on the path, to one without. So another
-    project's ``designs`` could hide this one.
-    """
-    spec = importlib.util.find_spec(package)
-    if spec is not None and str(root / package) in (spec.submodule_search_locations or ()):
-        return
-    folder = ModuleType(package)
-    folder.__path__ = [str(root / package)]
-    sys.modules[package] = folder
+    start = root / package / "__init__.py"
+    if start.is_file():
+        _load(package, start, [here])
+    else:
+        folder = sys.modules[package] = ModuleType(package)
+        folder.__path__ = [here]
 
 
 def _import_name(name: str) -> ModuleType:
@@ -266,5 +274,5 @@ def _value(name: str, text: str, kind: Any) -> Any:
             number = inch(number)
         return int(number) if kind is int or (kind is None and re.fullmatch(r"[-+]?\d+", known)) else number
     if kind in (int, float):
-        raise DesignError(f"{name} is a number such as 400 or 16in, not {text!r}")
+        raise DesignError(f"{name} is a number: 400 is mm, and 16in is inches. {text!r} is neither")
     return text

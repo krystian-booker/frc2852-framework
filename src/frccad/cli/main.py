@@ -1,6 +1,7 @@
 """The ``frc-cad`` command.
 
     frc-cad designs                          # what can be built here
+    frc-cad new hook                         # write designs/hook.py, a small design to change
     frc-cad build roller --set width=16in    # make the geometry, and a model for the viewer
     frc-cad validate roller                  # run every check
     frc-cad render roller --view iso --view right
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import time
@@ -23,7 +25,7 @@ from typing import Annotated, Any
 
 import typer
 
-from frccad.cli.output import Answer, respond, table
+from frccad.cli.output import Answer, note_data, note_lines, plain, respond, table
 
 app = typer.Typer(
     help="Design, check and build FRC robots from code. Add --json to any command for JSON output.",
@@ -58,14 +60,22 @@ def _design(target: str, settings: Sequence[str] | None) -> Any:
 
 
 def _pose(text: str | None) -> str | dict[str, float] | None:
-    from frccad.design import DesignError
-
     if text is None or "=" not in text:
         return text
-    try:
-        return {name.strip(): float(v) for name, _, v in (p.partition("=") for p in text.split(","))}
-    except ValueError:
-        raise DesignError(f"cannot read pose {text!r}; write joint=value,joint=value") from None
+    return _numbers("--pose", text.split(","), "joint=value,joint=value, in degrees or mm")
+
+
+def _numbers(option: str, pairs: Sequence[str] | None, how: str) -> dict[str, float]:
+    """``name=number`` pairs. ``how`` says how to write them."""
+    from frccad.design import DesignError
+
+    out = {}
+    for name, _, value in (p.partition("=") for p in pairs or ()):
+        try:
+            out[name.strip()] = float(value)
+        except ValueError:
+            raise DesignError(f"cannot read {option} {name}={value}; write {option} {how}") from None
+    return out
 
 
 def _folder(out: Path | None, target: str) -> Path:
@@ -86,24 +96,58 @@ def designs(as_json: Json = False) -> None:
     def work() -> Answer:
         import inspect
 
-        from frccad.design import available, find_function
+        from frccad.design import FAULTY, available, find_function, project_root
 
         rows = []
         for name in available():
             try:
                 f = find_function(name)
-                about = (inspect.getdoc(f) or "").partition("\n")[0]
+                about = inspect.getdoc(inspect.getmodule(f)) or inspect.getdoc(f) or ""
                 rows.append(
                     {
                         "name": name,
-                        "parameters": str(inspect.signature(f)).partition(" ->")[0],
-                        "about": about,
+                        "parameters": re.sub(  # 609.5999999999999 is 609.6
+                            r"\d+\.\d{6,}",
+                            lambda m: f"{float(m[0]):.6g}",
+                            str(inspect.signature(f)).partition(" ->")[0],
+                        ),
+                        "about": " ".join(about.partition("\n\n")[0].split()),
                     }
                 )
             except Exception as problem:  # one broken design must not hide the others
                 rows.append({"name": name, "parameters": "", "about": f"DOES NOT LOAD: {problem}"})
-        text = "\n".join(f"{r['name']}{r['parameters']}\n    {r['about']}" for r in rows)
-        return Answer({"designs": rows}, text or "there is no designs/*.py with a design() function here")
+        good = [r for r in rows if not r["name"].startswith(FAULTY)]
+        faulty = [r for r in rows if r not in good]
+        lines = [f"{r['name']}{r['parameters']}\n    {r['about']}" for r in good]
+        if not good:
+            where = project_root() / "designs"
+            lines = [f"There are no designs in {where}. frc-cad new <name> starts one there."]
+        if faulty:
+            lines += ["", "Wrong on purpose, to test the checks. Do not build or copy these:"]
+            lines += [f"  {r['name']}: {r['about']}" for r in faulty]
+        return Answer({"designs": good, "wrong_on_purpose": faulty}, "\n".join(lines))
+
+    respond(as_json, work)
+
+
+@app.command()
+def new(
+    name: Annotated[str, typer.Argument(help="letters, numbers and _, such as climber_hook")],
+    as_json: Json = False,
+) -> None:
+    """Write designs/<name>.py: a small design that passes its checks, to change into your own."""
+
+    def work() -> Answer:
+        from frccad.cli.starting import start_design
+
+        path = start_design(name)
+        text = (
+            f"{path.stem}: a plate bolted on a tube. Change it into what you need, then run\n"
+            f"  frc-cad validate {path.stem}   and fix what it reports\n"
+            f"  frc-cad render {path.stem}     and look at the picture\n"
+            "docs/guides/mechanisms.md shows larger designs to copy from. The file:"
+        )
+        return Answer({"design": path.stem}, text, files=[path])
 
     respond(as_json, work)
 
@@ -131,7 +175,7 @@ def build(target: Target, settings: Settings = None, out: Out = None, as_json: J
         data = {
             "design": d.name, "parts": len(parts), "different_parts": len({p.part.key for p in parts}),
             "shapes": dict(shapes), "estimated_dimensions": guesses, "built_now": geometry.stats["built"],
-            "seconds": round(time.perf_counter() - start, 2), "notes": d.assembly.notes,
+            "seconds": round(time.perf_counter() - start, 2), "notes": note_data(d.assembly),
         }  # fmt: skip
         text = (
             f"{d.name}: {len(parts)} parts, {data['different_parts']} different, "
@@ -141,8 +185,7 @@ def build(target: Target, settings: Settings = None, out: Out = None, as_json: J
         if guesses:
             text += "\n  some sizes are estimates because no source gives them:"
             text += "".join(f"\n    {name}: {'; '.join(g)}" for name, g in guesses.items())
-        text += "".join(f"\n  note: {n}" for n in dict.fromkeys(d.assembly.notes))
-        return Answer(data, text, files=[path])
+        return Answer(data, "\n".join([text, *note_lines(d.assembly)]), files=[path])
 
     respond(as_json, work)
 
@@ -163,20 +206,24 @@ def validate(
 
     def work() -> Answer:
         from frccad.checks.findings import Severity
-        from frccad.checks.suite import exit_code, summary, to_dict, to_json
+        from frccad.checks.suite import exit_code, summary, to_dict
         from frccad.export.glb import write_glb
         from frccad.viewer.overlays import viewer_extras, zones
 
         d = _design(target, settings)
         report = d.validate(only=only or (), season=season)
+        data = {**to_dict(report), "design_notes": note_data(d.assembly)}
         folder = _folder(out, target)
         saved = folder / "validation.json"
-        saved.write_text(to_json(report) + "\n")
+        saved.write_text(json.dumps(data, indent=2, default=plain, allow_nan=False) + "\n", "utf-8")
         shown = [f for f in report.findings() if f.severity is not Severity.INFO]
         model = write_glb(
             d.assembly, folder / f"{d.name}.glb", extras=viewer_extras(shown, zones(d.assembly))
         )
-        return Answer(to_dict(report), summary(report, most=most), exit_code(report), [saved, model])
+        text = summary(report, most=most)
+        if said := note_lines(d.assembly):
+            text = "\n".join([text, "", "What the design itself says", *said])
+        return Answer(data, text, exit_code(report), [saved, model])
 
     respond(as_json, work)
 
@@ -288,6 +335,40 @@ def viewer(
     serve(made["glb"], port=port, open_browser=browser)
 
 
+@app.command()
+def simulate(
+    target: Target,
+    settings: Settings = None,
+    pose: Pose = None,
+    speed: Annotated[
+        list[str] | None, typer.Option("--speed", metavar="JOINT=RPM", help="turn a joint at this speed")
+    ] = None,
+    volts: Annotated[
+        list[str] | None, typer.Option("--volts", metavar="JOINT=VOLTS", help="drive it with its real motor")
+    ] = None,
+    mass: Annotated[
+        list[str] | None, typer.Option("--mass", metavar="PART=KG", help="a part that you weighed")
+    ] = None,
+    seconds: Annotated[
+        float | None, typer.Option("--seconds", help="run it for this long; needs MuJoCo")
+    ] = None,
+    out: Out = None,
+    as_json: Json = False,
+) -> None:
+    """A design as links, joints and motors, with files for MuJoCo and AdvantageScope. It proves nothing."""
+
+    def work() -> Answer:
+        from frccad.cli.simulating import Request, simulated
+
+        want = Request(
+            _pose(pose), _numbers("--speed", speed, "joint=rpm"), _numbers("--volts", volts, "joint=volts"),
+            _numbers("--mass", mass, "part=kg"), seconds,
+        )  # fmt: skip
+        return simulated(_design(target, settings), want, _folder(out, target) / "simulation")
+
+    respond(as_json, work)
+
+
 # Files for others --------------------------------------------------------------------------------------
 
 
@@ -397,8 +478,9 @@ def package(
         lines += [f"  NOT MADE {name}: {reason}" for name, reason in failed.items()]
         if printed:
             lines.append(f"  {printed} printed parts: frc-cad export {target} --to stl")
-        data = {"design": d.name, "packages": rows, "failed": failed, "printed_parts": printed}
-        return Answer(data, "\n".join(lines), 1 if failed else 0)
+        data = {"design": d.name, "packages": rows, "failed": failed, "printed_parts": printed,
+                "notes": note_data(d.assembly)}  # fmt: skip
+        return Answer(data, "\n".join([*lines, *note_lines(d.assembly)]), 1 if failed else 0)
 
     respond(as_json, work)
 

@@ -18,6 +18,8 @@ from typing import Any
 
 import typer
 
+from frccad.core.assembly import Assembly
+
 BAD_REQUEST = 2
 
 
@@ -76,7 +78,10 @@ def explain(problem: Exception) -> tuple[str, str]:
         and not {framework, python} & set(Path(f.filename).resolve().parents)
     ]  # fmt: skip
     own = f"{frames[-1].filename}:{frames[-1].lineno}" if frames else ""
-    known = type(problem).__module__.startswith("frccad") or isinstance(problem, FileNotFoundError)
+    last = traceback.extract_tb(problem.__traceback__)[-1:]
+    # What this framework raises is a sentence that says what to change. Anything else keeps its type.
+    ours = bool(last) and framework in Path(last[0].filename).resolve().parents
+    known = ours or type(problem).__module__.startswith("frccad") or isinstance(problem, FileNotFoundError)
     return (text if known and text else f"{type(problem).__name__}: {text}"), own
 
 
@@ -107,6 +112,16 @@ def plain(value: Any) -> Any:
     if isinstance(value, (set, frozenset)):
         return sorted(value)
     return str(value)
+
+
+def note_lines(assembly: Assembly) -> list[str]:
+    """What a design and its sub-assemblies say to the person who builds it, one line for each note."""
+    return [f"  note: {n}" for n in assembly.all_notes()]
+
+
+def note_data(assembly: Assembly) -> list[dict[str, Any]]:
+    """The same as plain data. ``said_by`` holds paths, and ``""`` is the design itself."""
+    return [{"text": n.text, "said_by": list(n.said_by)} for n in assembly.all_notes()]
 
 
 def table(rows: list[tuple[Any, ...]], heads: tuple[str, ...] = ()) -> str:
