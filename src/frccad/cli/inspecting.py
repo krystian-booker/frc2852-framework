@@ -1,0 +1,188 @@
+"""What ``frc-cad inspect`` says about a whole design, one part, or two parts."""
+
+from __future__ import annotations
+
+import difflib
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from dataclasses import fields
+from typing import Any
+
+from frccad.checks.context import Context
+from frccad.checks.geometry import model_of
+from frccad.cli.output import Answer, table
+from frccad.core.assembly import Assembly, Placed
+from frccad.core.features import MadePart
+from frccad.core.interfaces import Interface
+from frccad.core.part import LOD, Mirrored, Part
+from frccad.design import Design, DesignError
+from frccad.units import format_length
+
+At = str | Mapping[str, float] | None  # a configuration, joint values, or home
+
+
+def _round(values: Iterable[float], places: int = 3) -> list[float]:
+    return [round(float(v), places) + 0.0 for v in values]
+
+
+def part_summary(p: Placed) -> dict[str, Any]:
+    mass = p.part.mass_properties().mass
+    return {
+        "path": p.path, "description": p.part.description, "type": type(p.part).__name__,
+        "origin": p.part.origin.value, "catalog_id": p.part.catalog_id,
+        "position_mm": _round(p.frame.origin),
+        "mass_kg": None if mass.value is None else round(mass.value, 5),
+        "shape": p.part.representation(LOD.MECHANICAL).value, "moves_with": list(p.moves_with),
+        "tags": sorted(p.tags), "key": p.part.key,
+    }  # fmt: skip
+
+
+def whole(design: Design, pose: At = None) -> Answer:
+    """Every part, every joint, and what can be joined from outside."""
+    a = design.assembly
+    parts = a.parts(pose)
+    joints = {
+        name: {"kind": j.kind, "lower": j.lower, "upper": j.upper, "home": j.home, "follows": j.follows}
+        for name, j in a.joints().items()
+    }
+    rows = [part_summary(p) for p in parts]
+    known = [r["mass_kg"] for r in rows if r["mass_kg"] is not None]
+    data = {
+        "design": a.name, "parts": rows, "joints": joints, "configurations": a.configurations,
+        "exposed": sorted(a.exposed), "notes": a.notes, "mass_kg_known": round(sum(known), 3),
+        "parts_without_mass": len(rows) - len(known),
+    }  # fmt: skip
+    kinds = Counter(p.part.origin.value for p in parts)
+    lines = [f"{a.name}: {len(parts)} parts ({', '.join(f'{n} {k}' for k, n in kinds.items())})"]
+    lines += [_tree(a)]
+    if joints:
+        unit = {"revolute": "deg", "prismatic": "mm"}
+        lines.append("\nJoints")
+        lines += [
+            f"  {name}: {j['kind']}, {j['lower']:g} to {j['upper']:g} {unit.get(j['kind'], '')}, "
+            f"home {j['home']:g}" + (f", follows {j['follows']}" if j["follows"] else "")
+            for name, j in joints.items()
+        ]
+    if a.configurations:
+        lines.append(f"\nConfigurations: {', '.join(a.configurations)}")
+    if a.exposed:
+        lines.append(f"\nInterfaces to join from outside: {', '.join(sorted(a.exposed))}")
+    lines.append(
+        f"\nKnown mass {data['mass_kg_known']:g} kg; {data['parts_without_mass']} parts have no known mass"
+    )
+    lines += [f"Note: {n}" for n in dict.fromkeys(a.notes)]
+    return Answer(data, "\n".join(lines))
+
+
+def _tree(a: Assembly, indent: str = "  ") -> str:
+    """The parts, with runs of the same part in one assembly on one line."""
+    lines: list[str] = []
+    alike: dict[tuple[str, str], list[str]] = {}
+    for name, node in a.nodes.items():
+        if isinstance(node.item, Assembly):
+            lines.append(f"{indent}{name}/")
+            lines.append(_tree(node.item, indent + "  "))
+        else:
+            alike.setdefault((node.item.description, node.item.origin.value), []).append(name)
+    for (what, origin), names in alike.items():
+        shown = names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
+        lines.append(f"{indent}{shown}: {what} ({origin})")
+    return "\n".join(line for line in lines if line)
+
+
+def _find(design: Design, path: str, pose: At) -> Placed:
+    parts = design.assembly.parts(pose)
+    exact = [p for p in parts if p.path == path]
+    if exact:
+        return exact[0]
+    near = [p.path for p in parts if path in p.path]
+    if len(near) == 1:
+        return next(p for p in parts if p.path == near[0])
+    if not near:
+        last = {p.path: p.path.rpartition("/")[2] for p in parts}
+        words = set(path.lower().replace("-", "_").split("_"))
+        near = [full for full, name in last.items() if words == set(name.lower().split("_"))]
+        near = near or difflib.get_close_matches(path, list(last), n=5, cutoff=0.5)
+    hint = f"; did you mean {', '.join(near[:8])}?" if near else ". Run inspect without a part to list them"
+    raise DesignError(f"no part at {path!r} in {design.name}{hint}")
+
+
+def one_part(design: Design, path: str, pose: At = None) -> Answer:
+    """Everything about one part: parameters, interfaces and holes in robot coordinates, and its joins."""
+    p = _find(design, path, pose)
+    part = p.part.base if isinstance(p.part, Mirrored) else p.part
+    low, high = p.part.bounds()
+    interfaces = {n: _interface(p, i) for n, i in p.part.interfaces().items()}
+    joins = []
+    for prefix, join in design.assembly.all_joins():
+        ends = [f"{prefix}{ref.node.name}" for ref in (join.moving, join.fixed)]
+        if any(e == p.path or p.path.startswith(e + "/") for e in ends):
+            fit = join.fit()
+            joins.append({"join": str(join.moving) + " -> " + str(join.fixed), "contact": join.contact,
+                          "fits": fit.ok, "reason": fit.reason, "note": join.note})  # fmt: skip
+    data = {
+        **part_summary(p), "parameters": _parameters(part), "mirrored": isinstance(p.part, Mirrored),
+        "size_mm": _round(b - a for a, b in zip(low, high, strict=True)), "interfaces": interfaces,
+        "holes": _holes(part), "joins": joins, "guesses": list(getattr(part, "guesses", list)()),
+    }  # fmt: skip
+    lines = [
+        f"{p.path}: {p.part.description} ({data['origin']}, {data['shape']})",
+        f"  at {data['position_mm']} mm, size {data['size_mm']} mm"
+        + (f", {data['mass_kg']:g} kg" if data["mass_kg"] is not None else ", mass unknown"),
+        "\nParameters", *(f"  {k} = {v}" for k, v in data["parameters"].items()),
+        "\nInterfaces (robot coordinates)",
+        table([(f"  {n}", i["kind"], i["at"], "runs" if i["axial"] else "faces", i["direction"], i["detail"])
+               for n, i in interfaces.items()]),
+    ]  # fmt: skip
+    if data["holes"]:
+        lines += ["\nHoles (measured from the start end, across from the centreline)"]
+        lines += [table([tuple(h.values()) for h in data["holes"]], tuple(data["holes"][0]))]
+    if joins:
+        lines += ["\nJoins", *(f"  {j['join']} ({j['contact']}): {j['reason']}" for j in joins)]
+    lines += [f"Estimated: {g}" for g in data["guesses"]]
+    return Answer(data, "\n".join(lines))
+
+
+def _parameters(part: Part) -> dict[str, Any]:
+    out = {}
+    for f in fields(part):  # type: ignore[arg-type]
+        value = getattr(part, f.name)
+        if f.name != "holes" and value not in (None, "", (), []):
+            out[f.name] = value if isinstance(value, (int, float, str, bool)) else str(value)
+    return out
+
+
+def _interface(p: Placed, i: Interface) -> dict[str, Any]:
+    world = p.frame @ i.frame
+    text = str(i.spec)
+    return {
+        "kind": type(i.spec).__name__, "at": _round(world.origin), "direction": _round(world.z_axis),
+        "axial": i.is_axial, "detail": text[text.index("(") + 1 : -1][:110], "note": i.note,
+    }  # fmt: skip
+
+
+def _holes(part: Part) -> list[dict[str, Any]]:
+    if not isinstance(part, MadePart):
+        return []
+    return [
+        {
+            "face": h.face, "x_mm": round(h.x, 3), "y_mm": round(h.y, 3),
+            "diameter_mm": round(h.hole.diameter, 3), "for": h.hole.thread or h.hole.for_fastener or "",
+            "through": h.through, "reason": h.reason,
+        }
+        for h in part.holes
+    ]  # fmt: skip
+
+
+def between(design: Design, first: str, second: str, pose: At = None) -> Answer:
+    """The gap between the surfaces of two parts, and the offset between their origins."""
+    a, b = _find(design, first, pose), _find(design, second, pose)
+    model = model_of(Context(design.assembly))
+    for p in (a, b):
+        if not model.usable(p.part):
+            raise DesignError(f"{p.path} has no solid geometry to measure")
+    gap = round(float(model.distance(a, b)), 3)
+    offset = _round(y - x for x, y in zip(a.frame.origin, b.frame.origin, strict=True))
+    data = {"a": a.path, "b": b.path, "gap_mm": gap, "origin_offset_mm": offset, "pose": pose or "home"}
+    words = f"{format_length(gap)} apart" if gap > 0 else "touching or overlapping"
+    return Answer(data, f"{a.path} and {b.path} are {words}\n  origin to origin: {offset} mm")

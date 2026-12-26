@@ -89,7 +89,7 @@ def shape(part: Part, lod: LOD = LOD.MECHANICAL) -> Body:
     if entry in _shapes:
         stats["memory"] += 1
         return _shapes[entry]
-    path = cache_dir() / "brep" / f"{entry}.brep"
+    path = cache_dir() / "brep" / f"{entry}.bin"
     built = _read_brep(path)
     if built is None:
         built = _envelope(part) if lod is LOD.ENVELOPE else part.build(lod)
@@ -165,7 +165,7 @@ def _read_brep(path: Path) -> Body | None:
     from build123d import import_brep
 
     try:
-        loaded = cast("Body", import_brep(path))
+        loaded = cast("Body", import_brep(path, binary=True))
         return loaded if loaded.solids() else None
     except Exception:  # a damaged cache file is rebuilt, never trusted
         path.unlink(missing_ok=True)
@@ -175,7 +175,7 @@ def _read_brep(path: Path) -> Body | None:
 def _write_brep(built: Body, path: Path) -> None:
     from build123d import export_brep
 
-    _atomic_write(path, lambda f: export_brep(built, f.name))
+    _atomic_write(path, lambda f: export_brep(built, f.name, binary=True, triangulation=False))
 
 
 def _atomic_write(path: Path, write: Callable[[IO[bytes]], object]) -> None:

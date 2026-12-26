@@ -1,0 +1,118 @@
+"""How every command answers: plain text for people, or one JSON object for programs.
+
+Exit codes are the same everywhere. 0: done, or nothing wrong found. 1: the design has problems. 2: the
+request was wrong. 3: nothing wrong was found, but something could not be checked.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sys
+import traceback
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import typer
+
+BAD_REQUEST = 2
+
+
+@dataclass(slots=True)
+class Answer:
+    data: Mapping[str, Any]
+    text: str
+    code: int = 0
+    files: list[Path] = field(default_factory=list)
+
+
+def respond(as_json: bool, work: Callable[[], Answer]) -> None:
+    """Run ``work``, print its answer, and exit with its code.
+
+    While it runs, anything printed goes to stderr: by the design, by a library or by the geometry kernel.
+    So the output with ``--json`` is always one JSON object and nothing else.
+    """
+    try:
+        with _only_the_answer_on_stdout():
+            answer = work()
+    except typer.Exit:
+        raise
+    except Exception as problem:
+        message, where = explain(problem)
+        if as_json:
+            error = {"type": type(problem).__name__, "message": message, "where": where}
+            sys.stdout.write(json.dumps({"error": error}, indent=2) + "\n")
+        else:
+            sys.stderr.write(f"{message}\n" + (f"  at {where}\n" if where else ""))
+        raise typer.Exit(BAD_REQUEST) from None
+    if as_json:
+        data = {**answer.data, "exit_code": answer.code}
+        if answer.files:
+            data["files"] = [str(f) for f in answer.files]
+        sys.stdout.write(json.dumps(data, indent=2, default=plain, allow_nan=False) + "\n")
+    else:
+        lines = [answer.text.rstrip(), *(f"  {f}" for f in answer.files)]
+        sys.stdout.write("\n".join(line for line in lines if line) + "\n")
+    raise typer.Exit(answer.code)
+
+
+def explain(problem: Exception) -> tuple[str, str]:
+    """(message, file and line in the user's own code). Set FRCCAD_TRACEBACK=1 for the whole story."""
+    if os.environ.get("FRCCAD_TRACEBACK"):
+        traceback.print_exception(problem, file=sys.stderr)
+    text = str(problem.args[0]) if isinstance(problem, KeyError) and problem.args else str(problem)
+    if fix := getattr(problem, "fix", ""):
+        text += f"\n  Fix: {fix}"
+    framework = Path(__file__).resolve().parent.parent
+    if isinstance(problem, SyntaxError) and problem.filename:  # the traceback ends in Python's importer
+        return f"{type(problem).__name__}: {problem.msg}", f"{problem.filename}:{problem.lineno}"
+    python = Path(os.__file__).resolve().parent
+    frames = [
+        f for f in traceback.extract_tb(problem.__traceback__)
+        if "site-packages" not in f.filename and not f.filename.startswith("<")
+        and not {framework, python} & set(Path(f.filename).resolve().parents)
+    ]  # fmt: skip
+    own = f"{frames[-1].filename}:{frames[-1].lineno}" if frames else ""
+    known = type(problem).__module__.startswith("frccad") or isinstance(problem, FileNotFoundError)
+    return (text if known and text else f"{type(problem).__name__}: {text}"), own
+
+
+@contextlib.contextmanager
+def _only_the_answer_on_stdout() -> Iterator[None]:
+    """Send stdout to stderr, including what C++ code prints without asking Python."""
+    sys.stdout.flush()
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            kept = os.dup(1)
+        except OSError:  # there is no real stdout, as in some test runners
+            yield
+            return
+        try:
+            os.dup2(2, 1)
+            yield
+        finally:
+            os.dup2(kept, 1)
+            os.close(kept)
+
+
+def plain(value: Any) -> Any:
+    """JSON for the values this framework uses."""
+    if hasattr(value, "to_dict"):
+        return value.to_dict()
+    if hasattr(value, "item"):  # a NumPy number
+        return value.item()
+    if isinstance(value, (set, frozenset)):
+        return sorted(value)
+    return str(value)
+
+
+def table(rows: list[tuple[Any, ...]], heads: tuple[str, ...] = ()) -> str:
+    """Columns wide enough for their content."""
+    if not rows:
+        return ""
+    text = [tuple(str(c) for c in row) for row in ([heads] if heads else []) + rows]
+    widths = [max(len(row[i]) for row in text) for i in range(len(text[0]))]
+    return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, widths, strict=True)).rstrip() for row in text)

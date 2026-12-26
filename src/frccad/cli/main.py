@@ -1,0 +1,628 @@
+"""The ``frc-cad`` command.
+
+    frc-cad designs                          # what can be built here
+    frc-cad build roller --set width=16in    # make the geometry, and a model for the viewer
+    frc-cad validate roller                  # run every check
+    frc-cad render roller --view iso --view right
+    frc-cad inspect roller rail_left         # one part: sizes, interfaces, holes, joins
+
+Every command takes ``--json``. ``docs/guides/command-line.md`` explains them all.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+import time
+from collections import Counter
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+
+from frccad.cli.output import Answer, respond, table
+
+app = typer.Typer(
+    help="Design, check and build FRC robots from code. Add --json to any command for JSON output.",
+    no_args_is_help=True, pretty_exceptions_enable=False, add_completion=False,
+)  # fmt: skip
+components = typer.Typer(help="Search the parts catalog, and fetch maker CAD.", no_args_is_help=True)
+app.add_typer(components, name="components")
+
+Target = Annotated[
+    str, typer.Argument(help="a design: its name, file.py, file.py:function or module:function")
+]
+Json = Annotated[bool, typer.Option("--json", help="print one JSON object")]
+Settings = Annotated[
+    list[str] | None,
+    typer.Option("--set", metavar="NAME=VALUE", help="a design parameter, such as width=16in"),
+]
+Out = Annotated[Path | None, typer.Option("--out", help="folder for the files; default out/<design>")]
+Pose = Annotated[str | None, typer.Option("--pose", help="a configuration, or joint=value,joint=value")]
+Year = Annotated[int | None, typer.Option("--season", help="judge by this season's rules, such as 2026")]
+
+
+# Reading the request -------------------------------------------------------------------------------------
+
+
+def _design(target: str, settings: Sequence[str] | None) -> Any:
+    from frccad.design import DesignError, load_design
+
+    pairs = [s.partition("=") for s in settings or ()]
+    if wrong := [name for name, equals, _ in pairs if not equals]:
+        raise DesignError(f"write --set {wrong[0]}=value")
+    return load_design(target, {name: value for name, _, value in pairs})
+
+
+def _pose(text: str | None) -> str | dict[str, float] | None:
+    from frccad.design import DesignError
+
+    if text is None or "=" not in text:
+        return text
+    try:
+        return {name.strip(): float(v) for name, _, v in (p.partition("=") for p in text.split(","))}
+    except ValueError:
+        raise DesignError(f"cannot read pose {text!r}; write joint=value,joint=value") from None
+
+
+def _folder(out: Path | None, target: str) -> Path:
+    from frccad.design import output_folder
+
+    folder = out or output_folder(target)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+# Designs ------------------------------------------------------------------------------------------------
+
+
+@app.command()
+def designs(as_json: Json = False) -> None:
+    """List the designs in the designs folder, with their parameters."""
+
+    def work() -> Answer:
+        import inspect
+
+        from frccad.design import available, find_function
+
+        rows = []
+        for name in available():
+            try:
+                f = find_function(name)
+                about = (inspect.getdoc(f) or "").partition("\n")[0]
+                rows.append(
+                    {
+                        "name": name,
+                        "parameters": str(inspect.signature(f)).partition(" ->")[0],
+                        "about": about,
+                    }
+                )
+            except Exception as problem:  # one broken design must not hide the others
+                rows.append({"name": name, "parameters": "", "about": f"DOES NOT LOAD: {problem}"})
+        text = "\n".join(f"{r['name']}{r['parameters']}\n    {r['about']}" for r in rows)
+        return Answer({"designs": rows}, text or "there is no designs/*.py with a design() function here")
+
+    respond(as_json, work)
+
+
+@app.command()
+def build(target: Target, settings: Settings = None, out: Out = None, as_json: Json = False) -> None:
+    """Make every part's geometry and a model for the viewer. Only parts that changed are made again."""
+
+    def work() -> Answer:
+        from frccad.core import geometry
+        from frccad.core.part import LOD
+        from frccad.export.glb import write_glb
+        from frccad.viewer.overlays import viewer_extras, zones
+
+        start = time.perf_counter()
+        d = _design(target, settings)
+        parts = d.assembly.parts()
+        path = write_glb(
+            d.assembly,
+            _folder(out, target) / f"{d.name}.glb",
+            extras=viewer_extras(overlays=zones(d.assembly)),
+        )
+        shapes = Counter(p.part.representation(LOD.MECHANICAL).value for p in parts)
+        guesses = {p.part.description: g for p in parts if (g := list(getattr(p.part, "guesses", list)()))}
+        data = {
+            "design": d.name, "parts": len(parts), "different_parts": len({p.part.key for p in parts}),
+            "shapes": dict(shapes), "estimated_dimensions": guesses, "built_now": geometry.stats["built"],
+            "seconds": round(time.perf_counter() - start, 2), "notes": d.assembly.notes,
+        }  # fmt: skip
+        text = (
+            f"{d.name}: {len(parts)} parts, {data['different_parts']} different, "
+            f"{data['built_now']} made now, {data['seconds']} s\n"
+            f"  shapes: {', '.join(f'{n} {k}' for k, n in shapes.items())}"
+        )
+        if guesses:
+            text += "\n  some sizes are estimates because no source gives them:"
+            text += "".join(f"\n    {name}: {'; '.join(g)}" for name, g in guesses.items())
+        text += "".join(f"\n  note: {n}" for n in dict.fromkeys(d.assembly.notes))
+        return Answer(data, text, files=[path])
+
+    respond(as_json, work)
+
+
+@app.command()
+def validate(
+    target: Target,
+    settings: Settings = None,
+    only: Annotated[
+        list[str] | None, typer.Option("--only", help="a check id or category; repeatable")
+    ] = None,
+    season: Year = None,
+    most: Annotated[int, typer.Option("--most", help="how many kinds of finding to print")] = 25,
+    out: Out = None,
+    as_json: Json = False,
+) -> None:
+    """Run every check. Exit code 0: clear, 1: problems, 2: bad request, 3: something was not checked."""
+
+    def work() -> Answer:
+        from frccad.checks.findings import Severity
+        from frccad.checks.suite import exit_code, summary, to_dict, to_json
+        from frccad.export.glb import write_glb
+        from frccad.viewer.overlays import viewer_extras, zones
+
+        d = _design(target, settings)
+        report = d.validate(only=only or (), season=season)
+        folder = _folder(out, target)
+        saved = folder / "validation.json"
+        saved.write_text(to_json(report) + "\n")
+        shown = [f for f in report.findings() if f.severity is not Severity.INFO]
+        model = write_glb(
+            d.assembly, folder / f"{d.name}.glb", extras=viewer_extras(shown, zones(d.assembly))
+        )
+        return Answer(to_dict(report), summary(report, most=most), exit_code(report), [saved, model])
+
+    respond(as_json, work)
+
+
+@app.command()
+def render(
+    target: Target,
+    settings: Settings = None,
+    view: Annotated[
+        list[str] | None, typer.Option("--view", help="iso, iso_back, front, back, left, right, top, bottom")
+    ] = None,
+    pose: Pose = None,
+    section: Annotated[str | None, typer.Option("--section", help="cut open, such as y=25 or x")] = None,
+    isolate: Annotated[list[str] | None, typer.Option("--isolate", help="show only these parts")] = None,
+    hide: Annotated[list[str] | None, typer.Option("--hide", help="leave these parts out")] = None,
+    explode: Annotated[float, typer.Option("--explode", help="0 is assembled, 1 is far apart")] = 0.0,
+    travel: Annotated[str | None, typer.Option("--travel", help="show this joint through its range")] = None,
+    problems: Annotated[int, typer.Option("--problems", help="close-ups of the N worst findings")] = 0,
+    maker_cad: Annotated[bool, typer.Option("--maker-cad", help="use downloaded maker CAD")] = False,
+    out: Out = None,
+    as_json: Json = False,
+) -> None:
+    """Write pictures without opening a window: one sheet of views, or --view for separate files."""
+
+    def work() -> Answer:
+        from frccad.checks.findings import Severity
+        from frccad.checks.suite import ranked
+        from frccad.core.part import LOD
+        from frccad.viewer import headless
+
+        d = _design(target, settings)
+        folder = _folder(out, target)
+        look: Any = {"pose": _pose(pose), "section": section, "explode": explode}
+        if isolate:
+            look["isolate"] = isolate
+        if hide:
+            look["hide"] = hide
+        if maker_cad:
+            look["lod"] = LOD.DETAILED
+        files = []
+        if travel:
+            files.append(
+                headless.travel(d.assembly, travel, folder / f"travel-{travel.replace('/', '-')}.png", **look)
+            )
+        if problems:
+            found = [f for f in ranked(d.validate()) if f.severity is not Severity.INFO and f.parts]
+            for n, f in enumerate(found[:problems], 1):
+                files.append(headless.close_up(d.assembly, f, folder / f"problem-{n}-{f.check}.png"))
+        if view:
+            files += headless.render(d.assembly, view, folder, **look)
+        elif not files:
+            files.append(headless.contact_sheet(d.assembly, folder / f"{d.name}.png", **look))
+        return Answer(
+            {"design": d.name}, f"{d.name}: {len(files)} pictures" if len(files) > 1 else d.name, files=files
+        )
+
+    respond(as_json, work)
+
+
+@app.command()
+def inspect(
+    target: Target,
+    part: Annotated[str | None, typer.Argument(help="a part's path, or enough of it")] = None,
+    to: Annotated[str | None, typer.Option("--to", help="measure the gap to this part")] = None,
+    settings: Settings = None,
+    pose: Pose = None,
+    as_json: Json = False,
+) -> None:
+    """The parts tree; or one part's sizes, interfaces, holes and joins; or the gap between two parts."""
+
+    def work() -> Answer:
+        from frccad.cli.inspecting import between, one_part, whole
+
+        d, at = _design(target, settings), _pose(pose)
+        if part is None:
+            return whole(d, at)
+        return one_part(d, part, at) if to is None else between(d, part, to, at)
+
+    respond(as_json, work)
+
+
+@app.command()
+def viewer(
+    target: Target,
+    settings: Settings = None,
+    port: Annotated[int, typer.Option("--port")] = 2852,
+    browser: Annotated[bool, typer.Option("--browser/--no-browser", help="open a browser window")] = True,
+    check: Annotated[bool, typer.Option("--check/--no-check", help="show the findings in the model")] = True,
+) -> None:
+    """Open the design in a browser. The page follows the files: save a change and it updates."""
+    from frccad.cli.watching import watch
+    from frccad.viewer.server import serve
+
+    command = [sys.executable, "-m", "frccad.cli.main", "validate" if check else "build", target]
+    command += [f"--set={s}" for s in settings or ()]
+    made: dict[str, Path] = {}
+
+    def work() -> Answer:
+        d = _design(target, settings)
+        made["glb"] = _folder(None, target) / f"{d.name}.glb"
+        return Answer({}, f"{d.name}: preparing the model")
+
+    try:
+        respond(False, work)
+    except typer.Exit as done:
+        if done.exit_code:
+            raise
+    watch(target, command)
+    serve(made["glb"], port=port, open_browser=browser)
+
+
+# Files for others --------------------------------------------------------------------------------------
+
+
+@app.command()
+def export(
+    target: Target,
+    to: Annotated[str, typer.Option("--to", help="any of step, glb, parts, stl, 3mf, dxf")] = "step",
+    settings: Settings = None,
+    pose: Pose = None,
+    maker_cad: Annotated[bool, typer.Option("--maker-cad", help="use downloaded maker CAD")] = False,
+    out: Out = None,
+    as_json: Json = False,
+) -> None:
+    """Write CAD files. ``step`` is the whole assembly; ``parts`` is one STEP for each part you make."""
+
+    def work() -> Answer:
+        from frccad.core.part import LOD
+        from frccad.design import DesignError
+        from frccad.export.glb import write_glb
+        from frccad.export.reports import write_part_files
+        from frccad.export.step import write_step
+
+        wanted = {w.strip().lower() for w in to.split(",") if w.strip()}
+        if wrong := wanted - {"step", "glb", "parts", "stl", "3mf", "dxf"}:
+            raise DesignError(f"no format {', '.join(sorted(wrong))}; use step, glb, parts, stl, 3mf or dxf")
+        d = _design(target, settings)
+        folder, lod = _folder(out, target), LOD.DETAILED if maker_cad else LOD.MECHANICAL
+        files, notes = [], []
+        if "step" in wanted:
+            done = write_step(d.assembly, folder / f"{d.name}.step", pose=_pose(pose), lod=lod)
+            files.append(done.path)
+            notes += [*done.lost, *done.notes]
+        if "glb" in wanted:
+            files.append(write_glb(d.assembly, folder / f"{d.name}.glb", lod=lod))
+        if per_part := {"parts": "step"}.keys() & wanted | wanted & {"stl", "3mf", "dxf"}:
+            formats = {"step" if w == "parts" else w for w in per_part}
+            for done in write_part_files(d.assembly, folder / "parts", formats=formats):
+                files.append(done.path)
+                notes += done.notes
+        notes = list(dict.fromkeys(notes))
+        return Answer(
+            {"design": d.name, "notes": notes},
+            "\n".join([d.name, *(f"  note: {n}" for n in notes)]),
+            files=files,
+        )
+
+    respond(as_json, work)
+
+
+@app.command()
+def bom(
+    target: Target,
+    settings: Settings = None,
+    robots: Annotated[int, typer.Option("--robots", help="how many to build")] = 1,
+    out: Out = None,
+    as_json: Json = False,
+) -> None:
+    """Parts, cut, print and hardware lists, and what to buy after looking at the inventory."""
+
+    def work() -> Answer:
+        from frccad.export.bom import build_bom
+        from frccad.export.reports import procurement_report, write_reports
+
+        d = _design(target, settings)
+        report = procurement_report(d.assembly, robots=robots)
+        files = write_reports(d.assembly, _folder(out, target) / "lists", robots=robots)
+        data = {"bom": build_bom(d.assembly).to_dict(), "procurement": report.to_dict()}
+        return Answer(data, report.to_text(), files=files)
+
+    respond(as_json, work)
+
+
+@app.command()
+def package(
+    target: Target,
+    settings: Settings = None,
+    url: Annotated[
+        str, typer.Option("--url", help="where the folder will be reachable, for the QR codes")
+    ] = "",
+    pictures: Annotated[bool, typer.Option("--pictures/--no-pictures")] = True,
+    out: Out = None,
+    as_json: Json = False,
+) -> None:
+    """Student build packages: job cards, drill guides, 1:1 templates and drawings for every made part."""
+
+    def work() -> Answer:
+        from frccad.fab import part_packages
+
+        d = _design(target, settings)
+        folder = _folder(out, target) / "shop"
+        made = part_packages(d.assembly, folder, base_url=url, pictures=pictures)
+        rows = [
+            {"folder": str(p.folder), "job_card": str(p.index), "revision": p.revision, "rebuilt": p.rebuilt,
+             "files": p.files, "notes": p.notes} for p in made
+        ]  # fmt: skip
+        lines = [f"{d.name}: {len(made)} made parts, {sum(p.rebuilt for p in made)} packages written now"]
+        for p in made:
+            lines.append(
+                f"  {p.index}  revision {p.revision}" + (f"  ({len(p.notes)} notes)" if p.notes else "")
+            )
+        return Answer({"design": d.name, "packages": rows}, "\n".join(lines))
+
+    respond(as_json, work)
+
+
+# The framework itself --------------------------------------------------------------------------------------
+
+
+@app.command("test", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+def run_tests(context: typer.Context, as_json: Json = False) -> None:
+    """Run the automated tests in parallel. Anything extra is passed on to pytest."""
+
+    def work() -> Answer:
+        from frccad.design import project_root
+
+        fast = ["-n", "auto", "--maxprocesses=6"] if importlib.util.find_spec("xdist") else []
+        command = [sys.executable, "-m", "pytest", *fast, *context.args]
+        done = subprocess.run(command, cwd=project_root(), capture_output=as_json, text=True, check=False)
+        text = (done.stdout or "").strip().splitlines()
+        failed = [line for line in text if line.startswith(("FAILED", "ERROR"))]
+        code = min(done.returncode, 1) if done.returncode in (0, 1) else 2
+        return Answer(
+            {"passed": done.returncode == 0, "summary": text[-1:] or [""], "failed": failed}, "", code
+        )
+
+    respond(as_json, work)
+
+
+@app.command()
+def benchmark(
+    save: Annotated[bool, typer.Option("--save", help="keep these times to compare with later")] = False,
+    as_json: Json = False,
+) -> None:
+    """Time the work that matters, and compare with the saved times from the same computer."""
+
+    def work() -> Answer:
+        from frccad.cli.benchmarks import run
+
+        return run(save=save)
+
+    respond(as_json, work)
+
+
+@app.command()
+def doctor(as_json: Json = False) -> None:
+    """Check this computer, and list what the team profile still only assumes."""
+
+    def work() -> Answer:
+        import platform
+        from importlib.metadata import version
+
+        from frccad.catalog.assets import AssetState, check_assets
+        from frccad.catalog.registry import catalog
+        from frccad.design import project_root
+        from frccad.rules.package import available_seasons
+        from frccad.team.profile import load_profile
+        from frccad.viewer.browser import BrowserNotFoundError, find_browser
+
+        try:
+            chrome, trouble = str(find_browser()), []
+        except BrowserNotFoundError as problem:
+            chrome, trouble = "", [str(problem)]
+        states = Counter(a.state for a in check_assets())
+        here = sum(states[s] for s in (AssetState.OK, AssetState.UNVERIFIED))
+        data = {
+            "python": platform.python_version(), "system": f"{platform.system()} {platform.machine()}",
+            "build123d": version("build123d"), "project": str(project_root()), "browser": chrome,
+            "components": len(catalog()), "maker_cad_here": here, "maker_cad_offered": sum(states.values()),
+            "seasons": available_seasons(), "profile_assumptions": load_profile().assumptions(),
+            "problems": trouble,
+        }  # fmt: skip
+        rows = [
+            (f"  {k.replace('_', ' ')}", v)
+            for k, v in data.items()
+            if not isinstance(v, list) or k == "seasons"
+        ]
+        lines = [table(rows), *(f"PROBLEM: {t}" for t in trouble)]
+        lines += ["", "The team profile assumes these. Measure or confirm them in team/profile.yaml:"]
+        lines += [f"  {a}" for a in data["profile_assumptions"]]
+        return Answer(data, "\n".join(lines), 1 if trouble else 0)
+
+    respond(as_json, work)
+
+
+# Components --------------------------------------------------------------------------------------------
+
+
+@components.command("search")
+def search_components(
+    words: Annotated[list[str] | None, typer.Argument(help="all of these must appear")] = None,
+    category: Annotated[str | None, typer.Option("--category")] = None,
+    maker: Annotated[str | None, typer.Option("--maker")] = None,
+    as_json: Json = False,
+) -> None:
+    """Find parts by name, part number, maker or notes. Without words, list the categories."""
+
+    def work() -> Answer:
+        from frccad.catalog.registry import catalog, search
+        from frccad.design import DesignError
+
+        kinds = Counter(c.category for c in catalog().values())
+        if category and category not in kinds:
+            raise DesignError(f"no category {category!r}; use one of: {', '.join(sorted(kinds))}")
+        if not words and not category and not maker:
+            return Answer({"categories": dict(sorted(kinds.items()))}, table(sorted(kinds.items())))
+        found = search(" ".join(words or ()), category=category, manufacturer=maker)
+        rows = [
+            {"id": c.id, "name": c.name, "category": c.category, "maker": c.record.manufacturer,
+             "options": len(c.record.options), "data": c.weakest_status().value} for c in found
+        ]  # fmt: skip
+        text = table(
+            [
+                (r["id"], r["name"][:60], f"{r['options']} sizes" if r["options"] else "", r["data"])
+                for r in rows
+            ]
+        )
+        return Answer({"components": rows}, text or "nothing matches all of those words")
+
+    respond(as_json, work)
+
+
+@components.command("show")
+def show_component(id: Annotated[str, typer.Argument()], as_json: Json = False) -> None:
+    """Everything the catalog knows about one part, with the source of each number."""
+
+    def work() -> Answer:
+        from frccad.catalog.registry import component
+
+        c = component(id)
+        r = c.record
+        data = json.loads(r.model_dump_json(exclude_none=True))
+        lines = [f"{c.id}: {c.name} ({r.manufacturer}, {c.category})"]
+        lines += [f"  order number {r.part_number}"] if r.part_number else []
+        values = [
+            (f"  {n}", v.value, v.unit, v.status.value, v.source or "", (v.note or "")[:90])
+            for n, v in r.values.items()
+        ]
+        lines += ["\nValues", table(values)] if values else []
+        for i in r.interfaces:
+            inside = "; ".join(f"{n} {v.value} {v.unit}" for n, v in i.values.items())
+            lines.append(f"\nInterface {i.name} ({i.kind}): {inside}")
+        if r.options:
+            lines.append(
+                f"\n{len(r.options)} sizes" + ("" if r.options_complete is not False else ", not all of them")
+            )
+            lines += [
+                "  " + ", ".join(f"{k}={_short(v)}" for k, v in o.items() if not k.endswith("_url"))
+                for o in r.options
+            ]
+        lines += [f"\nNot known: {', '.join(r.unknown)}"] if r.unknown else []
+        lines += [f"\n{r.notes}"] if r.notes else []
+        lines += ["\nSources", *(f"  {k}: {s.url}" for k, s in r.sources.items())]
+        return Answer(data, "\n".join(lines))
+
+    respond(as_json, work)
+
+
+def _short(value: Any) -> str:
+    return (
+        f"{value['value']} {value.get('unit', '')}".strip()
+        if isinstance(value, dict) and "value" in value
+        else str(value)
+    )
+
+
+@components.command("verify")
+def verify_components(
+    ids: Annotated[list[str] | None, typer.Argument(help="only these")] = None, as_json: Json = False
+) -> None:
+    """Check the catalog's data and the downloaded CAD files. Lists numbers no maker has confirmed."""
+
+    def work() -> Answer:
+        from frccad.catalog.assets import AssetState, check_assets
+        from frccad.catalog.registry import catalog, component, unverified
+
+        chosen = [component(i) for i in ids] if ids else list(catalog().values())
+        soft = [{"component": c, "value": v, "status": s.value} for c, v, s in unverified(chosen)]
+        assets = check_assets([c.id for c in chosen] if ids else None)
+        bad = [a for a in assets if a.state in (AssetState.DAMAGED, AssetState.LOST, AssetState.CHANGED)]
+        states = Counter(a.state.value for a in assets)
+        data = {"components": len(chosen), "not_from_the_maker": soft, "cad_files": dict(states),
+                "cad_problems": [a.message for a in bad]}  # fmt: skip
+        lines = [
+            f"{len(chosen)} components read without errors",
+            f"CAD files: {', '.join(f'{n} {k}' for k, n in states.items())}",
+        ]
+        lines += [f"  PROBLEM {a.message}" for a in bad]
+        lines.append(
+            f"{len(soft)} values do not come from the maker"
+            + (":" if ids else "; name components to list them")
+        )
+        if ids:
+            lines.append(table([(f"  {s['component']}", s["value"], s["status"]) for s in soft]))
+        return Answer(data, "\n".join(lines), 1 if bad else 0)
+
+    respond(as_json, work)
+
+
+@components.command("download")
+def download_components(
+    ids: Annotated[list[str] | None, typer.Argument(help="component ids")] = None,
+    design: Annotated[str | None, typer.Option("--design", help="everything this design uses")] = None,
+    file: Annotated[Path | None, typer.Option("--file", help="use a file you downloaded yourself")] = None,
+    as_json: Json = False,
+) -> None:
+    """Fetch maker CAD from the maker's own site into vendor_cad/, which Git ignores."""
+
+    def work() -> Answer:
+        from frccad.catalog.download import cad_sources, download_all, use_file
+        from frccad.design import DesignError
+
+        wanted = list(ids or ())
+        if file is not None:
+            if len(wanted) != 1:
+                raise DesignError("--file needs exactly one component id")
+            kept = use_file(wanted[0], file)
+            return Answer({"fetched": wanted}, f"{wanted[0]}: kept", files=[kept.path])
+        if design is not None:
+            used = {p.part.catalog_id for p in _design(design, None).assembly.parts() if p.part.catalog_id}
+            wanted += sorted(i for i in used if cad_sources(i))
+        if not wanted:
+            raise DesignError("name the components, or give --design")
+        fetched, problems = download_all(dict.fromkeys(wanted))
+        lines = [*(f"{i}: ready" for i in fetched), *(f"{i}: {why}" for i, why in problems.items())]
+        return Answer({"fetched": fetched, "problems": problems}, "\n".join(lines), 1 if problems else 0)
+
+    respond(as_json, work)
+
+
+def main() -> None:
+    from frccad.rules.__main__ import app as rules
+
+    app.add_typer(rules, name="rules")
+    app()
+
+
+if __name__ == "__main__":
+    main()

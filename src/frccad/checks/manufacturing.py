@@ -344,6 +344,23 @@ def check_process(ctx: Context) -> Iterator[Finding]:
 
 
 @check(
+    "manufacturing.part-names", "Different parts have different names in the shop", Method.EXACT,
+    limits=["Compares names only; it cannot tell whether a name is a good one."],
+)  # fmt: skip
+def check_part_names(ctx: Context) -> Iterator[Finding]:
+    named: dict[str, list[str]] = {}
+    for path, part, _ in ctx.examine(_made(ctx)):
+        named.setdefault((part.part_id or part.description).casefold(), []).append(path)
+    for name, paths in named.items():
+        if len(paths) > 1:
+            yield error(
+                f"{len(paths)} different parts are all called {name!r}, so one could be made in place of "
+                "another", *paths,
+                fix="give each its own name or part_id; the shop packages need that too",
+            )  # fmt: skip
+
+
+@check(
     "manufacturing.stock", "The raw material is on the team's rack", Method.EXACT,
     assumes=["A part may use a full stock length; the saw kerf and end trim are not subtracted."],
     limits=["Does not count how much stock is left.", "Plate length is limited by manufacturing.plate-size."],

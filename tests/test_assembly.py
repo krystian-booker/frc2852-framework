@@ -235,7 +235,9 @@ def test_damaged_cache_file_is_rebuilt(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("FRCCAD_CACHE", str(tmp_path))
     geometry.forget()
     Block().shape()
-    for f in tmp_path.rglob("*.brep"):
+    found = list(tmp_path.rglob("brep/*.bin"))
+    assert found, "the cache wrote no shape to damage"
+    for f in found:
         f.write_bytes(b"garbage")
     geometry.forget()
     assert Block().shape().volume == pytest.approx(50_000)

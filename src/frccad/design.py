@@ -1,0 +1,254 @@
+"""A design file: one Python function that returns an assembly, and what the checks need to know about it.
+
+``designs/roller.py``::
+
+    from frccad.core.assembly import Assembly
+    from frccad.design import Design
+
+    def design(width: float = 400.0) -> Design:
+        a = Assembly("roller")
+        ...
+        return Design(a, season=2026, circuits=[...])
+
+A function may also return the bare :class:`Assembly`. Every ``frc-cad`` command takes the same target:
+``roller``, ``designs/roller.py``, ``designs/roller.py:other_function`` or ``package.module:function``.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib
+import importlib.util
+import inspect
+import re
+import sys
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING, Any, get_type_hints
+
+from frccad.core.assembly import Assembly
+from frccad.units import inch
+
+if TYPE_CHECKING:
+    from frccad.checks.findings import Report
+    from frccad.core.contracts import Contract
+    from frccad.rules.robot import Circuit
+    from frccad.team.profile import TeamProfile
+
+DEFAULT_FUNCTION = "design"
+
+
+class DesignError(ValueError):
+    """The design file, its function or a parameter is wrong. The message says what to change."""
+
+
+@dataclass(slots=True)
+class Design:
+    """An assembly with the facts that a solid model cannot show.
+
+    ``season`` picks the rules to judge it by. ``circuits`` is the wiring. ``contract`` is a subsystem
+    contract file, and ``subsystem`` names this design in it when it is not the whole robot. ``confirmed``
+    maps a rule number to who checked it by hand and when. ``poses`` adds named joint values to look at.
+    """
+
+    assembly: Assembly
+    season: int | None = None
+    circuits: Sequence[Circuit] | None = None
+    contract: Contract | str | Path | None = None
+    subsystem: str | None = None
+    confirmed: Mapping[str, str] | None = None
+    motor_limit: int | None = None
+    poses: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
+
+    @property
+    def name(self) -> str:
+        return self.assembly.name
+
+    def validate(
+        self, *, only: Iterable[str] = (), season: int | None = None, team: TeamProfile | None = None
+    ) -> Report:
+        """Run the checks with everything this design declares. ``season`` replaces the design's own."""
+        from frccad.checks.suite import validate
+        from frccad.rules import load_season
+
+        year = self.season if season is None else season
+        return validate(
+            self.assembly, team, None if year is None else load_season(year), self.poses, only=only,
+            contract=self.contract, subsystem=self.subsystem, circuits=self.circuits,
+            motor_limit=self.motor_limit, confirmed=self.confirmed,
+        )  # fmt: skip
+
+
+def load_design(target: str, settings: Mapping[str, str] | None = None) -> Design:
+    """Import the target, call its function with ``settings``, and return the design.
+
+    Setting values are text, as typed on a command line: ``400``, ``16in``, ``true``, ``L2``.
+    """
+    function = find_function(target)
+    made = function(**arguments(function, settings or {}))
+    if isinstance(made, Assembly):
+        made = Design(made)
+    if not isinstance(made, Design):
+        raise DesignError(f"{target} returned {type(made).__name__}; return an Assembly or a Design")
+    if not made.assembly.nodes:
+        raise DesignError(f"{target} returned an assembly with nothing in it")
+    return made
+
+
+def available(root: Path | None = None) -> dict[str, Path]:
+    """Every design in the ``designs`` folder, by the short name the commands accept."""
+    folder = (root or project_root()) / "designs"
+    out = {}
+    for path in sorted(folder.rglob("*.py")):
+        if path.name.startswith("_") or not re.search(r"^def design\(", path.read_text(), re.MULTILINE):
+            continue
+        name = path.relative_to(folder).with_suffix("")
+        out[str(name.parent if name.name == DEFAULT_FUNCTION else name)] = path
+    return out
+
+
+def project_root(start: Path | None = None) -> Path:
+    """The nearest folder, here or above, that holds ``designs`` or ``team``."""
+    here = (start or Path.cwd()).resolve()
+    return next((f for f in (here, *here.parents) if (f / "designs").is_dir() or (f / "team").is_dir()), here)
+
+
+def output_folder(target: str) -> Path:
+    """``out/<design>`` in the project. Named after the target, so that two designs never share a folder."""
+    where, _, function = target.partition(":")
+    path = _path_of(where)
+    name = where
+    if path is not None:
+        home = project_root() / "designs"
+        name = str(path.relative_to(home) if path.is_relative_to(home) else path.name).removesuffix(".py")
+        name = name.removesuffix(f"/{DEFAULT_FUNCTION}")
+    if function and function != DEFAULT_FUNCTION:
+        name += f"-{function}"
+    return project_root() / "out" / re.sub(r"[^\w.-]+", "-", name)
+
+
+def source_folder(target: str) -> Path | None:
+    """The folder whose files a design is written in, for watching. None for an installed module."""
+    path = _path_of(target.partition(":")[0])
+    return path.parent if path else None
+
+
+def find_function(target: str) -> Callable[..., Any]:
+    where, _, name = target.partition(":")
+    path = _path_of(where)
+    module = _import_file(path) if path else _import_name(where)
+    name = name or DEFAULT_FUNCTION
+    found = getattr(module, name, None)
+    if not callable(found):
+        own = [
+            n for n, f in vars(module).items()
+            if inspect.isfunction(f) and f.__module__ == module.__name__ and not n.startswith("_")
+        ]  # fmt: skip
+        raise DesignError(
+            f"{where} has no function {name!r}; it has: {', '.join(own) or 'none'}. Write {where}:function, "
+            f"or name the function {DEFAULT_FUNCTION}"
+        )
+    return found
+
+
+def _path_of(where: str) -> Path | None:
+    root = project_root()
+    choices = [Path(where), root / where, root / "designs" / where, root / "designs" / f"{where}.py"]
+    choices += [root / "designs" / where / f"{DEFAULT_FUNCTION}.py"]
+    for path in choices:
+        if path.suffix == ".py" and path.is_file():
+            return path.resolve()
+        if path.is_dir() and (path / f"{DEFAULT_FUNCTION}.py").is_file():
+            return (path / f"{DEFAULT_FUNCTION}.py").resolve()
+    if where.endswith(".py") or "/" in where:
+        raise DesignError(f"there is no file {where}{_known(root)}")
+    return None
+
+
+def _known(root: Path) -> str:
+    names = available(root) if (root / "designs").is_dir() else {}
+    return f". Designs here: {', '.join(names)}" if names else ""
+
+
+def _import_file(path: Path) -> ModuleType:
+    """Import by dotted name when the file is inside the project, so that designs can import each other."""
+    root = project_root(path.parent)
+    parts = path.relative_to(root).with_suffix("").parts
+    if all(p.isidentifier() for p in parts):
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        _forget_other_project(parts[0], root)
+        importlib.invalidate_caches()
+        return importlib.import_module(".".join(parts))
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _forget_other_project(package: str, root: Path) -> None:
+    """Drop a ``designs`` package that was imported from another project's folder."""
+    loaded = sys.modules.get(package)
+    if loaded is None or str(root / package) in map(str, getattr(loaded, "__path__", ())):
+        return
+    for name in [n for n in sys.modules if n == package or n.startswith(f"{package}.")]:
+        del sys.modules[name]
+    sys.path.remove(str(root))
+    sys.path.insert(0, str(root))
+
+
+def _import_name(name: str) -> ModuleType:
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as problem:
+        if problem.name and name.startswith(problem.name):
+            raise DesignError(f"there is no design named {name}{_known(project_root())}") from None
+        raise  # the design exists, and something it imports does not
+
+
+# Parameters from text ------------------------------------------------------------------------------------
+
+
+def arguments(function: Callable[..., Any], settings: Mapping[str, str]) -> dict[str, Any]:
+    """Turn typed text into the arguments of ``function``, following its annotations and defaults."""
+    accepted = inspect.signature(function).parameters
+    if wrong := set(settings) - set(accepted):
+        raise DesignError(
+            f"no parameter {', '.join(sorted(wrong))}; this design has: {', '.join(accepted) or 'none'}"
+        )
+    hints: dict[str, Any] = {}
+    with contextlib.suppress(NameError, TypeError):
+        hints = get_type_hints(function)
+    out = {}
+    for name, text in settings.items():
+        default = accepted[name].default
+        kind = hints.get(name, type(default) if default not in (inspect.Parameter.empty, None) else None)
+        out[name] = _value(name, text, kind)
+    return out
+
+
+def _value(name: str, text: str, kind: Any) -> Any:
+    known = text.strip().lower()
+    if kind is bool:
+        if known in ("true", "yes", "1", "false", "no", "0"):
+            return known in ("true", "yes", "1")
+        raise DesignError(f"{name} is true or false, not {text!r}")
+    if kind is str:
+        return text
+    if known in ("none", "null"):
+        return None
+    if kind is None and known in ("true", "false"):
+        return known == "true"
+    if m := re.fullmatch(r"([-+]?[\d.]+(?:e-?\d+)?)\s*(mm|in|\")?", known):
+        number = float(m[1])
+        if m[2] in ("in", '"'):
+            number = inch(number)
+        return int(number) if kind is int or (kind is None and re.fullmatch(r"[-+]?\d+", known)) else number
+    if kind in (int, float):
+        raise DesignError(f"{name} is a number such as 400 or 16in, not {text!r}")
+    return text

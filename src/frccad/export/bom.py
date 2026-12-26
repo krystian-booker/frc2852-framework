@@ -961,8 +961,7 @@ def save_table(path: Path, rows: Sequence[Mapping[str, Any]], document: Callable
     elif kind == ".csv":
         out = io.StringIO()
         writer = csv.writer(out, lineterminator="\n")
-        if rows:
-            writer.writerow(rows[0])
+        writer.writerow(rows[0] if rows else ["nothing in this list"])  # an empty file looks like a failure
         for row in rows:
             writer.writerow("; ".join(map(str, v)) if isinstance(v, list) else v for v in row.values())
         text = out.getvalue()

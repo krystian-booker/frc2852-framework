@@ -281,7 +281,8 @@ def _half(
     spec = Hole(hole, for_fastener=screw)
     for name, (run, seat, soft, shift) in seats.items():
         board = Plate(thickness=p.board, size=(run, p.height), material=material, color="#c49a6c")
-        board.name = f"{name if name == 'front' else 'side'} bumper board, {to_inch(run):.2f} in"
+        # Left and right have their holes at opposite ends, so they need names that tell them apart.
+        board.name = f"{name if name == 'front' else f'{name} side'} bumper board, {to_inch(run):.2f} in"
         along = {
             "front": list(front),
             "left": [centre - x for x in side],

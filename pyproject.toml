@@ -23,7 +23,7 @@ dependencies = [
 ]
 
 [project.scripts]
-frc-cad = "frccad.cli.main:app"
+frc-cad = "frccad.cli.main:main"
 
 [dependency-groups]
 dev = [

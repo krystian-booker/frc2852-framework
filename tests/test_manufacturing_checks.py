@@ -266,3 +266,13 @@ def test_drill_names_and_face_outline() -> None:
     (circle,) = [e for e in face_outline(t, "left") if isinstance(e, Circle)]
     assert circle.center == (pytest.approx(30), pytest.approx(5))
     assert not [e for e in face_outline(t, "right") if isinstance(e, Circle)]
+
+
+def test_two_different_parts_with_one_name_are_found() -> None:
+    def rail(x: float) -> RectTube:
+        t = RectTube(length=300, name="rail")
+        t.drill("top", x, 0, NINE, reason="open")
+        return t
+
+    assert "part-names" not in bad(look(rail(50), rail(50)))
+    assert "part-names" in bad(look(rail(50), rail(80)))
