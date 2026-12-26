@@ -286,7 +286,13 @@ def motor_count(ctx: Context) -> Iterator[Finding]:
 
 
 def _season_motor_limit(season: Any) -> tuple[str, Any]:
-    """The season's motor rule and its limit, whatever its number is that year."""
+    """The season's motor rule and its limit."""
+    rule, bound = _season_rule(season, "motor_count")
+    return rule, None if bound is None else bound.arguments["limit"]
+
+
+def _season_rule(season: Any, evaluator: str) -> tuple[str, Any]:
+    """The season's rule that uses an evaluator, whatever its number is that year, or "" and None."""
     if season is None:
         return "", None
     from frccad.rules import Season, load_season
@@ -294,8 +300,8 @@ def _season_motor_limit(season: Any) -> tuple[str, Any]:
     package = season if isinstance(season, Season) else load_season(season)
     for id in package.rules:
         for bound in package.checks(id):
-            if bound.evaluator.name == "motor_count":
-                return id, bound.arguments["limit"]
+            if bound.evaluator.name == evaluator:
+                return id, bound
     return "", None
 
 
@@ -366,6 +372,25 @@ def channels(ctx: Context) -> Iterator[Finding]:
             measured=need,
             limit=have["high"],
             fix="remove a motor, or move small loads to a Mini Power Module",
+        )
+
+
+@check(
+    "electrical.wire-sizes",
+    "A season says how thick each wire must be",
+    Method.EXACT,
+    limits=["only looks whether there is a table of wire sizes to judge by; rules.power does the judging"],
+)
+def wire_sizes(ctx: Context) -> Iterator[Finding]:
+    circuits: list[Any] = list(ctx.examine(ctx.options.get("circuits") or ()))
+    if circuits and _season_rule(ctx.season, "wire_size")[1] is None:
+        why = (
+            "no season is named" if ctx.season is None else "this season's package has no table of wire sizes"
+        )
+        yield unresolved(
+            f"wire and breaker sizes were not checked for {counted(len(circuits), 'circuit')}, because {why}",
+            *dict.fromkeys(path for circuit in circuits for path in circuit.feeds),
+            fix="name the season whose rules hold: Design(..., season=2026), or --season on the command line",
         )
 
 
