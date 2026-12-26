@@ -30,7 +30,13 @@ What the model leaves out:
 - Belts and chains do not move anything that touches them. A belt that carries balls is not modelled.
 - Bearings and belts have no drag. A ball on carpet rolls for ever.
 - Parts of the robot do not hit each other. Use `frc-cad validate` for that.
-- Parts do not bend. Hollows less than about 30 mm wide are filled in.
+- Parts do not bend.
+- Parts are replaced by simple shapes. A curved sheet is followed within 0.2 mm. In other parts, a hollow or notch
+  less than about 30 mm wide may be filled in. Wherever a ball touched a part, the run compares the simple shape
+  with the real one. It prints `the simple shape of ... stood 4.1 mm further out than the real part` when they are
+  more than 1 mm apart. Without that line, the shapes that mattered were right.
+- A ball that touches two parts of one shaft or one frame side by side, less than about 25 degrees apart, is pushed
+  back as by one. Two narrow wheels then feel like one wide one.
 - Swerve modules are not driven yet, and a rope or a rack needs its motor added by hand (`with_actuators`).
 
 The arithmetic itself was compared with sums done by hand, in `tests/test_sim.py`:
@@ -45,6 +51,8 @@ The arithmetic itself was compared with sums done by hand, in `tests/test_sim.py
 | A ball between two walls slips when its weight beats the grip | 2 % |
 | A ball between a roller and a wall moves at half the surface speed | 1.5 % |
 | A NEO speeds up a flywheel, against `frccad.calc.flywheel` | 1 % |
+| A ball pressed on a part that is cut into several shapes, against one shape | 1 %, or 5 % on a curve |
+| A hard ball leaves the demonstration shooter at the angle it was drawn for | 1.5 degrees |
 
 That shows that the engine does what the numbers say. It does not show that your numbers are right, and nothing
 here has been compared with a real robot.
@@ -79,7 +87,8 @@ upside down on top of the first ball, with a weight on it. Pull the top mug side
 **5. Bounce.** Tape a ruler to a wall. Drop a ball so that its underside falls exactly 1 m to a hard floor. Film
 it in slow motion. `bounce = height of the underside after the bounce / 1 m`
 
-Write down who measured, how and when. That text goes into `measured_by` and is printed with every result.
+Write down who measured, how and when, such as `measured_by="Ana and Ben, luggage scale, 2027-01-12"`. It is
+printed with every result. Without a date, or with a word like "guess" in it, the result says `TRIAL`.
 
 ## The first example: rollers and a wall
 
@@ -131,6 +140,7 @@ scene = Scene(
     obstacles={"floor": Box(Frame.at(0, 0, -50), (900, 700, 100))},
     exit=Frame.looking((90, 0, 76), "-X"),
 )
+print(scene.grips())  # which parts got which grip: read it once for each design
 run = simulate(scene, seconds=2)
 print(count(run))
 contact_sheet(run.picture(robot, every=0.03), Path("out/intake_run.png"))
@@ -144,7 +154,11 @@ the engine used in place of your parts. If a shape there fills a space that a ba
 
 - **Which way does a roller turn?** Plus is right-handed about the joint's Z axis:
   `model.place("extended")["arm/roller/shaft"].z_axis`. If the balls go the wrong way, change the sign.
-- **`exit`** is a flat gate. A ball that goes through it towards its +Z is counted and taken away.
+- **`exit`** is a flat gate. A ball that crosses it towards its +Z is counted and taken away. Give `exit_radius`, about
+  half the width of the way out, when balls can also be beyond it somewhere else, such as in a hopper that is
+  higher than the exit.
+- **Names of parts** in `surfaces` are whole paths, so a wheel is `"*/wheel*"` and not `"wheel*"`. A name that finds
+  nothing is an error. The first one that fits wins, so put `"*"` last.
 - **Joints that you do not name** are held still in `pose`.
 - **`speeds`** turns a roller at that speed whatever happens. **`volts`** uses the real motor, gearbox and current
   limit instead, with a number or `hold_speed(actuator, rpm)`. It needs the mass of everything that it moves.
@@ -153,6 +167,127 @@ the engine used in place of your parts. If a shape there fills a space that a ba
 
 To compare two layouts, run both with several `feed(..., seed=...)` values, and again with each friction 30 % lower
 and higher. Trust the winner only if it wins every time.
+
+## A hopper of your own
+
+Balls that arrive one by one show little. Most indexers stop for another reason: **an arch**. Balls in a heap lean
+on each other from wall to wall above the entrance, like the stones of a bridge, and nothing moves any more. To
+find that, start with a heap. This drops 16 balls into the demonstration indexer:
+
+```python
+from pathlib import Path
+
+from frccad.core.frames import Frame
+from frccad.design import load_design
+from frccad.rules.field import game_piece
+from frccad.sim.lane import count, fence, heap
+from frccad.sim.mechanism import mechanism
+from frccad.sim.run import simulate
+from frccad.sim.scene import NOT_MEASURED, Feel, Scene, Squash, Surface
+from frccad.viewer import contact_sheet
+
+indexer = load_design("demo_indexer").assembly
+model = mechanism(indexer)
+grippy = Surface(friction=1.0, squash=Squash(force_n=30, mm=13))
+feel = Feel(  # made-up numbers again
+    squash=Squash(force_n=30, mm=10),
+    bounce=0.4,
+    friction=0.4,
+    surfaces={"*/wheel*": grippy, "floor*/drum*": grippy, "*": Surface(friction=0.35)},
+    measured_by=NOT_MEASURED,
+)
+low, high = (-540, -160, 560), (-90, 160, 1300)  # two corners of a box in the air over the hopper
+for floor_rpm in (-1300, 0):  # as designed, and with the floor rollers standing still
+    for seed in (1, 2, 3):
+        scene = Scene(
+            mechanism=model,
+            feel=feel,
+            pieces=heap(game_piece(2026, "FUEL"), low=low, high=high, count=16, seed=seed),
+            obstacles=fence(low, high),  # walls round that box, so that no ball falls beside the hopper
+            speeds={"roller2/shaft": 900, "floor3/shaft": floor_rpm},
+            exit=Frame.looking((226, 0, 378), "+Z"),
+            exit_radius=180,
+        )
+        run = simulate(scene, seconds=6)
+        print(count(run))
+for at in (0.3, 0.8, 1.5, 6):
+    picture = run.picture(indexer, at=at)
+    contact_sheet(picture, Path(f"out/heap_{at}.png"), views=["left"], section="y")
+```
+
+For your own hopper, change these things:
+
+1. **`low` and `high`**: read them from `uv run frc-cad render <name> --section y --view left`, which has a scale. The
+   box must be free of parts. It lies between the hopper's walls and starts a little below their top, so that no ball
+   finds a gap between a wall and the fence.
+2. **`speeds`**: `print(model.describe())` lists what turns. Rollers under the balls turn the other way from rollers
+   above them, or they carry the balls back.
+3. **`exit`**: a point on the middle of the way out, and the direction the balls go.
+4. **`surfaces`**: one line for each kind of thing that grips. Check them with `print(scene.grips())`.
+
+Then change one thing at a time in the *mechanism*, and run all the starts again. Do not change the grip until it
+works: the real balls will not follow.
+
+### What a jam looks like
+
+The first word is `JAMMED`. The rate is then the balls that came out over the *whole* run:
+
+```text
+JAMMED: 3 of 16 pieces came through, and then nothing for the last 4.8 s. 3 in 6 s is 0.5 a second
+left behind: 13 inside
+look where they stopped: contact_sheet(run.picture(robot, at=6), Path("out/jam.png"), section="y")
+```
+
+Look at that picture. In an arch the balls touch each other in a row from one still surface to another, and there
+is an empty space below them. Other words to look for:
+
+| It says | It means |
+|---|---|
+| `JAMMED: 0 of 16` | Nothing ever came out. Look at the direction of the rollers and of `exit` first |
+| `STUCK FOR A WHILE: longest wait ... 2.50 s` | It stopped and came loose by itself. On a robot it may not |
+| `NOT FINISHED` | Balls were still coming when the time was over. Give `simulate` more seconds |
+| `15 of 16` | The last ball has nothing behind it to push it. Look for a place where no roller touches it |
+| `THE FEEDER SET THIS PACE` | The balls did not arrive any faster. The mechanism may do more: use `heap` |
+| `fell or flew out somewhere else` | A ball left through a gap or over a wall |
+| `TRIAL` | The grip and squash were made up. The rate is not a promise |
+
+### What helps against an arch
+
+This is what the demonstration indexer did, 16 balls at a time, with its rollers at 900 rpm and the floor at 1300.
+**The grip and squash were made up**, and nobody has built it. The first row is for twelve sets of numbers. The rows
+that say "of 40" are for the four hardest of them, for which the unchanged design jammed 3 times in 160. So 5 in 40 or
+fewer may be luck. Only the big differences mean something.
+
+| Change | Heaps that jammed |
+|---|---|
+| None | 5 of 240 |
+| The floor rollers stand still | 20 of 24 |
+| Two floor rollers in place of three | 36 of 40 |
+| The floor slopes 34 degrees in place of 29 | 11 of 40 |
+| The floor slopes 24 degrees | 4 of 40 |
+| The front wall leans 25 degrees over the heap in place of 15 | 5 of 40 |
+| The front wall stands upright | 3 of 40 |
+| Hopper 80 mm shorter, or 80 mm longer | 0 of 40 each |
+| All rollers at half the speed | 2 of 40 |
+| All rollers at 1.7 times the speed | 0 of 40 |
+| One lane and 8 balls | 1 of 40 |
+| Three lanes and 24 balls | 0 of 24 |
+
+- **Drive the floor** under the entrance. This matters most by far. The balls that hold up an arch must stand on
+  something still, and here they do not.
+- **A steeper floor is not better.** It pushes the balls harder into the narrow place.
+- **Let the last ball touch a wheel everywhere.** With three wheels close together in the middle of each lane, a ball
+  between two lanes stopped in the channel. `longest_spacing(..., beside=...)` allows for that.
+- **A still wall must grip too.** `grip_needed(...)` gives the friction that the wall needs, or a ball spins on the spot
+  between two rollers. Rollers closer together need less of it.
+- **Plan a way out of a jam** in the robot's program. Five of the jams were run again, with all rollers turning back for
+  0.3 s each time that no ball had come out for 0.8 s. Four came loose and one did not. This was a separate trial:
+  `Scene` cannot turn rollers back.
+
+The first row holds for a grip of the wheels from 0.4 to 1.4, of the walls from 0.15 to 0.6, between balls from 0.15 to
+0.8, and a squash of 5 to 20 mm at 30 N. The balls came out at 4 to 12 a second, most often near 9. Outside that range
+it was worse: 11 of 54 heaps jammed, and 5 of 6 when the balls were very soft, 30 mm at 30 N. So
+**measure the squash and the grip first**: they decide whether this layout suits your balls.
 
 ## Other programs
 

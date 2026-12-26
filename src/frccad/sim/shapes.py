@@ -7,7 +7,9 @@
 
 MuJoCo fills every mesh out to its convex hull, so a ball could never enter a notch in a plate. Parts with a
 notch or a hollow that a game piece could enter are therefore cut into convex pieces. Narrow hollows stay
-filled: screw holes, bearing holes and the inside of a 1x2 tube.
+filled: screw holes, bearing holes and the inside of a 1x2 tube. A curved sheet becomes a row of flat boards
+that stay within :data:`SLICE` mm of its curve. :func:`depth` tells how deep a ball really is in a part, to
+compare with the simple shape.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Interface
 from frccad.core.part import LOD, Origin, Part
 from frccad.parts.belts import LoopPart
+from frccad.parts.curved_sheet import Bend, CurvedSheet
 
 if TYPE_CHECKING:
     from frccad.core.part import Body
@@ -35,6 +38,7 @@ HOLLOW = 15.0  # mm: no point of the filled-in shape is further than this from t
 SAME_VOLUME = 0.97  # of the hull's volume over that of a box, cylinder or ball round it: then it is one
 MESH = 0.5  # mm between the mesh used here and the true surface
 MOST_PIECES = 32  # for one part: a part that would need more keeps some hollows filled
+SLICE = 0.2  # mm at most between a curved sheet and the flat boards that stand for it
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +137,8 @@ def shapes_of(part: Part, *, hollow: float = HOLLOW) -> tuple[Shape, ...]:
     Hollows and notches less than about twice ``hollow`` mm wide are filled in. A belt or chain is taken as
     one solid, with the space inside its loop filled.
     """
+    if isinstance(part, CurvedSheet):
+        return tuple(_boards(part))
     m = geometry.mesh(part, LOD.MECHANICAL, MESH)
     solid = _solid(m)
     if solid is None:  # the mesh has gaps, so it cannot be cut: use the shape round all of it
@@ -141,6 +147,50 @@ def shapes_of(part: Part, *, hollow: float = HOLLOW) -> tuple[Shape, ...]:
     if isinstance(part, LoopPart) or not isinstance(simple, Hull) or _emptiest(solid)[0] <= hollow:
         return (simple,)
     return tuple(_simplest(None, _points(piece)) for piece in _split(solid, hollow))
+
+
+def _boards(sheet: CurvedSheet) -> Iterator[Box]:
+    """Flat boards along a curved sheet. The small flats that a drawing shows at its screws are left out."""
+    start = 0.0
+    for s in sheet.stretches:
+        n = 1
+        if isinstance(s, Bend):  # a board across an angle a of radius r stands r (1 - cos(a/2)) inside it
+            n = math.ceil(s.angle / math.degrees(2 * math.acos(1 - SLICE / s.radius)))
+        long = sheet.uses(s) / n
+        for i in range(n):
+            a, b = (np.array(sheet.at(start + k * long).origin) for k in (i, i + 1))
+            way = sheet.at(start + (i + 0.5) * long)
+            board = Frame.looking(_vec((a + b) / 2), way.z_axis, way.x_axis).shifted(z=-sheet.thickness / 2)
+            yield Box(board, (float(np.linalg.norm(b - a)), sheet.width, sheet.thickness))
+        start += sheet.uses(s)
+
+
+def depth(part: Part, middles: Points, across: float) -> Points:
+    """How deep a ball ``across`` mm wide really is in a part, for each place of its middle, in mm.
+
+    The middles are in the part's own coordinates. Minus means that the ball does not touch it.
+    """
+    m = geometry.mesh(part, LOD.MECHANICAL, MESH)
+    some = max(1, 500_000 // len(m.faces))  # at a time, to save memory
+    a, b, c = (m.vertices[m.faces[:, i]] for i in range(3))
+    groups = np.array_split(middles, math.ceil(len(middles) / some))
+    return across / 2 - np.concatenate([_to_triangles(g[:, None], a, b, c) for g in groups])
+
+
+def _to_triangles(points: Points, a: Points, b: Points, c: Points) -> Points:
+    """From each point to the nearest of some triangles."""
+    normal = np.cross(b - a, c - a)
+    normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-12)[:, None]
+    over = np.ones((len(points), len(a)), dtype=bool)  # the point is straight above the triangle
+    nearest = np.full(len(points), math.inf)
+    for p, q in ((a, b), (b, c), (c, a)):
+        side, away = q - p, points - p
+        over &= np.einsum("ijk,jk->ij", away, np.cross(normal, side)) >= 0
+        along = np.einsum("ijk,jk->ij", away, side) / np.maximum((side**2).sum(axis=1), 1e-12)
+        gap = away - np.clip(along, 0, 1)[..., None] * side
+        nearest = np.minimum(nearest, np.sqrt((gap**2).sum(axis=2)).min(axis=1))
+    above = np.abs(np.einsum("ijk,jk->ij", points - a, normal))
+    return np.minimum(nearest, np.where(over, above, math.inf).min(axis=1))
 
 
 def _solid(m: geometry.Mesh) -> Any:

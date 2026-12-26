@@ -484,10 +484,12 @@ def test_the_code_in_the_guide_runs(tmp_path, monkeypatch, capsys) -> None:
     pytest.importorskip("mujoco", reason="needs `uv sync --extra sim`")
     guide = Path(__file__).parents[1] / "docs/guides/simulation.md"
     code = "\n".join(re.findall(r"```python\n(.*?)```", guide.read_text(), re.DOTALL))
-    monkeypatch.setattr("frccad.viewer.contact_sheet", lambda source, out: out)
+    monkeypatch.setattr("frccad.viewer.contact_sheet", lambda source, out, **look: out)
     exec(code.replace('Path("out', f'Path("{tmp_path}'), {})
     said = capsys.readouterr().out
     assert "3 of 3 pieces came through" in said
+    assert said.count("16 of 16 pieces came through") >= 2  # with the floor rollers turning
+    assert said.count("JAMMED") >= 2  # with them standing still
     assert "TRIAL" in said
     assert (tmp_path / "intake.xml").exists()
     assert (tmp_path / "Robot_Intake/config.json").exists()

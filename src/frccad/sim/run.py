@@ -8,11 +8,17 @@
     contact_sheet(run.picture(robot), Path("out/run.png"))       # the pieces every 0.1 s
 
 MuJoCo is an optional extra: ``uv sync --extra sim``. It is free software under the Apache 2.0 licence.
+
+**One touch, counted once.** A ball that presses on a wall made of several flat shapes, or on a thin sheet
+with a tube behind it, overlaps all of them at once. MuJoCo gives each its own spring, so the wall would push
+back several times too hard. :meth:`_Runner._share` divides one spring among them. Wheels side by side on a
+shaft keep one spring each: that is what "squash on one wheel" measures.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from importlib import import_module
 from typing import Any
@@ -27,7 +33,7 @@ from frccad.core.part import Origin
 from frccad.sim.mechanism import Actuator, as_placed
 from frccad.sim.mjcf import PARKED, drive_ratio, to_mjcf
 from frccad.sim.scene import RECORD, Scene
-from frccad.sim.shapes import Ball, Shape, ShapePart, corners
+from frccad.sim.shapes import Ball, Shape, ShapePart, corners, depth
 from frccad.units import rad_s_to_rpm
 
 Series = NDArray[np.float64]
@@ -35,6 +41,10 @@ TOO_DEEP = 0.25  # of a piece's size: a start that overlaps something by more is
 OBSTACLE, SIMPLE = "#b0b7c3", "#8fb3dd"  # colours in a picture
 FREE = 0  # MuJoCo's number for a body that floats, which only a piece does
 TOO_FAST = 100.0  # m/s: no game piece goes this fast, so the simulation has blown up
+STRAY = 1.0  # mm: a run names every part whose simple shape stood further than this from the real one
+ONE_TOUCH = {True: (25.0, 35.0), False: (3.0, 8.0)}  # degrees between two pushes from flat, and round, shapes
+# of one link: up to the first they are one touch, and from the second on two
+DEEPEST = 8  # the power that gives nearly all of one touch to the shape that is overlapped most
 
 
 class SimulationError(RuntimeError):
@@ -60,6 +70,7 @@ class Run:
     amps: dict[str, Series]
     released: Series  # s for each piece; NaN when it never found a free place
     left: Series  # s when each piece went out through ``scene.exit``; NaN when it did not
+    lost: tuple[int, ...]  # pieces that fell or flew out somewhere else
     notes: tuple[str, ...]
 
     def joint(self, name: str) -> Series:
@@ -152,7 +163,9 @@ class _Runner:
         self.turning = {k.name for k in robot.links if k.motion and k.motion.kind == "revolute"}
         self.at = [int(m.joint(f"piece{i}").qposadr[0]) for i in count]  # where each piece is in qpos
         self.way = [int(m.joint(f"piece{i}").dofadr[0]) for i in count]  # and in qvel
-        self.sizes = [_size(scene.shapes_of_piece(p)) for p in scene.pieces]
+        own = [scene.shapes_of_piece(p) for p in scene.pieces]
+        self.sizes = [_size(s) for s in own]
+        self.is_ball = [len(s) == 1 and isinstance(s[0], Ball) for s in own]
         self.waiting = [i for i in count if scene.pieces[i].when > 0]
         self.parked = set(self.waiting)
         self.released = np.array([math.nan if i in self.waiting else 0.0 for i in count])
@@ -161,6 +174,17 @@ class _Runner:
             (a, m.actuator(a.motor).id) for a in robot.actuators if scene.moves(a.joint) == "volts"
         ]
         self.deepest = 0.0  # m: the most that a piece and something else have been pushed into each other
+        self.spots = np.array(self.at, dtype=int)[:, None] + np.arange(3)  # of every piece's middle, in qpos
+        self.gate = None if scene.exit is None else scene.exit.inverse().matrix
+        self.before = self._past_gate()[0]
+        self.missed = np.full(len(scene.pieces), math.nan)  # mm from the gate's middle, at the last miss
+        # What each solid is: the piece it belongs to or -1, whether it is flat, and the part it stands for.
+        names = [m.geom(g).name for g in range(m.ngeom)]
+        self.piece_of = np.array([_piece_of(n) for n in names], dtype=int)
+        self.part_of = [n.rpartition("#")[0] or n for n in names]
+        kinds = engine().mjtGeom
+        self.is_flat = np.isin(m.geom_type, (int(kinds.mjGEOM_BOX), int(kinds.mjGEOM_MESH)))
+        self.touches: dict[str, list[tuple[int, Series, float]]] = {}
 
     def run(self) -> Run:
         mujoco, m, d = engine(), self.model, self.data
@@ -174,9 +198,13 @@ class _Runner:
         for step in range(1, round(self.seconds / m.opt.timestep) + 1):
             self._come_and_go()
             self._push()
-            mujoco.mj_step(m, d)
+            mujoco.mj_step1(m, d)
             if d.ncon:
+                self._share()
                 self.deepest = max(self.deepest, -float(d.contact.dist.min()))
+                if step % every == 0:
+                    self._note_touches()
+            mujoco.mj_step2(m, d)
             if step % every == 0:
                 self._refuse_nonsense()
                 rows.append(self._record())
@@ -186,7 +214,7 @@ class _Runner:
             {n: values[:, i] for i, n in enumerate(self.joints)},
             {n: rates[:, i] for i, n in enumerate(self.joints)},
             {a.motor: amps[:, i] for i, (a, _) in enumerate(self.motors)},
-            self.released, self.left, self._notes(),
+            self.released, self.left, self._lost(), self._notes(),
         )  # fmt: skip
 
     # Every step ---------------------------------------------------------------------------------------------
@@ -208,15 +236,55 @@ class _Runner:
         """Where a piece's own origin is, in m."""
         return self.data.qpos[self.at[i] : self.at[i] + 3]
 
+    def _past_gate(self) -> tuple[Series, Series]:
+        """For each piece: mm beyond the plane of the exit, and mm from the middle of the exit along it."""
+        if self.gate is None or not self.at:
+            return np.full(len(self.at), -1.0), np.zeros(len(self.at))
+        x, y, past = self.gate[:3, :3] @ self.data.qpos[self.spots].T * 1000 + self.gate[:3, 3:]
+        return past, np.hypot(x, y)
+
+    def _share(self) -> None:
+        """Divide one spring among the solids of a link that a piece touches with one side of itself."""
+        d = self.data
+        n = d.ncon
+        geom, dist = d.contact.geom, d.contact.dist
+        own = self.piece_of[geom]
+        i = np.flatnonzero((own.max(axis=1) >= 0) & (own.min(axis=1) < 0) & (dist < 0))
+        if len(i) < 2:
+            return
+        first = own[i, 0] >= 0
+        piece, other = np.where(first, own[i, 0], own[i, 1]), np.where(first, geom[i, 1], geom[i, 0])
+        link = self.model.geom_bodyid[other]
+        same = (piece[:, None] == piece) & (link[:, None] == link)
+        if same.sum() == len(i):
+            return
+        way = d.contact.frame.reshape(n, 9)[i, :3] * np.where(first, 1, -1)[:, None]
+        apart = np.degrees(np.arccos(np.clip(way @ way.T, -1, 1)))
+        flat = self.is_flat[other]
+        near, far = (
+            np.where(flat[:, None] & flat, *(ONE_TOUCH[k][j] for k in (True, False))) for j in (0, 1)
+        )
+        one = same * np.clip((far - apart) / (far - near), 0, 1)
+        deep = (-dist[i] / -dist[i].min()) ** DEEPEST
+        share = deep / (one @ deep)
+        row = d.contact.efc_address[i]
+        d.efc_KBIP[row, :2] *= share[:, None]
+        engine().mj_referenceConstraint(self.model, d)
+
     def _come_and_go(self) -> None:
-        """Take away what is past the exit, and let go of each piece whose time and place have come."""
-        d, gate = self.data, self.scene.exit
-        for i in range(len(self.sizes)):
-            if i in self.parked or gate is None:
+        """Take away what went out, and let go of each piece whose time and place have come."""
+        d = self.data
+        past, aside = self._past_gate()
+        out = (self.before <= 0) & (past > 0)
+        for i in np.flatnonzero(out):
+            if i in self.parked:
                 continue
-            if np.dot(self._middle(i) * 1000 - gate.origin, gate.z_axis) > 0:
-                self.parked.add(i)
+            if aside[i] <= self.scene.exit_radius:
+                self.parked.add(int(i))
                 self.left[i] = d.time
+            else:
+                self.missed[i] = aside[i]
+        self.missed[past <= 0] = math.nan
         for i in list(self.waiting):
             start = np.array(self.scene.pieces[i].at) / 1000
             room = [
@@ -231,6 +299,7 @@ class _Runner:
                 self._refuse_overlap(i)
         for i in self.parked:
             self._put(i, (PARKED[0] + i, *PARKED[1:]), (0.0, 0.0, 0.0))
+        self.before = self._past_gate()[0]
 
     def _put(self, i: int, at: Any, speed: Vec3) -> None:
         self._middle(i)[:] = at
@@ -252,7 +321,59 @@ class _Runner:
         at_motor = abs(push) * per / a.efficiency / a.curve.count
         return a.curve.free_current_a + at_motor / a.curve.torque_per_amp
 
+    def _note_touches(self) -> None:
+        """Remember where balls touch parts, to compare the simple shapes with the real ones afterwards."""
+        d, deepest = self.data, {}
+        for (a, b), dist in zip(d.contact.geom.tolist(), d.contact.dist.tolist(), strict=True):
+            piece, solid = (self.piece_of[a], b) if self.piece_of[a] >= 0 else (self.piece_of[b], a)
+            part = self.part_of[solid]
+            if self.piece_of[solid] < 0 and part in self.scene.mechanism.solids:
+                old = deepest.get((piece, part), (0.0, solid))
+                deepest[piece, part] = max(old, (-dist * 1000, solid))
+        for (piece, part), (deep, solid) in deepest.items():
+            body = self.model.geom_bodyid[solid]
+            turn, at = d.xmat[body].reshape(3, 3), d.xpos[body]
+            here = turn.T @ (self._middle(piece) - at) * 1000
+            self.touches.setdefault(part, []).append((int(piece), here, deep))
+
     # Results that must not be believed ----------------------------------------------------------------------
+
+    def _lost(self) -> tuple[int, ...]:
+        """Pieces that are outside the box round everything at the end, with one piece of room."""
+        place = self.scene.mechanism.place(self.scene.held)
+        solids = [
+            place[k.name].points(corners(c.shape)) for k in self.scene.mechanism.links for c in k.colliders
+        ]
+        solids += [corners(s) for s in self.scene.obstacles.values()]
+        if not solids:
+            return ()
+        points = np.concatenate(solids)
+        low, high = points.min(axis=0), points.max(axis=0)
+        return tuple(
+            i for i, size in enumerate(self.sizes)
+            if i not in self.parked
+            and ((self._middle(i) * 1000 < low - size).any() or (self._middle(i) * 1000 > high + size).any())
+        )  # fmt: skip
+
+    def _strays(self) -> list[str]:
+        """Parts whose simple shape was not where the real part is, at places where a ball touched them."""
+        out = []
+        for part, touches in self.touches.items():
+            real, frame = self.scene.mechanism.solids[part]
+            for size in {self.sizes[i] for i, _, _ in touches if self.is_ball[i]}:
+                own = {  # balls that lie still touch the same place again and again
+                    tuple(np.round(at, 1)): (at, deep) for i, at, deep in touches if self.sizes[i] == size
+                }
+                middles = frame.inverse().points(np.array([at for at, _ in own.values()]))
+                off = np.array([deep for _, deep in own.values()]) - depth(real, middles, size)
+                worst = float(off[np.argmax(np.abs(off))])
+                if abs(worst) > STRAY:
+                    way = "further out than" if worst > 0 else "behind"
+                    out.append(
+                        f"the simple shape of {part} stood {abs(worst):.1f} mm {way} the real part where a "
+                        "ball touched it"
+                    )
+        return out
 
     def _refuse_overlap(self, i: int) -> None:
         mujoco, m, d = engine(), self.model, self.data
@@ -276,9 +397,13 @@ class _Runner:
             )
 
     def _notes(self) -> tuple[str, ...]:
-        notes, feel = [], self.scene.feel
-        if self.waiting:
-            notes.append(f"{len(self.waiting)} pieces never found a free place to start")
+        notes, feel = self._strays(), self.scene.feel
+        if len(wide := self.missed[np.isfinite(self.missed)]):
+            notes.append(
+                f"{len(wide)} pieces crossed the plane of the exit {wide.min():.0f} mm or more from its "
+                f"middle and do not count, because exit_radius is {self.scene.exit_radius:g}. Make it larger "
+                "if that was the way out"
+            )
         notes += [
             f"the rotor inertia of {a.motor} is not known and counted as 0, so {a.joint} sped up too quickly"
             for a, _ in self.motors if a.rotor_inertia_kg_m2 is None
@@ -290,10 +415,17 @@ class _Runner:
             deep = self.deepest * 1000
             if deep > 1.5 * softest * tested:
                 notes.append(
-                    f"a piece was squashed {deep:.0f} mm on one side, far more than was measured "
-                    f"({softest * tested:.0f} mm): foam gets stiffer, so the real push is higher"
+                    f"a piece was squashed {deep:.0f} mm on one side, and the Squash you gave covers only "
+                    f"{softest * tested:.0f} mm. Foam gets stiffer, so the real push is higher. Measure with "
+                    "more force"
                 )
         return tuple(notes)
+
+
+def _piece_of(name: str) -> int:
+    """The number of the piece that a solid belongs to, or -1 for a part or an obstacle."""
+    head, _, _ = name.partition("#")
+    return int(head.removeprefix("piece")) if re.fullmatch(r"piece\d+", head) else -1
 
 
 def _size(shapes: tuple[Shape, ...]) -> float:

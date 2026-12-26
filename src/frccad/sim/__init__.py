@@ -5,6 +5,6 @@
 * :mod:`frccad.sim.scene` - a mechanism with game pieces, and how they grip and squash.
 * :mod:`frccad.sim.mjcf` - the scene as a MuJoCo file.
 * :mod:`frccad.sim.run` - runs it. This one needs the extra: ``uv sync --extra sim``.
-* :mod:`frccad.sim.lane` - the first example: rollers push balls along a wall.
+* :mod:`frccad.sim.lane` - rollers that push balls along a wall, a heap of balls, and an honest count.
 * :mod:`frccad.sim.advantagescope` - the robot as an AdvantageScope model.
 """

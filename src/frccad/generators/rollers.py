@@ -88,6 +88,12 @@ class Drum:
         sleeve = SiliconeSleeve(over=tube.outside_diameter, length=tube.length) if self.sleeve else None
         return tube, hub, sleeve
 
+    @property
+    def touch_diameter(self) -> float:
+        """Of the surface that touches the piece: the sleeve, or the bare tube."""
+        tube, _, sleeve = self.build()
+        return (sleeve or tube).outside_diameter
+
 
 class Roller(Assembly):
     """A finished roller. Interfaces: ``axis`` (the shaft), ``start`` and ``end`` (the bearing flanges)."""

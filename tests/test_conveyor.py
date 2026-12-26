@@ -2,10 +2,13 @@
 
 import importlib.util
 import math
+import re
+import textwrap
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from frccad.checks.context import Context
@@ -14,13 +17,17 @@ from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Node
 from frccad.core.frames import Frame
 from frccad.design import load_design
+from frccad.generators import conveyor, rollers, shooter
 from frccad.generators.conveyor import (
     GRIP,
     Channel,
     Link,
     Row,
     curved_wall,
+    driven_hopper,
     flat_wall,
+    floor_rollers,
+    grip_needed,
     hopper,
     hopper_lead_in,
     link_rollers,
@@ -135,6 +142,31 @@ def test_no_spacing_is_short_enough_when_the_squeeze_is_less_than_the_grip() -> 
     assert longest_spacing(piece=FUEL, squeeze=1, wheel=WHEEL) == 0
     with pytest.raises(ValueError, match="squeeze"):
         longest_spacing(piece=FUEL, squeeze=0, wheel=WHEEL)
+
+
+@pytest.mark.parametrize("beside", [20.0, 26.7])
+def test_a_ball_between_two_wheels_of_a_roller_needs_rollers_closer_together(beside: float) -> None:
+    """By plain geometry: how far the ball's surface is inside a wheel that is ``beside`` mm to its side."""
+    apart = longest_spacing(piece=FUEL, squeeze=SQUEEZE, wheel=WHEEL, beside=beside)
+    assert apart < longest_spacing(piece=FUEL, squeeze=SQUEEZE, wheel=WHEEL) - 5
+    slice_ = math.sqrt((FUEL / 2) ** 2 - beside**2)  # the radius of the ball in the plane of that wheel
+    away = math.hypot(apart / 2, (FUEL + WHEEL) / 2 - SQUEEZE)
+    assert slice_ + WHEEL / 2 - away == pytest.approx(GRIP)
+    with pytest.raises(ValueError, match="misses it"):
+        longest_spacing(piece=FUEL, squeeze=SQUEEZE, wheel=WHEEL, beside=80)
+
+
+def test_the_grip_that_draws_a_ball_on_is_less_with_rollers_closer_together() -> None:
+    """A ball held by two pushes only: they lie on one line, so each is half the angle off its own surface."""
+    sizes = {"piece": 150.114, "squeeze": 13.97, "wheel": 50.8}
+    assert grip_needed(**sizes, spacing=92.075) == pytest.approx(0.25, abs=0.005)
+    assert grip_needed(**sizes, spacing=69.85) == pytest.approx(0.194, abs=0.005)
+    # The line from the ball's lowest point to where it touches the wheel, against straight up.
+    wheel = (92.075 / 2, 150.114 + 25.4 - 13.97)
+    ball = (0.0, 150.114 / 2)
+    far = math.dist(wheel, ball)
+    x, y = (b + (w - b) * 75.057 / far for w, b in zip(wheel, ball, strict=True))
+    assert x / y == pytest.approx(grip_needed(**sizes, spacing=92.075), rel=1e-6)
 
 
 @pytest.mark.parametrize("slope", [20, 35, 50])
@@ -370,6 +402,58 @@ def test_a_hopper_feeds_a_left_hand_channel_of_drums() -> None:
     assert feed.path[0][0] > feed.path[-1][0] > 0  # it comes from in front
 
 
+@pytest.mark.parametrize(("heading", "side"), [(0.0, "right"), (180.0, "left")])
+def test_a_driven_hopper_carries_a_ball_to_the_channel(heading: float, side: Any) -> None:
+    sizes = {"piece": FUEL, "squeeze": SQUEEZE, "wheel": WHEEL}
+    near = plan_link(spacing=longest_spacing(**sizes), torque_nm=2, speed_rpm=900)
+    a, row = row_of(near, [heading])
+    lead = hopper_lead_in(**sizes, slope=29)
+    channel = Channel(row, FUEL, SQUEEZE, side=side, lead_in=lead, lead_out=40)
+    under = floor_rollers(a, channel, slope=29, torque_nm=2, speed_rpm=900)
+    feed, ball = driven_hopper(a, channel, under, length=300, height=400), game_piece(2026, "FUEL")
+    assert len(feed.sheets) == 3
+    base = a.locate(row.start.node) @ row.start.frame
+    way = np.array([base.point((x, y, 0)) for x, y in feed.path])
+    for node in under.rollers:  # the ball rolls over the top of each, and just touches it
+        away = np.linalg.norm((way - a.locate(node).origin)[:, [0, 2]], axis=1).min()
+        assert away == pytest.approx((FUEL + under.wheel) / 2, abs=0.1)
+    steps = walk(a, row, ball, feed.path, across=GAP / 2)
+    assert not any(s.blocked_by for s in steps)
+    assert steps[-1].wheels  # it comes to rest in reach of the channel's first roller
+    assert way[0, 2] > way[-1, 2]
+
+
+def test_a_driven_hopper_says_what_size_it_needs(link: Link) -> None:
+    sizes = {"piece": FUEL, "squeeze": SQUEEZE, "wheel": WHEEL}
+    a, row = row_of(link, [0])
+    channel = Channel(row, FUEL, SQUEEZE, lead_in=hopper_lead_in(**sizes, slope=29))
+    under = floor_rollers(a, channel, slope=29, torque_nm=2, speed_rpm=900)
+    with pytest.raises(ValueError, match=r"needs length=2\d\d or more, and height=3\d\d or more"):
+        driven_hopper(a, channel, under, length=480, height=300)
+    short = Channel(row, FUEL, SQUEEZE, lead_in=40)
+    with pytest.raises(ValueError, match=r"give the channel lead_in=64\.0 for floor rollers that slope 29"):
+        driven_hopper(a, short, under, length=480, height=500)
+
+
+def test_the_example_at_the_top_of_each_module_runs() -> None:
+    """New designs start from them."""
+    for module, gap in ((conveyor, 320.0), (rollers, inch(20)), (shooter, 210.0)):
+        a, lie = Assembly("example"), Frame.looking((0, 0, HIGH), "+Y", "+X")
+        plate = Plate(thickness=THICK, size=(1400, 900), material="polycarbonate", name="side")
+        left = a.add(plate, "left", at=lie.shifted(z=gap / 2))
+        right = a.add(plate, "right", at=lie.shifted(z=-gap / 2 - THICK))
+        names = {**vars(rollers), **vars(module), "a": a, "left": left, "right": right, "inch": inch}
+        names |= {"wheel": soft(), "lane": gap, "ball": 150.114}
+        if module is shooter:
+            names["wheel"] = Wheel(component_id="ttb.solid-urethane-wheels", part_number="TTB-0106")
+            names["brass"] = Wheel(component_id="sds.4in-brass-flywheel")
+        if module is rollers:  # its start plate looks up at the end plate
+            names |= {"left": right, "right": left}
+        blocks = re.findall(r"(?:^    .*\n|^\n)+", module.__doc__ or "", re.MULTILINE)
+        exec("\n".join(textwrap.dedent(b) for b in blocks), names)
+        assert len(a.nodes) > 6
+
+
 def demo(name: str) -> Any:
     spec = importlib.util.spec_from_file_location(name, Path(__file__).parents[1] / "designs" / f"{name}.py")
     assert spec
@@ -388,7 +472,7 @@ def test_the_indexer_has_no_errors(settings: dict[str, str]) -> None:
 @pytest.mark.parametrize("lanes", [1, 2, 3])
 def test_fuel_rolls_down_the_hopper_and_is_carried_out_at_the_top(lanes: int) -> None:
     module = demo("demo_indexer")
-    robot, channel, feed = module.indexer(lanes, 8.0 * lanes, 60.0, inch(12.5))
+    robot, channel, feed = module.indexer(lanes, 8.0 * lanes, 60.0, inch(20))
     ball, row = game_piece(2026, "FUEL"), channel.row
     lane = row.gap / lanes
     ways = channel.path(before=feed.rest, after=45)

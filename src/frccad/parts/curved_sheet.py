@@ -114,7 +114,7 @@ class CurvedSheet(MadePart):
         """Of its tightest bend, on the hollow side."""
         return min(s.radius for s in self.stretches if isinstance(s, Bend))
 
-    def _uses(self, stretch: float | Bend) -> float:
+    def uses(self, stretch: float | Bend) -> float:
         """How much flat sheet a stretch takes, at the middle of the thickness."""
         if isinstance(stretch, Bend):
             return math.radians(stretch.angle) * (stretch.radius + self.thickness / 2)
@@ -123,15 +123,15 @@ class CurvedSheet(MadePart):
     @property
     def length(self) -> float:
         """Of the flat sheet, along the curve."""
-        return sum(self._uses(s) for s in self.stretches)
+        return sum(self.uses(s) for s in self.stretches)
 
     def _from_start(self, along: float) -> Frame:
         """The hollow side at a distance along the flat sheet: X goes on along it, Y points into the curve."""
         at = Frame.identity()
         for s in self.stretches:
-            here = min(along, self._uses(s))
+            here = min(along, self.uses(s))
             if isinstance(s, Bend):
-                turn = s.angle * here / self._uses(s)
+                turn = s.angle * here / self.uses(s)
                 at = at.shifted(y=s.radius).turned(turn).shifted(y=-s.radius)
             else:
                 at = at.shifted(x=here)
@@ -210,7 +210,7 @@ class CurvedSheet(MadePart):
 
         ends = [0.0]
         for s in self.stretches:
-            ends.append(ends[-1] + self._uses(s))
+            ends.append(ends[-1] + self.uses(s))
 
         def spot(along: float, deep: float) -> tuple[float, float]:
             x, y, _ = self.at(along).point((0, 0, -deep))
