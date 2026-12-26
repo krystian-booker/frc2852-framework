@@ -964,15 +964,19 @@ def _screw_hole(path: str, name: str, hole: DrilledHole, screw: str) -> Iterator
         )  # fmt: skip
 
 
-def _drill_of_part(number: str) -> float | None:
-    """The hole that a catalog part, such as a rivet nut, asks for. None when it is not listed."""
+def _drill_of_part(name: str) -> float | None:
+    """The hole that a catalog part, such as a rivet nut, asks for. None when it is not listed.
+
+    ``name`` is a part number, or a description that ends in one: ``Tee nut, 1/4-20, 1409NT4``.
+    """
+    number = name.rpartition(", ")[2]
     for item in catalog().values():
         for row in item.record.options:
             if row.get("part_number") == number:
                 try:
                     return row_value(row, item.id, "drill")
                 except MissingDataError:
-                    return None
+                    return item.value("drill").value  # one size for the whole family, or None
     return None
 
 

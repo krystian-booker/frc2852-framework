@@ -140,7 +140,8 @@ def _title(
     sheet.box(x, y, w, TITLE, width=0.4)
     label = part.part_id or name
     sheet.text(x + 3, y + TITLE - 8, label, size=18 if len(label) < 24 else 12, bold=True)
-    sheet.text(x + 3, y + TITLE - 14.5, name, size=11)
+    if part.part_id:
+        sheet.text(x + 3, y + TITLE - 14.5, name, size=11)
     sheet.text(x + 3, y + 3, f"Team {team.team}   Inches first, mm in brackets", size=8, color=GREY)
     cells = (
         ("Material", f"{part.material}"), ("Make", str(quantity)), ("Revision", revision or "-"),

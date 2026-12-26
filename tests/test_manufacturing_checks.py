@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
@@ -19,6 +19,7 @@ from frccad.core.features import Process
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole, Interface
 from frccad.core.part import LOD, Mirrored, Origin, Part
+from frccad.generators.bumpers import TeeNut
 from frccad.parts.elevator import StopPuck
 from frccad.parts.rollers import RollerTube, find_tubes
 from frccad.parts.spacers import CrushBlock, TurnedSpacer
@@ -414,6 +415,14 @@ def test_rivet_nut_hole_is_compared_with_its_makers_drill() -> None:
     right, number = inch(row["drill_in"]), row["part_number"]
     assert "hole-size" not in bad(look(one_hole(Hole(right, for_fastener=number))))
     assert "hole-size" in bad(look(one_hole(Hole(right + 0.5, for_fastener=number))))
+
+
+def test_tee_nut_hole_is_compared_with_the_drill_of_its_whole_family() -> None:
+    """Its hole names it by a description, and the catalog gives one drill size for all lengths."""
+    hole = TeeNut.for_board(inch(0.75)).hole
+    assert hole.diameter == pytest.approx(inch(0.3125))
+    assert not [f for f in look(one_hole(hole)) if f.check == "manufacturing.hole-size"]
+    assert "hole-size" in bad(look(one_hole(replace(hole, diameter=hole.diameter + 0.5))))
 
 
 def shaft_faults(**fields: Any) -> set[str]:
