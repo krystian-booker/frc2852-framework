@@ -657,6 +657,7 @@ def write_part_files(
             if len(line.shop_numbers) > 1:
                 note = f"{', '.join(line.shop_numbers)} are the same part, so they share this file"
                 done = [replace(e, notes=(note, *e.notes)) for e in done]
+            done = [replace(e, notes=tuple(f"{e.path.name}: {n}" for n in e.notes)) for e in done]
             written |= {e.path.name: line.key for e in done}
             out += done
     finally:

@@ -259,9 +259,10 @@ def _through_the_mate(rows: Sequence[HoleRow], team: TeamProfile) -> list[Step]:
     needs = {r.tag: n for r in rows if (n := position_needed(r.hole)) is not None and 0 < n < guide}
     if not needs:
         return []
+    meets = "the holes they meet" if len(needs) > 1 else "the hole it meets"
     return [Step(
         "Is the part that bolts on already drilled?",
-        f"{tag_list(list(needs))} must be within {both(min(needs.values()))} of the holes they meet, and a "
+        f"{tag_list(list(needs))} must be within {both(min(needs.values()))} of {meets}, and a "
         f"guide only gives {both(guide)}. So if the other part has its holes already, clamp it on in its "
         "place, and drill through its holes instead of a guide. If its holes are threaded, do not drill "
         "through them: mark their centers on this part. If it is not drilled yet, go on, and drill that "

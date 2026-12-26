@@ -453,7 +453,8 @@ def test_one_file_for_two_shop_numbers_names_both(tmp_path):
     rails = [RectTube(length=300, part_id=n, name="tube") for n in ("INT-010", "INT-011")]
     [done] = write_part_files(design(*rails), tmp_path)
     assert done.path.name == "INT-010-INT-011-tube.step"
-    assert any("INT-010, INT-011" in n for n in done.notes)
+    # The command line prints the notes of every file together, so each one names its file.
+    assert any(n.startswith("INT-010-INT-011-tube.step: INT-010, INT-011 are") for n in done.notes)
 
 
 def test_the_other_hand_has_a_number_of_its_own_in_every_file(tmp_path):
