@@ -22,6 +22,7 @@ Rows the catalog marks ``provisional`` are offered but marked: check them with t
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -45,11 +46,12 @@ from frccad.calc.transmission import (
 from frccad.catalog.registry import CatalogError, Component, component, of_category
 from frccad.core.assembly import Assembly, Join, Node
 from frccad.core.interfaces import Shaft
+from frccad.inventory import Rank
 from frccad.parts.belts import belt_around
 from frccad.parts.chain import chain_around
-from frccad.parts.collars import HALF_HEX, ToothedWheel, read_bore, same_bore
+from frccad.parts.collars import HALF_HEX, ToothedWheel, bore_texts, read_bore, same_bore
 from frccad.parts.gears import Gear, mesh_gears
-from frccad.parts.pulleys import Pulley, belt_profile
+from frccad.parts.pulleys import Pulley, belt_profile, takes_belt
 from frccad.parts.sprockets import Sprocket, chain_standard
 from frccad.units import inch
 from frccad.values import MissingDataError, Status
@@ -72,10 +74,12 @@ class Item:
     part_number: str | None
     what: str
     provisional: bool = False
+    quantity: int = 1
 
     def __str__(self) -> str:
         number = self.part_number or f"no part number in the catalog, see {self.component_id}"
-        return f"{self.what} ({number}{', PROVISIONAL' if self.provisional else ''})"
+        count = f"{self.quantity} x " if self.quantity > 1 else ""
+        return f"{count}{self.what} ({number}{', PROVISIONAL' if self.provisional else ''})"
 
 
 @dataclass(frozen=True)
@@ -126,11 +130,15 @@ class DriveOption:
     pull: float  # N: force that carries the torque
     utilisation: float | None  # load / rating; None means there is no rating to compare with
     rating: str  # where the rating comes from, or "no vendor rating"
+    overloaded: bool | None  # None means that nobody can tell from what is published
     adjust_closer: float | None  # how much closer and further apart the shafts must be able to go
     adjust_further: float | None
     diameters: tuple[float, float]  # circle to keep clear round each wheel
     width: float
+    guide: float | None = None  # without a rating: load / the nearest one there is. A note names it
+    extras: tuple[Item, ...] = ()  # connecting links that do not come with the chain
     availability: float = 0.0
+    ranks: tuple[float, ...] = ()  # the same for each item in ``shopping``; empty when nobody asked
     problems: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     same_geometry: int = 1  # how many catalog choices give exactly this geometry
@@ -139,13 +147,14 @@ class DriveOption:
     def shopping(self) -> tuple[Item, ...]:
         """Everything to order."""
         loop = (self.loop,) if self.loop else ()
-        return (*self.driver.items, *self.driven.items, *loop)
+        return (*self.driver.items, *self.driven.items, *loop, *self.extras)
 
     def connect(self, assembly: Assembly, driver: Node, driven: Node, name: str = "") -> Node | Join:
         """Run the belt or chain round the two wheels, or mesh the gears.
 
         ``driver`` and ``driven`` are this option's own wheels, already on their shafts in ``assembly``.
-        Returns the belt or chain, or the join between the gears.
+        Returns the belt or chain, or the join between the gears. The gears may be up to 0.003 in further
+        apart than ``center_distance``, for clearance.
         """
         if self.kind == "gear":
             return mesh_gears(assembly, driver, driven)
@@ -175,6 +184,8 @@ class DriveOption:
 
     def __str__(self) -> str:
         used = self.rating if self.utilisation is None else f"{self.utilisation:.0%} of rating"
+        if self.guide is not None:
+            used += f" ({self.guide:.0%} of the nearest one)"
         mark = "  PROVISIONAL" if self.provisional else ""
         return (
             f"{self.title}: ratio {self.ratio:.3f}, centres {self.center_distance:.3f} mm "
@@ -213,7 +224,8 @@ class DriveChoice:
             if o.adjust_closer is not None and o.adjust_further is not None:
                 closer, further = o.adjust_closer, o.adjust_further
                 lines.append(f"   let the shafts move {closer:.2f} mm closer and {further:.2f} mm apart")
-            lines += [f"   order: {item}" for item in o.shopping]
+            ranks = [f": {_rank_name(r)}" for r in o.ranks] or [""] * len(o.shopping)
+            lines += [f"   order: {item}{rank}" for item, rank in zip(o.shopping, ranks, strict=True)]
             lines += [f"   problem: {p}" for p in o.problems]
             lines += [f"   note: {n}" for n in o.notes]
         return "\n".join([*lines, self.why()])
@@ -284,8 +296,9 @@ def select_drive(
     ``reverses`` keeps only drives that do, or do not, change direction. ``availability(component_id,
     part_number)`` returns a rank, lower for easier to get, such as :func:`frccad.inventory.availability`.
 
-    Order: options without problems first, then what is easiest to get, then confirmed parts before
-    provisional ones, then the closest to the ratio and position you asked for.
+    Order: options without problems first, then those whose load is known to be within a rating, then what
+    is easiest to get, then confirmed parts before provisional ones, then the closest to the ratio and
+    position you asked for. Overloaded options come in order of how far they are overloaded.
     """
     if ratio <= 0:
         raise ValueError("ratio must be positive; it is driver turns for each turn of the driven shaft")
@@ -294,7 +307,11 @@ def select_drive(
     if unknown := set(kinds) - {"belt", "chain", "gear"}:
         raise ValueError(f"unknown kinds {', '.join(sorted(unknown))}; use belt, chain or gear")
     for bore in (driver_bore, driven_bore):
-        read_bore(bore)  # fail now if a shaft is not one this can match
+        try:
+            read_bore(bore)
+        except MissingDataError as problem:
+            problem.args = (f"{problem}. The catalog has parts for {', '.join(_known_bores())}",)
+            raise
     job = _Job(
         driver, driven, ratio, abs(torque_nm), abs(speed_rpm), max_shift, ratio_tolerance,
         max_driver_diameter, max_driven_diameter, max_width, service_factor, availability, Counter(),
@@ -310,16 +327,43 @@ def select_drive(
     return DriveChoice(tuple(options[:limit]), len(options), dict(job.rejected))
 
 
+def _known_bores() -> list[str]:
+    """One way to write each bore that a pulley, sprocket or gear is sold with."""
+    names: dict[tuple, str] = {}
+    for category in ("pulley", "sprocket", "gear"):
+        for owner in of_category(category):
+            for row in owner.record.options:
+                for text in bore_texts(re.sub(r"\(.*?\)", "", str(row.get("bore") or ""))):
+                    try:
+                        size = read_bore(text)
+                    except MissingDataError:
+                        continue
+                    if "," in text:  # a plate described by its holes
+                        continue
+                    key = size.profile, round(size.size, 2), size.standard
+                    names[key] = min(names.get(key, text), text, key=lambda t: (len(t), t))
+    return sorted(names.values())
+
+
+def _rank_name(rank: float) -> str:
+    known = {float(r): r.name.lower().replace("_", " ") for r in Rank}
+    return known.get(rank, f"rank {rank:g}")
+
+
 def _order(o: DriveOption, job: _Job) -> tuple:
     off_ratio = abs(o.ratio / job.ratio - 1) / max(job.ratio_tolerance, 0.01)
     move = abs(o.shift) / max(job.max_shift, 0.1)
-    # Anything under half of its rating is comfortable. No rating at all is a small mark against it.
-    use = 0.25 if o.utilisation is None else max(0.0, o.utilisation - 0.5)
+    load = o.guide if o.utilisation is None else o.utilisation
+    use = 0.0 if load is None else max(0.0, load - 0.5)  # under half of its rating is comfortable
     use += 0.25 * (o.kind == "belt" and (o.teeth_meshed or 0) < FEW_TEETH)
     size = sum(o.diameters) / job.distance / 2
     unnumbered = any(i.part_number is None for i in o.shopping)
     cost = round(off_ratio + move + use + size, 3)
-    return len(o.problems), o.availability, o.provisional, cost, unnumbered, o.width, o.title
+    over = round(load, 1) if load is not None and o.overloaded else 1.0
+    return (
+        len(o.problems), o.overloaded is None, over, o.availability, o.provisional, cost, unnumbered, o.width,
+        o.title,
+    )  # fmt: skip
 
 
 # Wheels in the catalog ------------------------------------------------------------------------------------
@@ -344,27 +388,32 @@ def _wheels(
     out: dict[_Group, _Rows] = {}
     for owner in of_category(category):
         for row in owner.record.options:
-            fits, adapter = _fits(row.get("bore"), bore)
-            if not fits or row.get("teeth") is None:
+            sold, adapter = _fits(row.get("bore"), bore)
+            if sold is None or row.get("teeth") is None:
                 continue
             spacing = row.get("spacing_teeth", row["teeth"])
             for family in families(owner, row):
                 for s in spacing if isinstance(spacing, list) else [spacing]:
                     group = _Group(family, int(row["teeth"]), int(s))
-                    out.setdefault(group, []).append((owner, row, adapter))
+                    out.setdefault(group, []).append((owner, {**row, "bore": sold}, adapter))
     return out
 
 
-def _fits(row_bore: str | None, shaft: str) -> tuple[bool, Item | None]:
-    if same_bore(row_bore, shaft) or ("rounded hex" in shaft and same_bore(row_bore, _sharp(shaft))):
-        return True, None
-    if row_bore and same_bore(HALF_HEX, _sharp(shaft)):
+def _fits(row_bore: str | None, shaft: str) -> tuple[str | None, Item | None]:
+    """The bore of a row that suits this shaft, out of those it lists, and an adapter if it needs one."""
+    if row_bore is None:
+        return None, None
+    choices = bore_texts(row_bore)
+    for text in choices if len(choices) > 1 else [row_bore]:
+        if same_bore(text, shaft) or ("rounded hex" in shaft and same_bore(text, _sharp(shaft))):
+            return text, None
+    if same_bore(HALF_HEX, _sharp(shaft)):
         for name, (hub, style) in _ADAPTERS.items():
             if name in row_bore and "plate" not in row_bore:
                 option = component(hub).option(style=style)
                 what = f"{component(hub).name}, {style}, 2 pack, to fit the {name} bore"
-                return True, Item(hub, option["part_number"], what)
-    return False, None
+                return row_bore, Item(hub, option["part_number"], what)
+    return None, None
 
 
 def _sharp(shaft: str) -> str:
@@ -383,6 +432,7 @@ def _choices(job: _Job, group: _Group, rows: _Rows, make: Callable[..., ToothedW
         try:
             wheel = build()
             diameter = wheel.pitch_diameter
+            wheel.interfaces()  # every size the drawing needs, so that nothing fails later
         except (CatalogError, MissingDataError):
             job.rejected["the catalog does not describe the wheel well enough"] += 1
             continue
@@ -429,6 +479,11 @@ def _finish(job: _Job, option: DriveOption) -> DriveOption | None:
     problems, notes = list(option.problems), list(option.notes)
     if option.utilisation is not None and option.utilisation > 1:
         problems.append(f"the load is {option.utilisation:.1f} times the rating")
+    ranks = () if job.availability is None else tuple(job.rank([i]) for i in option.shopping)
+    for item, rank in zip(option.shopping, ranks, strict=False):
+        if rank >= Rank.UNAVAILABLE:
+            why = "is not allowed" if rank >= Rank.PROHIBITED else "cannot be had"
+            problems.append(f"{item.what} {why}, says the inventory: choose another part")
     if option.driver.old_stock or option.driven.old_stock:
         problems.append("old stock that suppliers may not have any more")
     if option.kind != "gear" and (a + b) / 2 > option.center_distance:
@@ -439,8 +494,9 @@ def _finish(job: _Job, option: DriveOption) -> DriveOption | None:
     if missing := [i.component_id for i in option.shopping if i.part_number is None]:
         notes.append(f"the catalog has no part number for {', '.join(dict.fromkeys(missing))}: order by size")
     return replace(
-        option, problems=tuple(problems), notes=tuple(notes), availability=job.rank(option.shopping)
-    )
+        option, problems=tuple(dict.fromkeys(problems)), notes=tuple(notes), ranks=ranks,
+        availability=max(ranks, default=0.0),
+    )  # fmt: skip
 
 
 # Belts ----------------------------------------------------------------------------------------------------
@@ -483,10 +539,8 @@ def _belts(job: _Job, driver_bore: str, driven_bore: str) -> Iterator[DriveOptio
     widths = sorted({w for _, w in belts})
 
     def families(owner: Component, row: Mapping) -> Iterator[tuple]:
-        listed = row.get("belt_widths_mm") or ([row["belt_width_mm"]] if row.get("belt_width_mm") else [])
-        across = row.get("pulley_width_mm")
         for w in widths:
-            if w in listed or (across is not None and 0.7 * across <= w <= across):
+            if takes_belt(row, w):
                 yield belt_profile(owner), w
 
     def make(owner: Component, row: Mapping, group: _Group) -> Pulley:
@@ -542,6 +596,9 @@ def _belt_option(
         (problems if "nothing smaller" in rating.problem else notes).append(rating.problem)
     if rating.note:
         notes.append(rating.note)
+    if rating.guide is not None:
+        text = f"the load is {rating.guide:.1f} times {rating.guide_basis}"
+        (problems if rating.overloaded else notes).append(text)
     tension = belt_tension(
         job.torque_nm, driver.pitch_diameter, wrap_deg=min(wraps),
         minimum_static=static_tension(profile, width, "minimum").value or 0.0,
@@ -565,8 +622,9 @@ def _belt_option(
     wheels = (driver.part(), driven.part())
     return DriveOption(
         "belt", driver, driven, h.teeth / g.teeth, c, c - job.distance, job.moved(c), belt, teeth, wraps,
-        meshed, False, tension.effective, rating.utilisation, basis, tolerance.value, tolerance.value,
-        (wheels[0].clearance_diameter, wheels[1].clearance_diameter), max(_length(driver), _length(driven)),
+        meshed, False, tension.effective, rating.utilisation, basis, rating.overloaded, tolerance.value,
+        tolerance.value, (wheels[0].clearance_diameter, wheels[1].clearance_diameter),
+        max(_length(driver), _length(driven)), guide=rating.guide,
         problems=tuple(problems), notes=tuple(notes), same_geometry=len(first) * len(second) * len(sold),
     )  # fmt: skip
 
@@ -641,29 +699,43 @@ def _chain_option(
     if links % 2 == 0 and (g.teeth % 2 == 0 or h.teeth % 2 == 0):
         notes.append("an even tooth count with an even chain wears the same teeth; odd sprockets last longer")
     wheels = (driver.part(), driven.part())
-    chain = _chain_to_buy(job, links, standard)
+    chain, extras = _chain_to_buy(job, links, standard)
     return DriveOption(
         "chain", driver, driven, h.teeth / g.teeth, c, c - job.distance, job.moved(c), chain, links, wraps,
         min(teeth_in_mesh(g.teeth, wraps[0]), teeth_in_mesh(h.teeth, wraps[1])), False, pull,
         pull / rated if rated else None, f"{standard.name} working load" if rated else "no vendor rating",
+        pull > rated if rated else None,
         # Worn chain can be shortened by a pair of links once it has stretched two pitches, which is one
         # pitch of centre distance. Until then the shafts have to be able to follow it.
         0.0, pitch,
         (wheels[0].clearance_diameter, wheels[1].clearance_diameter),
-        max(standard.get("overall_width_over_pin"), _length(driver), _length(driven)),
+        max(standard.get("overall_width_over_pin"), _length(driver), _length(driven)), extras=extras,
         problems=tuple(problems), notes=tuple(notes), same_geometry=len(first) * len(second),
     )  # fmt: skip
 
 
-def _chain_to_buy(job: _Job, links: int, standard: Component) -> Item:
+def _chain_to_buy(job: _Job, links: int, standard: Component) -> tuple[Item, tuple[Item, ...]]:
+    """The rolls to cut the loop from, and the connecting links that do not come with them."""
     pitch = standard.get("pitch")
-    found = [Item(standard.id, None, f"{links} links of {standard.name}")]
+    found: list[tuple[Item, tuple[Item, ...]]] = [
+        (Item(standard.id, None, f"{links} links of {standard.name}"), ())
+    ]
     for owner in of_category("chain"):
         if abs((owner.value("pitch").value or 0) - pitch) > 0.01 or "25h" in owner.id:
             continue
-        if owner.record.part_number:  # the options of these are connecting links and turnbuckles
-            found.append(Item(owner.id, owner.record.part_number, f"{links} links, cut from {owner.name}"))
-    return min(found, key=lambda i: (job.rank([i]), i.part_number is None))
+        roll = owner.value("length").value
+        if owner.record.part_number is None or roll is None:
+            continue
+        rolls = math.ceil(links * pitch / roll - 1e-6)
+        what = f"{owner.name}, to cut {links} links from"
+        if rolls > 1:
+            what += f". One roll is too short, so join {rolls} pieces with {rolls} connecting links"
+        extras = ()
+        if rolls > rolls * (owner.value("connecting_links_included").value or 0):
+            packs = [r for r in owner.record.options if "connecting link" in r.get("item", "")]
+            extras = tuple(Item(owner.id, r["part_number"], f"{owner.name}: {r['item']}") for r in packs[:1])
+        found.append((Item(owner.id, owner.record.part_number, what, quantity=rolls), extras))
+    return min(found, key=lambda i: (job.rank([i[0]]), i[0].part_number is None))
 
 
 # Gears ----------------------------------------------------------------------------------------------------
@@ -697,13 +769,14 @@ def _gears(job: _Job, driver_bore: str, driven_bore: str) -> Iterator[DriveOptio
         option = DriveOption(
             "gear", driver, driven, h.teeth / g.teeth, c, c - job.distance, job.moved(c), None, None,
             (0.0, 0.0), None, True, 2 * job.torque_nm * 1000 / driver.pitch_diameter, None,
-            "no vendor rating", 0.0, high,
+            "no vendor rating", None, 0.0, high,
             (wheels[0].clearance_diameter, wheels[1].clearance_diameter),
             max(_length(w) for w in (driver, driven)),
             notes=(
                 f"drill {low:.3f} to {high:.3f} mm further apart than the exact distance. A hole drilled by "
                 f"hand can be {HAND_DRILLED} mm off, so use a printed guide or a sliding mount",
                 "no supplier rates these gears; compare with what other teams run",
+                *_angle_note(driver, driven),
             ),
             same_geometry=len(matched),
         )  # fmt: skip
@@ -711,9 +784,19 @@ def _gears(job: _Job, driver_bore: str, driven_bore: str) -> Iterator[DriveOptio
             yield done
 
 
+def _angles(a: WheelChoice, b: WheelChoice) -> list[float | None]:
+    return [component(w.component_id).value("pressure_angle").value for w in (a, b)]
+
+
 def _same_angle(a: WheelChoice, b: WheelChoice) -> bool:
-    found = [component(w.component_id).value("pressure_angle").value for w in (a, b)]
+    found = _angles(a, b)
     return None in found or abs((found[0] or 0) - (found[1] or 0)) < 0.1
+
+
+def _angle_note(a: WheelChoice, b: WheelChoice) -> list[str]:
+    if None not in _angles(a, b) or a.component_id == b.component_id:
+        return []
+    return ["the pressure angle of these gears is not published: ask the supplier whether they run together"]
 
 
 __all__ = ["DriveChoice", "DriveOption", "Item", "WheelChoice", "select_drive"]

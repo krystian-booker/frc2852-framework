@@ -85,7 +85,7 @@ def test_direction_can_be_asked_for():
 
 def test_what_is_in_stock_comes_first(everything):
     """The callable decides: give everything rank 5, except one belt drive's three parts."""
-    wanted = [o for o in everything.options if o.kind == "belt" and not o.problems][-1]
+    wanted = [o for o in everything.options if o.kind == "belt" and o.overloaded is False][-1]
     have = {(i.component_id, i.part_number) for i in wanted.shopping}
     best = choose(availability=lambda c, p: 0 if (c, p) in have else 5).best
     assert {(i.component_id, i.part_number) for i in best.shopping} <= have

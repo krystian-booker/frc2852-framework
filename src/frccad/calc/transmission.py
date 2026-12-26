@@ -496,18 +496,28 @@ HTD_5M, GT2_3M, RT25 = "HTD 5M", "GT2 3M", "RT25"
 RATING_TABLES: Mapping[str, str] = {HTD_5M: "gates.5m-htd-rating", GT2_3M: "gates.3mgt-rating"}
 
 
+RT25_GUIDE = 2.0  # how far RT25 may be over the guide before it is called overloaded. Our estimate
+
+
 @dataclass(frozen=True, slots=True)
 class BeltRating:
-    """``utilisation`` is load over rating, 1.0 at the limit. It is None when ``problem`` says why."""
+    """``utilisation`` is load over rating, 1.0 at the limit. It is None when ``problem`` says why.
+
+    ``guide`` then compares the load with the nearest rating there is, which ``guide_basis`` names.
+    ``overloaded`` is None when neither of them can tell.
+    """
 
     utilisation: float | None
     allowed_torque_nm: float | None  # at the small pulley, after the service factor
     basis: str
     problem: str = ""
     note: str = ""
+    guide: float | None = None
+    guide_basis: str = ""
+    overloaded: bool | None = None
 
 
-def rate_belt(  # noqa: PLR0911 - one return per thing the table does not cover
+def rate_belt(
     profile: str,
     *,
     width: float,
@@ -524,42 +534,75 @@ def rate_belt(  # noqa: PLR0911 - one return per thing the table does not cover
     interpolated between tooth counts and speeds, and the lowest speed row is used below it. The service
     factor defaults to the top of Gates' recommended range.
 
+    A drive outside the table has no rating. Its ``guide`` uses the nearest entry that is certain to be too
+    high: ratings fall with a smaller pulley, a shorter or narrower belt, fewer teeth in mesh and more speed.
+
     These ratings are for industrial drives that run for years, so a value over 1 means short life and not
-    sudden failure. The belts FRC suppliers sell are not all made by Gates. RT25 has no published rating.
+    sudden failure. The belts FRC suppliers sell are not all made by Gates. RT25 has no published rating, so
+    its guide is a slightly wider HTD 5M belt on pulleys of the same diameter.
     """
     table_id = RATING_TABLES.get(profile)
     if table_id is None or table_id not in catalog():
-        return BeltRating(
+        none = BeltRating(
             None, None, "no vendor rating", f"nobody publishes a load rating for {profile} belts"
         )
+        if profile != RT25:
+            return none
+        size = component("rev.rt25-belt").get("pitch") / component(RATING_TABLES[HTD_5M]).get("pitch")
+        like = rate_belt(
+            HTD_5M, width=width, belt_teeth=round(belt_teeth * size), small_teeth=round(small_teeth * size),
+            teeth_meshed=math.floor(teeth_meshed * size), torque_nm=torque_nm, speed_rpm=speed_rpm,
+            service_factor=service_factor,
+        )  # fmt: skip
+        guide = like.guide if like.utilisation is None else like.utilisation
+        if guide is None:
+            return none
+        far = True if guide > RT25_GUIDE else False if guide <= 1 else None
+        basis = "what Gates allows for a wider HTD 5M belt on pulleys of this size"
+        return replace(none, guide=guide, guide_basis=basis, overloaded=far)
     table = component(table_id)
-    basis = table.name
+    gaps: list[str] = []
+    smallest = table.get("minimum_recommended_grooves")
+    if small_teeth < smallest:
+        gaps.append(
+            f"Gates rates nothing smaller than {smallest:.0f}T; this drive has a {small_teeth}T pulley"
+        )
+    if teeth_meshed < 3:
+        gaps.append(f"only {teeth_meshed} teeth in mesh; Gates says to redesign the drive")
+    widths = {float(k): v for k, v in table.table("width_multipliers").items()}
+    if width not in widths:
+        gaps.append(f"Gates lists no {width:g} mm wide belt in this table")
+    lengths = table.table("length_factors")
+    length = in_range(lengths, belt_teeth)
+    if length is None:
+        ends = [int(n) for k in lengths for n in str(k).rstrip("+").split("-")]
+        limit = f"starts at {min(ends)}T" if belt_teeth < min(ends) else f"ends at {max(ends)}T"
+        gaps.append(f"Gates gives no length factor for a {belt_teeth}T belt; its table {limit}")
+        length = in_range(lengths, min(ends)) if belt_teeth < min(ends) else None
+    base = _table_torque(table_id, small_teeth, speed_rpm)
+    if base is None:
+        gaps.append(f"{small_teeth}T at {speed_rpm:.0f} rpm is outside the Gates table")
+        speeds = [0, *(r["rpm"] for r in table.record.options if r["rpm"] <= abs(speed_rpm))]
+        rows = (_table_torque(table_id, max(small_teeth, int(smallest)), rpm) for rpm in speeds)
+        base = min(t for t in rows if t is not None)
+    meshed = {int(k): v for k, v in table.table("teeth_in_mesh_factors").items()}
+    mesh = meshed[min(max(teeth_meshed, min(meshed)), max(meshed))]
+    across = min((v for w, v in widths.items() if w >= width), default=None)
+    service = service_factor or max(table.table("recommended_service_factor"))
     note = (
         "upper guide: the supplier does not say its GT2 belt is this Gates belt" if profile == GT2_3M else ""
     )
-
-    def no(problem: str) -> BeltRating:
-        return BeltRating(None, None, basis, problem, note)
-
-    smallest = table.get("minimum_recommended_grooves")
-    if small_teeth < smallest:
-        return no(f"Gates rates nothing smaller than {smallest:.0f}T; this drive has a {small_teeth}T pulley")
-    if teeth_meshed < 3:
-        return no(f"only {teeth_meshed} teeth in mesh; Gates says to redesign the drive")
-    widths = {float(k): v for k, v in table.table("width_multipliers").items()}
-    if width not in widths:
-        return no(f"Gates lists no {width:g} mm wide belt in this table")
-    length = in_range(table.table("length_factors"), belt_teeth)
-    if length is None:
-        shortest = min(int(str(k).split("-")[0].rstrip("+")) for k in table.table("length_factors"))
-        return no(f"Gates gives no length factor for a {belt_teeth}T belt; its table starts at {shortest}T")
-    meshed = {int(k): v for k, v in table.table("teeth_in_mesh_factors").items()}
-    base = _table_torque(table_id, small_teeth, speed_rpm)
-    if base is None:
-        return no(f"{small_teeth}T at {speed_rpm:.0f} rpm is outside the Gates table")
-    service = service_factor or max(table.table("recommended_service_factor"))
-    allowed = base * widths[width] * length * meshed[min(teeth_meshed, max(meshed))] / service
-    return BeltRating(abs(torque_nm) / allowed, allowed, f"{basis}, service factor {service:g}", "", note)
+    used = allowed = None
+    if length is not None and across is not None:
+        allowed = base * across * length * mesh / service
+        used = abs(torque_nm) / allowed
+    if not gaps:
+        over = used is not None and used > 1
+        basis = f"{table.name}, service factor {service:g}"
+        return BeltRating(used, allowed, basis, "", note, overloaded=over)
+    over = True if used is not None and used > 1 else None  # the real rating is lower still
+    most = "the most that the Gates table could allow this belt"
+    return BeltRating(None, None, table.name, gaps[0], note, used, most if used else "", over)
 
 
 def _table_torque(table_id: str, teeth: int, speed_rpm: float) -> float | None:
