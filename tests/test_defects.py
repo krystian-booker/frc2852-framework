@@ -69,7 +69,7 @@ FAULTS = [
     Fault("over_extension", "rules.extension", "is 13.22 in; the maximum is 12.00 in",
           "shorten the mechanism or limit its travel", "arm/"),
     Fault("gearbox_over_torque", "power.planetary-torque", "output shaft; it may carry 71 N-m",
-          "set the current limit to 53 A", "deploy_drive_gearbox"),
+          "set the current limit to 53 A", "deploy_drive_gearbox", ("power.belt-load",)),
     Fault("not_in_stock", "manufacturing.stock", "this sheet is not on the rack",
           "use one of: 0.0625, 0.125, 0.25 in polycarbonate", "shelf"),
     Fault("not_sold", "power.belt-length", "is not sold with 130 teeth", "use one of 85, 105, 120, 145",
