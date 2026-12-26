@@ -1,6 +1,7 @@
 """Printed mounts for sensors, with the space each sensor looks through.
 
     from frccad.generators.sensor_mounts import beam_break, encoder_mount, sensor_bracket
+    from frccad.parts.sensors import RangeSensor, ThroughBoreEncoder
 
     pair = beam_break(gap=300, diameter=8, length=20, height=40)     # measure the barrel of your own sensor
     eye = sensor_bracket(RangeSensor(component_id="ctre.canrange", sees=250, beam_width=60), height=50)

@@ -2,6 +2,7 @@
 
     from frccad.generators.bumpers import BumperRules, bumpers
     from frccad.rules import load_season
+    from frccad.units import inch
 
     rules = BumperRules.from_season(load_season(2026))
     pair = bumpers(length=inch(28), width=inch(28), rules=rules, bolt_height=inch(2.75),
