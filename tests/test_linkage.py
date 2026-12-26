@@ -2,6 +2,7 @@
 
 import cmath
 import math
+import textwrap
 from dataclasses import replace
 from itertools import pairwise
 
@@ -11,6 +12,7 @@ from frccad.checks.findings import Severity
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Joint, Node
 from frccad.core.frames import Frame
+from frccad.generators import linkage as module
 from frccad.generators.linkage import (
     FollowingJoint,
     FourBar,
@@ -23,6 +25,7 @@ from frccad.generators.linkage import (
     plan_linkage_drive,
     room,
 )
+from frccad.generators.pivots import Pivot, stop_block
 from frccad.parts.stock import Plate
 from frccad.units import inch
 
@@ -318,7 +321,83 @@ def test_mistakes_in_the_members_are_refused() -> None:
         hang(Assembly("crank"), coupler())
 
 
+# Stops
+
+
+def beside(bar: Pivot, near: tuple[float, float], far: tuple[float, float], along: float, off: float) -> dict:
+    """The point ``along`` a bar and ``off`` to its left, and the way that edge looks."""
+    way = cmath.phase(complex(*far) - complex(*near))
+    spot = complex(along, off) * cmath.rect(1, way)
+    return {
+        "turning": bar,
+        "edge": (spot.real, spot.imag),
+        "facing": math.degrees(way) + math.copysign(90, off),
+    }
+
+
+@pytest.mark.parametrize("stock", ["plate", "1x2"])
+def test_stop_blocks_catch_bars_of_plate_and_of_tube(stock: str) -> None:
+    robot, made = built(stock, size=(480, 480))
+    half = inch(1.5) if stock == "plate" else inch(1)
+    low = beside(made.crank, (0, 0), SQUARE.crank_pin, 130, -half)
+    high = beside(made.rocker, SQUARE.rocker_pivot, SQUARE.rocker_pin, 85, half)
+    for name, angle, spot in (("low", -16.5, low), ("high", SQUARE.at(46.5).rocker, high)):
+        stop_block(robot, angle=angle, name=name, **spot)
+    stopped = found(robot, "motion.hard-stops")
+    assert len(stopped) == 1
+    assert "crank/start meets low at -16.5 (lower end)" in stopped[0]
+    assert "rocker/start meets high at 46.5 (upper end)" in stopped[0]
+    assert errors(robot, "geometry", "fastening", "manufacturing", "motion.travel") == []
+    block = robot.nodes["low"].item
+    assert block.height == pytest.approx(10 + (THICK if stock == "plate" else inch(1)))  # type: ignore[union-attr]
+
+
+def test_a_stop_block_says_what_it_can_catch() -> None:
+    robot, made = built()
+    axle = replace(made.crank, arm_start=made.crank.axle["axis"])
+    with pytest.raises(
+        TypeError, match="catches a Plate or a RectTube, and linkage_crank_pivot_axle is neither"
+    ):
+        stop_block(robot, axle, angle=-16, edge=(100, -35), facing=-90)
+
+
 # The drive
+
+
+def test_the_example_in_the_docstring_can_be_made() -> None:
+    """Copied as it stands. The screws of the crank's sprocket have to stay clear of the plate's end."""
+    robot, left, right = stand(room(215, driven=True), size=(500, 900))
+    tray = robot.add(bars(148.0034, over=215 - 2 * THICK - 20, width=50, name="tray"), "tray")
+    text = textwrap.dedent((module.__doc__ or "").split("\n\n", 1)[1].split("**Coordinates.**")[0])
+    names = {**vars(module), "robot": robot, "left": left, "right": right, "tray": tray}
+    exec(text, names)
+    assert "linkage_drive_sprocket" in robot.nodes["crank"].item.nodes  # type: ignore[union-attr]
+    assert errors(robot, "manufacturing", "fastening") == []
+
+
+@pytest.mark.parametrize(("width", "end"), [(64.0, 36.0), (inch(3), None)])
+def test_a_plate_crank_has_room_for_the_sprockets_screws(width: float, end: float | None) -> None:
+    over = room(200) + 2 * THICK
+    robot, left, right = stand(room(over, driven=True), size=(420, 420))
+    crank = robot.add(bars(SQUARE.crank, over=over, width=width, end=end), "crank")
+    rocker = robot.add(bars(SQUARE.rocker, over=over), "rocker")
+    coupler = robot.add(bars(SQUARE.coupler, over=200), "coupler")
+    made = linkage(
+        robot, SQUARE, start=left["top"], end=right["bottom"], crank=crank, coupler=coupler, rocker=rocker,
+        joint=LIFT,
+    )  # fmt: skip
+    drive_linkage(robot, made, plan_linkage_drive(SQUARE, [Mass(3, 300, 0)], -15, 45, seconds=1.5,
+                                                  motor_at=(-120, -60)))  # fmt: skip
+    assert errors(robot, "manufacturing.hole-edge") == []
+
+
+def test_a_crank_of_1x1_tube_cannot_carry_the_sprocket() -> None:
+    robot, made = built("1x1", outside=True, size=(420, 420))
+    drive = plan_linkage_drive(SQUARE, [Mass(3, 300, 0)], -15, 45, seconds=1.5, motor_at=(-120, -60))
+    with pytest.raises(
+        ValueError, match=r"25\.4 mm wide, and no screw .* make crank of plate, or of 1x2 tube"
+    ):
+        drive_linkage(robot, made, drive)
 
 
 def test_the_drive_is_sized_for_the_hardest_place() -> None:
@@ -326,6 +405,8 @@ def test_the_drive_is_sized_for_the_hardest_place() -> None:
     drive = plan_linkage_drive(level, [Mass(3, 450, 50)], -40, 60, seconds=1, motor_at=(-150, -40))
     # The load rises fastest with the bars level: 3 kg at the crank's 300 mm, wherever it is on the coupler.
     assert 4 * drive.peak_torque_nm > 3 * 9.80665 * 0.3
+    with pytest.raises(ValueError, match="nothing to lift"):
+        plan_linkage_drive(level, [], -40, 60, seconds=1, motor_at=(-150, -40))
     with pytest.raises(LinkageError, match="jams"):
         plan_linkage_drive(williams(8, 4, 7), [Mass(3, 5, 5)], -40, 60, seconds=1, motor_at=(-150, -40))
 

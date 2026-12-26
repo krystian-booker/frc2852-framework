@@ -67,7 +67,11 @@ SHAFT_MATERIAL = "aluminum-7075-t6"  # REV's 1/2 in hex shaft
 
 
 class NoGearboxError(LookupError):
-    """Nothing REV sells does the job as described."""
+    """Nothing REV sells does the job as described. ``nearest`` came closest, when that can be said."""
+
+    def __init__(self, says: str, nearest: Rejected | None = None) -> None:
+        super().__init__(says)
+        self.nearest = nearest
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +148,11 @@ class Rejected:
     detail: str
     margin: float | None = None  # how close it came, when that can be said
 
+    @property
+    def closeness(self) -> tuple[bool, float]:
+        """To sort by. One that carries the load too slowly comes closer than one that cannot carry it."""
+        return self.why not in ("cannot lift the load", "cannot hold the load"), self.margin or 0
+
 
 @dataclass(frozen=True, slots=True)
 class GearboxChoice:
@@ -157,14 +166,22 @@ class GearboxChoice:
     def best(self) -> GearboxOption:
         if self.options:
             return self.options[0]
-        near = max((r for r in self.rejected if r.margin), key=lambda r: r.margin or 0, default=None)
-        closest = f" Closest: {near.gearbox.title}: {near.detail}." if near else ""
-        counted = "; ".join(f"{n} {why}" for why, n in Counter(r.why for r in self.rejected).most_common())
+        near, counted = self.nearest, Counter(r.why for r in self.rejected).most_common()
+        says = f"no MAXPlanetary does this ({'; '.join(f'{n} {why}' for why, n in counted)})."
+        if near is None:  # a smaller job would not help either, so say what rules them out
+            details = Counter(r.detail for r in self.rejected).most_common(1)
+            raise NoGearboxError(" ".join([says, *(why for why, _ in details)]))
         raise NoGearboxError(
-            f"no MAXPlanetary does this ({counted}).{closest} Ask for less, raise the current limit, or add "
-            "a belt or chain after the gearbox: N:1 there divides the torque asked of it by N and multiplies "
-            "the speed by N"
+            f"{says} Closest: {near.gearbox.title}: {near.detail}. Ask for less, raise the current limit, or "
+            "add a belt or chain after the gearbox: N:1 there divides the torque asked of it by N and "
+            "multiplies the speed by N",
+            near,
         )
+
+    @property
+    def nearest(self) -> Rejected | None:
+        """The gearbox that came closest to the job, out of those that were turned down for a number."""
+        return max((r for r in self.rejected if r.margin), key=lambda r: r.closeness, default=None)
 
     def why_not(self, *, stages: tuple[int, ...], motor: str | None = None) -> list[Rejected]:
         """Why a particular stack was turned down, for each motor and brake position tried."""
@@ -200,6 +217,15 @@ def gear_sets(gearbox: MaxPlanetary) -> int:
     return sum(2 if s == 9 else 1 for s in gearbox.stack)
 
 
+def team_stage_efficiency() -> Sourced:
+    """The share of torque that a gear set passes on: the team's own number, or our estimate."""
+    try:
+        team = load_profile()
+    except FileNotFoundError:
+        team = None
+    return assumed("planetary_stage_efficiency", STAGE_EFFICIENCY, team=team)
+
+
 def train_efficiency(gearbox: MaxPlanetary, stage_efficiency: float) -> float:
     """Efficiency of the whole gearbox from an assumed efficiency for each gear set."""
     return stage_efficiency ** gear_sets(gearbox)
@@ -212,16 +238,28 @@ def shaft_limit(material: str = SHAFT_MATERIAL) -> Sourced:
     return yield_torque_nm(section, material)
 
 
+def jam_torque_nm(gearbox: MaxPlanetary, current_limit_a: float) -> float:
+    """Torque at the output when something jams and the motor pushes at its current limit.
+
+    Friction in the gearbox takes none of it: nobody publishes how much there is, and counting on it would
+    pass parts that may break. The check ``power.planetary-torque`` assumes the same.
+    """
+    return MotorCurve.from_catalog(gearbox.motor).torque_at(0, current_limit_a) * gearbox.ratio
+
+
 def safe_motor_torque(
-    gearbox: MaxPlanetary, *, safety_factor: float, shaft_material: str | None = SHAFT_MATERIAL
-) -> tuple[float, str]:
-    """The most motor torque the gears and the output shaft can take, and which part sets it."""
+    gearbox: MaxPlanetary, *, safety_factor: float, shaft_material: str | None = SHAFT_MATERIAL,
+    max_output_nm: float | None = None,
+) -> tuple[float, str]:  # fmt: skip
+    """The most motor torque that the gears, the shaft and what follows them can take, and which sets it."""
     rows = [(s.limit_nm / s.torque_nm, s.name) for s in gearbox.loads(1.0, safety_factor=safety_factor)]
     if shaft_material is not None:
         twist = shaft_limit(shaft_material)
         if twist.value is not None:
             factor = SHAFT_SAFETY_FACTOR.require("shaft safety factor")
             rows.append((twist.value / factor / gearbox.ratio, f"1/2 in hex shaft ({shaft_material})"))
+    if max_output_nm is not None:
+        rows.append((max_output_nm / gearbox.ratio, "chain, belt or rope after the gearbox"))
     return min(rows)
 
 
@@ -251,6 +289,7 @@ class _Job:
     stage_efficiency: float
     safety_factor: float
     shaft_material: str | None
+    max_output_nm: float | None
 
 
 def select_gearbox(
@@ -263,6 +302,7 @@ def select_gearbox(
     current_limit_a: float | Mapping[str, float] | None = None,
     hold_torque_nm: float | None = None,
     hold_unpowered: bool = False,
+    max_output_nm: float | None = None,
     max_length: float | None = None,
     max_mass_kg: float | None = None,
     same_direction: bool | None = None,
@@ -283,10 +323,11 @@ def select_gearbox(
     shaft could not stand the motor's push at that current, because a jam or hard stop always reaches it.
 
     ``hold_torque_nm`` is the load while stopped; a move's own load torque is used when you leave it out.
-    ``hold_unpowered`` asks for a brake that holds it with the robot off. ``max_length`` is in mm, for motor
-    and gearbox without the output shaft. ``same_direction`` is True for an output that turns with the motor,
-    False for one that turns against it. ``shaft_material`` names a catalog material, or ``None`` to leave the
-    output shaft's twist out.
+    ``hold_unpowered`` asks for a brake that holds it with the robot off. ``max_output_nm`` is the most torque
+    that a jam may put on the output, such as what the chain after it carries: the current limit is cut to
+    suit. ``max_length`` is in mm, for motor and gearbox without the output shaft. ``same_direction`` is True
+    for an output that turns with the motor, False for one that turns against it. ``shaft_material`` names a
+    catalog material, or ``None`` to leave the output shaft's twist out.
 
     Ranking: options without warnings first, then fewer cartridges, then the larger margin (nothing is gained
     above 2), then the lighter one.
@@ -318,6 +359,7 @@ def select_gearbox(
     job = _Job(
         torque_nm, speed_rpm, move, hold, hold_unpowered, max_length, max_mass_kg, same_direction,
         efficiency.require("stage efficiency"), factor.require("safety factor"), shaft_material,
+        max_output_nm,
     )  # fmt: skip
     allowed = tuple(motors) if motors is not None else tuple(team.motors.allowed if team else ())
     brakes: tuple[BrakePlace, ...] = ("motor_end", "output_end") if hold_unpowered else ("none",)
@@ -419,8 +461,9 @@ class _Judge:
         self.left_out: tuple[str, ...] = ()
         # A jam or a hard stop always reaches the current limit, so the limit must suit the gears and shaft.
         self.most, self.weakest = safe_motor_torque(
-            gearbox, safety_factor=job.safety_factor, shaft_material=job.shaft_material
-        )
+            gearbox, safety_factor=job.safety_factor, shaft_material=job.shaft_material,
+            max_output_nm=job.max_output_nm,
+        )  # fmt: skip
         amps = curve.free_current_a + self.most / curve.torque_per_amp
         self.limit = float(math.floor(amps)) if amps < limit else limit
         cut = f"with the limit cut to {self.limit:g} A to protect the {self.weakest}"
