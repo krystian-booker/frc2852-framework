@@ -234,7 +234,7 @@ class BomLine:
 
         The unit's own line has its mass, order number and price, so nothing is ordered for this one.
         """
-        return self.origin is Origin.BOUGHT and self.component_id is None and self.unit_mass.value == 0
+        return bool(self.part.comes_with)
 
     @property
     def total_mass_kg(self) -> float | None:

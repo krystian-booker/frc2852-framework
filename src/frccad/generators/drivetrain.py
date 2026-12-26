@@ -233,7 +233,7 @@ def _rails(unit: Assembly, modules: dict[str, Node], layout: _Layout, wall: floa
         unit.mount(rail["bottom"].shifted(**far).turned(180), modules[second][f"clamp_{b}"])
         seat = modules[first].item.interface(f"rail_{a}").spec
         assert isinstance(seat, HolePattern)
-        hole = Hole(frame_hole(), for_fastener="10-32")
+        hole = Hole(frame_hole(), for_fastener="10-32", set_by="SDS (MK4i)")
         for x, _ in seat.points:
             tube.drill("top", x, 0, hole, reason="swerve module")
             tube.drill("top", run - x, 0, hole, reason="swerve module")

@@ -120,3 +120,19 @@ def _hex_and_circle(flats: float, diameter: float) -> float:
     """Area shared by a hexagon and a circle that is smaller than its flats."""
     assert diameter < flats
     return math.pi * diameter**2 / 4
+
+
+def test_a_plate_can_be_copied_with_one_size_changed() -> None:
+    from dataclasses import replace
+
+    plate = Plate(thickness=3, size=(10, 20))
+    assert replace(plate, thickness=4).outline == plate.outline
+    with pytest.raises(ValueError, match="either a size or an outline"):
+        Plate(thickness=3, size=(10, 20), outline=((0, 0), (5, 0), (0, 5)))
+
+
+def test_short_alloy_names_have_a_density() -> None:
+    from frccad.catalog.materials import density
+
+    for name in ("6061-T6", "5052-H32", "polycarbonate", "PETG", "PLA"):
+        assert density(name).known, name

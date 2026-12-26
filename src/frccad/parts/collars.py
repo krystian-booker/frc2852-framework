@@ -68,7 +68,7 @@ def read_bore(text: str) -> BoreSize:  # noqa: PLR0911 - one return per kind of 
     if " or " in main:
         raise MissingDataError(f"one bore size (the catalog says {text!r}; choose one of them)")
     if "maxspline" in main:
-        across = component("rev.maxhub").get("outer_diameter")  # a MAXHub fills a MAXSpline bore
+        across = component("rev.maxhubs").get("outside_diameter")  # a MAXHub fills a MAXSpline bore
         return BoreSize(Profile.SPLINE, across, "MAXSpline")
     if "hxl" in main:
         tube = component("wcp.hxl-tube")

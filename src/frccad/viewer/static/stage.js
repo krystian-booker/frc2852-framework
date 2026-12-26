@@ -203,7 +203,8 @@ export class Stage {
   cutPlane() {
     if (!this.cut) return null;
     const normal = new Vector3({ x: 1, y: 0, z: 0 }[this.cut.axis], { x: 0, y: 1, z: 0 }[this.cut.axis], { x: 0, y: 0, z: 1 }[this.cut.axis]);
-    const plane = new Plane(normal, -this.cut.at);
+    // A hair off the asked position, so the cut never runs exactly through the corners of a mesh.
+    const plane = new Plane(normal, -this.cut.at - 0.00137);
     return this.cut.flip ? plane.negate() : plane;
   }
 
@@ -341,7 +342,7 @@ export class Stage {
   }
 
   overlayReach() {
-    if (!this.show.overlays || !this.model) return [];
+    if (!this.show.overlays || !this.model || !this.sphere) return []; // nothing is drawn yet
     return this.model.overlays.flatMap((o) => this.overlayBox(o).corners.map((c) => c.distanceTo(this.sphere.center)));
   }
 

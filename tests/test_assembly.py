@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy as np
 import pytest
 
 from frccad.core import geometry
@@ -251,3 +252,36 @@ def test_mirrored_part_keeps_interfaces_on_the_geometry() -> None:
     got = {tuple(round(v, 6) for v in mirrored.frame.point((x, y, 0))) for x, y in mirrored.spec.points}
     assert got == {(x, -y + 0.0, z) for x, y, z in world}
     assert m.shape().volume == pytest.approx(50_000)
+
+
+def test_a_pose_can_be_given_back_even_with_following_joints() -> None:
+    a = Assembly("lift")
+    base, one, two = (a.add(Block(name=n), n) for n in ("base", "one", "two"))
+    a.mount(one["bottom"], base["top"], joint=Joint("stage1", "prismatic", 0, 600))
+    a.mount(two["bottom"], one["top"], joint=Joint("stage2", "prismatic", 0, 600, follows="stage1"))
+    pose = a.pose({"stage1": 100})
+    assert a.pose(pose) == pose
+    with pytest.raises(AssemblyError, match="follows"):
+        a.pose({**pose, "stage2": 50.0})
+
+
+def test_round_parts_are_meshed_as_finely_as_asked() -> None:
+    """The tolerance used to be a share of the edge length, so big circles came out coarse."""
+    drum = Rod(diameter=200.0, length=50.0)
+    for tolerance in (0.1, 0.01):
+        m = geometry.mesh(drum, tolerance=tolerance, angle_deg=60)
+        corners = m.vertices[m.faces]
+        side = corners[np.ptp(corners[..., 2], axis=1) > 1]  # the round side, not the flat ends
+        middles = (side + side[:, [1, 2, 0]]) / 2
+        r = np.hypot(middles[..., 0], middles[..., 1])
+        assert 100 - r.min() <= tolerance * 1.05
+
+
+def test_rounded_hex_is_judged_by_its_real_corners() -> None:
+    bore = Interface("bore", Frame.identity(), Bore(Profile.ROUND, 13.8, 10))
+    sharp = Interface("axis", Frame.identity(), Shaft(Profile.HEX, 12.7, 100))
+    turned = Interface("axis", Frame.identity(), Shaft(Profile.ROUNDED_HEX, 12.7, 100, corner=13.75))
+    assert not check_fit(sharp, bore).ok  # corners are 14.66 mm across
+    fit = check_fit(turned, bore)
+    assert fit.ok
+    assert fit.clearance == pytest.approx(0.05)

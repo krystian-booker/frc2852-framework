@@ -646,7 +646,8 @@
             tube'}, yield_min: {value: 35, unit: ksi, status: manufacturer_verified, source: s1, note: 'specified minimum, extruded
             tube'}, modulus: {value: 10.0, unit: Msi, status: provisional, source: s2, note: third-party table}, density: {value: 0.0975,
           unit: lb/in3, status: estimated, source: s2, note: '2.70 g/cm3, common typical value; the source page for density was not
-            opened'}, yield_typical: {value: 35, unit: ksi, status: provisional, source: s2, note: the same table lists 42 ksi ultimate}},
+            opened'}, yield_typical: {value: 35, unit: ksi, status: provisional, source: s2, note: the same table lists 42 ksi ultimate},
+        aliases: {value: 6061-T6|6061, unit: text, status: estimated, source: s1, note: short names that designs use for this material}},
       unknown: [heat affected zone strength (no welding here), fatigue strength from an opened source], notes: Design with the 35 ksi
         minimum. Typical handbook yield near 40 ksi must not be used for margins.}, {id: generic.aluminum-6063-t5, category: material,
       name: 'Aluminium 6063-T5, extruded tube', manufacturer: Generic, sources: {s1: {url: 'https://www.aluminum.org/sites/default/files/2022-12/Table_12.1.pdf',
@@ -654,8 +655,9 @@
           kind: third_party, retrieved: '2026-12-25'}}, values: {ultimate_tensile_min: {value: 22, unit: ksi, status: manufacturer_verified,
           source: s1, note: 'specified minimum, extruded tube'}, yield_min: {value: 16, unit: ksi, status: manufacturer_verified, source: s1,
           note: 'specified minimum, extruded tube'}, modulus: {value: 10.0, unit: Msi, status: provisional, source: s2, note: third-party
-            table}}, unknown: [density], notes: 'Less than half the yield of 6061-T6. Hand identification is not possible: record the
-        alloy from the supplier paperwork.'}, {id: generic.aluminum-6063-t52, category: material, name: 'Aluminium 6063-T52, extruded
+            table}, aliases: {value: 6063-T5, unit: text, status: estimated, source: s1, note: short names that designs use for this
+            material}}, unknown: [density], notes: 'Less than half the yield of 6061-T6. Hand identification is not possible: record
+        the alloy from the supplier paperwork.'}, {id: generic.aluminum-6063-t52, category: material, name: 'Aluminium 6063-T52, extruded
         tube', manufacturer: Generic, sources: {s1: {url: 'https://www.aluminum.org/sites/default/files/2022-12/Table_12.1.pdf', kind: datasheet,
           retrieved: '2026-12-25'}, s2: {url: 'https://www.engineeringtoolbox.com/properties-aluminum-pipe-d_1340.html', kind: third_party,
           retrieved: '2026-12-25'}}, values: {ultimate_tensile_min: {value: 22, unit: ksi, status: manufacturer_verified, source: s1,
@@ -670,8 +672,9 @@
           source: s1, note: extruded tube to .249 in}, yield_min: {value: 70, unit: ksi, status: manufacturer_verified, source: s1,
           note: extruded tube to .249 in}, ultimate_tensile_sheet: {value: 74-78, unit: ksi, status: manufacturer_verified, source: s3,
           note: T6 sheet .008-.249 in}, yield_sheet: {value: 63-69, unit: ksi, status: manufacturer_verified, source: s3}, modulus: {
-          value: 10.4, unit: Msi, status: provisional, source: s2}}, unknown: [density from an opened page, properties of the hex bar
-          sold by FRC vendors], notes: The hex shaft alloy must be read from each vendor page. Do not assume 7075.}, {id: generic.aluminum-5052-h32,
+          value: 10.4, unit: Msi, status: provisional, source: s2}, aliases: {value: 7075-T6|7075, unit: text, status: estimated, source: s1,
+          note: short names that designs use for this material}}, unknown: [density from an opened page, properties of the hex bar sold
+          by FRC vendors], notes: The hex shaft alloy must be read from each vendor page. Do not assume 7075.}, {id: generic.aluminum-5052-h32,
       category: material, name: Aluminium 5052-H32 sheet, manufacturer: Generic, sources: {s1: {url: 'https://www.mwcomponents.com/uploads/Resource-Center/Elgin-Material-Sheets/Aluminum-5052-H32-Fact-Sheet_Elgin.pdf',
           kind: datasheet, retrieved: '2026-12-25'}, s2: {url: 'https://www.engineeringtoolbox.com/properties-aluminum-pipe-d_1340.html',
           kind: third_party, retrieved: '2026-12-25'}}, values: {density: {value: 2.68, unit: g/cm3, status: manufacturer_verified,
@@ -679,7 +682,8 @@
             ksi, typical'}, yield_typical: {value: 193, unit: MPa, status: manufacturer_verified, source: s1, note: '28 ksi, typical'},
         shear_strength_typical: {value: 138, unit: MPa, status: manufacturer_verified, source: s1}, elongation_typical: {value: 12,
           unit: '%', status: manufacturer_verified, source: s1, note: at 1.6 mm}, modulus: {value: 10.2, unit: Msi, status: provisional,
-          source: s2}, yield_low: {value: 23, unit: ksi, status: provisional, source: s2, note: 'third-party table, probably a minimum'}},
+          source: s2}, yield_low: {value: 23, unit: ksi, status: provisional, source: s2, note: 'third-party table, probably a minimum'},
+        aliases: {value: 5052-H32|5052, unit: text, status: estimated, source: s1, note: short names that designs use for this material}},
       unknown: [minimum bend radius for the team bending method], notes: The sheet alloy for small bent brackets. Use 23 ksi yield for
         margins.}, {id: generic.steel-4130-normalized, category: material, name: '4130 steel tube, normalized (AMS 6360)', manufacturer: Plymouth
         Tube (data), sources: {s1: {url: 'https://www.plymouth.com/wp-content/uploads/2026/03/ProMoly_Bifold_2017.pdf', kind: datasheet,
@@ -696,7 +700,8 @@
           unit: degC, status: manufacturer_verified, source: s1}, thermal_expansion: {value: 68, unit: um/(m*K), status: manufacturer_verified,
           source: s1}, edge_distance_min: {value: 2.0, unit: '', status: manufacturer_verified, source: s2, note: times the hole diameter.
             hole centre to edge}, cold_curve_radius_min: {value: 100, unit: '', status: manufacturer_verified, source: s2, note: times
-            the sheet thickness.}, line_bend_temperature: {value: 155-165, unit: degC, status: manufacturer_verified, source: s2}},
+            the sheet thickness.}, line_bend_temperature: {value: 155-165, unit: degC, status: manufacturer_verified, source: s2}, aliases: {
+          value: polycarbonate|PC sheet, unit: text, status: estimated, source: s1, note: short names that designs use for this material}},
       unknown: [long term design stress], notes: Avoid petroleum cutting oils (s2). Most threadlockers craze polycarbonate (s3). Oversize
         the holes for thermal growth (s2).}, {id: delrin.acetal-150, category: material, name: Delrin 150 acetal homopolymer, manufacturer: Delrin
         (DuPont grade), datasheet_url: 'https://www.plasticsintl.com/media/05oith4t/delrin-150-data-sheet.pdf', sources: {s1: {url: 'https://www.plasticsintl.com/media/05oith4t/delrin-150-data-sheet.pdf',
@@ -704,7 +709,8 @@
         yield: {value: 11100, unit: psi, status: manufacturer_verified, source: s1}, modulus: {value: 450, unit: ksi, status: manufacturer_verified,
           source: s1}, heat_deflection_264psi: {value: 125.0, unit: degC, status: manufacturer_verified, source: s1, note: source gives
             257 degF.}, heat_deflection_66psi: {value: 168.89, unit: degC, status: manufacturer_verified, source: s1, note: source gives
-            336 degF.}, thermal_expansion: {value: 6.8e-05, unit: in/in/degF, status: manufacturer_verified, source: s1}}, unknown: [
+            336 degF.}, thermal_expansion: {value: 6.8e-05, unit: in/in/degF, status: manufacturer_verified, source: s1}, aliases: {
+          value: acetal|Delrin, unit: text, status: estimated, source: s1, note: short names that designs use for this material}}, unknown: [
         creep modulus], notes: Another seller lists 350 ksi modulus for acetal.}, {id: bambu.pla-basic, category: material, name: PLA
         Basic filament, manufacturer: Bambu Lab, datasheet_url: 'https://cdn.shopify.com/s/files/1/0584/7236/6216/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf',
       sources: {s1: {url: 'https://cdn.shopify.com/s/files/1/0584/7236/6216/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf', kind: datasheet,
@@ -714,7 +720,8 @@
           note: tensile_strength_z / tensile_strength_xy}, modulus_xy: {value: 2680, unit: MPa, status: manufacturer_verified, source: s1},
         heat_deflection_1_8mpa: {value: 54, unit: degC, status: manufacturer_verified, source: s1}, heat_deflection_0_45mpa: {value: 57,
           unit: degC, status: manufacturer_verified, source: s1}, modulus_z: {value: 2160, unit: MPa, status: manufacturer_verified,
-          source: s1}}, unknown: [creep at sustained load], notes: 'Specimens were annealed and dried at 55 C for 8 h, printed at 100
+          source: s1}, aliases: {value: PLA, unit: text, status: estimated, source: s1, note: short names that designs use for this
+            material}}, unknown: [creep at sustained load], notes: 'Specimens were annealed and dried at 55 C for 8 h, printed at 100
         percent infill. Real parts will be weaker. A hot car or a motor face can exceed 54 C.'}, {id: prusament.petg, category: material,
       name: PETG filament, manufacturer: Prusa Polymers, datasheet_url: 'https://storage.googleapis.com/prusa3d-content-prod-14e8-wordpress-prusament-prod/2023/10/9f8d2165-tds_prusament-petg_n_en.pdf',
       sources: {s1: {url: 'https://storage.googleapis.com/prusa3d-content-prod-14e8-wordpress-prusament-prod/2023/10/9f8d2165-tds_prusament-petg_n_en.pdf',
@@ -723,27 +730,30 @@
           status: manufacturer_verified, source: s1, note: interlayer adhesion 18 +/- 4 MPa}, z_to_xy_ratio: {value: 0.38, unit: ratio,
           status: calculated, source: s1, note: tensile_strength_z / tensile_strength_xy}, modulus_xy: {value: 1500, unit: MPa, status: manufacturer_verified,
           source: s1}, heat_deflection_1_8mpa: {value: 68, unit: degC, status: manufacturer_verified, source: s1}, heat_deflection_0_45mpa: {
-          value: 68, unit: degC, status: manufacturer_verified, source: s1}}, unknown: [creep at sustained load], notes: 'The Prusa
-        "vertical" column is a part printed on edge, not Z strength. Use interlayer adhesion for Z.'}, {id: prusament.asa, category: material,
-      name: ASA filament, manufacturer: Prusa Polymers, datasheet_url: 'https://storage.googleapis.com/prusa3d-content-prod-14e8-wordpress-prusament-prod/2024/05/bc8551ef-tds_prusament-asa_2024_en.pdf',
+          value: 68, unit: degC, status: manufacturer_verified, source: s1}, aliases: {value: PETG, unit: text, status: estimated, source: s1,
+          note: short names that designs use for this material}}, unknown: [creep at sustained load], notes: 'The Prusa "vertical" column
+        is a part printed on edge, not Z strength. Use interlayer adhesion for Z.'}, {id: prusament.asa, category: material, name: ASA
+        filament, manufacturer: Prusa Polymers, datasheet_url: 'https://storage.googleapis.com/prusa3d-content-prod-14e8-wordpress-prusament-prod/2024/05/bc8551ef-tds_prusament-asa_2024_en.pdf',
       sources: {s1: {url: 'https://storage.googleapis.com/prusa3d-content-prod-14e8-wordpress-prusament-prod/2024/05/bc8551ef-tds_prusament-asa_2024_en.pdf',
           kind: datasheet, retrieved: '2026-12-25'}}, values: {density: {value: 1.07, unit: g/cm3, status: manufacturer_verified, source: s1},
         tensile_strength_xy: {value: 42, unit: MPa, status: manufacturer_verified, source: s1}, tensile_strength_z: {value: 11, unit: MPa,
           status: manufacturer_verified, source: s1, note: interlayer adhesion 11 +/- 1 MPa}, z_to_xy_ratio: {value: 0.26, unit: ratio,
           status: calculated, source: s1, note: tensile_strength_z / tensile_strength_xy}, modulus_xy: {value: 1600, unit: MPa, status: manufacturer_verified,
           source: s1}, heat_deflection_1_8mpa: {value: 86, unit: degC, status: manufacturer_verified, source: s1}, heat_deflection_0_45mpa: {
-          value: 93, unit: degC, status: manufacturer_verified, source: s1}}, unknown: [creep at sustained load], notes: Weakest layer
-        bond of the filaments listed (26 percent of XY). Never load it across layers.}, {id: bambu.abs, category: material, name: ABS
-        filament, manufacturer: Bambu Lab, datasheet_url: 'https://www.additive-x.com/shop/mpattachments/file/viewonline/id/566/product_id/2315',
+          value: 93, unit: degC, status: manufacturer_verified, source: s1}, aliases: {value: ASA, unit: text, status: estimated, source: s1,
+          note: short names that designs use for this material}}, unknown: [creep at sustained load], notes: Weakest layer bond of the
+        filaments listed (26 percent of XY). Never load it across layers.}, {id: bambu.abs, category: material, name: ABS filament,
+      manufacturer: Bambu Lab, datasheet_url: 'https://www.additive-x.com/shop/mpattachments/file/viewonline/id/566/product_id/2315',
       sources: {s1: {url: 'https://www.additive-x.com/shop/mpattachments/file/viewonline/id/566/product_id/2315', kind: datasheet, retrieved: '2026-12-25'}},
       values: {density: {value: 1.05, unit: g/cm3, status: manufacturer_verified, source: s1}, tensile_strength_xy: {value: 41, unit: MPa,
           status: manufacturer_verified, source: s1}, tensile_strength_z: {value: 32, unit: MPa, status: manufacturer_verified, source: s1,
           note: ISO 527 specimen printed upright}, z_to_xy_ratio: {value: 0.78, unit: ratio, status: calculated, source: s1, note: tensile_strength_z
             / tensile_strength_xy}, modulus_xy: {value: 3800, unit: MPa, status: manufacturer_verified, source: s1}, heat_deflection_1_8mpa: {
           value: 84, unit: degC, status: manufacturer_verified, source: s1}, heat_deflection_0_45mpa: {value: 87, unit: degC, status: manufacturer_verified,
-          source: s1}, modulus_z: {value: 2960, unit: MPa, status: manufacturer_verified, source: s1}}, unknown: [creep at sustained
-          load], notes: The 3800 MPa tensile modulus is unusually high for ABS. The same sheet gives 1880 MPa in bending. Use the bending
-        value.}, {id: prusament.pc-blend, category: material, name: PC Blend filament, manufacturer: Prusa Polymers, datasheet_url: 'https://prusament.com/wp-content/uploads/2022/10/PCBlend_Prusament_TDS_2022_16_EN.pdf',
+          source: s1}, modulus_z: {value: 2960, unit: MPa, status: manufacturer_verified, source: s1}, aliases: {value: ABS, unit: text,
+          status: estimated, source: s1, note: short names that designs use for this material}}, unknown: [creep at sustained load],
+      notes: The 3800 MPa tensile modulus is unusually high for ABS. The same sheet gives 1880 MPa in bending. Use the bending value.},
+    {id: prusament.pc-blend, category: material, name: PC Blend filament, manufacturer: Prusa Polymers, datasheet_url: 'https://prusament.com/wp-content/uploads/2022/10/PCBlend_Prusament_TDS_2022_16_EN.pdf',
       sources: {s1: {url: 'https://prusament.com/wp-content/uploads/2022/10/PCBlend_Prusament_TDS_2022_16_EN.pdf', kind: datasheet,
           retrieved: '2026-12-25'}}, values: {density: {value: 1.22, unit: g/cm3, status: manufacturer_verified, source: s1}, tensile_strength_xy: {
           value: 63, unit: MPa, status: manufacturer_verified, source: s1}, tensile_strength_z: {value: 21, unit: MPa, status: manufacturer_verified,
@@ -769,7 +779,8 @@
           status: calculated, source: s1, note: tensile_strength_z / tensile_strength_xy}, modulus_xy: {value: 3860, unit: MPa, status: manufacturer_verified,
           source: s1}, heat_deflection_1_8mpa: {value: 170, unit: degC, status: manufacturer_verified, source: s1}, heat_deflection_0_45mpa: {
           value: 194, unit: degC, status: manufacturer_verified, source: s1}, modulus_z: {value: 2180, unit: MPa, status: manufacturer_verified,
-          source: s1}}, unknown: [creep at sustained load], notes: Dry values. Another version of the sheet lists 88/64 MPa. Bending
+          source: s1}, aliases: {value: PA-CF, unit: text, status: estimated, source: s1, note: short names that designs use for this
+            material}}, unknown: [creep at sustained load], notes: Dry values. Another version of the sheet lists 88/64 MPa. Bending
         stiffness falls when the part takes up moisture (4230 dry to 3640 MPa wet in XY).}, {id: bambu.pla-cf, category: material, name: PLA-CF
         filament, manufacturer: Bambu Lab, datasheet_url: 'https://cdn.shopify.com/s/files/1/0584/7236/6216/files/Bambu_PLA-CF_Technical_Data_Sheet_V3.pdf',
       sources: {s1: {url: 'https://cdn.shopify.com/s/files/1/0584/7236/6216/files/Bambu_PLA-CF_Technical_Data_Sheet_V3.pdf', kind: datasheet,
@@ -785,9 +796,10 @@
           value: 29.6, unit: MPa, status: manufacturer_verified, source: s1}, tensile_strength_z: {value: 23.2, unit: MPa, status: manufacturer_verified,
           source: s1}, z_to_xy_ratio: {value: 0.78, unit: ratio, status: calculated, source: s1, note: 23.2/29.6}, modulus_xy: {value: 9.2,
           unit: MPa, status: manufacturer_verified, source: s1}, modulus_z: {value: 7.8, unit: MPa, status: manufacturer_verified, source: s1},
-        elongation: {value: 700, unit: '%', status: manufacturer_verified, source: s1, note: greater than}}, unknown: [friction on game
-          pieces]}, {id: generic.extruded-tube-1x2-tolerance, category: tube, name: 'Extruded 6061/6063 rectangular tube, 1 x 2 in,
-        standard tolerances', manufacturer: Aluminum Association tables (ANSI H35.2 basis), sources: {s1: {url: 'https://www.aluminum.org/sites/default/files/2022-12/Tables_12.2-12.5.pdf',
+        elongation: {value: 700, unit: '%', status: manufacturer_verified, source: s1, note: greater than}, aliases: {value: TPU, unit: text,
+          status: estimated, source: s1, note: short names that designs use for this material}}, unknown: [friction on game pieces]},
+    {id: generic.extruded-tube-1x2-tolerance, category: tube, name: 'Extruded 6061/6063 rectangular tube, 1 x 2 in, standard tolerances',
+      manufacturer: Aluminum Association tables (ANSI H35.2 basis), sources: {s1: {url: 'https://www.aluminum.org/sites/default/files/2022-12/Tables_12.2-12.5.pdf',
           kind: datasheet, retrieved: '2026-12-25'}, s2: {url: 'https://www.aluminum.org/sites/default/files/2022-12/Tables_12.10-12.14.pdf',
           kind: datasheet, retrieved: '2026-12-25'}}, values: {width_1in_at_corners: {value: 0.018, unit: in, status: manufacturer_verified,
           source: s1, note: plus or minus}, width_2in_at_corners: {value: 0.025, unit: in, status: manufacturer_verified, source: s1,

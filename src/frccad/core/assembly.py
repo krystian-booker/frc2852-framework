@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Literal
+from typing import Any, Literal
 
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Fit, Interface, Shaft, check_fit
@@ -149,6 +149,7 @@ class Assembly:
         self.exposed: dict[str, Ref] = {}
         self.configurations: dict[str, dict[str, float]] = {}
         self.notes: list[str] = []
+        self.duties: list[Any] = []  # how it is loaded and used; see frccad.calc.shafts.declare
 
     # Building ---------------------------------------------------------------------------------------
 
@@ -300,12 +301,15 @@ class Assembly:
             if joint.follows is None:
                 out[path] = given.get(path, joint.home)
             else:
-                if path in given:
-                    raise AssemblyError(f"joint {path} follows {joint.follows}, so it cannot be set directly")
                 leader = path[: len(path) - len(joint.name)] + joint.follows
                 if leader not in joints:
                     raise AssemblyError(f"joint {path} follows {leader}, which does not exist")
                 out[path] = joint.ratio * resolve(leader, (*seen, path)) + joint.offset
+                if abs(given.get(path, out[path]) - out[path]) > 1e-6:
+                    raise AssemblyError(
+                        f"joint {path} follows {joint.follows}, so it cannot be set directly. "
+                        f"It is at {out[path]:g} there, not {given[path]:g}"
+                    )
             return out[path]
 
         for path in joints:

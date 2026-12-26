@@ -283,7 +283,7 @@ class MaxPlanetary:
         row = component("rev.maxplanetary-hardware").option(cartridges_including_brake=self.cartridges)
         out = [Screw(row["screw"], row["quantity"], "clamp the stack together", bool(row["in_base_kit"]))]
         if self.motor == VORTEX:
-            text = component("rev.vortex-maxplanetary-input-kit").text("mounting_screw") or "see REV's guide"
+            text = component(VORTEX_KIT).text("mounting_screw") or "see REV's guide"
             out.append(
                 Screw(text.removeprefix("four "), 4, "input stage to SPARK Flex or Solo Adapter", True)
             )

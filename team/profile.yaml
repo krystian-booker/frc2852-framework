@@ -61,6 +61,9 @@ limits:
   # Aluminum sheet is for small brackets and gussets, not side plates.
   aluminum_plate_max_mm: {value: 200, confirmed: false, note: "Longest side before a plate counts as large."}
   polycarbonate_plate_max_mm: {value: 1200, confirmed: false}
+  saw_kerf_mm: {value: 3.2, confirmed: false, note: "Assumed miter saw blade. Measure one cut."}
+  planetary_safety_factor: {value: 2, confirmed: false, note: "Applied to REV's published breaking loads. REV gives no factor."}
+  planetary_stage_efficiency: {value: 0.9, confirmed: false, note: "For each planetary gear set. REV publishes none; measure one."}
 
 printers:
   - {name: default, build_mm: [256, 256, 256], materials: [PLA, PETG, ASA, PA-CF, TPU], nozzle_mm: 0.4,

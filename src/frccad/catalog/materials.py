@@ -12,7 +12,7 @@ from frccad.values import Sourced
 def _by_name() -> dict[str, Component]:
     out: dict[str, Component] = {}
     for c in catalog().values():
-        if c.category == "material":
+        if c.category in ("material", "sheet"):
             for name in (c.id, c.id.partition(".")[2], c.name, *(c.text("aliases") or "").split("|")):
                 if name.strip():
                     out[name.strip().lower()] = c

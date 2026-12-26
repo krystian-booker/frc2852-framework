@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from functools import cache
 from importlib.metadata import version
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, cast
+from typing import IO, TYPE_CHECKING, Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -57,7 +57,7 @@ def cache_dir() -> Path:
 def _framework_fingerprint() -> str:
     root = Path(__file__).resolve().parent.parent
     digest = hashlib.sha256(version("build123d").encode() + version("nanocct").encode())
-    for folder, pattern in (("core", "*.py"), ("parts", "*.py"), ("catalog", "*.yaml")):
+    for folder, pattern in (("core", "*.py"), ("parts", "*.py"), ("catalog", "*.py"), ("catalog", "*.yaml")):
         for path in sorted((root / folder).rglob(pattern)):
             digest.update(path.read_bytes())
     return digest.hexdigest()[:16]
@@ -138,11 +138,25 @@ def mesh(part: Part, lod: LOD = LOD.MECHANICAL, tolerance: float = 0.1, angle_de
             return _meshes[entry]
         except (OSError, ValueError, KeyError):
             path.unlink(missing_ok=True)
-    points, triangles = shape(part, lod).tessellate(tolerance, np.radians(angle_deg))
+    points, triangles = _triangles(shape(part, lod), tolerance, float(np.radians(angle_deg)))
     result = Mesh(np.array([tuple(p) for p in points], dtype=float), np.array(triangles, dtype=np.int64))
     _atomic_write(path, lambda f: np.savez_compressed(f, v=result.vertices, f=result.faces))
     _meshes[entry] = result
     return result
+
+
+def _triangles(body: Body, tolerance: float, angle: float) -> tuple[Any, Any]:
+    """Triangulate to an absolute tolerance.
+
+    build123d asks the kernel for a tolerance relative to each edge's length, so a large round part is cut
+    coarser than asked. It also reuses triangles that an earlier, coarser call left on the shape.
+    """
+    from nanocct.BRepMesh import BRepMesh_IncrementalMesh
+    from nanocct.BRepTools import BRepTools
+
+    BRepTools.Clean_s(body.wrapped)
+    BRepMesh_IncrementalMesh(body.wrapped, tolerance, False, angle, True)
+    return body.tessellate(tolerance, angle)
 
 
 def _read_brep(path: Path) -> Body | None:

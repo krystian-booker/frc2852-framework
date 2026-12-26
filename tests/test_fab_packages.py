@@ -18,6 +18,7 @@ from frccad.core.interfaces import Hole
 from frccad.fab import FabError, drawing, hole_table, paper_template, part_package, part_packages
 from frccad.fab import packages as packages_module
 from frccad.fab.packages import next_letter, on_short_stock
+from frccad.fab.planning import shots
 from frccad.fab.sheets import Sheet, spread, wrap
 from frccad.fab.shop import bushing_choices
 from frccad.fab.steps import plan_work
@@ -121,6 +122,17 @@ def test_hole_through_both_walls_is_marked_on_both_faces(tmp_path: Path) -> None
     assert "RIGHT FACE" in text
     with pytest.raises(FabError, match="no holes"):
         paper_template(RectTube(length=100), tmp_path / "none.pdf")
+
+
+def test_a_small_hole_is_drilled_from_one_side_only_when_the_drill_is_long_enough() -> None:
+    t = RectTube(length=inch(6), part_id="T-4")
+    t.drill("left", inch(1), 0, inch(0.0781))  # 5/64 in: 2 in long, too short to cross the tube
+    t.drill("left", inch(2), 0, inch(0.25))  # 1/4 in: 4 in long, and the tube is 1 in across
+    t.drill("left", inch(4), 0, inch(1.125))  # a step drill cuts one wall at a time
+    faces = {}
+    for shot in shots(t):
+        faces.setdefault(round(shot.hole.hole.diameter / 25.4, 3), []).append(shot.face)
+    assert faces == {0.078: ["left", "right"], 0.25: ["left"], 1.125: ["left", "right"]}
 
 
 # Drawings ---------------------------------------------------------------------------------------------

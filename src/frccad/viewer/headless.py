@@ -26,6 +26,7 @@ from frccad.checks.findings import Finding
 from frccad.checks.interference import Overlap
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Vec3
+from frccad.core.part import LOD
 from frccad.export.glb import write_glb
 from frccad.viewer.browser import Browser
 from frccad.viewer.overlays import Overlay
@@ -86,6 +87,14 @@ class Look(TypedDict, total=False):
     show: Sequence[Literal["axes", "boxes", "interfaces", "mass"]]
     perspective: bool  # off by default, because the scale bar is exact only without it
     dark: bool
+    lod: LOD  # MECHANICAL, or DETAILED for the maker's own CAD; only when ``source`` is an assembly
+
+
+def _checked(look: Look) -> Look:
+    """A misspelled option would otherwise be ignored, and the picture would show something else."""
+    if wrong := set(look) - set(Look.__annotations__):
+        raise TypeError(f"no option {', '.join(sorted(wrong))}; use {', '.join(Look.__annotations__)}")
+    return look
 
 
 class _Studio:
@@ -108,9 +117,12 @@ class _Studio:
             browser.close()
         self.server.close()
 
-    def load(self, source: Source) -> dict[str, Any]:
+    def load(self, source: Source, look: Look) -> dict[str, Any]:
+        _checked(look)
         if isinstance(source, Assembly):
-            path = write_glb(source, self.browser.folder / "model.glb")
+            path = write_glb(source, self.browser.folder / "model.glb", lod=look.get("lod", LOD.MECHANICAL))
+        elif "lod" in look:
+            raise ValueError("lod= needs the assembly itself; a GLB file already holds one level of detail")
         elif not (path := Path(source)).is_file():
             raise FileNotFoundError(f"there is no GLB file at {path}")
         self.server.model = path.resolve()
@@ -196,7 +208,7 @@ def render(source: Source, views: Sequence[str | View], out_dir: Path, **look: U
     """Write one PNG per view, named after the view. ``source`` is an assembly or a GLB file."""
     studio = _shared_studio()
     with studio.lock:
-        studio.load(source)
+        studio.load(source, look)
         size = look.get("size", (1200, 900))
         return [
             studio.draw([_tile(v, look)], Path(out_dir) / f"{v if isinstance(v, str) else v.name}.png", size)
@@ -215,7 +227,7 @@ def contact_sheet(
         raise ValueError("a contact sheet needs at least one view")
     studio = _shared_studio()
     with studio.lock:
-        studio.load(source)
+        studio.load(source, look)
         return studio.draw([_tile(v, look) for v in views], Path(out), *_sheet_size(look, len(views)))
 
 
@@ -235,7 +247,7 @@ def travel(
     """Write one PNG that shows a joint at evenly spaced positions, all at the same scale."""
     studio = _shared_studio()
     with studio.lock:
-        info = studio.load(source)
+        info = studio.load(source, look)
         if joint not in info["joints"]:
             raise KeyError(f"no joint named {joint!r}; known: {', '.join(info['joints']) or 'none'}")
         limits, pose = info["joints"][joint], look.get("pose")
@@ -261,7 +273,7 @@ def close_up(source: Source, problem: Finding | Overlap, out: Path, **look: Unpa
     """
     studio = _shared_studio()
     with studio.lock:
-        info = studio.load(source)
+        info = studio.load(source, look)
         if isinstance(problem, Overlap):
             parts, label = (problem.a, problem.b), f"{problem.depth:.2f} mm deep"
             note = f"{problem.a} and {problem.b} overlap by {problem.volume:.0f} mm³"

@@ -82,6 +82,11 @@ class Part:
         """The catalog component this part represents, when it is a bought part."""
         return None
 
+    @property
+    def comes_with(self) -> str:
+        """The bought unit this is a moving piece of, such as a swerve wheel. It is then not ordered alone."""
+        return ""
+
     def geometry_inputs(self) -> str:
         """Anything outside the parameters that the geometry depends on, such as a CAD file's checksum."""
         return ""
@@ -173,6 +178,10 @@ class Mirrored(Part):
     @property
     def catalog_id(self) -> str | None:
         return self.base.catalog_id
+
+    @property
+    def comes_with(self) -> str:
+        return self.base.comes_with
 
     def geometry_inputs(self) -> str:
         return self.base.geometry_inputs()

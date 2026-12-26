@@ -149,7 +149,8 @@ def shots(part: MadePart) -> list[Shot]:
     """Every hole, once for each face it must be drilled from.
 
     A hole through both walls of a tube is drilled from both faces, unless a normal drill is known to
-    reach the far wall through the guide. The drill's lean then never reaches the far wall.
+    reach the far wall through the guide. The drill's lean then never reaches the far wall. A large hole is
+    always cut from both faces, because a step drill or hole saw makes one wall at a time.
     """
     out = []
     for row in hole_table(part):
@@ -159,7 +160,7 @@ def shots(part: MadePart) -> list[Shot]:
         out.append(Shot(row.tag, h.face, h.x, h.y, h))
         if part.stock().get("form") == "rectangular tube" and h.through == "all" and h.hole.depth is None:
             depth = float(part.stock()["height" if h.face in {"top", "bottom"} else "width"])
-            if not _reaches(min(h.hole.diameter, inch(0.257)), depth):  # a large hole starts with a pilot
+            if h.hole.diameter > LARGE_HOLE or not _reaches(h.hole.diameter, depth):
                 far = part.faces()[h.face].shifted(h.x, h.y, -depth)
                 other = OPPOSITE[h.face]
                 x, y, _ = part.faces()[other].inverse().point(far.origin)

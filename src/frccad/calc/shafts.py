@@ -29,7 +29,6 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
-from weakref import WeakKeyDictionary
 
 import numpy as np
 
@@ -280,9 +279,6 @@ class ShaftDuty:
     material: str | None = None
 
 
-_declared: WeakKeyDictionary[Assembly, list[Any]] = WeakKeyDictionary()
-
-
 def declare(assembly: Assembly, *duties: Any) -> None:
     """Record how part of an assembly is loaded or used, for validation to check.
 
@@ -290,12 +286,12 @@ def declare(assembly: Assembly, *duties: Any) -> None:
     :class:`~frccad.calc.stability.Stance`. A generator declares duties on the assembly it returns, and they
     are still found when that assembly is placed inside a robot.
     """
-    _declared.setdefault(assembly, []).extend(duties)
+    assembly.duties.extend(duties)
 
 
 def declared[T](assembly: Assembly, kind: type[T], prefix: str = "") -> Iterator[tuple[str, Assembly, T]]:
     """(path prefix, owning assembly, duty) for every duty of one kind in the tree."""
-    for duty in _declared.get(assembly, []):
+    for duty in assembly.duties:
         if isinstance(duty, kind):
             yield prefix, assembly, duty
     for node in assembly.nodes.values():

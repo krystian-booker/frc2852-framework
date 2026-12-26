@@ -149,11 +149,13 @@ class Plate(MadePart):
     cutouts: tuple[tuple[tuple[float, float], ...], ...] = ()
 
     def __post_init__(self) -> None:
-        if (self.size is None) == (len(self.outline) < 3):
+        x, y = (self.size[0] / 2, self.size[1] / 2) if self.size else (0.0, 0.0)
+        rectangle = ((-x, -y), (x, -y), (x, y), (-x, y))
+        given = len(self.outline) >= 3 and self.outline != rectangle  # dataclasses.replace() passes both
+        if (self.size is None) != given:
             raise ValueError("give a plate either a size or an outline of at least three points")
         if self.size is not None:
-            x, y = self.size[0] / 2, self.size[1] / 2
-            self.outline = ((-x, -y), (x, -y), (x, y), (-x, y))
+            self.outline = rectangle
 
     def faces(self) -> Mapping[str, Frame]:
         return {
@@ -268,9 +270,17 @@ class HexShaft(MadePart):
         a = self.start_turn.length if self.start_turn else 0.0
         b = self.end_turn.length if self.end_turn else 0.0
         out = {
-            "axis": Interface("axis", Frame.identity(), Shaft(self.profile, self.across_flats, self.length)),
+            "axis": Interface(
+                "axis",
+                Frame.identity(),
+                Shaft(self.profile, self.across_flats, self.length, corner=self.corner_diameter or 0.0),
+            ),
             "hex": Interface(
-                "hex", Frame.at(z=a), Shaft(self.profile, self.across_flats, self.length - a - b)
+                "hex",
+                Frame.at(z=a),
+                Shaft(
+                    self.profile, self.across_flats, self.length - a - b, corner=self.corner_diameter or 0.0
+                ),
             ),
         }
         if self.start_turn:

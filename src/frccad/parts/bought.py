@@ -9,7 +9,7 @@ incomplete everywhere it is used.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from frccad.catalog.assets import LocalCad, local_cad
 from frccad.catalog.registry import Component, component
@@ -79,9 +79,7 @@ class BoughtPart(Part):
         vendor = self._vendor() if lod is LOD.DETAILED else None
         if vendor is None:
             return self.model()
-        from build123d import import_step
-
-        return cast("Body", import_step(vendor.path).moved(vendor.to_part.to_location()))
+        return vendor.body()
 
     def model(self) -> Body:
         """The mechanical shape: right interfaces, right outside size, no needless detail."""

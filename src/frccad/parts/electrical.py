@@ -378,8 +378,10 @@ class PowerDistribution(Device):
 
     def ports(self) -> Iterable[Interface]:
         _, _, height = self.size()
-        at = (self._input_end, 0, height / 2)
-        note = "middle of the end; the exact terminal position is not in the catalog"
+        side = interface_value(self.component, "battery_input", "offset_y")
+        y = self._or_guess(side, 0.0, "where the battery terminals sit across the input end")
+        at = (self._input_end, y, height / 2)
+        note = "middle of the two terminals"
         yield self._port("battery_input", at, "-X", "lever terminal", wire_awg=6, note=note)
 
     def interfaces(self) -> Mapping[str, Interface]:

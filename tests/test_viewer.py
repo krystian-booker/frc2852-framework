@@ -516,3 +516,10 @@ def test_page_text_is_readable_in_both_themes(page, theme) -> None:
     worst = page.run("worstContrast()")
     page.key("Escape")
     assert worst[0] >= 4.5, worst
+
+
+def test_a_misspelled_option_is_refused(tmp_path) -> None:
+    from frccad.viewer.headless import _checked
+
+    with pytest.raises(TypeError, match="no option sectoin"):
+        _checked({"sectoin": "y"})  # type: ignore[typeddict-unknown-key]

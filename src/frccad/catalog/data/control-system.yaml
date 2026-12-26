@@ -58,8 +58,10 @@
         exits straight up from the top face: reserve plug height plus cable bend above it. Two 2.5 mm blind holes at (-0.29,-30.56)
         and (50.71,-30.56) sit beside the USB-A block. Needs battery voltage directly from the power distribution device, not from a
         regulator (s5). Final board uses pull-ups on SmartIO (alpha used pull-downs) and 2-pin Molex SL CAN connectors (s9). Bus names
-        in software: can_s0 to can_s4 (s5). The compatible_with list follows the 2027 WPILib hardware overview (s7).'}, {id: first.motioncore,
-      category: electrical, name: Motioncore expansion device, manufacturer: FIRST / Limelight Vision, sources: {s1: {url: 'https://community.firstinspires.org/control-system-update-first-tech-challenge-edition',
+        in software: can_s0 to can_s4 (s5). The compatible_with list follows the 2027 WPILib hardware overview (s7).', cad_files: [
+        {url: 'https://downloads.limelightvision.io/cad/SYSTEMCORE_SIMPLIFIED_STEP.step', bytes: 2366076, sha256: 0025ed368ef91e768c8dd254243bcfbb670f697fedd5241d48377b41118532ad,
+          name: SYSTEMCORE_SIMPLIFIED_STEP.step}]}, {id: first.motioncore, category: electrical, name: Motioncore expansion device,
+      manufacturer: FIRST / Limelight Vision, sources: {s1: {url: 'https://community.firstinspires.org/control-system-update-first-tech-challenge-edition',
           kind: third_party, retrieved: 2026-12-25}, s2: {url: 'https://www.firstinspires.org/community-blog/2026-systemcore-pricing-and-availability',
           kind: third_party, retrieved: 2026-12-25}}, values: {device_port_count: {value: 20, unit: count, status: provisional, source: s1,
           note: '4-pin Micro-Fit+, 1 Mbit/s CAN plus power'}, quadrature_port_count: {value: 3, unit: count, status: provisional, source: s1,
@@ -101,16 +103,20 @@
                 x 4.00 in, hole centres 4.8 mm from the body edges'}, spacing_y: {value: 101.6, unit: mm, status: manufacturer_verified,
               source: s2}, hole_diameter: {value: 5.0, unit: mm, status: manufacturer_verified, source: s2}}, count: 4, hole: '#10 clearance'},
         {name: high_current_channels, kind: lever_terminal, values: {}, position: 'both long sides, 10 per side', cable_exit: 'sideways,
-            away from the body (wires need room on BOTH long sides)'}, {name: battery_input, kind: lever_terminal, values: {}, position: front
+            away from the body (wires need room on BOTH long sides)'}, {name: battery_input, kind: lever_terminal, values: {offset_y: {
+              value: -25.4, unit: mm, status: measured_from_cad, source: s3, note: 'middle of the two terminals: lid up, input end at
+                -X, hub length along X'}, spacing: {value: 15.0, unit: mm, status: measured_from_cad, source: s3}}, position: front
             face at one short end, cable_exit: toward that short end}, {name: low_current_and_switched, kind: lever_terminal, values: {},
           position: 'front face, long side near the input end', cable_exit: sideways}], prices: [{value: 250.0, currency: USD, source: s1,
           retrieved: 2026-12-25}], unknown: [center_of_mass, fatigue_or_vibration_rating], notes: '2027 legality PROVISIONAL until the
         game manual is published at Kickoff (2027-01-09). Contains a 120 ohm CAN terminator. Do not use thread-locking fluid: it damages
-        the ABS case (s4). 2026 rule R613 required the device, wiring and breakers to be visible for inspection (s5).'}, {id: rev.mini-power-module,
-      category: electrical, name: Mini Power Module (MPM), manufacturer: REV Robotics, part_number: REV-11-1956, product_url: 'https://www.revrobotics.com/rev-11-1956/',
-      cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1956/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf',
-          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP', kind: cad, retrieved: 2026-12-25},
+        the ABS case (s4). 2026 rule R613 required the device, wiring and breakers to be visible for inspection (s5).', cad_files: [
+        {url: 'https://www.revrobotics.com/content/cad/REV-11-1850.STEP', bytes: 69542205, sha256: bb14d12b33e8b21bb49f85166f9fb55e358d3044f85580321a291e3a7b9a1fa9,
+          name: REV-11-1850.STEP}]}, {id: rev.mini-power-module, category: electrical, name: Mini Power Module (MPM), manufacturer: REV
+        Robotics, part_number: REV-11-1956, product_url: 'https://www.revrobotics.com/rev-11-1956/', cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP',
+      datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1956/',
+          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1956-DR.pdf', kind: drawing,
+          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1956.STEP', kind: cad, retrieved: 2026-12-25},
         s4: {url: 'https://docs.revrobotics.com/ion-control/mpm/specs', kind: datasheet, retrieved: 2026-12-25}}, values: {length: {
           value: 85.7, unit: mm, status: manufacturer_verified, source: s2}, width: {value: 47.6, unit: mm, status: manufacturer_verified,
           source: s2}, height: {value: 29.5, unit: mm, status: manufacturer_verified, source: s2, note: CAD 29.5}, mass: {value: 18,
@@ -137,14 +143,17 @@
           source: s1, note: passive PoE}, output_current: {value: 1, unit: A, status: manufacturer_verified, source: s1}}, interfaces: [
         {name: mount, kind: hole_row, values: {spacing: {value: 76.2, unit: mm, status: measured_from_cad, source: s3, note: 'one row,
                 4.8 mm from the long edge; the drawing prints 4x but shows two holes and the CAD has two'}, hole_diameter: {value: 5.0,
-              unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: '#10 clearance'}], prices: [{value: 34.0, currency: USD,
-          source: s1, retrieved: 2026-12-25, note: list price 40}], unknown: [center_of_mass], notes: '2027 legality PROVISIONAL until
-        the game manual is published at Kickoff (2027-01-09). Never connect the RPM and the 12 V input of a VH-109 together: REV says
-        this damages the radio (s4). The 2026 rules did not list the RPM as a VH-109 power source.'}, {id: rev.pneumatic-hub, category: electrical,
-      name: Pneumatic Hub (PH), manufacturer: REV Robotics, part_number: REV-11-1852, product_url: 'https://www.revrobotics.com/rev-11-1852/',
-      cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1852.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1852-DR.pdf',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1852/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1852-DR.pdf',
-          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1852.STEP', kind: cad, retrieved: 2026-12-25},
+              unit: mm, status: measured_from_cad, source: s3}, offset_x: {value: 0, unit: mm, status: measured_from_cad, source: s3},
+            offset_y: {value: 11.1, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: '#10 clearance'}], prices: [
+        {value: 34.0, currency: USD, source: s1, retrieved: 2026-12-25, note: list price 40}], unknown: [center_of_mass], notes: '2027
+        legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Never connect the RPM and the 12 V input of
+        a VH-109 together: REV says this damages the radio (s4). The 2026 rules did not list the RPM as a VH-109 power source.', cad_files: [
+        {url: 'https://www.revrobotics.com/content/cad/REV-11-1856.STEP', bytes: 12600337, sha256: 5d8b07cea09e5a83b5250f22ba40d414bd9571cdd738f01a022e419a2af01e73,
+          name: REV-11-1856.STEP}]}, {id: rev.pneumatic-hub, category: electrical, name: Pneumatic Hub (PH), manufacturer: REV Robotics,
+      part_number: REV-11-1852, product_url: 'https://www.revrobotics.com/rev-11-1852/', cad_url: 'https://www.revrobotics.com/content/cad/REV-11-1852.STEP',
+      datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-1852-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-1852/',
+          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-1852-DR.pdf', kind: drawing,
+          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-1852.STEP', kind: cad, retrieved: 2026-12-25},
         s4: {url: 'https://docs.revrobotics.com/ion-control/ph/specs', kind: datasheet, retrieved: 2026-12-25}, s5: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-1',
           kind: third_party, retrieved: 2026-12-25}}, values: {length: {value: 4.375, unit: in, status: manufacturer_verified, source: s4,
           note: CAD 111.13 mm}, width: {value: 1.875, unit: in, status: manufacturer_verified, source: s4, note: CAD 47.63 mm}, height: {
@@ -186,16 +195,18 @@
         s4: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2', kind: third_party,
           retrieved: 2026-12-25}}, values: {length: {value: 68.13, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 38.1,
           unit: mm, status: manufacturer_verified, source: s1}, height: {value: 22.0, unit: mm, status: manufacturer_verified, source: s1},
-        mass: {value: 132, unit: g, status: manufacturer_verified, source: s1}, current_continuous: {value: 40, unit: A, status: manufacturer_verified,
-          source: s1}, current_2s: {value: 100, unit: A, status: manufacturer_verified, source: s1}, supply_voltage_min: {value: 6.5,
-          unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 21, unit: V, status: manufacturer_verified,
+        mass: {value: 132, unit: g, status: manufacturer_verified, source: s1}, current_2s: {value: 100, unit: A, status: manufacturer_verified,
+          source: s1}, supply_voltage_min: {value: 6.5, unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 21,
+          unit: V, status: manufacturer_verified, source: s1}, continuous_current: {value: 40, unit: A, status: manufacturer_verified,
           source: s1}}, interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {value: 50.8, unit: mm, status: manufacturer_verified,
               source: s2, note: 2.00 x 1.00 in}, spacing_y: {value: 25.4, unit: mm, status: manufacturer_verified, source: s2}, hole_diameter: {
-              value: 5.0, unit: mm, status: manufacturer_verified, source: s2}}, count: 2, hole: '#10 clearance, two holes on the diagonal'}],
-      prices: [{value: 60.0, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [center_of_mass], notes: '2027 legality PROVISIONAL
-        until the game manual is published at Kickoff (2027-01-09). Page said coming soon, ahead of Kickoff; FIRST announced it as newly
-        legal (s4). The team does not own it; outside the allowed controller list.'}, {id: ctre.pdp-2, category: electrical, name: Power
-        Distribution Panel 2.0, manufacturer: CTR Electronics, part_number: 24-806880, datasheet_url: 'https://ctre.download/files/user-manual/PDP%202.0%20User''s%20Guide.pdf',
+              value: 5.0, unit: mm, status: manufacturer_verified, source: s2}, diagonal: {value: +x-y, unit: text, status: measured_from_cad,
+              source: s3}}, count: 2, hole: '#10 clearance, two holes on the diagonal'}], prices: [{value: 60.0, currency: USD, source: s1,
+          retrieved: 2026-12-25}], unknown: [center_of_mass], notes: '2027 legality PROVISIONAL until the game manual is published at
+        Kickoff (2027-01-09). Page said coming soon, ahead of Kickoff; FIRST announced it as newly legal (s4). The team does not own
+        it; outside the allowed controller list.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-3350.STEP', bytes: 4487684,
+          sha256: 77270dd526b93b67c7ea299c5697babe2879ff8fbaa1eebe22bc78deca20a9d3, name: REV-11-3350.STEP}]}, {id: ctre.pdp-2, category: electrical,
+      name: Power Distribution Panel 2.0, manufacturer: CTR Electronics, part_number: 24-806880, datasheet_url: 'https://ctre.download/files/user-manual/PDP%202.0%20User''s%20Guide.pdf',
       sources: {s1: {url: 'https://ctre.download/files/user-manual/PDP%202.0%20User''s%20Guide.pdf', kind: manual, retrieved: 2026-12-25},
         s2: {url: 'https://frcdocs.readthedocs.io/en/latest/docs/controls-overviews/control-system-hardware.html', kind: manual, retrieved: 2026-12-25},
         s3: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf', kind: manual, retrieved: 2026-12-25}},
@@ -242,15 +253,16 @@
         trip_time_100pct_min: {value: 1800, unit: s, status: manufacturer_verified, source: s2}, trip_time_135pct_typ: {value: 70, unit: s,
           status: manufacturer_verified, source: s2, note: range 30 to 1800}, trip_time_200pct_typ: {value: 18, unit: s, status: manufacturer_verified,
           source: s2, note: range 5 to 60}, supply_voltage_max: {value: 12, unit: V, status: manufacturer_verified, source: s1, note: rated
-            voltage}}, options: [{name: 10 A REV-11-1860-PK4}, {name: 20 A REV-11-1861-PK4}, {name: 30 A REV-11-1862-PK4}, {name: 40
-            A REV-11-1863-PK4}], prices: [{value: 26.0, currency: USD, source: s1, retrieved: 2026-12-25, note: 'pack of 4, 26 to 30
-            by rating'}], unknown: [height_when_seated], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
-        (2027-01-09). Body dimensions printed on the datasheet (17.5, 10.0, 5.3, 9.4 centre-to-centre blades, 10.3, 21.3 mm) but not
-        labelled here to avoid guessing which is which.'}, {id: bussmann.cb185-120, category: electrical, name: 120 A surface-mount
-        main breaker (185 series), manufacturer: Eaton Bussmann, part_number: CB185-120, sources: {s1: {url: 'https://www.ionnic.com/videoproduct/index/download/id/141',
-          kind: third_party, retrieved: 2026-12-25}, s2: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf',
-          kind: manual, retrieved: 2026-12-25}, s3: {url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2',
-          kind: third_party, retrieved: 2026-12-25}, ds: {url: 'https://www.chiefdelphi.com/uploads/default/original/3X/9/0/9069a1adbf4739455106b3f083f1a67a69c2247a.pdf',
+            voltage}, pack_quantity: {value: 4, unit: count, status: manufacturer_verified, source: s1}}, options: [{name: 10 A REV-11-1860-PK4},
+        {name: 20 A REV-11-1861-PK4}, {name: 30 A REV-11-1862-PK4}, {name: 40 A REV-11-1863-PK4}], prices: [{value: 26.0, currency: USD,
+          source: s1, retrieved: 2026-12-25, note: 'pack of 4, 26 to 30 by rating'}], unknown: [height_when_seated], notes: '2027 legality
+        PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Body dimensions printed on the datasheet (17.5, 10.0,
+        5.3, 9.4 centre-to-centre blades, 10.3, 21.3 mm) but not labelled here to avoid guessing which is which.'}, {id: bussmann.cb185-120,
+      category: electrical, name: 120 A surface-mount main breaker (185 series), manufacturer: Eaton Bussmann, part_number: CB185-120,
+      sources: {s1: {url: 'https://www.ionnic.com/videoproduct/index/download/id/141', kind: third_party, retrieved: 2026-12-25}, s2: {
+          url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf', kind: manual, retrieved: 2026-12-25}, s3: {
+          url: 'https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2', kind: third_party,
+          retrieved: 2026-12-25}, ds: {url: 'https://www.chiefdelphi.com/uploads/default/original/3X/9/0/9069a1adbf4739455106b3f083f1a67a69c2247a.pdf',
           kind: datasheet, retrieved: 2026-12-25}}, values: {length: {value: 73.41, unit: mm, status: provisional, source: ds, note: Cooper
             Bussmann Series 180 data sheet; older print hosted by a third party}, width: {value: 48.26, unit: mm, status: provisional,
           source: ds, note: Cooper Bussmann Series 180 data sheet; older print hosted by a third party}, height: {value: 36.58, unit: mm,
@@ -260,12 +272,13 @@
         current_rating: {value: 120, unit: A, status: manufacturer_verified, source: s2, note: rule R609 calls for one 120 A breaker}},
       interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {value: 56.64, unit: mm, status: provisional, source: ds},
             spacing_y: {value: 26.67, unit: mm, status: provisional, source: ds}, hole_diameter: {value: 6.6, unit: mm, status: provisional,
-              source: s1}}, count: 2, hole: two holes on the diagonal}, {name: terminals, kind: stud, values: {}, count: 2, hole: 1/4-28
-            stud}], unknown: [mass, lever_swing_envelope, height_with_trip_button], notes: '2027 legality PROVISIONAL until the game
-        manual is published at Kickoff (2027-01-09). Eaton''s site refused automated access, so dimensions are third-party. Legal in
-        2026: CB185-120, CB185F-120, CB285-120, CB285F-120, CB285120F, Optifuse 153120 and 253120 (R609). Littelfuse 185120 is announced
-        as an addition (s3). 2026 rule R612: quickly reachable from outside the robot.'}, {id: anderson.sb50, category: electrical,
-      name: SB50 two-pole battery connector housing, manufacturer: Anderson Power Products, part_number: '992', datasheet_url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf',
+              source: s1}, diagonal: {value: +x+y, unit: text, status: provisional, source: s1, note: from the Ionnic drawing}}, count: 2,
+          hole: two holes on the diagonal}, {name: terminals, kind: stud, values: {}, count: 2, hole: 1/4-28 stud}], unknown: [mass,
+        lever_swing_envelope, height_with_trip_button], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
+        (2027-01-09). Eaton''s site refused automated access, so dimensions are third-party. Legal in 2026: CB185-120, CB185F-120, CB285-120,
+        CB285F-120, CB285120F, Optifuse 153120 and 253120 (R609). Littelfuse 185120 is announced as an addition (s3). 2026 rule R612:
+        quickly reachable from outside the robot.'}, {id: anderson.sb50, category: electrical, name: SB50 two-pole battery connector
+        housing, manufacturer: Anderson Power Products, part_number: '992', datasheet_url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf',
       sources: {s1: {url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf', kind: datasheet, retrieved: 2026-12-25}},
       values: {length: {value: 1.89, unit: in, status: calculated, source: s1, note: 0.89 + 0.75 + 0.25 from the bottom view}, width: {
           value: 1.38, unit: in, status: manufacturer_verified, source: s1}, height: {value: 0.63, unit: in, status: manufacturer_verified,
@@ -452,8 +465,9 @@
               source: s2}}}], options: [{name: 'insert set REV-25-1870: 3/8 in hex, 5 mm hex, 1/4 in round'}], prices: [{value: 40.8,
           currency: USD, source: s1, retrieved: 2026-12-25, note: sale price; list 48}], unknown: [center_of_mass, shaft_axial_retention],
       notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Same mounting as V2, different PWM
-        constants: software must know which version is fitted.'}, {id: rev.through-bore-encoder-v2, category: encoder, name: Through
-        Bore Encoder V2, manufacturer: REV Robotics, part_number: REV-11-3174, product_url: 'https://www.revrobotics.com/rev-11-3174/',
+        constants: software must know which version is fitted.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-1271.STEP',
+          bytes: 10017537, sha256: acc7a6237c6583e84aab159a47eadb784e03969e6e8cd095ed5c99a4565159dd, name: REV-11-1271.STEP}]}, {id: rev.through-bore-encoder-v2,
+      category: encoder, name: Through Bore Encoder V2, manufacturer: REV Robotics, part_number: REV-11-3174, product_url: 'https://www.revrobotics.com/rev-11-3174/',
       cad_url: 'https://www.revrobotics.com/content/cad/REV-11-3174.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-3174-DR.pdf',
       sources: {s1: {url: 'https://www.revrobotics.com/rev-11-3174/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-3174-DR.pdf',
           kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-3174.STEP', kind: cad, retrieved: 2026-12-25}},
@@ -476,11 +490,12 @@
               source: s2}}}], options: [{name: 'insert set REV-25-1870: 3/8 in hex, 5 mm hex, 1/4 in round'}], prices: [{value: 48.0,
           currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [center_of_mass, shaft_axial_retention], notes: '2027 legality
         PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Works from the 3.3 V SmartIO supply. JST-PH 6-pin connector:
-        Systemcore needs an adapter cable to Molex SL.'}, {id: rev.maxspline-encoder, category: encoder, name: MAXSpline Encoder, manufacturer: REV
-        Robotics, part_number: REV-11-9008, product_url: 'https://www.revrobotics.com/rev-11-9008/', cad_url: 'https://www.revrobotics.com/content/cad/REV-11-9008.STEP',
-      datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-9008-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-11-9008/',
-          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-9008-DR.pdf', kind: drawing,
-          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-9008.STEP', kind: cad, retrieved: 2026-12-25}},
+        Systemcore needs an adapter cable to Molex SL.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-11-3174.STEP',
+          bytes: 8734084, sha256: 490326709804084203ff0ba589bfd7ccdd6ae40da414feeb4b9d4d6bf557d039, name: REV-11-3174.STEP}]}, {id: rev.maxspline-encoder,
+      category: encoder, name: MAXSpline Encoder, manufacturer: REV Robotics, part_number: REV-11-9008, product_url: 'https://www.revrobotics.com/rev-11-9008/',
+      cad_url: 'https://www.revrobotics.com/content/cad/REV-11-9008.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-11-9008-DR.pdf',
+      sources: {s1: {url: 'https://www.revrobotics.com/rev-11-9008/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-11-9008-DR.pdf',
+          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-11-9008.STEP', kind: cad, retrieved: 2026-12-25}},
       values: {length: {value: 107.5, unit: mm, status: manufacturer_verified, source: s2}, width: {value: 49.7, unit: mm, status: manufacturer_verified,
           source: s2, note: product page says 50.8}, height: {value: 15.9, unit: mm, status: manufacturer_verified, source: s2, note: CAD
             16.0}, mass: {value: 75, unit: g, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount, kind: grid_holes,
@@ -502,31 +517,39 @@
           value: 5, unit: mm, status: manufacturer_verified, source: s1, note: 'typical, with the included magnet'}, sensing_hysteresis: {
           value: 5, unit: mm, status: manufacturer_verified, source: s1, note: 'typical, with the included magnet'}}, interfaces: [
         {name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: measured_from_cad, source: s3}, hole_diameter: {
-              value: 3.4, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: M3 clearance}], prices: [{value: 17.5,
-          currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027 legality PROVISIONAL until the game manual
-        is published at Kickoff (2027-01-09). Senses on three sides. JST-PH 4-pin.}, {id: rev.touch-sensor, category: sensor, name: Touch
-        Sensor (mechanical limit switch), manufacturer: REV Robotics, part_number: REV-31-1425, product_url: 'https://www.revrobotics.com/rev-31-1425/',
+              value: 3.4, unit: mm, status: measured_from_cad, source: s3}, offset_x: {value: 0, unit: mm, status: measured_from_cad,
+              source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: M3 clearance}], prices: [
+        {value: 17.5, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027 legality PROVISIONAL until the
+        game manual is published at Kickoff (2027-01-09). Senses on three sides. JST-PH 4-pin., cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1462.STEP',
+          bytes: 4443621, sha256: 614834dc196f9c8d32b9206af936bf8ea7328c12ca1d224e8ccca47b0135a966, name: REV-31-1462.STEP}]}, {id: rev.touch-sensor,
+      category: sensor, name: Touch Sensor (mechanical limit switch), manufacturer: REV Robotics, part_number: REV-31-1425, product_url: 'https://www.revrobotics.com/rev-31-1425/',
       cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1425/',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-31-1425-DR.pdf', kind: drawing,
           retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP', kind: cad, retrieved: 2026-12-25}},
       values: {length: {value: 46.0, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 15.0, unit: mm, status: manufacturer_verified,
           source: s1}, height: {value: 14.0, unit: mm, status: manufacturer_verified, source: s1, note: CAD 15.9 with the plunger}},
-      interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: manufacturer_verified, source: s1}},
-          count: 2, hole: M3 clearance}], prices: [{value: 8.75, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass,
-        plunger_travel, actuation_force], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09).
-        A hard stop must take the load, not the switch.'}, {id: rev.color-sensor-v3, category: sensor, name: Color Sensor V3, manufacturer: REV
-        Robotics, part_number: REV-31-1557, product_url: 'https://www.revrobotics.com/rev-31-1557/', cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1557/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-31-1557-DR.pdf',
-          kind: drawing, retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', kind: cad, retrieved: 2026-12-25}},
+      interfaces: [{name: mount, kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: manufacturer_verified, source: s1},
+            offset_x: {value: 0, unit: mm, status: measured_from_cad, source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad,
+              source: s3}}, count: 2, hole: M3 clearance}], prices: [{value: 8.75, currency: USD, source: s1, retrieved: 2026-12-25}],
+      unknown: [mass, plunger_travel, actuation_force], notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff
+        (2027-01-09). A hard stop must take the load, not the switch.', cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1425.STEP',
+          bytes: 2807654, sha256: 7791adf5807288e7274d4f3633adb187838fc00ed15459d9a430afa4eb69d4b2, name: REV-31-1425.STEP}]}, {id: rev.color-sensor-v3,
+      category: sensor, name: Color Sensor V3, manufacturer: REV Robotics, part_number: REV-31-1557, product_url: 'https://www.revrobotics.com/rev-31-1557/',
+      cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1557/',
+          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/content/docs/REV-31-1557-DR.pdf', kind: drawing,
+          retrieved: 2026-12-25}, s3: {url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', kind: cad, retrieved: 2026-12-25}},
       values: {length: {value: 41.7, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 17.0, unit: mm, status: manufacturer_verified,
           source: s1}, height: {value: 15.0, unit: mm, status: manufacturer_verified, source: s1, note: CAD 41.5 x 16.8 x 15.0}, range_min: {
           value: 1, unit: cm, status: manufacturer_verified, source: s1, note: proximity}, range_max: {value: 10, unit: cm, status: manufacturer_verified,
           source: s1}, supply_voltage: {value: 3.3, unit: V, status: manufacturer_verified, source: s1}}, interfaces: [{name: mount,
-          kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: manufacturer_verified, source: s1}}, count: 2, hole: M3
-            clearance}], prices: [{value: 20.75, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027 legality
-        PROVISIONAL until the game manual is published at Kickoff (2027-01-09). I2C. Systemcore has two I2C ports with a pin order different
-        from the roboRIO.}, {id: rev.distance-sensor-2m, category: sensor, name: 2 m Distance Sensor, manufacturer: REV Robotics, part_number: REV-31-1505,
-      product_url: 'https://www.revrobotics.com/rev-31-1505/', cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1505.STEP',
+          kind: hole_row, values: {spacing: {value: 32.0, unit: mm, status: manufacturer_verified, source: s1}, offset_x: {value: 0,
+              unit: mm, status: measured_from_cad, source: s3}, offset_y: {value: 0, unit: mm, status: measured_from_cad, source: s3},
+            hole_diameter: {value: 3.6, unit: mm, status: measured_from_cad, source: s3}}, count: 2, hole: M3 clearance}], prices: [
+        {value: 20.75, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mass], notes: 2027 legality PROVISIONAL until the
+        game manual is published at Kickoff (2027-01-09). I2C. Systemcore has two I2C ports with a pin order different from the roboRIO.,
+      cad_files: [{url: 'https://www.revrobotics.com/content/cad/REV-31-1557.STEP', bytes: 1657742, sha256: d618efeb64ecddcb4cb09ac8e00946dead395f359a339daeab5a12ec73e4f80a,
+          name: REV-31-1557.STEP}]}, {id: rev.distance-sensor-2m, category: sensor, name: 2 m Distance Sensor, manufacturer: REV Robotics,
+      part_number: REV-31-1505, product_url: 'https://www.revrobotics.com/rev-31-1505/', cad_url: 'https://www.revrobotics.com/content/cad/REV-31-1505.STEP',
       sources: {s1: {url: 'https://www.revrobotics.com/rev-31-1505/', kind: product_page, retrieved: 2026-12-25}}, values: {length: {
           value: 39.4, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 16.5, unit: mm, status: manufacturer_verified,
           source: s1}, height: {value: 15.0, unit: mm, status: manufacturer_verified, source: s1}, range_min: {value: 5, unit: cm, status: manufacturer_verified,
@@ -554,21 +577,21 @@
           source: s2, note: 'Rev4 board with parts, no case or cable'}}, interfaces: [{name: mount, kind: diagonal_hole_pair, values: {
             spacing_x: {value: 18.0, unit: mm, status: measured_from_cad, source: s2, note: hole centres 3.50 mm from the edges}, spacing_y: {
               value: 18.0, unit: mm, status: measured_from_cad, source: s2}, hole_diameter: {value: 3.2, unit: mm, status: measured_from_cad,
-              source: s2}}, count: 2, hole: M3 clearance}], unknown: [case_dimensions, mass, price, systemcore_library_support], notes: 2027
-        legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). The vendor documentation site could not be
-        reached.}, {id: adafruit.beam-break-5mm, category: sensor, name: 'IR break-beam sensor, 5 mm LEDs', manufacturer: Adafruit,
-      part_number: '2168', product_url: 'https://www.adafruit.com/product/2168', sources: {s1: {url: 'https://www.adafruit.com/product/2168',
-          kind: product_page, retrieved: 2026-12-25}}, values: {range_max: {value: 50, unit: cm, status: manufacturer_verified, source: s1},
-        supply_voltage_min: {value: 3.3, unit: V, status: manufacturer_verified, source: s1}, supply_voltage_max: {value: 5.5, unit: V,
-          status: manufacturer_verified, source: s1, note: 5 V recommended for range}, length: {value: 20, unit: mm, status: manufacturer_verified,
-          source: s1, note: each half}, width: {value: 10, unit: mm, status: manufacturer_verified, source: s1, note: each half}, height: {
-          value: 8, unit: mm, status: manufacturer_verified, source: s1, note: each half}, mass: {value: 3, unit: g, status: manufacturer_verified,
-          source: s1, note: each half}, cable_length: {value: 250, unit: mm, status: manufacturer_verified, source: s1, note: each half}},
-      prices: [{value: 5.95, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [mounting_pattern, range_at_3v3, mounting_hole_position],
-      notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Open-collector output that needs
-        a pull-up; the production Systemcore SmartIO has one. SmartIO supplies only 3.3 V, so expect less than the 50 cm range. The
-        team''s own beam breaks were not identified: confirm the model.'}, {id: limelight.4, category: sensor, name: Limelight 4 vision
-        camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
+              source: s2}, diagonal: {value: +x-y, unit: text, status: measured_from_cad, source: s2}}, count: 2, hole: M3 clearance}],
+      unknown: [case_dimensions, mass, price, systemcore_library_support], notes: 2027 legality PROVISIONAL until the game manual is
+        published at Kickoff (2027-01-09). The vendor documentation site could not be reached.}, {id: adafruit.beam-break-5mm, category: sensor,
+      name: 'IR break-beam sensor, 5 mm LEDs', manufacturer: Adafruit, part_number: '2168', product_url: 'https://www.adafruit.com/product/2168',
+      sources: {s1: {url: 'https://www.adafruit.com/product/2168', kind: product_page, retrieved: 2026-12-25}}, values: {range_max: {
+          value: 50, unit: cm, status: manufacturer_verified, source: s1}, supply_voltage_min: {value: 3.3, unit: V, status: manufacturer_verified,
+          source: s1}, supply_voltage_max: {value: 5.5, unit: V, status: manufacturer_verified, source: s1, note: 5 V recommended for
+            range}, length: {value: 20, unit: mm, status: manufacturer_verified, source: s1, note: each half}, width: {value: 10, unit: mm,
+          status: manufacturer_verified, source: s1, note: each half}, height: {value: 8, unit: mm, status: manufacturer_verified, source: s1,
+          note: each half}, mass: {value: 3, unit: g, status: manufacturer_verified, source: s1, note: each half}, cable_length: {value: 250,
+          unit: mm, status: manufacturer_verified, source: s1, note: each half}}, prices: [{value: 5.95, currency: USD, source: s1,
+          retrieved: 2026-12-25}], unknown: [mounting_pattern, range_at_3v3, mounting_hole_position], notes: '2027 legality PROVISIONAL
+        until the game manual is published at Kickoff (2027-01-09). Open-collector output that needs a pull-up; the production Systemcore
+        SmartIO has one. SmartIO supplies only 3.3 V, so expect less than the 50 cm range. The team''s own beam breaks were not identified:
+        confirm the model.'}, {id: limelight.4, category: sensor, name: Limelight 4 vision camera, manufacturer: Limelight Vision, product_url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
       cad_url: 'https://downloads.limelightvision.io/cad/LIMELIGHT4CAD_STEP.stp', sources: {s1: {url: 'https://docs.limelightvision.io/docs/docs-limelight/getting-started/hardware-comparison',
           kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://downloads.limelightvision.io/cad/LIMELIGHT4CAD_STEP.stp', kind: cad,
           retrieved: 2026-12-25}}, values: {length: {value: 80.11, unit: mm, status: manufacturer_verified, source: s1}, width: {value: 48.11,

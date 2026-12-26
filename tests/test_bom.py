@@ -230,8 +230,14 @@ def test_a_moving_piece_of_a_bought_unit_is_listed_but_not_ordered():
     @dataclass(eq=False, kw_only=True)
     class InTheUnit(Weight):
         default_origin: ClassVar[Origin] = Origin.BOUGHT
+        unit: str = ""
 
-    robot = assembly("robot", unit=Thing(component_id="test.motor"), wheel=InTheUnit(kg=0.0, name="wheel"))
+        @property
+        def comes_with(self) -> str:
+            return self.unit
+
+    wheel = InTheUnit(kg=0.0, name="wheel", unit="test.motor")
+    robot = assembly("robot", unit=Thing(component_id="test.motor"), wheel=wheel)
     bom = build_bom(robot)
     assert bom.cost().unpriced == ()
     assert bom.cost().low == {"CAD": 70.0}

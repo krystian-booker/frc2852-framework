@@ -291,7 +291,7 @@ class MK4iBody(BoughtPart):
         table = _numbers(self.component, "frame_mount", "hole_offsets_from_outer_corner")
         points = tuple((x - self.rail_start, 0.0) for x in table)
         tapped = HolePattern(points, Hole(tap_drill("10-32"), None, "10-32"))
-        clear = HolePattern(points, Hole(frame_hole(), for_fastener="10-32"))
+        clear = HolePattern(points, Hole(frame_hole(), for_fastener="10-32", set_by="SDS (MK4i)"))
         plate = top + self.dim("main_plate_thickness")
         # In SDS's file the screw heads are flush with the underside, in counterbores.
         under = low - self.dim("bottom_plate_thickness") + frame_screw().head_height
@@ -559,6 +559,10 @@ class MK4iWheel(Part):
     @property
     def description(self) -> str:
         return self.name or f"MK4i {self.wheel} wheel and fork (part of the module)"
+
+    @property
+    def comes_with(self) -> str:
+        return MODULE
 
     def geometry_inputs(self) -> str:
         return MK4iBody().geometry_inputs()

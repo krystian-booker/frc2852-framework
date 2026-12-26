@@ -360,6 +360,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "build123d" },
+    { name = "ezdxf" },
     { name = "manifold3d" },
     { name = "numpy" },
     { name = "pydantic" },
@@ -375,6 +376,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "lib3mf" },
     { name = "pillow" },
     { name = "pyright" },
     { name = "pytest" },
@@ -386,6 +388,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "build123d", specifier = ">=0.15.0,<0.16" },
+    { name = "ezdxf", specifier = ">=1.4,<2" },
     { name = "manifold3d", specifier = ">=4.0.0,<5" },
     { name = "numpy", specifier = ">=2.2,<3" },
     { name = "pydantic", specifier = ">=2.14,<3" },
@@ -401,6 +404,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "lib3mf", specifier = ">=2.4" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pyright", specifier = ">=1.1.414" },
     { name = "pytest", specifier = ">=8.4" },

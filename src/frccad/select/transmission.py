@@ -61,7 +61,7 @@ FEW_TEETH, TOO_FEW_TEETH = 6, 3  # Gates derates a belt with fewer in mesh than 
 CHAIN_WRAP = 120.0  # degrees: the usual rule for chain
 HAND_DRILLED = 0.25  # mm: how far off a hole drilled by hand to a centre punch can easily be. Our estimate.
 GEAR_CLEARANCE = (inch(0.0015), inch(0.003))  # WCP: add this to a gear pair's exact distance
-_ADAPTERS = {"MAXSpline": ("rev.maxhub", "1/2 in hex, aluminum")}  # what puts these bores on 1/2 in hex
+_ADAPTERS = {"MAXSpline": ("rev.maxhubs", "1/2 in hex, aluminum")}  # what puts these bores on 1/2 in hex
 
 
 @dataclass(frozen=True, slots=True)

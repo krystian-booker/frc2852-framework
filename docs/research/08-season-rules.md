@@ -1,6 +1,6 @@
 # Season rules: 2026, 2025 and what is known about 2027
 
-Retrieved 2026-12-25. The machine-readable version is [data/season-rules.yaml](data/season-rules.yaml).
+Retrieved 2026-12-25. The machine-readable version is in [seasons/](../../seasons), one folder for each year.
 Values read in a FIRST document carry the status `manufacturer_verified`, meaning "read in the document of
 the issuing authority". Values computed here are marked `calculated`, and values measured in a CAD file are
 marked `measured_from_cad`. Everything about 2027 is `provisional` unless it says confirmed.

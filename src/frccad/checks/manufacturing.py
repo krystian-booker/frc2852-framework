@@ -13,6 +13,7 @@ check and a guide can never disagree about a drill.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
@@ -266,6 +267,8 @@ def position_needed(hole: DrilledHole) -> float | None:
     if hole.hole.for_fastener is None or hole.hole.thread:
         return None
     name = hole.hole.for_fastener
+    if rivet := re.fullmatch(r"([\d.]+) in rivet", name):
+        return hole.hole.diameter - inch(float(rivet[1]))
     known = next((t for t in threads() if name == t or name.startswith((t + " ", t + "x"))), None)
     return None if known is None else hole.hole.diameter - thread(known).major
 
@@ -463,6 +466,11 @@ def _edge_room(
         yield error(
             f"{part.description}: {hole_name(hole)} is off the metal, or runs into another hole or cut", path,
             measured=0.0, limit=least_mm, unit="mm", fix="move the hole, or the cut that it meets",
+        )  # fmt: skip
+    elif gap < want_mm - 1e-6 and hole.hole.set_by:
+        yield info(
+            f"{part.description}: {hole_name(hole)} has {format_length(gap)} {what}. {hole.hole.set_by} puts "
+            "it there", path, measured=gap, limit=want_mm, unit="mm",
         )  # fmt: skip
     elif gap < least_mm - 1e-6:
         yield error(

@@ -39,6 +39,7 @@ class Hole:
     depth: float | None = None
     thread: str | None = None  # "10-32" when tapped; ``diameter`` is then the tap drill
     for_fastener: str | None = None  # the screw a clearance hole is meant for
+    set_by: str = ""  # the maker whose drawing puts it there, so its edge distance is their choice
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,6 +84,7 @@ class Shaft:
     size: float
     length: float
     standard: str = ""
+    corner: float = 0.0  # mm across the turned-down corners of rounded hex; 0 means sharp or not stated
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,8 +181,8 @@ def _shaft_in_bore(shaft: Shaft, bore: Bore, tol: float) -> Fit:  # noqa: PLR091
         return Fit(gap >= -tol, f"{names}: {'fits' if gap >= -tol else 'shaft is too big'}", gap)
     if shaft.profile is bore.profile:
         return Fit(gap >= -tol, f"{names}: {'fits' if gap >= -tol else 'shaft is too big'}", gap)
-    if shaft.profile is Profile.HEX and bore.profile is Profile.ROUND:
-        corner_gap = bore.size - shaft.size * 2 / 3**0.5
+    if bore.profile is Profile.ROUND and (shaft.profile is Profile.HEX or shaft.corner):
+        corner_gap = bore.size - (shaft.corner or shaft.size * 2 / 3**0.5)
         if bore.drives:
             return Fit(False, f"{names}: a round bore cannot drive a hex shaft", corner_gap)
         return Fit(

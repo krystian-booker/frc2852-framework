@@ -597,6 +597,11 @@ def _on(p: Placed, made: MadePart, index: int, axis: Frame) -> bool:
 # Reaching the fastener ---------------------------------------------------------------------------------
 
 
+def _held(f: _Fastener) -> set[str]:
+    """Paths of the parts the fastener passes through below its head, not those that lie further out."""
+    return {n.placed.path for n in f.layers if any(b > 0.05 and a < f.tip for a, b in n.walls)}
+
+
 @check(
     "fastening.access",
     "Screws go in, and a tool reaches them",
@@ -616,7 +621,7 @@ def access(ctx: Context) -> Iterator[Finding]:
         top = 0.0 if isinstance(item, Screw) and item.head == "flat" else item.head_height
         radius = item.head_diameter / 2 - 0.1
         found = _in_the_way(study, f, radius, -f.tip - top, -0.02)
-        held = {n.placed.path for n in f.layers if n.walls}
+        held = _held(f)
         for path in found:
             blocked[path, path in held].append(f)
         if found:
@@ -765,15 +770,14 @@ def nut_access(ctx: Context) -> Iterator[Finding]:
         end = max(f.tip, h.end) + nut.height
         found = _in_the_way(study, f, nut.widest / 2 - 0.1, h.start + 0.05, end)
         if found:
-            held = {n.placed.path for n in f.layers if n.walls}
-            make = error if set(found) & held else warning
+            make = error if set(found) & _held(f) else warning
             yield make(
                 f"{_short(found)} is in the way when {h.path} goes on", h.path, *found, at=f.at,
                 fix="turn the screw round with head_on=, or use a rivet nut or tapped hole",
             )  # fmt: skip
             continue
         beyond = _in_the_way(study, f, nut.across_flats / 2, h.end + 0.05, h.end + TOOL_BEHIND_NUT)
-        if inside := set(beyond) & {n.placed.path for n in f.layers if n.walls}:
+        if inside := set(beyond) & _held(f):
             hidden[_short(sorted(inside))].append((f, h.path))
             continue
         need = next((od for size, od in sockets.items() if abs(size - nut.across_flats) < 0.3), None)
@@ -869,14 +873,19 @@ def _filled(f: _Fastener, hollow: _Layer, gap: Interval) -> bool:
 def edge_distance(ctx: Context) -> Iterator[Finding]:
     study = _study(ctx)
     worst: dict[tuple[int, str], list[tuple[float, _Fastener, str]]] = defaultdict(list)
+    makers: dict[tuple[str, str], list[_Fastener]] = defaultdict(list)
     for f in ctx.examine(study.fasteners):
         size = f.item.diameter if isinstance(f.item, BlindRivet) else f.item.shank_diameter
         for n in f.layers:
             made = _made(n.placed.part)
             if made is None or not n.walls or isinstance(made, TurnedSpacer):
                 continue
-            if not any(_on(n.placed, made, i, f.placed.frame) for i in range(len(made.holes))):
+            drilled = [h for i, h in enumerate(made.holes) if _on(n.placed, made, i, f.placed.frame)]
+            if not drilled:
                 continue  # not a drilled hole, such as the tapped end of a shaft
+            if any(h.hole.set_by for h in drilled):
+                makers[next(h.hole.set_by for h in drilled if h.hole.set_by), n.placed.path].append(f)
+                continue
             least, wanted = edge_limits(n.material)
             for wall in n.walls:
                 if wall[0] > f.tip or wall[1] < 0:
@@ -897,6 +906,10 @@ def edge_distance(ctx: Context) -> Iterator[Finding]:
             path, *dict.fromkeys(c[1].path for c in cases), at=f.at, measured=ratio * size,
             limit=wanted * size, unit="mm", fix=f"keep the hole {wanted * size:.1f} mm or more from the edge",
         )  # fmt: skip
+    for (maker, path), who in makers.items():
+        yield info(
+            f"{_count(len(who), 'hole')} in {path} where {maker} puts them; edge distance not judged", path
+        )
     yield from _spacing(study)
 
 

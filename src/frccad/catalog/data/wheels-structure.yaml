@@ -134,11 +134,11 @@
             - 1/8in Wall - Grid Pattern - 47in, wall_class: 1/8, hole_pattern: grid, length: {value: 47, unit: in, status: manufacturer_verified,
             source: s1}, mass: {value: 854, unit: g, status: manufacturer_verified, source: s1}, wall: {value: 0.125, unit: in, status: manufacturer_verified,
             source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-21-3543.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-3543-DR.pdf'}],
-      prices: [{value: 24.25, currency: USD, source: s1, retrieved: 2026-12-25, note: single price}, {value: 30.8, currency: CAD, source: ca,
-          retrieved: 2026-12-25, note: 'REV Robotics Canada store, lowest and highest price in the option family', high: 46.2}], compatible_with: [
-        rev.maxtube-endcaps, rev.1in-brackets], unknown: [corner radius], notes: 'The page prints "24.5 mm (1 in)" for the outside size;
-        1 in is 25.4 mm, so treat 24.5 as a typing error.'}, {id: rev.maxtube-2x2, category: tube, name: MAXTube 2 in x 2 in, manufacturer: REV
-        Robotics, product_url: 'https://www.revrobotics.com/MAXTube-2x2/', sources: {s1: {url: 'https://www.revrobotics.com/MAXTube-2x2/',
+      prices: [{value: 24.25, currency: USD, source: s1, retrieved: 2026-12-25, note: single price, high: 24.25}, {value: 30.8, currency: CAD,
+          source: ca, retrieved: 2026-12-25, note: 'REV Robotics Canada store, lowest and highest price in the option family', high: 46.2}],
+      compatible_with: [rev.maxtube-endcaps, rev.1in-brackets], unknown: [corner radius], notes: 'The page prints "24.5 mm (1 in)" for
+        the outside size; 1 in is 25.4 mm, so treat 24.5 as a typing error.'}, {id: rev.maxtube-2x2, category: tube, name: MAXTube 2
+        in x 2 in, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/MAXTube-2x2/', sources: {s1: {url: 'https://www.revrobotics.com/MAXTube-2x2/',
           kind: product_page, retrieved: '2026-12-25'}, ca: {url: 'https://www.revrobotics.ca/MAXTube-2x2/', kind: product_page, retrieved: '2026-12-25'}},
       values: {outside_width: {value: 2, unit: in, status: manufacturer_verified, source: s1}, outside_height: {value: 2, unit: in,
           status: manufacturer_verified, source: s1}, wall: {value: 0.125, unit: in, status: manufacturer_verified, source: s1}, material: {
@@ -158,16 +158,16 @@
           source: s1}, wall: {value: 0.06, unit: in, status: manufacturer_verified, source: s1}, mass: {value: 190, unit: g, status: manufacturer_verified,
           source: s1}, stock_length: {value: 47, unit: in, status: manufacturer_verified, source: s1}}, options_complete: true, options: [
         {part_number: REV-21-3289, name: MAXTube - 1/2x1/2 with Grid Pattern 4-Sides - 47in, cad_url: 'https://revrobotics.com/content/cad/REV-21-3289.STEP'}],
-      prices: [{value: 16.5, currency: USD, source: s1, retrieved: 2026-12-25, note: single price}], unknown: [corner radius]}, {id: rev.1in-extrusion,
-      category: tube, name: 1 in T-slot extrusion, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/1in-extrusion/',
+      prices: [{value: 16.5, currency: USD, source: s1, retrieved: 2026-12-25, note: single price, high: 16.5}], unknown: [corner radius]},
+    {id: rev.1in-extrusion, category: tube, name: 1 in T-slot extrusion, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/1in-extrusion/',
       sources: {s1: {url: 'https://www.revrobotics.com/1in-extrusion/', kind: product_page, retrieved: '2026-12-25'}}, values: {outside_width: {
           value: 1, unit: in, status: manufacturer_verified, source: s1}, outside_height: {value: 1, unit: in, status: manufacturer_verified,
           source: s1}, length: {value: 48, unit: in, status: manufacturer_verified, source: s1}, material: {value: 6063-T5 aluminium,
           status: manufacturer_verified, source: s1, unit: text}, linear_mass: {value: 7, unit: oz/ft, status: manufacturer_verified,
           source: s1}}, options_complete: true, options: [{part_number: REV-21-1000, name: ''}, {part_number: REV-21-1404, name: ''}],
-      prices: [{value: 20.0, currency: USD, source: s1, retrieved: 2026-12-25, note: single price}], notes: 'Slots take ordinary #10
-        hex nuts. Corner holes can be tapped 10-32.'}, {id: rev.1in-brackets, category: gusset, name: 1 in Brackets (gussets for 1 in
-        wide tube faces), manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/1in-Brackets/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2296.STEP',
+      prices: [{value: 20.0, currency: USD, source: s1, retrieved: 2026-12-25, note: single price, high: 20.0}], notes: 'Slots take
+        ordinary #10 hex nuts. Corner holes can be tapped 10-32.'}, {id: rev.1in-brackets, category: gusset, name: 1 in Brackets (gussets
+        for 1 in wide tube faces), manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/1in-Brackets/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2296.STEP',
       datasheet_url: 'https://www.revrobotics.com/content/docs/REV-21-2296-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/1in-Brackets/',
           kind: product_page, retrieved: '2026-12-25'}, ca: {url: 'https://www.revrobotics.ca/1in-Brackets/', kind: product_page, retrieved: '2026-12-25'},
         d1: {url: 'https://www.revrobotics.com/content/docs/REV-21-2296-DR.pdf', kind: drawing, retrieved: '2026-12-25'}, d2: {url: 'https://www.revrobotics.com/content/docs/REV-21-2329-DR.pdf',
@@ -336,10 +336,11 @@
       sources: {s1: {url: 'https://www.revrobotics.com/maxtube-internal-supports/', kind: product_page, retrieved: '2026-12-25'}}, values: {
         material: {value: glass-filled nylon, status: manufacturer_verified, source: s1, unit: text}}, options_complete: true, options: [
         {part_number: REV-21-2717-PK30, name: MAXTube Internal Support - 1x1 - 30 Pack, pack_quantity: 30, cad_url: 'https://revrobotics.com/content/cad/REV-21-2717.STEP',
-          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2717-DR.pdf'}, {part_number: REV-21-3717-PK30, name: MAXTube
+          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2717-DR.pdf'}, {part_number: REV-21-3617-PK30, name: MAXTube
             Internal Support - 1x1 - 1/16 Wall - 30 Pack, pack_quantity: 30, cad_url: 'https://revrobotics.com/content/cad/REV-21-3617.STEP',
-          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-3617-DR.pdf'}, {part_number: REV-21-3618-PK30, name: MAXTube
-            Internal Support - 1x1 - 1/8 Wall - 30 Pack, pack_quantity: 30, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-3618.STEP',
+          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-3617-DR.pdf', note: 'REV''s shop page prints REV-21-3717 here,
+            which is its 35 chain MAXSpline sprocket; the CAD and drawing links on the same row say 3617. Confirm before ordering'},
+        {part_number: REV-21-3618-PK30, name: MAXTube Internal Support - 1x1 - 1/8 Wall - 30 Pack, pack_quantity: 30, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-3618.STEP',
           drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-3618-DR.pdf'}, {part_number: REV-21-2716-PK30, name: MAXTube
             Internal Support - 2x1 Light - 30 Pack, pack_quantity: 30, cad_url: 'https://revrobotics.com/content/cad/REV-21-2716.STEP',
           drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2716-DR.pdf'}, {part_number: REV-21-2715-PK30, name: MAXTube
@@ -404,39 +405,43 @@
             source: s1}, bore: 1/2 in hex, mass: {value: 18, unit: g, status: manufacturer_verified, source: s1}, durometer: {value: 60A,
             status: manufacturer_verified, source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-21-2031.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/2in-Compliant-Wheel-Hex-Bore-DR.pdf'},
         {part_number: REV-21-2452, name: Compliant Wheel - 3in - MAXSpline - Soft, outside_diameter: {value: 3, unit: in, status: manufacturer_verified,
-            source: s1}, width: {value: 1.0, unit: in, status: manufacturer_verified, source: s1}, bore: MAXSpline, mass: {value: 84,
-            unit: g, status: manufacturer_verified, source: s1}, durometer: {value: 30A, status: manufacturer_verified, source: s1},
-          cad_url: 'https://www.revrobotics.com/content/cad/Compliant-Wheel-3in-MAXSpline.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/Compliant-Wheels-MAXSpline-DR.pdf'},
-        {part_number: REV-21-6555, name: Compliant Wheel - 2in - MAXSpline - Medium - 10 Pack, outside_diameter: {value: 2, unit: in,
-            status: manufacturer_verified, source: s1}, width: {value: 0.44, unit: in, status: manufacturer_verified, source: s1}, bore: MAXSpline
-            stretch fit, mass: {value: 13, unit: g, status: manufacturer_verified, source: s1}, durometer: {value: 30A, status: manufacturer_verified,
-            source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6555.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6555-DR.PDF'},
-        {part_number: REV-21-2456, name: Compliant Wheel - 3in - MAXSpline - Medium, outside_diameter: {value: 3, unit: in, status: manufacturer_verified,
-            source: s1}, width: {value: 1.0, unit: in, status: manufacturer_verified, source: s1}, bore: MAXSpline, mass: {value: 84,
-            unit: g, status: manufacturer_verified, source: s1}, durometer: {value: 40A, status: manufacturer_verified, source: s1},
-          cad_url: 'https://www.revrobotics.com/content/cad/Compliant-Wheel-3in-MAXSpline.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/Compliant-Wheels-MAXSpline-DR.pdf'},
-        {part_number: REV-21-2453, name: Compliant Wheel - 4in - MAXSpline - Soft, outside_diameter: {value: 4, unit: in, status: manufacturer_verified,
-            source: s1}, width: {value: 1.0, unit: in, status: manufacturer_verified, source: s1}, bore: MAXSpline, mass: {value: 128,
-            unit: g, status: manufacturer_verified, source: s1}, durometer: {value: 30A, status: manufacturer_verified, source: s1},
-          cad_url: 'https://www.revrobotics.com/content/cad/Compliant-Wheel-4in-MAXSpline.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/Compliant-Wheels-MAXSpline-DR.pdf'},
-        {part_number: REV-21-2457, name: Compliant Wheel - 4in - MAXSpline - Medium, outside_diameter: {value: 4, unit: in, status: manufacturer_verified,
-            source: s1}, width: {value: 1.0, unit: in, status: manufacturer_verified, source: s1}, bore: MAXSpline, mass: {value: 128,
-            unit: g, status: manufacturer_verified, source: s1}, durometer: {value: 40A, status: manufacturer_verified, source: s1},
-          cad_url: 'https://www.revrobotics.com/content/cad/Compliant-Wheel-4in-MAXSpline.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/Compliant-Wheels-MAXSpline-DR.pdf'}],
-      prices: [{value: 6.5, currency: USD, source: s1, retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 30.0},
-        {value: 9.1, currency: CAD, source: ca, retrieved: 2026-12-25, note: 'REV Robotics Canada store, lowest and highest price in
-            the option family', high: 49.0}], compatible_with: [rev.maxhubs, rev.hub-adapters, rev.maxspline-shaft], unknown: [maximum
-          speed, compression or stiffness curve, coefficient of friction], notes: 'REV recommends these for intakes and shooters, but
-        not for drivetrains. Thrifty Bot says its own soft wheels change shape at shooter speed, so test before use in a flywheel. The
-        drawings call the medium grade 45A, the product page says 40A; option rows use the page value. The option REV-21-6555 is named
-        "Medium" but listed as 30A silicone.'}, {id: rev.grip-wheels, category: wheel, name: ION Grip Wheels, manufacturer: REV Robotics,
-      product_url: 'https://www.revrobotics.com/ION-Grip-Wheels/', sources: {s1: {url: 'https://www.revrobotics.com/ION-Grip-Wheels/',
-          kind: product_page, retrieved: '2026-12-25'}, ca: {url: 'https://www.revrobotics.ca/ION-Grip-Wheels/', kind: product_page,
-          retrieved: '2026-12-25'}, d1: {url: 'https://docs.revrobotics.com/ion-build/motion/wheels/grip', kind: manual, retrieved: '2026-12-25'},
-        w1: {url: 'https://www.revrobotics.com/content/docs/Grip-Wheels-Large-MAXSpline-DR.pdf', kind: drawing, retrieved: '2026-12-25'}},
-      values: {material: {value: 'glass-filled nylon core, TPR tread', status: manufacturer_verified, source: w1, note: from the drawing
-            of the large MAXSpline wheels, unit: text}}, options_complete: true, options: [{part_number: REV-21-2048-PK4, name: 1in
-            - 1/2in Hex - Soft - Grip Wheel - 4 Pack, pack_quantity: 4, outside_diameter: {value: 1, unit: in, status: manufacturer_verified,
+            source: s1}, width: {value: 0.94, unit: in, status: manufacturer_verified, source: d1, note: from the drawing; the shop
+              page rounds up}, bore: MAXSpline, mass: {value: 84, unit: g, status: manufacturer_verified, source: s1}, durometer: {
+            value: 30A, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/Compliant-Wheel-3in-MAXSpline.STEP',
+          drawing_url: 'https://www.revrobotics.com/content/docs/Compliant-Wheels-MAXSpline-DR.pdf', width_published: {value: 1.0, unit: in,
+            status: manufacturer_verified, source: s1}}, {part_number: REV-21-6555, name: Compliant Wheel - 2in - MAXSpline - Medium
+            - 10 Pack, outside_diameter: {value: 2, unit: in, status: manufacturer_verified, source: s1}, width: {value: 0.44, unit: in,
+            status: manufacturer_verified, source: s1}, bore: MAXSpline stretch fit, mass: {value: 13, unit: g, status: manufacturer_verified,
+            source: s1}, durometer: {value: 30A, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6555.STEP',
+          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6555-DR.PDF'}, {part_number: REV-21-2456, name: Compliant Wheel
+            - 3in - MAXSpline - Medium, outside_diameter: {value: 3, unit: in, status: manufacturer_verified, source: s1}, width: {
+            value: 0.94, unit: in, status: manufacturer_verified, source: d1, note: from the drawing; the shop page rounds up}, bore: MAXSpline,
+          mass: {value: 84, unit: g, status: manufacturer_verified, source: s1}, durometer: {value: 40A, status: manufacturer_verified,
+            source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/Compliant-Wheel-3in-MAXSpline.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/Compliant-Wheels-MAXSpline-DR.pdf',
+          width_published: {value: 1.0, unit: in, status: manufacturer_verified, source: s1}}, {part_number: REV-21-2453, name: Compliant
+            Wheel - 4in - MAXSpline - Soft, outside_diameter: {value: 4, unit: in, status: manufacturer_verified, source: s1}, width: {
+            value: 0.94, unit: in, status: manufacturer_verified, source: d1, note: from the drawing; the shop page rounds up}, bore: MAXSpline,
+          mass: {value: 128, unit: g, status: manufacturer_verified, source: s1}, durometer: {value: 30A, status: manufacturer_verified,
+            source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/Compliant-Wheel-4in-MAXSpline.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/Compliant-Wheels-MAXSpline-DR.pdf',
+          width_published: {value: 1.0, unit: in, status: manufacturer_verified, source: s1}}, {part_number: REV-21-2457, name: Compliant
+            Wheel - 4in - MAXSpline - Medium, outside_diameter: {value: 4, unit: in, status: manufacturer_verified, source: s1}, width: {
+            value: 0.94, unit: in, status: manufacturer_verified, source: d1, note: from the drawing; the shop page rounds up}, bore: MAXSpline,
+          mass: {value: 128, unit: g, status: manufacturer_verified, source: s1}, durometer: {value: 40A, status: manufacturer_verified,
+            source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/Compliant-Wheel-4in-MAXSpline.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/Compliant-Wheels-MAXSpline-DR.pdf',
+          width_published: {value: 1.0, unit: in, status: manufacturer_verified, source: s1}}], prices: [{value: 6.5, currency: USD,
+          source: s1, retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 30.0}, {value: 9.1, currency: CAD,
+          source: ca, retrieved: 2026-12-25, note: 'REV Robotics Canada store, lowest and highest price in the option family', high: 49.0}],
+      compatible_with: [rev.maxhubs, rev.hub-adapters, rev.maxspline-shaft], unknown: [maximum speed, compression or stiffness curve,
+        coefficient of friction], notes: 'REV recommends these for intakes and shooters, but not for drivetrains. Thrifty Bot says its
+        own soft wheels change shape at shooter speed, so test before use in a flywheel. The drawings call the medium grade 45A, the
+        product page says 40A; option rows use the page value. The option REV-21-6555 is named "Medium" but listed as 30A silicone.'},
+    {id: rev.grip-wheels, category: wheel, name: ION Grip Wheels, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/ION-Grip-Wheels/',
+      sources: {s1: {url: 'https://www.revrobotics.com/ION-Grip-Wheels/', kind: product_page, retrieved: '2026-12-25'}, ca: {url: 'https://www.revrobotics.ca/ION-Grip-Wheels/',
+          kind: product_page, retrieved: '2026-12-25'}, d1: {url: 'https://docs.revrobotics.com/ion-build/motion/wheels/grip', kind: manual,
+          retrieved: '2026-12-25'}, w1: {url: 'https://www.revrobotics.com/content/docs/Grip-Wheels-Large-MAXSpline-DR.pdf', kind: drawing,
+          retrieved: '2026-12-25'}}, values: {material: {value: 'glass-filled nylon core, TPR tread', status: manufacturer_verified,
+          source: w1, note: from the drawing of the large MAXSpline wheels, unit: text}}, options_complete: true, options: [{part_number: REV-21-2048-PK4,
+          name: 1in - 1/2in Hex - Soft - Grip Wheel - 4 Pack, pack_quantity: 4, outside_diameter: {value: 1, unit: in, status: manufacturer_verified,
             source: s1}, bore: 1/2 in hex, mass: {value: 4.5, unit: g, status: manufacturer_verified, source: s1}, durometer: {value: 30A,
             status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-2048.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/1in-Grip-Wheel-0.5in-Hex-Bore-DR.pdf'},
         {part_number: REV-21-2047, name: 1in - 1/2in Hex - Medium - Grip Wheel, outside_diameter: {value: 1, unit: in, status: manufacturer_verified,
@@ -539,10 +544,11 @@
             source: s1}, cad_url: 'https://revrobotics.com/content/cad/Traction_Wheel-3in-MAXSpline.STEP', drawing_url: 'https://revrobotics.com/content/docs/Traction_Wheels-Small-MAXSpline-DR.pdf',
           width_published: {value: 1.5, unit: in, status: manufacturer_verified, source: s1}}, {part_number: REV-21-3280, name: 4in
             - MAXSpline - Hard - Traction Wheel V2, outside_diameter: {value: 4, unit: in, status: manufacturer_verified, source: s1},
-          width: {value: 1.5, unit: in, status: manufacturer_verified, source: s1}, bore: MAXSpline, mass: {value: 208, unit: g, status: manufacturer_verified,
-            source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-3280.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-3280-DR.PDF'},
-        {part_number: REV-21-2425, name: 5in - MAXSpline - Hard - Traction Wheel, outside_diameter: {value: 5, unit: in, status: manufacturer_verified,
-            source: s1}, width: {value: 36.5, unit: mm, status: manufacturer_verified, source: 'https://revrobotics.com/content/docs/Traction_Wheels-Large-MAXSpline-DR.pdf',
+          width: {value: 1.44, unit: in, status: manufacturer_verified, source: d1, note: from the drawing; the shop page rounds up},
+          bore: MAXSpline, mass: {value: 208, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-3280.STEP',
+          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-3280-DR.PDF', width_published: {value: 1.5, unit: in, status: manufacturer_verified,
+            source: s1}}, {part_number: REV-21-2425, name: 5in - MAXSpline - Hard - Traction Wheel, outside_diameter: {value: 5, unit: in,
+            status: manufacturer_verified, source: s1}, width: {value: 36.5, unit: mm, status: manufacturer_verified, source: 'https://revrobotics.com/content/docs/Traction_Wheels-Large-MAXSpline-DR.pdf',
             note: from the drawing; the shop page rounds up}, bore: MAXSpline, mass: {value: 274, unit: g, status: manufacturer_verified,
             source: s1}, cad_url: 'https://revrobotics.com/content/cad/Traction_Wheel-5in-MAXSpline.STEP', drawing_url: 'https://revrobotics.com/content/docs/Traction_Wheels-Large-MAXSpline-DR.pdf',
           width_published: {value: 1.5, unit: in, status: manufacturer_verified, source: s1}}, {part_number: REV-21-2426, name: 6in
@@ -639,87 +645,97 @@
             source: s1}, bore: MAXSpline, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6561.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6551-DR.PDF'}],
       prices: [{value: 6.0, currency: USD, source: s1, retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 8.0}]},
     {id: rev.round-belt-system, category: roller, name: ION Round Belt System, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/ion-round-belt-system/',
-      sources: {s1: {url: 'https://www.revrobotics.com/ion-round-belt-system/', kind: product_page, retrieved: '2026-12-25'}}, values: {
-        belt_diameter: {value: 6, unit: mm, status: manufacturer_verified, source: s1}, belt_length: {value: 600, unit: in, status: manufacturer_verified,
+      sources: {s1: {url: 'https://www.revrobotics.com/ion-round-belt-system/', kind: product_page, retrieved: '2026-12-25'}, s2: {
+          url: 'https://revrobotics.com/content/docs/REV-21-4018-DR.PDF', kind: drawing, retrieved: 2026-12-25}}, values: {belt_diameter: {
+          value: 6, unit: mm, status: manufacturer_verified, source: s1}, belt_length: {value: 600, unit: in, status: manufacturer_verified,
           source: s1}, pulley_outside_diameter: {value: 1.88, unit: in, status: manufacturer_verified, source: s1}, outside_diameter_with_belt: {
           value: 2.0, unit: in, status: manufacturer_verified, source: s1}, weld_shortening: {value: 8, unit: '%', status: manufacturer_verified,
           source: s1, note: cut the belt about 8 % short before welding}}, interfaces: [{name: hex pulley face, kind: bolt_circle, values: {
             diameter: {value: 1.0, unit: in, status: manufacturer_verified, source: s1}}, count: 6, hole: 5 mm clearance}], options_complete: true,
       options: [{part_number: REV-21-4018-PK2, name: 6mm Round Belt Pulley - 1/2in Hex - 2in OD - 2 Pack, pack_quantity: 2, width: {
             value: 0.44, unit: in, status: manufacturer_verified, source: s1}, mass: {value: 15, unit: g, status: manufacturer_verified,
-            source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-4018.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-4018-DR.PDF'},
-        {part_number: REV-21-4019-PK2, name: 6mm Round Belt Pulley - MAXSpline - 2in OD - 2 Pack, pack_quantity: 2, width: {value: 0.38,
-            unit: in, status: manufacturer_verified, source: s1}, mass: {value: 8, unit: g, status: manufacturer_verified, source: s1},
-          cad_url: 'https://www.revrobotics.com/content/cad/REV-21-4019.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-4019-DR.PDF'},
-        {part_number: REV-21-4020, name: Polyurethane Round Belt - 6mm - Solid Core - 50ft, mass: {value: 526, unit: g, status: manufacturer_verified,
-            source: s1}, drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-4019-DR.PDF'}], prices: [{value: 6.0, currency: USD,
-          source: s1, retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 30.0}]}, {id: rev.conveyor-brush,
-      category: roller, name: ION Conveyor Brush System, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/ion-conveyor-brush-system/',
-      sources: {s1: {url: 'https://www.revrobotics.com/ion-conveyor-brush-system/', kind: product_page, retrieved: '2026-12-25'}}, values: {
-        brush_height: {value: 4, unit: in, status: manufacturer_verified, source: s1}, brush_length: {value: 24, unit: in, status: manufacturer_verified,
-          source: s1}}, options_complete: true, options: [{part_number: REV-21-6562-PK2, name: Conveyor Brush Hub - 1/2in Hex - 2 Pack,
-          pack_quantity: 2, outside_diameter: {value: 1.73, unit: in, status: manufacturer_verified, source: s1}, width: {value: 0.5,
-            unit: in, status: manufacturer_verified, source: s1}, mass: {value: 31, unit: g, status: manufacturer_verified, source: s1},
-          cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6562.step', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6562-DR.PDF'},
-        {part_number: REV-21-6561-PK2, name: Conveyor Brush Hub - MAXSpline - 2 Pack, pack_quantity: 2, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6561.STEP',
-          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6561-DR.PDF'}, {part_number: REV-21-6534, name: Conveyor Brush
-            - 24in, mass: {value: 326, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6534.STEP',
-          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6534-DR.PDF'}], prices: [{value: 12.0, currency: USD, source: s1,
-          retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 24.0}]}, {id: rev.maxhubs, category: hub,
-      name: MAXHubs (MAXSpline to 1/2 in hex), manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/MAXHubs/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2037.STEP',
-      sources: {s1: {url: 'https://www.revrobotics.com/MAXHubs/', kind: product_page, retrieved: '2026-12-25'}, ca: {url: 'https://www.revrobotics.ca/MAXHubs/',
-          kind: product_page, retrieved: '2026-12-25'}, c1: {url: 'https://revrobotics.com/content/cad/REV-21-2037.STEP', kind: cad,
-          retrieved: '2026-12-25'}}, values: {outside_diameter: {value: 1.375, unit: in, status: measured_from_cad, source: c1}, width: {
-          value: 0.3438, unit: in, status: measured_from_cad, source: c1}, pilot_diameter: {value: 1.125, unit: in, status: measured_from_cad,
-          source: c1}}, interfaces: [{name: 1 in bolt circle, kind: bolt_circle, values: {diameter: {value: 1.0, unit: in, status: measured_from_cad,
-              source: c1}, clearance_hole: {value: 0.1969, unit: in, status: measured_from_cad, source: c1}, threaded_hole: {value: 0.159,
-              unit: in, status: measured_from_cad, source: c1, note: tap-drill size for 10-32}}, count: 6, hole: 'five #10 clearance
-            and one 10-32 tap-drill hole'}], options_complete: true, options: [{part_number: REV-21-2036-PK2, name: MAXHub - 1/2in Hex
-            - Plastic - 2 Pack, pack_quantity: 2, material: plastic, mass: {value: 5, unit: g, status: manufacturer_verified, source: s1},
-          cad_url: 'https://www.revrobotics.com/content/cad/REV-21-2036.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2036-DR.pdf'},
-        {part_number: REV-21-2037-PK2, name: MAXHub - 1/2in Hex - Aluminum - 2 Pack, pack_quantity: 2, material: aluminium, mass: {
-            value: 11, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-2037.STEP',
-          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2037-DR.pdf'}, {part_number: REV-41-2038-PK2, name: MAXHub -
-            5mm Hex - Plastic - 2 Pack, pack_quantity: 2, cad_url: 'https://www.revrobotics.com/content/cad/REV-41-2038.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-41-2038-DR.pdf'},
-        {part_number: REV-21-2376-PK2, name: MAXHub - Structural - 2 Pack, pack_quantity: 2, thickness: {value: 0.188, unit: in, status: manufacturer_verified,
-            source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-2376.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2376-DR.pdf'},
-        {part_number: REV-21-2384-PK2, name: MAXHub - Double Sided - 2 Pack, pack_quantity: 2, bore: {value: 1.0, unit: in, status: manufacturer_verified,
-            source: s1}, length: {value: 0.563, unit: in, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-2384.STEP',
-          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2384-DR.pdf'}], prices: [{value: 3.25, currency: USD, source: s1,
-          retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 7.25}, {value: 4.55, currency: CAD, source: ca,
-          retrieved: 2026-12-25, note: 'REV Robotics Canada store, lowest and highest price in the option family', high: 10.15}], unknown: [
-        torque rating], notes: 'A Locking MAXHub also exists (3 or 6 10-32 screws, 0.6 in maximum locked width, 21 g); its part number
-        was not captured.'}, {id: rev.hub-adapters, category: hub, name: 'ION Hub Adapters (MAXSpline to 1/2 in hex, split)', manufacturer: REV
-        Robotics, product_url: 'https://www.revrobotics.com/ION-Hub-Adapters/', sources: {s1: {url: 'https://www.revrobotics.com/ION-Hub-Adapters/',
-          kind: product_page, retrieved: '2026-12-25'}}, options_complete: true, options: [{part_number: REV-21-6535-PK4, name: Hub
-            Adapter - MAXSpline to 1/2in Hex - 1/2in - 4 Pack, pack_quantity: 4, width: {value: 0.75, unit: in, status: manufacturer_verified,
-            source: s1}, mass: {value: 11, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6535.STEP',
-          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6535-DR.PDF'}, {part_number: REV-21-6536-PK4, name: Hub Adapter
-            - MAXSpline to 1/2in Hex - 1in - 4 Pack, pack_quantity: 4, width: {value: 1.01, unit: in, status: manufacturer_verified,
-            source: s1}, mass: {value: 16, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6536.STEP',
-          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6536-DR.PDF'}, {part_number: REV-21-6537-PK4, name: Hub Adapter
-            - MAXSpline to 1/2in Hex - 1-1/2in - 4 Pack, pack_quantity: 4, width: {value: 1.5, unit: in, status: manufacturer_verified,
-            source: s1}, mass: {value: 23, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6537.STEP',
-          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6537-DR.PDF'}], prices: [{value: 3.0, currency: USD, source: s1,
-          retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 5.0}]}, {id: rev.maxspline-shaft-endcaps,
-      category: hub, name: MAXSpline Shaft Endcaps, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/maxspline-shaft-endcaps/',
+            source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-4018.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-4018-DR.PDF',
+          item: 'pulley, 1/2 in hex, 2 pack', width_mm: 11.1, mass_g: 15, status: manufacturer_verified, source: s1}, {part_number: REV-21-4019-PK2,
+          name: 6mm Round Belt Pulley - MAXSpline - 2in OD - 2 Pack, pack_quantity: 2, width: {value: 0.38, unit: in, status: manufacturer_verified,
+            source: s1}, mass: {value: 8, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-4019.STEP',
+          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-4019-DR.PDF', item: 'pulley, MAXSpline, 2 pack', width_mm: 9.5,
+          mass_g: 8, status: manufacturer_verified, source: s1}, {part_number: REV-21-4020, name: Polyurethane Round Belt - 6mm - Solid
+            Core - 50ft, mass: {value: 526, unit: g, status: manufacturer_verified, source: s1}, drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-4019-DR.PDF',
+          item: 'solid polyurethane belt, 50 ft', mass_g: 526, status: manufacturer_verified, source: s1}], prices: [{value: 6.0, currency: USD,
+          source: s1, retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 30.0}], notes: Welded to length
+        by the user; REV advises cutting about 8 % short.}, {id: rev.conveyor-brush, category: roller, name: ION Conveyor Brush System,
+      manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/ion-conveyor-brush-system/', sources: {s1: {url: 'https://www.revrobotics.com/ion-conveyor-brush-system/',
+          kind: product_page, retrieved: '2026-12-25'}}, values: {brush_height: {value: 4, unit: in, status: manufacturer_verified,
+          source: s1}, brush_length: {value: 24, unit: in, status: manufacturer_verified, source: s1}}, options_complete: true, options: [
+        {part_number: REV-21-6562-PK2, name: Conveyor Brush Hub - 1/2in Hex - 2 Pack, pack_quantity: 2, outside_diameter: {value: 1.73,
+            unit: in, status: manufacturer_verified, source: s1}, width: {value: 0.5, unit: in, status: manufacturer_verified, source: s1},
+          mass: {value: 31, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6562.step',
+          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6562-DR.PDF'}, {part_number: REV-21-6561-PK2, name: Conveyor
+            Brush Hub - MAXSpline - 2 Pack, pack_quantity: 2, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6561.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6561-DR.PDF'},
+        {part_number: REV-21-6534, name: Conveyor Brush - 24in, mass: {value: 326, unit: g, status: manufacturer_verified, source: s1},
+          cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6534.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6534-DR.PDF'}],
+      prices: [{value: 12.0, currency: USD, source: s1, retrieved: 2026-12-25, note: lowest and highest price in the option family,
+          high: 24.0}]}, {id: rev.maxhubs, category: hub, name: MAXHubs (MAXSpline to 1/2 in hex), manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/MAXHubs/',
+      cad_url: 'https://revrobotics.com/content/cad/REV-21-2037.STEP', sources: {s1: {url: 'https://www.revrobotics.com/MAXHubs/', kind: product_page,
+          retrieved: '2026-12-25'}, ca: {url: 'https://www.revrobotics.ca/MAXHubs/', kind: product_page, retrieved: '2026-12-25'}, c1: {
+          url: 'https://revrobotics.com/content/cad/REV-21-2037.STEP', kind: cad, retrieved: '2026-12-25'}}, values: {outside_diameter: {
+          value: 1.375, unit: in, status: measured_from_cad, source: c1}, width: {value: 0.3438, unit: in, status: measured_from_cad,
+          source: c1}, pilot_diameter: {value: 1.125, unit: in, status: measured_from_cad, source: c1}}, interfaces: [{name: 1 in bolt
+            circle, kind: bolt_circle, values: {diameter: {value: 1.0, unit: in, status: measured_from_cad, source: c1}, clearance_hole: {
+              value: 0.1969, unit: in, status: measured_from_cad, source: c1}, threaded_hole: {value: 0.159, unit: in, status: measured_from_cad,
+              source: c1, note: tap-drill size for 10-32}}, count: 6, hole: 'five #10 clearance and one 10-32 tap-drill hole'}], options_complete: true,
+      options: [{part_number: REV-21-2036-PK2, name: MAXHub - 1/2in Hex - Plastic - 2 Pack, pack_quantity: 2, material: plastic, mass: {
+            value: 5, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-2036.STEP',
+          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2036-DR.pdf', style: '1/2 in hex, plastic', width_in: 0.34,
+          mass_g: 5, status: manufacturer_verified, source: s1}, {part_number: REV-21-2037-PK2, name: MAXHub - 1/2in Hex - Aluminum
+            - 2 Pack, pack_quantity: 2, material: aluminium, mass: {value: 11, unit: g, status: manufacturer_verified, source: s1},
+          cad_url: 'https://www.revrobotics.com/content/cad/REV-21-2037.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2037-DR.pdf',
+          style: '1/2 in hex, aluminum', width_in: 0.34, mass_g: 11, status: manufacturer_verified, source: s1}, {part_number: REV-41-2038-PK2,
+          name: MAXHub - 5mm Hex - Plastic - 2 Pack, pack_quantity: 2, cad_url: 'https://www.revrobotics.com/content/cad/REV-41-2038.STEP',
+          drawing_url: 'https://www.revrobotics.com/content/docs/REV-41-2038-DR.pdf', style: '5 mm hex, plastic', mass_g: 6, status: manufacturer_verified,
+          source: s1}, {part_number: REV-21-2376-PK2, name: MAXHub - Structural - 2 Pack, pack_quantity: 2, thickness: {value: 0.188,
+            unit: in, status: manufacturer_verified, source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-2376.STEP',
+          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2376-DR.pdf', style: structural, width_in: 0.188, mass_g: 10,
+          status: manufacturer_verified, source: s1}, {part_number: REV-21-2384-PK2, name: MAXHub - Double Sided - 2 Pack, pack_quantity: 2,
+          bore: {value: 1.0, unit: in, status: manufacturer_verified, source: s1}, length: {value: 0.563, unit: in, status: manufacturer_verified,
+            source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-2384.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2384-DR.pdf',
+          style: double sided, width_mm: 14.3, mass_g: 5, status: manufacturer_verified, source: s1}], prices: [{value: 3.25, currency: USD,
+          source: s1, retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 7.25}, {value: 4.55, currency: CAD,
+          source: ca, retrieved: 2026-12-25, note: 'REV Robotics Canada store, lowest and highest price in the option family', high: 10.15}],
+      unknown: [torque rating], notes: 'A Locking MAXHub also exists (3 or 6 10-32 screws, 0.6 in maximum locked width, 21 g); its part
+        number was not captured. Turns any MAXSpline-bore pulley, sprocket or gear into a 1/2 in hex part.'}, {id: rev.hub-adapters,
+      category: hub, name: 'ION Hub Adapters (MAXSpline to 1/2 in hex, split)', manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/ION-Hub-Adapters/',
+      sources: {s1: {url: 'https://www.revrobotics.com/ION-Hub-Adapters/', kind: product_page, retrieved: '2026-12-25'}}, options_complete: true,
+      options: [{part_number: REV-21-6535-PK4, name: Hub Adapter - MAXSpline to 1/2in Hex - 1/2in - 4 Pack, pack_quantity: 4, width: {
+            value: 0.75, unit: in, status: manufacturer_verified, source: s1}, mass: {value: 11, unit: g, status: manufacturer_verified,
+            source: s1}, cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6535.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6535-DR.PDF'},
+        {part_number: REV-21-6536-PK4, name: Hub Adapter - MAXSpline to 1/2in Hex - 1in - 4 Pack, pack_quantity: 4, width: {value: 1.01,
+            unit: in, status: manufacturer_verified, source: s1}, mass: {value: 16, unit: g, status: manufacturer_verified, source: s1},
+          cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6536.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6536-DR.PDF'},
+        {part_number: REV-21-6537-PK4, name: Hub Adapter - MAXSpline to 1/2in Hex - 1-1/2in - 4 Pack, pack_quantity: 4, width: {value: 1.5,
+            unit: in, status: manufacturer_verified, source: s1}, mass: {value: 23, unit: g, status: manufacturer_verified, source: s1},
+          cad_url: 'https://www.revrobotics.com/content/cad/REV-21-6537.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-6537-DR.PDF'}],
+      prices: [{value: 3.0, currency: USD, source: s1, retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 5.0}]},
+    {id: rev.maxspline-shaft-endcaps, category: hub, name: MAXSpline Shaft Endcaps, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/maxspline-shaft-endcaps/',
       sources: {s1: {url: 'https://www.revrobotics.com/maxspline-shaft-endcaps/', kind: product_page, retrieved: '2026-12-25'}}, values: {
         bore: {value: 1/2 in hex, status: manufacturer_verified, source: s1, unit: text}}, options_complete: true, options: [{part_number: REV-21-2393-PK2,
           name: MAXSpline Shaft Endcap - 1/2in Hex - Plastic - 2 Pack, pack_quantity: 2, material: glass-filled nylon, mass: {value: 8,
-            unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-21-2393.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2393-DR.pdf'},
-        {part_number: REV-21-2589-PK2, name: MAXSpline Shaft Endcap - 1/2in Hex - Aluminum - 2 Pack, pack_quantity: 2, material: aluminium,
-          mass: {value: 20, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-21-2589.STEP',
-          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2589-DR.pdf'}], prices: [{value: 5.5, currency: USD, source: s1,
-          retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 15.25}], compatible_with: [rev.maxspline-shaft]},
-    {id: rev.dead-axle-tube, category: shaft, name: Dead Axle Tube 3/4 in, manufacturer: REV Robotics, part_number: REV-21-2510, product_url: 'https://www.revrobotics.com/rev-21-2510/',
-      cad_url: 'https://revrobotics.com/content/cad/REV-21-2510.STEP', datasheet_url: 'https://revrobotics.com/content/docs/REV-21-2510-DR.pdf',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2510/', kind: product_page, retrieved: '2026-12-25'}, s1b: {url: 'https://www.revrobotics.com/rev-21-2510/',
-          kind: product_page, retrieved: 2026-12-25}}, values: {length: {value: 36, unit: in, status: manufacturer_verified, source: s1},
-        outside_diameter: {value: 0.75, unit: in, status: manufacturer_verified, source: s1}, inside_diameter: {value: 0.625, unit: in,
-          status: manufacturer_verified, source: s1}, mass: {value: 213, unit: g, status: manufacturer_verified, source: s1}, material: {
-          value: 6061 aluminium, status: manufacturer_verified, source: s1, unit: text}}, compatible_with: [rev.tube-nuts, rev.needle-bearing-carrier,
-        rev.stepped-bushing], notes: 6061 aluminum. Used with needle bearing REV-21-2386 and carrier REV-21-2385 inside a MAXSpline
-        shaft.}, {id: rev.tube-nuts, category: insert, name: Tube Nuts for 3/4 in Dead Axle Tube, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/Tube-Nuts-for-3/4in-Dead-Axle-Tube/',
+            unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-21-2393.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2393-DR.pdf',
+          mass_g: 8, status: manufacturer_verified, source: s1}, {part_number: REV-21-2589-PK2, name: MAXSpline Shaft Endcap - 1/2in
+            Hex - Aluminum - 2 Pack, pack_quantity: 2, material: aluminium, mass: {value: 20, unit: g, status: manufacturer_verified,
+            source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-21-2589.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2589-DR.pdf',
+          mass_g: 20, status: manufacturer_verified, source: s1}], prices: [{value: 5.5, currency: USD, source: s1, retrieved: 2026-12-25,
+          note: lowest and highest price in the option family, high: 15.25}], compatible_with: [rev.maxspline-shaft], notes: Fits inside
+        the shaft; not interchangeable with MAXHubs.}, {id: rev.dead-axle-tube, category: shaft, name: Dead Axle Tube 3/4 in, manufacturer: REV
+        Robotics, part_number: REV-21-2510, product_url: 'https://www.revrobotics.com/rev-21-2510/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2510.STEP',
+      datasheet_url: 'https://revrobotics.com/content/docs/REV-21-2510-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2510/',
+          kind: product_page, retrieved: '2026-12-25'}, s1b: {url: 'https://www.revrobotics.com/rev-21-2510/', kind: product_page, retrieved: 2026-12-25}},
+      values: {length: {value: 36, unit: in, status: manufacturer_verified, source: s1}, outside_diameter: {value: 0.75, unit: in, status: manufacturer_verified,
+          source: s1}, inside_diameter: {value: 0.625, unit: in, status: manufacturer_verified, source: s1}, mass: {value: 213, unit: g,
+          status: manufacturer_verified, source: s1}, material: {value: 6061 aluminium, status: manufacturer_verified, source: s1, unit: text}},
+      compatible_with: [rev.tube-nuts, rev.needle-bearing-carrier, rev.stepped-bushing], notes: 6061 aluminum. Used with needle bearing
+        REV-21-2386 and carrier REV-21-2385 inside a MAXSpline shaft.}, {id: rev.tube-nuts, category: insert, name: Tube Nuts for 3/4
+        in Dead Axle Tube, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/Tube-Nuts-for-3/4in-Dead-Axle-Tube/',
       sources: {s1: {url: 'https://www.revrobotics.com/Tube-Nuts-for-3/4in-Dead-Axle-Tube/', kind: product_page, retrieved: '2026-12-25'}},
       values: {material: {value: steel, status: manufacturer_verified, source: s1, unit: text}, mass: {value: 10, unit: g, status: manufacturer_verified,
           source: s1}}, interfaces: [{name: axial thread, kind: thread, values: {}, hole: '#10-32 tapped, right hand or left hand'}],
@@ -727,30 +743,34 @@
             - 10 Pack, pack_quantity: 10, cad_url: 'https://revrobotics.com/content/cad/REV-21-2382.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2382-DR.pdf'},
         {part_number: REV-21-2383-PK10, name: Tube Nut for 3/4in Dead Axle Tube - Left-hand Threaded - 10 Pack, pack_quantity: 10, cad_url: 'https://revrobotics.com/content/cad/REV-21-2383.STEP',
           drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2383-DR.pdf'}], prices: [{value: 11.0, currency: USD, source: s1,
-          retrieved: 2026-12-25, note: single price}], notes: Presses into the tube end. A left-hand and a right-hand nut with two rod
-        ends make a turnbuckle brace.}, {id: rev.needle-bearing-carrier, category: bearing, name: 3/4 in Needle Bearing Carrier, manufacturer: REV
-        Robotics, part_number: REV-21-2385-PK2, product_url: 'https://www.revrobotics.com/rev-21-2385/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2385.STEP',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2385/', kind: product_page, retrieved: '2026-12-25'}}, values: {material: {
-          value: glass-filled nylon, status: manufacturer_verified, source: s1, unit: text}, mass: {value: 4.6, unit: g, status: manufacturer_verified,
-          source: s1}}, prices: [{value: 4.5, currency: USD, source: s1, retrieved: 2026-12-25, note: single price}]}, {id: rev.stepped-bushing,
-      category: bearing, name: Stepped Bushing 3/4 in ID, manufacturer: REV Robotics, part_number: REV-21-2396, product_url: 'https://www.revrobotics.com/rev-21-2396/',
+          retrieved: 2026-12-25, note: single price, high: 11.0}], notes: Presses into the tube end. A left-hand and a right-hand nut
+        with two rod ends make a turnbuckle brace.}, {id: rev.needle-bearing-carrier, category: bearing, name: 3/4 in Needle Bearing
+        Carrier, manufacturer: REV Robotics, part_number: REV-21-2385-PK2, product_url: 'https://www.revrobotics.com/rev-21-2385/',
+      cad_url: 'https://revrobotics.com/content/cad/REV-21-2385.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2385/',
+          kind: product_page, retrieved: '2026-12-25'}}, values: {material: {value: glass-filled nylon, status: manufacturer_verified,
+          source: s1, unit: text}, mass: {value: 4.6, unit: g, status: manufacturer_verified, source: s1}}, prices: [{value: 4.5, currency: USD,
+          source: s1, retrieved: 2026-12-25, note: single price, high: 4.5}]}, {id: rev.stepped-bushing, category: bearing, name: Stepped
+        Bushing 3/4 in ID, manufacturer: REV Robotics, part_number: REV-21-2396, product_url: 'https://www.revrobotics.com/rev-21-2396/',
       cad_url: 'https://revrobotics.com/content/cad/REV-21-2396.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2396/',
           kind: product_page, retrieved: '2026-12-25'}}, values: {material: {value: bronze, status: manufacturer_verified, source: s1,
           unit: text}, inside_diameter: {value: 0.75, unit: in, status: manufacturer_verified, source: s1}}, prices: [{value: 4.0, currency: USD,
-          source: s1, retrieved: 2026-12-25, note: single price}]}, {id: rev.maxspline-bearing-blocks, category: linear_motion, name: MAXSpline
-        Bearing Blocks (clamp to tube), manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/MAXSpline-Bearing-Blocks/',
+          source: s1, retrieved: 2026-12-25, note: single price, high: 4.0}]}, {id: rev.maxspline-bearing-blocks, category: linear_motion,
+      name: MAXSpline Bearing Blocks (clamp to tube), manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/MAXSpline-Bearing-Blocks/',
       sources: {s1: {url: 'https://www.revrobotics.com/MAXSpline-Bearing-Blocks/', kind: product_page, retrieved: '2026-12-25'}}, values: {
         material: {value: 6061 aluminium, status: manufacturer_verified, source: s1, unit: text}, overall_width: {value: 1.59, unit: in,
-          status: manufacturer_verified, source: s1}, length: {value: 1.75, unit: in, status: manufacturer_verified, source: s1}}, interfaces: [
-        {name: mounting, kind: bolt_pattern, values: {spacing: {value: 2.0, unit: in, status: manufacturer_verified, source: s1}}, hole: '#10
-            clearance'}], options_complete: true, options: [{part_number: REV-21-2550, name: MAXSpline 2x1 Bearing Block, height: {
-            value: 2.75, unit: in, status: manufacturer_verified, source: s1}, mass: {value: 84, unit: g, status: manufacturer_verified,
-            source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-21-2550.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2550-DR.pdf'},
-        {part_number: REV-21-2551, name: MAXSpline 1x1 Bearing Block, height: {value: 1.75, unit: in, status: manufacturer_verified,
+          status: manufacturer_verified, source: s1}, length: {value: 1.75, unit: in, status: manufacturer_verified, source: s1}, width: {
+          value: 40.5, unit: mm, status: manufacturer_verified, source: s1}}, interfaces: [{name: mounting, kind: bolt_pattern, values: {
+            spacing: {value: 2.0, unit: in, status: manufacturer_verified, source: s1}}, hole: '#10 clearance'}], options_complete: true,
+      options: [{part_number: REV-21-2550, name: MAXSpline 2x1 Bearing Block, height: {value: 2.75, unit: in, status: manufacturer_verified,
+            source: s1}, mass: {value: 84, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-21-2550.STEP',
+          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2550-DR.pdf', for_tube: 2x1, height_mm: 70, mass_g: 84, status: manufacturer_verified,
+          source: s1}, {part_number: REV-21-2551, name: MAXSpline 1x1 Bearing Block, height: {value: 1.75, unit: in, status: manufacturer_verified,
             source: s1}, mass: {value: 41.5, unit: g, status: manufacturer_verified, source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-21-2551.STEP',
-          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2551-DR.pdf'}], prices: [{value: 15.25, currency: USD, source: s1,
-          retrieved: 2026-12-25, note: lowest and highest price in the option family, high: 26.0}]}, {id: rev.clamping-elevator-block,
-      category: linear_motion, name: Clamping Elevator Bearing Block, manufacturer: REV Robotics, part_number: REV-21-2636-PK2, product_url: 'https://www.revrobotics.com/Elevator-Bearing-Blocks/',
+          drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2551-DR.pdf', for_tube: 1x1, height_mm: 44.5, mass_g: 41.5,
+          status: manufacturer_verified, source: s1}], prices: [{value: 15.25, currency: USD, source: s1, retrieved: 2026-12-25, note: lowest
+            and highest price in the option family, high: 26.0}], notes: Adds a bearing position to a tube without precision machining.
+        Bore takes 1.125 in OD bearings.}, {id: rev.clamping-elevator-block, category: linear_motion, name: Clamping Elevator Bearing
+        Block, manufacturer: REV Robotics, part_number: REV-21-2636-PK2, product_url: 'https://www.revrobotics.com/Elevator-Bearing-Blocks/',
       cad_url: 'https://revrobotics.com/content/cad/REV-21-2636.STEP', datasheet_url: 'https://www.revrobotics.com/content/docs/REV-21-2636-DR.pdf',
       sources: {s1: {url: 'https://www.revrobotics.com/Elevator-Bearing-Blocks/', kind: product_page, retrieved: '2026-12-25'}, ca: {
           url: 'https://www.revrobotics.ca/Elevator-Bearing-Blocks/', kind: product_page, retrieved: '2026-12-25'}, d1: {url: 'https://www.revrobotics.com/content/docs/REV-21-2636-DR.pdf',
@@ -764,11 +784,11 @@
               source: c1}, tapped_hole_drill: {value: 0.159, unit: in, status: measured_from_cad, source: c1}}, count: 2, hole: 'one
             #10 clearance and one 10-32 tapped, mirrored'}], options_complete: true, options: [{part_number: REV-21-2636-PK2, name: Clamping
             Elevator Bearing Block - 2 Pack, pack_quantity: 2, cad_url: 'https://revrobotics.com/content/cad/REV-21-2636.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2636-DR.pdf'}],
-      prices: [{value: 21.75, currency: USD, source: s1, retrieved: 2026-12-25, note: single price}, {value: 30.45, currency: CAD, source: ca,
-          retrieved: 2026-12-25, note: 'REV Robotics Canada store, single price'}], compatible_with: [rev.maxtube-2x1, rev.maxtube-1x1],
-      unknown: [load rating in force units], notes: 'Bearings per pair: 2x 698ZZ, 2x 126ZZ, 2x 604ZZ. Clamps to any point along a 1
-        in face, so the tube needs no extra machining.'}, {id: rev.maxlift-blocks, category: linear_motion, name: MAXLift Bearing Blocks,
-      manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/MAXLift-Bearing-Blocks/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2618.STEP',
+      prices: [{value: 21.75, currency: USD, source: s1, retrieved: 2026-12-25, note: single price, high: 21.75}, {value: 30.45, currency: CAD,
+          source: ca, retrieved: 2026-12-25, note: 'REV Robotics Canada store, single price', high: 30.45}], compatible_with: [rev.maxtube-2x1,
+        rev.maxtube-1x1], unknown: [load rating in force units], notes: 'Bearings per pair: 2x 698ZZ, 2x 126ZZ, 2x 604ZZ. Clamps to
+        any point along a 1 in face, so the tube needs no extra machining.'}, {id: rev.maxlift-blocks, category: linear_motion, name: MAXLift
+        Bearing Blocks, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/MAXLift-Bearing-Blocks/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2618.STEP',
       datasheet_url: 'https://www.revrobotics.com/content/docs/REV-21-2618-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/MAXLift-Bearing-Blocks/',
           kind: product_page, retrieved: '2026-12-25'}, ca: {url: 'https://www.revrobotics.ca/MAXLift-Bearing-Blocks/', kind: product_page,
           retrieved: '2026-12-25'}, d1: {url: 'https://www.revrobotics.com/content/docs/REV-21-2618-DR.pdf', kind: drawing, retrieved: '2026-12-25'},
@@ -782,45 +802,49 @@
             on two faces'}], options_complete: true, options: [{part_number: REV-21-2618, name: MAXLift End-mount Bearing Block, cad_url: 'https://revrobotics.com/content/cad/REV-21-2618.STEP',
           drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2618-DR.pdf'}, {part_number: REV-21-2634, name: MAXLift Face-mount
             Bearing Block, cad_url: 'https://revrobotics.com/content/cad/REV-21-2634.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2634-DR.pdf'}],
-      prices: [{value: 21.75, currency: USD, source: s1, retrieved: 2026-12-25, note: single price}, {value: 30.45, currency: CAD, source: ca,
-          retrieved: 2026-12-25, note: 'REV Robotics Canada store, single price'}], compatible_with: [rev.maxtube-2x1, rev.maxtube-endcaps],
-      unknown: [load rating]}, {id: rev.linear-actuator-12in, category: linear_motion, name: 'Linear Actuator, 12 in stroke', manufacturer: REV
-        Robotics, part_number: REV-21-2735, product_url: 'https://www.revrobotics.com/rev-21-2735/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2735.STEP',
-      sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2735/', kind: product_page, retrieved: '2026-12-25'}}, values: {stroke: {
-          value: 12, unit: in, status: manufacturer_verified, source: s1}, retracted_length_min: {value: 16, unit: in, status: manufacturer_verified,
-          source: s1}, extended_length_min: {value: 28, unit: in, status: manufacturer_verified, source: s1}, outer_body: {value: [
-            2, 2], unit: in, status: manufacturer_verified, source: s1}, inner_tube: {value: [1, 1], unit: in, status: manufacturer_verified,
-          source: s1}, screw_diameter: {value: 10, unit: mm, status: manufacturer_verified, source: s1}, screw_pitch: {value: 2, unit: mm,
-          status: manufacturer_verified, source: s1}, starts: {value: 6, status: manufacturer_verified, source: s1}, lead: {value: 12,
-          unit: mm/rev, status: manufacturer_verified, source: s1}, dynamic_load_rating: {value: 150, unit: lbf, status: manufacturer_verified,
-          source: s1, note: 'page wording: minimum 150 lbs dynamic'}}, prices: [{value: 240.0, currency: USD, source: s1, retrieved: 2026-12-25,
-          note: single price}], unknown: [critical speed of the screw], notes: 'The screw can be back-driven, so it does not hold a
-        load without power. REV documentation says the safety pin on the screw shears at 500 lb of tension; that is a failure point,
-        not a working load.'}, {id: rev.uhmwpe-cord, category: rope, name: UHMWPE cord, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/UHMWPE-Cords/',
-      sources: {s1: {url: 'https://www.revrobotics.com/UHMWPE-Cords/', kind: product_page, retrieved: '2026-12-25'}, ca: {url: 'https://www.revrobotics.ca/UHMWPE-Cords/',
-          kind: product_page, retrieved: '2026-12-25'}}, options_complete: true, options: [{part_number: REV-41-1162, name: 1.2mm UHMWPE
-            Cord - 10M, diameter: {value: 1.2, unit: mm, status: manufacturer_verified, source: s1}, length: {value: 10, unit: m, status: manufacturer_verified,
-            source: s1}, breaking_strength: {value: 300, unit: lbf, status: manufacturer_verified, source: s1, note: '"300 lb+"'}},
-        {part_number: REV-29-1244, name: 3mm UHMWPE Cord - 10m, diameter: {value: 3, unit: mm, status: manufacturer_verified, source: s1},
-          length: {value: 10, unit: m, status: manufacturer_verified, source: s1}, breaking_strength: {value: 1500, unit: lbf, status: manufacturer_verified,
-            source: s1, note: '"1500 lb+"'}}], prices: [{value: 7.75, currency: USD, source: s1, retrieved: 2026-12-25, note: lowest
-            and highest price in the option family, high: 13.5}, {value: 10.85, currency: CAD, source: ca, retrieved: 2026-12-25, note: 'REV
-            Robotics Canada store, lowest and highest price in the option family', high: 18.9}], unknown: [knot or splice efficiency,
-        stretch, minimum pulley diameter]}, {id: rev.3-16-rivets, category: fastener, name: '3/16 in blind rivets, aluminium', manufacturer: REV
-        Robotics, product_url: 'https://www.revrobotics.com/3/16in-Rivets/', sources: {s1: {url: 'https://www.revrobotics.com/3/16in-Rivets/',
-          kind: product_page, retrieved: '2026-12-25'}, ca: {url: 'https://www.revrobotics.ca/3/16in-Rivets/', kind: product_page, retrieved: '2026-12-25'}},
-      values: {diameter: {value: 0.1875, unit: in, status: manufacturer_verified, source: s1}}, options_complete: true, options: [{
-          part_number: REV-29-2971-PK100, name: 3/16in Rivet - 0.126-0.250in Grip Length - 100 Pack, pack_quantity: 100, grip_range: {
-            value: [0.126, 0.25], unit: in, status: manufacturer_verified, source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-29-2971.STEP',
-          drawing_url: 'https://revrobotics.com/content/docs/0.188in-Rivets-DR.pdf'}, {part_number: REV-29-2972-PK100, name: 3/16in
-            Rivet - 0.251-0.375in Grip Length - 100 Pack, pack_quantity: 100, grip_range: {value: [0.251, 0.375], unit: in, status: manufacturer_verified,
-            source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-29-2972.STEP', drawing_url: 'https://revrobotics.com/content/docs/0.188in-Rivets-DR.pdf'}],
-      prices: [{value: 6.5, currency: USD, source: s1, retrieved: 2026-12-25, note: single price}, {value: 9.1, currency: CAD, source: ca,
-          retrieved: 2026-12-25, note: 'REV Robotics Canada store, single price'}], unknown: [shear and tensile strength], notes: 'Fits
-        the same 0.196 in hole as a #10 bolt.'}, {id: rev.10-32-standoffs, category: spacer, name: '#10-32 standoffs, 3/8 in hex', manufacturer: REV
-        Robotics, product_url: 'https://www.revrobotics.com/10-32-Standoffs/', sources: {s1: {url: 'https://www.revrobotics.com/10-32-Standoffs/',
-          kind: product_page, retrieved: '2026-12-25'}}, values: {hex: {value: 0.375, unit: in, status: manufacturer_verified, source: s1},
-        material: {value: 6061 aluminium, status: manufacturer_verified, source: s1, unit: text}}, interfaces: [{name: ends, kind: thread,
+      prices: [{value: 21.75, currency: USD, source: s1, retrieved: 2026-12-25, note: single price, high: 21.75}, {value: 30.45, currency: CAD,
+          source: ca, retrieved: 2026-12-25, note: 'REV Robotics Canada store, single price', high: 30.45}], compatible_with: [rev.maxtube-2x1,
+        rev.maxtube-endcaps], unknown: [load rating]}, {id: rev.linear-actuator-12in, category: linear_motion, name: 'Linear Actuator,
+        12 in stroke', manufacturer: REV Robotics, part_number: REV-21-2735, product_url: 'https://www.revrobotics.com/rev-21-2735/',
+      cad_url: 'https://revrobotics.com/content/cad/REV-21-2735.STEP', sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2735/',
+          kind: product_page, retrieved: '2026-12-25'}}, values: {stroke: {value: 12, unit: in, status: manufacturer_verified, source: s1},
+        retracted_length_min: {value: 16, unit: in, status: manufacturer_verified, source: s1}, extended_length_min: {value: 28, unit: in,
+          status: manufacturer_verified, source: s1}, outer_body: {value: [2, 2], unit: in, status: manufacturer_verified, source: s1},
+        inner_tube: {value: [1, 1], unit: in, status: manufacturer_verified, source: s1}, screw_diameter: {value: 10, unit: mm, status: manufacturer_verified,
+          source: s1}, screw_pitch: {value: 2, unit: mm, status: manufacturer_verified, source: s1}, starts: {value: 6, status: manufacturer_verified,
+          source: s1}, lead: {value: 12, unit: mm/rev, status: manufacturer_verified, source: s1}, dynamic_load_rating: {value: 150,
+          unit: lbf, status: manufacturer_verified, source: s1, note: 'page wording: minimum 150 lbs dynamic'}}, prices: [{value: 240.0,
+          currency: USD, source: s1, retrieved: 2026-12-25, note: single price, high: 240.0}], unknown: [critical speed of the screw],
+      notes: 'The screw can be back-driven, so it does not hold a load without power. REV documentation says the safety pin on the screw
+        shears at 500 lb of tension; that is a failure point, not a working load.'}, {id: rev.uhmwpe-cord, category: rope, name: UHMWPE
+        cord, manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/UHMWPE-Cords/', sources: {s1: {url: 'https://www.revrobotics.com/UHMWPE-Cords/',
+          kind: product_page, retrieved: '2026-12-25'}, ca: {url: 'https://www.revrobotics.ca/UHMWPE-Cords/', kind: product_page, retrieved: '2026-12-25'}},
+      options_complete: true, options: [{part_number: REV-41-1162, name: 1.2mm UHMWPE Cord - 10M, diameter: {value: 1.2, unit: mm, status: manufacturer_verified,
+            source: s1}, length: {value: 10, unit: m, status: manufacturer_verified, source: s1}, breaking_strength: {value: 300, unit: lbf,
+            status: manufacturer_verified, source: s1, note: '"300 lb+"'}}, {part_number: REV-29-1244, name: 3mm UHMWPE Cord - 10m,
+          diameter: {value: 3, unit: mm, status: manufacturer_verified, source: s1}, length: {value: 10, unit: m, status: manufacturer_verified,
+            source: s1}, breaking_strength: {value: 1500, unit: lbf, status: manufacturer_verified, source: s1, note: '"1500 lb+"'}}],
+      prices: [{value: 7.75, currency: USD, source: s1, retrieved: 2026-12-25, note: lowest and highest price in the option family,
+          high: 13.5}, {value: 10.85, currency: CAD, source: ca, retrieved: 2026-12-25, note: 'REV Robotics Canada store, lowest and
+            highest price in the option family', high: 18.9}], unknown: [knot or splice efficiency, stretch, minimum pulley diameter]},
+    {id: rev.3-16-rivets, category: fastener, name: '3/16 in blind rivets, aluminium', manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/3/16in-Rivets/',
+      sources: {s1: {url: 'https://www.revrobotics.com/3/16in-Rivets/', kind: product_page, retrieved: '2026-12-25'}, ca: {url: 'https://www.revrobotics.ca/3/16in-Rivets/',
+          kind: product_page, retrieved: '2026-12-25'}, c71: {url: 'https://www.revrobotics.com/content/cad/REV-21-2971.STEP', kind: cad,
+          retrieved: 2026-12-25}}, values: {diameter: {value: 0.1875, unit: in, status: manufacturer_verified, source: s1}, head_height: {
+          value: 0.063, unit: in, status: measured_from_cad, source: c71}}, options_complete: true, options: [{part_number: REV-29-2971-PK100,
+          name: 3/16in Rivet - 0.126-0.250in Grip Length - 100 Pack, pack_quantity: 100, grip_range: {value: [0.126, 0.25], unit: in,
+            status: manufacturer_verified, source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-29-2971.STEP', drawing_url: 'https://revrobotics.com/content/docs/0.188in-Rivets-DR.pdf'},
+        {part_number: REV-29-2972-PK100, name: 3/16in Rivet - 0.251-0.375in Grip Length - 100 Pack, pack_quantity: 100, grip_range: {
+            value: [0.251, 0.375], unit: in, status: manufacturer_verified, source: s1}, cad_url: 'https://revrobotics.com/content/cad/REV-29-2972.STEP',
+          drawing_url: 'https://revrobotics.com/content/docs/0.188in-Rivets-DR.pdf'}], prices: [{value: 6.5, currency: USD, source: s1,
+          retrieved: 2026-12-25, note: single price, high: 6.5}, {value: 9.1, currency: CAD, source: ca, retrieved: 2026-12-25, note: 'REV
+            Robotics Canada store, single price', high: 9.1}], unknown: [shear and tensile strength], notes: 'Fits the same 0.196 in
+        hole as a #10 bolt.'}, {id: rev.10-32-standoffs, category: spacer, name: '#10-32 standoffs, 3/8 in hex', manufacturer: REV Robotics,
+      product_url: 'https://www.revrobotics.com/10-32-Standoffs/', sources: {s1: {url: 'https://www.revrobotics.com/10-32-Standoffs/',
+          kind: product_page, retrieved: '2026-12-25'}, c75: {url: 'https://www.revrobotics.com/content/cad/REV-21-2075.STEP', kind: cad,
+          retrieved: 2026-12-25}}, values: {hex: {value: 0.375, unit: in, status: manufacturer_verified, source: s1}, material: {value: 6061
+            aluminium, status: manufacturer_verified, source: s1, unit: text}, thread_depth: {value: 1.0, unit: in, status: measured_from_cad,
+          source: c75, note: from each end; REV-21-2062 and 2068 are drilled right through}}, interfaces: [{name: ends, kind: thread,
           values: {}, hole: '#10-32 tapped'}], options_complete: true, options: [{part_number: REV-21-2062-PK4, name: '#10-32 Standoff
             - 3/8in Hex - 0.75in - 4 Pack', pack_quantity: 4, length: {value: 0.75, unit: in, status: manufacturer_verified, source: s1},
           cad_url: 'https://revrobotics.com/content/cad/REV-21-2062.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/10-32-Standoffs-DR.pdf'},
@@ -855,10 +879,11 @@
       prices: [{value: 6.25, currency: USD, source: s1, retrieved: 2026-12-25, note: lowest and highest price in the option family,
           high: 15.25}], notes: 'REV documentation calls these "5.5 mm hex" in one place; the product page and names say 3/8 in hex,
         which is trusted.'}, {id: rev.10-spacers, category: spacer, name: '#10 nylon spacers', manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/10-spacers/',
-      sources: {s1: {url: 'https://www.revrobotics.com/10-spacers/', kind: product_page, retrieved: '2026-12-25'}}, values: {outside_diameter: {
-          value: 0.375, unit: in, status: manufacturer_verified, source: s1}, material: {value: nylon, status: manufacturer_verified,
-          source: s1, unit: text}}, options_complete: true, options: [{part_number: REV-21-2085-PK10, name: '#10 Spacer - 1/8in - 10
-            Pack', pack_quantity: 10, length: {value: 0.125, unit: in, status: manufacturer_verified, source: s1}}, {part_number: REV-21-2086-PK10,
+      sources: {s1: {url: 'https://www.revrobotics.com/10-spacers/', kind: product_page, retrieved: '2026-12-25'}, c85: {url: 'https://www.revrobotics.com/content/cad/REV-21-2085.STEP',
+          kind: cad, retrieved: 2026-12-25}}, values: {outside_diameter: {value: 0.375, unit: in, status: manufacturer_verified, source: s1},
+        material: {value: nylon, status: manufacturer_verified, source: s1, unit: text}, inside_diameter: {value: 0.1969, unit: in,
+          status: measured_from_cad, source: c85}}, options_complete: true, options: [{part_number: REV-21-2085-PK10, name: '#10 Spacer
+            - 1/8in - 10 Pack', pack_quantity: 10, length: {value: 0.125, unit: in, status: manufacturer_verified, source: s1}}, {part_number: REV-21-2086-PK10,
           name: '#10 Spacer - 1/4in - 10 Pack', pack_quantity: 10, length: {value: 0.25, unit: in, status: manufacturer_verified, source: s1}},
         {part_number: REV-21-2087-PK10, name: '#10 Spacer - 3/8in - 10 Pack', pack_quantity: 10, length: {value: 0.375, unit: in, status: manufacturer_verified,
             source: s1}}, {part_number: REV-21-2088-PK10, name: '#10 Spacer - 1/2in - 10 Pack', pack_quantity: 10, length: {value: 0.5,
@@ -905,8 +930,8 @@
           hole: '#10 countersunk'}], options_complete: true, options: [{part_number: REV-21-3064, name: Bumper Hardware Pack, quantity: 1},
         {part_number: REV-21-3065, name: 'Bumper Corner Bracket, left hand', quantity: 2}, {part_number: REV-21-3066, name: 'Bumper
             Corner Bracket, right hand', quantity: 2}, {part_number: REV-21-3067, name: AM14U5 Bumper Adapter, quantity: 4}], prices: [
-        {value: 75.0, currency: USD, source: s1, retrieved: 2026-12-25, note: single price}], notes: 'Made for a tank drivetrain, not
-        for swerve corners.'}, {id: wcp.punched-tube, category: tube, name: Punched aluminium tube, manufacturer: WestCoast Products
+        {value: 75.0, currency: USD, source: s1, retrieved: 2026-12-25, note: single price, high: 75.0}], notes: 'Made for a tank drivetrain,
+        not for swerve corners.'}, {id: wcp.punched-tube, category: tube, name: Punched aluminium tube, manufacturer: WestCoast Products
         (WCP), product_url: 'https://wcproducts.com/products/punched-tubing', sources: {s1: {url: 'https://docs.wcproducts.com/welcome/frc-build-system/systems-structure/framing-and-material',
           kind: manual, retrieved: '2026-12-25'}}, values: {material: {value: 6061-T6 aluminium, status: manufacturer_verified, source: s1,
           unit: text}, stock_length: {value: 47, unit: in, status: manufacturer_verified, source: s1}, walls_offered: {value: [0.0625,
