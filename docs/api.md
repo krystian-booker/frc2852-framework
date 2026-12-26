@@ -1359,30 +1359,33 @@ The robot as a 3D model for AdvantageScope, with one moving piece for each joint
 
 ### `frccad.sim.flow`
 
-How many pieces came out of a run, how fast, and what held up the others.
+How many pieces came out of a run, how fast, and where they needed the most time.
 
-- `Stop(start_s, end_s, piece, moved_mm, at, touching, moving=, stalled=)`: A time in which a piece got nowhere, although no other piece was right before it.
-- `Wait(start_s, end_s, piece, stood_s, step_s, late_s=)`: A time in which nothing came out, and which the next piece does not explain by itself.
-  - `.rest_s`: The part of it that has no reason.
-- `Count(fed, passed, per_second, measured_by, seconds, verdict=, longest_wait_s=, wait_from_s=, stopped_s=, waiting=, lost=, stops=, caught_up=, brief_s=, stuck=, arch=, arch_n=, slow=, step_s=, open_m_s=, unexplained=, feeder_set_pace=, notes=)`: Pieces that came out, and what became of the others.
+- `Place(steps, came)`: A place where pieces stood, or a stretch of the way on which they were slow.
+  - `.usual_s`: What the piece in the middle needed for its own size.
+  - `.share_s`: What they needed in all, for each piece that has come this far.
+  - `.ends`: The two ends of the longest stretch on which one of them was slow, as slow as is usual here.
+- `Count(fed, passed, per_second, measured_by, seconds, verdict=, longest_wait_s=, wait_from_s=, stopped_s=, waiting=, lost=, places=, stuck=, arch=, arch_n=, feeder_set_pace=, notes=)`: Pieces that came out, and what became of the others.
   - `.left`: Pieces that were still inside, or waiting to come in, when the run ended.
   - `.jammed`: The run ended with pieces left, none got on, and no stand as long had cleared there before.
-  - `.look_at_s`: The best moment for a picture: the end, the longest stop, or a wait that nothing explains.
+  - `.slow`: The places where a piece needed :data:`~frccad.sim.journey.LONG` or more for its own size.
+  - `.look_at_s`: The best moment for a picture: the end, or when the slowest piece was at the first place.
   - `.report(look=)`: The result in words.
 - `count(run)`: How many pieces went out through the scene's `exit`, how fast they came, and what held them up.
 
 ### `frccad.sim.journey`
 
-What each piece did on its way through: where it stood still, and whether its way was free.
+How long each piece needed to get on by its own size, at every place on its way.
 
-- `Journey(piece, size, times, where, waits, still, open, open_m_s)`: One piece, at every :data:`TICK` while it was inside.
-  - `.stood_s`: How long it has stood still in all since it last waited behind another piece.
-  - `.moved_s`: How long it has got on since then.
-  - `.step_s`: The time that it needed to get on by its own size.
-  - `.still_since`: The first row of the time at the end in which it stood still.
-  - `.stands(first, last)`: From which row to which it stood still with its way free, between two rows.
-  - `.caught_up`: The longest stand of each time that its way was free, before it waited behind another one again.
-- `journeys(run)`: What every piece did that was let go: first those that came out, in that order, then the others.
+- `Step(piece, needed_s, stood, at, start_s, end_s, moved_mm=, way=, touching=, moving=, stalled=, brushed=, returns=)`: One piece at one place, where it needed `needed_s` with its way free to get on by its own size.
+  - `.pressed`: What it touched, in words.
+- `Journey(piece, size, times, where, waits, left=)`: One piece, at every :data:`TICK` while it was inside.
+  - `.steps()`: Its slowest place, and every other one at which it needed :data:`LONG` or more, slowest first.
+  - `.last_step()`: What it has done since it came within its own size of its last place, for a piece that is left.
+  - `.got_nowhere(seconds)`: Whether it got on by less than a quarter of its size in so many seconds at the end.
+  - `.got_past(at)`: Whether it was at this point, and is not there any more.
+- `journeys(run)`: Every piece that was let go: first those that are gone, in that order, then the others.
+- `gone(run)`: The s at which each piece went out through the exit or was lost, NaN for one that is left.
 - `across(part)`: The largest distance across a piece, in mm: the diameter of a ball.
 
 ### `frccad.sim.lane`
@@ -1436,6 +1439,7 @@ Runs a scene in MuJoCo and records what moved.
 - `Run(scene, times, where, speed_m_s, values, rates, amps, released, left, lost, notes, pushes=)`: What happened.
   - `.rows(start_s, end_s)`: The rows of every series from one time to another, at least one.
   - `.touching(piece, start_s, end_s)`: What a piece pressed on for at least half of that time, and how hard on average, the hardest first.
+  - `.contacts(piece, start_s, end_s)`: For each thing that a piece touched: in what share of that time, and how hard while it did.
   - `.picture(assembly=, *, every=, at=)`: The design with the pieces drawn where they were, as in a photograph with a flashing light.
 - `spot(at)`: A place in robot coordinates, for a person to look up in a picture.
 - `engine()`: The `mujoco` module, or an error that says how to install it.
@@ -1784,6 +1788,7 @@ What the assembly sheets say: the steps, and each sentence of a step.
 - `side(way)`: The side of the robot that a direction points to, in the words that stand under a picture.
 - `Chapter`: The steps in which one subassembly goes together, and what the sheet says in each.
   - `.hubs()`: Each tube that hubs carry, with its hubs, and with what else the screws of those hubs hold.
+  - `.inserts(m)`: The rivet nuts and the like to set in a piece first, each with the path of the part it goes into.
 
 ### `frccad.fab.drawings`
 
@@ -1874,7 +1879,7 @@ READ-FIRST.pdf: everything there is to make, with a picture of each part, and wh
 
 In which order an assembly goes together, found by taking it apart.
 
-- `Move(name, parts, group, way=, fasteners=, covered_by=, shut_in_by=, first=)`: One piece that goes on, with what fastens it to the pieces that are already there.
+- `Move(name, parts, group, way=, fasteners=, covered_by=, first=)`: One piece that goes on, with what fastens it to the pieces that are already there.
   - `.screws`: Its fasteners, with those of what went into it first.
 - `build_orders(ctx)`: The order in which each subassembly goes together, and at the end the whole.
 - `group_of(root, path)`: The name that a piece shares with its neighbours: `drive` for `drive_belt` and `drive_plate`.
@@ -1882,6 +1887,9 @@ In which order an assembly goes together, found by taking it apart.
 - `put_on(p)`: The path of the part that a part was put on.
 - `gripped(f)`: The parts that a fastener really goes through or into, from its head to its tip.
 - `between(f)`: The washers that lie between two parts.
+- `holds(f)`: Paths of what a fastener goes through or threads into, without its own nut and washers.
+- `real(p)`: The part, or the one that it is the mirror image of.
+- `hubs_in(tube, parts)`: The hubs in the ends of a roller tube or a winch drum: the middle of their plug is inside it.
 - `wheels_of(study, loop)`: The pulleys of a belt or the sprockets of a chain, from where its loop bends.
 
 ### `frccad.fab.packages`

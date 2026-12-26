@@ -22,6 +22,7 @@ from frccad.checks.geometry import end_of
 from frccad.checks.loads import loads_of
 from frccad.checks.power import power_model
 from frccad.core.interfaces import Shaft
+from frccad.core.part import Mirrored, Part
 from frccad.parts.bought import BoughtPart
 from frccad.parts.collars import ToothedWheel
 from frccad.parts.motors import Motor, VortexMotor
@@ -390,10 +391,8 @@ def _output_shafts(ctx: Context, path: str, box: PlanetaryGearbox) -> list[tuple
 )
 def current_limit(ctx: Context) -> Iterator[Finding]:
     default = component("rev.spark-max").value("default_current_limit").value
-    motors = [p for p in ctx.parts if isinstance(p.part, (Motor, VortexMotor))]
-    for placed in ctx.examine(motors):
-        part = placed.part
-        assert isinstance(part, (Motor, VortexMotor))
+    motors = [(p, motor) for p in ctx.parts if (motor := _motor(p.part))]
+    for placed, part in ctx.examine(motors):
         limit, said = part.current_limit_a, "is set to"
         if limit is None:
             limit, said = default, "has no current limit, so it runs at the SPARK default of"
@@ -461,6 +460,12 @@ def _too_much(path: str, part: Motor | VortexMotor, limit: float, high: float, s
     )
 
 
+def _motor(part: Part) -> Motor | VortexMotor | None:
+    """The motor that a part is, or is the mirror image of."""
+    base = part.base if isinstance(part, Mirrored) else part
+    return base if isinstance(base, (Motor, VortexMotor)) else None
+
+
 @check(
     "power.limits-to-set",
     "Someone sets each motor's current limit in the robot code",
@@ -471,9 +476,9 @@ def limits_to_set(ctx: Context) -> Iterator[Finding]:
     """The limits that the design counts on. A gearbox or a chain is safe only while the code sets them."""
     given: dict[str, float] = {}
     by_amps: dict[float, list[str]] = {}
-    for p in ctx.examine([p for p in ctx.parts if isinstance(p.part, (Motor, VortexMotor))]):
-        amps = p.part.current_limit_a  # type: ignore[union-attr]
-        if amps is not None:
+    motors = [(p, motor) for p in ctx.parts if (motor := _motor(p.part))]
+    for p, motor in ctx.examine(motors):
+        if (amps := motor.current_limit_a) is not None:
             given[p.path] = amps
             by_amps.setdefault(amps, []).append(p.path)
     if given:

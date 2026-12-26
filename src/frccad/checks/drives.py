@@ -32,6 +32,7 @@ from frccad.checks.motion import Kinematics
 from frccad.checks.power import ON_LINE, ON_LINE_TILT, End, Link, LoopRun, PowerModel, power_model
 from frccad.core.assembly import Assembly, Placed
 from frccad.core.frames import Frame, Vec3
+from frccad.core.part import Mirrored
 from frccad.generators.winch import WoundRope
 from frccad.parts.collars import ToothedWheel
 from frccad.parts.planetary import PlanetaryGearbox
@@ -479,6 +480,7 @@ class Drives:
     def _drive(self, motor: str) -> Drive | None:
         unit = self._units[motor]
         part = self.parts[motor].part
+        part = part.base if isinstance(part, Mirrored) else part
         links = self.model.torque_links()
         found = sorted({b for a in unit for b in links.get(a, ())} - unit)
         found = [b for b in found if self.model.categories[b] != "swerve_module"]

@@ -431,18 +431,19 @@ class Chapter:
     def _not_fastened(self, step: Step) -> Iterator[str]:
         """What no fastener joins to the rest after this step, by the biggest piece of each group.
 
-        The rest is what most of it hangs on in the end. Named is what fasteners join to that later, and what
-        nothing touches that leads to the first piece. So a crank that sits on its pivot is not named, and
-        neither is a part on a shaft, nor one of which the design says what holds it.
+        The rest is what the first piece hangs on in the end. Named is what fasteners join to that later, and
+        what nothing touches that leads to the first piece. So a part that sits on a shaft is not named, nor
+        one of which the design says what holds it. A subassembly that no fastener ever joins to the rest gets
+        a sentence of its own in the step in which it goes on: an arm on an open axle can still slide off.
         """
-        now, main = self._fastened(step.number), max(self._fastened(len(self.steps)), key=len)
+        now, main = self._fastened(step.number), self._main()
         reached, todo = {self.moves[0].name}, [self.moves[0].name]
         there = {m.name for m in self.moves if self.when[m.name] <= step.number}
         while todo:
             new = (self.order.touching.get(todo.pop(), frozenset()) & there) - reached
             reached |= new
             todo += new
-        names, several = [], False
+        names, several, sits = [], False, []
         for group in now:
             piece = max(group, key=self._size)
             part = piece.parts[0]
@@ -454,10 +455,20 @@ class Chapter:
             ):
                 names.append(self.book.label(piece))
                 several |= len(group) > 1
+            elif is_block(piece) and piece in step.moves and piece not in main:
+                sits.append(self.book.label(piece))
         if names:
             it = "it" if len(names) == 1 else "them"
             on = f", with what is on {it}" if several else ""
             yield f"Not fastened to the rest: {_words(_counted(names))}{on}. Hold or support {it}."
+        for name in _counted(sits):
+            yield f"No screw or rivet holds {name}. Support it until it can no longer slide or fall off."
+
+    def _main(self) -> list[Move]:
+        """What fasteners join to the first piece in the end, or if nothing does, the largest group."""
+        groups = self._fastened(len(self.steps))
+        first = next(g for g in groups if self.moves[0] in g)
+        return first if len(first) > 1 else max(groups, key=len)
 
     def _fastened(self, number: int) -> list[list[Move]]:
         """The pieces that are there after a step, in groups that fasteners join. All in their order."""

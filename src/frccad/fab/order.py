@@ -208,8 +208,8 @@ def _take_apart(
         round_it: list[Placed] = []
         if isinstance(part.part, LoopPart):
             round_it = wheels_of(study, part)
-        elif isinstance(part.part, SiliconeSleeve) and (tube := on_shaft(part)):
-            round_it = [p for p in study.parts if p.path == tube]
+        elif isinstance(real(part), SiliconeSleeve):
+            round_it = [p for p in study.parts if _is_round(study, part, p)]
             round_it += [hub for p in round_it for hub in hubs_in(p, study.parts)]
         piece.on = {owner.get(p.path, "") for p in round_it} & pieces.keys() - {piece.name}
     _find_touching(pieces)
@@ -280,7 +280,7 @@ def _come_off(
         return p.rank == base, carries, rests, _falls_apart(p, left), p.group != group, -p.rank
 
     while len(left) > 1:
-        covers = [p for p in left.values() if isinstance(p.parts[0].part, (Chain, SiliconeSleeve))]
+        covers = [p for p in left.values() if isinstance(real(p.parts[0]), (Chain, SiliconeSleeve))]
         covered = {name for p in covers for name in p.on}
         ready = [
             p for p in left.values()
@@ -500,6 +500,16 @@ def hubs_in(tube: Placed, parts: Sequence[Placed]) -> list[Placed]:
         if math.hypot(x, y) < 1 and 0 < z < body.length:
             out.append(p)
     return out
+
+
+def _is_round(study: Any, sleeve: Placed, tube: Placed) -> bool:
+    """Whether a sleeve lies round this tube: its middle is on the tube's axis, between the two ends."""
+    body = real(tube)
+    if not isinstance(body, RollerTube):
+        return on_shaft(sleeve) == tube.path
+    low, high = study.scene.boxes([sleeve])[0].reshape(2, 3)
+    x, y, z = tube.frame.inverse().point(tuple((low + high) / 2))
+    return math.hypot(x, y) < 1 and 0 < z < body.length
 
 
 def _find_touching(pieces: Mapping[str, _Piece]) -> None:

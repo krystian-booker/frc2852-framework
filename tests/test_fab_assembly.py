@@ -13,6 +13,7 @@ from test_fab_packages import words
 from frccad.checks.context import Context
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
+from frccad.core.part import Mirrored
 from frccad.design import load_design
 from frccad.fab.assembly_sheets import ASSEMBLY, _shifts, assembly_sheets
 from frccad.fab.assembly_words import Book, Chapter
@@ -22,6 +23,8 @@ from frccad.fab.pictures import NEW, Item, draw, fit
 from frccad.fab.sheets import Sheet
 from frccad.generators import rollers
 from frccad.generators.fastening import fasten
+from frccad.generators.structure import gusset_joint
+from frccad.parts.rollers import RollerHub, RollerTube, SiliconeSleeve
 from frccad.parts.stock import Plate, RectTube
 from frccad.units import inch
 
@@ -179,6 +182,56 @@ def test_the_screws_of_the_hubs_go_in_before_the_sleeve_that_covers_them(tmp_pat
     assert screws < sleeve
     assembly_sheets(Context(unit), tmp_path)  # two hubs, and two screws in each
     assert "10-32 x 3/8 in button head screws from the kit of the hub 4" in words(tmp_path / ASSEMBLY)
+
+
+@pytest.mark.parametrize("how", ["at", "mirrored"])
+def test_a_sleeve_is_found_by_where_it_lies(how: str) -> None:
+    """One that was placed with ``at=`` went on before the hub screws, because nothing named its tube."""
+    unit, long = Assembly("by hand"), inch(12)
+    body = RollerTube(stock_id="ttb.polycarbonate-tube", length=long, part_id="H-1")
+    tube = unit.add(body, "tube", at=Frame.at(z=100))
+    sleeve = SiliconeSleeve(over=body.outside_diameter, length=long)
+    if how == "at":
+        unit.add(sleeve, "grip", at=Frame.at(z=100))
+    else:
+        grip = unit.add(Mirrored(base=sleeve), "grip")
+        unit.on_shaft(grip["bore"], tube["axis"], contact="press")
+    for name, more in (("hub_start", {}), ("hub_end", {"at": long, "flip": True})):
+        hub = unit.add(RollerHub(), name)
+        unit.on_shaft(hub["plug"], tube["bore"], **more)
+    [(order, alike)] = Book(Context(unit)).orders
+    said = [line for step in Chapter(Book(Context(unit)), order, alike).steps for line in step.lines]
+    [screws] = [i for i, line in enumerate(said) if line.startswith("In each")]
+    [grip_line] = [i for i, line in enumerate(said) if "silicone sleeve" in line]
+    assert screws < grip_line, said
+
+
+def test_a_part_with_more_pieces_than_the_frame_does_not_hide_what_is_loose() -> None:
+    """The list was about the group with the most pieces, so it went away when a tray lay on the frame."""
+    said = []
+    for tray in (False, True):
+        robot = Assembly("frame")
+        rail = RectTube(length=inch(20), name="Rail", part_id="T-001")
+        right = robot.add(rail, "right_rail", at=Frame.at(0, -inch(7.5), inch(3)))
+        left = robot.add(rail, "left_rail", at=Frame.at(inch(20), inch(7.5), inch(3)).turned(180))
+        cross = robot.add(RectTube(length=inch(14), name="Crossmember", part_id="T-002"), "cross")
+        gusset_joint(robot, right, cross, at=inch(16))
+        gusset_joint(robot, left, cross, at=inch(4), end="end")
+        if tray:
+            size = (inch(8), inch(16))
+            plate = Plate(thickness=inch(0.25), size=size, material="polycarbonate", part_id="T-004")
+            top = robot.add(plate, "tray_plate", at=Frame.at(inch(6), 0, inch(6.01)))
+            for i, x in enumerate((-3, 3)):
+                tube = RectTube(length=inch(16), name="Tray tube", part_id="T-003")
+                under = Frame.at(inch(6 + x), -inch(8), inch(5.01)).turned(90)
+                on = robot.add(tube, f"tray_tube{i}", at=under)
+                points = [(inch(x), inch(y)) for y in (-6, 0, 6)]
+                fasten(robot, top["top"], [on], points=points, crush="sleeve")
+        [(order, alike)] = Book(Context(robot)).orders
+        steps = Chapter(Book(Context(robot)), order, alike).steps
+        said.append([line for s in steps for line in s.lines if "T-002" in line and "Not fastened" in line])
+    assert said[0]
+    assert said[0] == said[1]
 
 
 def test_the_rivet_nuts_that_a_robot_needs_in_the_rail_of_its_drivetrain_are_set(tmp_path: Path) -> None:

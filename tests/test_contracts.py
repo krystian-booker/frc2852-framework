@@ -433,6 +433,7 @@ def test_real_motors_and_controllers_against_their_budgets(contract: Contract) -
     for n in range(2):
         a.add(motor("rev.neo-v1-1", current_limit_a=60), f"motor{n}", at=Frame.at(-100 + 100 * n, 50, 230))
         a.add(SparkMax(), f"spark{n}", at=Frame.at(-100 + 100 * n, -50, 230))
+    a.nodes["motor1"].item = Mirrored(base=a.nodes["motor1"].item)  # its limit once read as nothing
     messages = "\n".join(b.message for b in contract.check("lifter", a) if b.known)
     assert "has 2 motors, above its budget of 1" in messages
     assert "motor current limits add up to 120 A, above its 40 A" in messages

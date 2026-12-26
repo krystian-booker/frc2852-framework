@@ -462,7 +462,12 @@ class Reader:
                 rf"Not fastened to the rest: (.+?)(, with what is on {them})?\. Hold or support {them}\.",
                 self.loose,
             ),
+            (
+                r"No screw or rivet holds (.+)\. Support it until it can no longer slide or fall off\.",
+                self.sits,
+            ),
         )  # fmt: skip
+        self.unheld = Counter[str]()
         self.joined += [{p.path for *_, p in self.on_it(f.placed)} for m in self.step.moves for f in m.screws]
         rest = []
         for line in lines:
@@ -475,7 +480,31 @@ class Reader:
                 rest.append(line)
         if not any(line.startswith("Not fastened") for line in lines) and (why := self.loose("", None)):
             self.fail(why)
+        if self.unheld != (need := self.never_held(lines)):
+            self.fail(f"no fastener ever holds these to the rest: {dict(need)}, and not {dict(self.unheld)}")
         return rest
+
+    def sits(self, names: str) -> str:
+        self.unheld += Counter({name: n for n, name in self.parted(names)})
+        return ""
+
+    def never_held(self, lines: list[str]) -> Counter[str]:
+        """The subassemblies of this step from which no row of fasteners leads to the first piece, ever."""
+        every = [{p.path for *_, p in self.on_it(f.placed)} for f in self.c.order.fasteners]
+        for tube, hubs in self.tubes:
+            every.append({tube.path, *(p.path for p in hubs)})
+        bodies = self.bodies(self.c.moves, every)
+        first = next(body for body in bodies if self.c.moves[0] in body)
+        first = [*(first if len(first) > 1 else max(bodies, key=len))]
+        loose = " ".join(line for line in lines if line.startswith("Not fastened"))
+        there = [m for m in self.c.moves if self.c.when[m.name] <= self.step.number]
+        for body in self.bodies(there, self.joined):  # what is screwed to something that was there is held
+            first += body if any(m not in self.step.moves for m in body) else []
+        return Counter(
+            self.c.book.label(m) for m in self.step.moves
+            if m.name != m.parts[0].path and m not in first and self.c.book.label(m) not in loose
+            and not any(tag.startswith("retained:") for tag in m.parts[0].tags)
+        )  # fmt: skip
 
     def new(self, name: str) -> list:
         return [m for m in self.step.moves if self.c.book.label(m) == name]
@@ -575,7 +604,9 @@ class Reader:
         """
         there = [m for m in self.c.moves if self.c.when[m.name] <= self.step.number]
         every = [{p.path for *_, p in self.on_it(f.placed)} for f in self.c.order.fasteners]
-        main = {x.name for x in max(self.bodies(self.c.moves, every), key=len)}
+        bodies = self.bodies(self.c.moves, every)
+        first = next(body for body in bodies if self.c.moves[0] in body)
+        main = {x.name for x in (first if len(first) > 1 else max(bodies, key=len))}
         anchor = next(m.name for m in self.c.moves if m.name in main)
         on_the_ground = self.leads_to({self.c.moves[0].name}, there)
         later, in_the_air = [], []
@@ -775,6 +806,7 @@ def test_the_reader_notices_that_nothing_says_what_is_loose() -> None:
     ]),
     ("demo_intake", [
         ("rest: DMC-004,", "rest: DMC-015,"),
+        ("No screw or rivet holds arm.", "No screw or rivet holds MAXPlanetary 25:1."),
         ("two 10-32 x 3/8 in button", "two 10-32 x 1/2 in button"),
     ]),
     ("demo_linkage:winch", [

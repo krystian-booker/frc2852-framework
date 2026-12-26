@@ -37,7 +37,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from frccad.core.assembly import Assembly, Placed
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Interface, Profile, Shaft, check_fit
-from frccad.core.part import LOD, Origin
+from frccad.core.part import LOD, Mirrored, Origin
 from frccad.units import UnitError, parse_length, to_internal
 from frccad.values import MissingDataError
 
@@ -1142,7 +1142,10 @@ def _check_electrical(terms: Subsystem, parts: Sequence[Placed]) -> list[Breach]
             )
         )
     if motors:
-        limits = [getattr(p.part, "current_limit_a", None) for p in motors]
+        limits = [
+            getattr(p.part.base if isinstance(p.part, Mirrored) else p.part, "current_limit_a", None)
+            for p in motors
+        ]
         silent = [p.path for p, a in zip(motors, limits, strict=True) if a is None]
         total = float(sum(a for a in limits if a is not None))
         if terms.current is not None and total > terms.current:
