@@ -89,6 +89,33 @@ def segments(page: str) -> list[tuple[float, float, float, float]]:
     return [tuple(float(v) / POINTS for v in f) for f in found]  # type: ignore[misc]
 
 
+def pointers(page: str) -> tuple[dict[str, float], dict[str, float]]:
+    """Every distance beside a view, and the place that its line points at, in inches on the paper.
+
+    First the labels under the view with their places from the left of the page, then the labels at its left
+    with their places from the foot of the page.
+    """
+    n = r"(-?[\d.]+)"
+    line = rf"n {n} {n} m {n} {n} l {n} {n} l\s+S\s+Q\s+"
+    text = r"q\s+\S+ \S+ \S+ \S+ \S+ \S+ cm\s.*? rg\s+BT .*? ET\s+BT .*? Tm \((.*?)\) Tj"
+    along, across = {}, {}
+    for *spots, label in re.findall(line + text, page):
+        x0, y0, x1, y1, *_ = (float(s) / POINTS for s in spots)
+        assert (x0 == x1) != (y0 == y1)
+        side, place = (along, x0) if x0 == x1 else (across, y0)
+        assert label not in side
+        side[label] = place
+    return along, across
+
+
+def crosses(page: str) -> list[tuple[float, float]]:
+    """The middle of each hole, where two lines of one length cross, in inches on the paper."""
+    lines = segments(page)
+    level = [((a + c) / 2, b, abs(a - c)) for a, b, c, d in lines if b == d]
+    upright = [(a, (b + d) / 2, abs(b - d)) for a, b, c, d in lines if a == c]
+    return [u[:2] for u in upright if any(u == pytest.approx(v, abs=1e-5) for v in level)]
+
+
 def words(path: Path) -> str:
     joined = " ".join(re.findall(r"\((.*?)(?<!\\)\) Tj", " ".join(pages(path))))
     return joined.replace("\\(", "(").replace("\\)", ")")
@@ -147,6 +174,24 @@ def test_template_is_full_size_in_both_directions(tmp_path: Path) -> None:
         "5.985 to 6.015",
     ):
         assert needed in text
+
+
+def test_both_bars_on_every_page_are_six_inches_with_a_tick_at_each_inch(tmp_path: Path) -> None:
+    """A bar that is wrong itself makes a student change a printer that was right."""
+    first, *rest = pages(paper_template(big_plate(), tmp_path / "t.pdf"))
+    assert "This bar" not in first  # the map
+    assert len(rest) == 6
+    for page in rest:
+        assert page.count("(This bar must measure 6.000 in") == 2
+        lines = segments(page)  # nothing else on this template is between 5.8 and 6.2 in long
+        level = [(a, b, c) for a, b, c, d in lines if b == d and 5.8 < abs(c - a) < 6.2]
+        upright = [(a, b, d) for a, b, c, d in lines if a == c and 5.8 < abs(d - b) < 6.2]
+        ((left, foot, right),), ((side, low, high),) = level, upright
+        assert (right - left, high - low) == pytest.approx((6, 6), abs=1e-4)
+        up = [a - left for a, b, c, d in lines if a == c and b == foot and a < side]
+        out = [b - low for a, b, c, d in lines if b == d and side in (a, c)]
+        assert sorted(up) == pytest.approx(range(7), abs=1e-4)
+        assert sorted(out) == pytest.approx(range(7), abs=1e-4)
 
 
 def test_long_template_is_cut_into_pieces_measured_from_the_start(tmp_path: Path) -> None:
@@ -406,6 +451,106 @@ def test_drawing_says_what_a_machinist_needs(tmp_path: Path) -> None:
                    "2.500 in (63.50 mm)",
                    "0.600 in (15.24 mm), right", "has not measured", "seen from START"):  # fmt: skip
         assert needed in text, needed
+
+
+# A plate 6 in wide and 4 in high, and two triangles that have a square corner at the right. Then a hole, and
+# what the drawing must say of it: from the end and from the edge, worked out on paper from the corners.
+WIDE = ((0, 0), (6, 0), (6, 4), (0, 4))
+MEASURED = [
+    (WIDE, "top", (1, 0.75), ("LEFT EDGE", 1), ("from lower edge", 0.75)),
+    (WIDE, "top", (4.5, 3), ("LEFT EDGE", 4.5), ("from lower edge", 3)),
+    (WIDE, "bottom", (4.5, 3), ("LEFT EDGE", 4.5), ("from lower edge", 3)),
+    (((0, 0), (6, 0), (6, 4)), "top", (4.75, 1.25), ("RIGHT EDGE", 1.25), ("from lower edge", 1.25)),
+    (((6, 0), (6, 4), (0, 4)), "top", (5.25, 2.5), ("RIGHT EDGE", 0.75), ("from upper edge", 1.5)),
+    (((6, 0), (6, 4), (0, 4)), "bottom", (5.25, 2.5), ("RIGHT EDGE", 0.75), ("from upper edge", 1.5)),
+]
+
+
+@pytest.mark.parametrize(("outline", "face", "hole", "end", "edge"), MEASURED)
+def test_distances_beside_the_drawing_are_those_of_the_hole(
+    tmp_path: Path, outline: Any, face: str, hole: Any, end: tuple[str, float], edge: tuple[str, float]
+) -> None:
+    p = Plate(thickness=inch(0.25), outline=tuple((inch(x), inch(y)) for x, y in outline), part_id="P-1")
+    up = 1 if face == "top" else -1  # seen from below, the plate is turned over about its long edge
+    p.drill(face, inch(hole[0]), inch(up * hole[1]), Hole(inch(0.196), depth=3.0))
+    page = pages(drawing(p, tmp_path / "d.pdf"))[0]
+    text = words(tmp_path / "d.pdf")
+    assert end[0] in text
+    assert edge[0] in text
+    along, across = pointers(page)
+    assert set(along) == {"0", f"{end[1]:.3f}  A1", "6.000"}
+    assert set(across) == {"0", f"{edge[1]:.3f}"}
+    # The plate is 6 in wide, so its picture gives the scale. Each line starts at the edge or the hole.
+    scale = abs(along["6.000"] - along["0"]) / 6
+    from_end = along[f"{end[1]:.3f}  A1"] - along["0"]
+    from_edge = across[f"{edge[1]:.3f}"] - across["0"]
+    assert from_end == pytest.approx(scale * end[1] * (1 if "LEFT" in end[0] else -1), abs=1e-4)
+    seen = up if "lower" in edge[0] else -up  # the lower edge is at the top of a plate that is turned over
+    assert from_edge == pytest.approx(scale * edge[1] * seen, abs=1e-4)
+    assert crosses(page) == [pytest.approx((along["0"] + from_end, across["0"] + from_edge), abs=1e-4)]
+
+
+def test_distances_on_the_drawing_of_a_tube_start_at_the_start_and_at_a_side(tmp_path: Path) -> None:
+    from build123d import Vertex
+
+    t = RectTube(length=inch(9), part_id="T-9")  # 1 in wide and 2 in high
+    t.drill("top", inch(1.25), inch(0.2), NINE, through="wall")
+    t.drill("left", inch(7), inch(-0.4), NINE, through="wall")
+    # In the metal, one is 0.2 in to the left of the middle and the other 0.4 in above it. So they are
+    # 0.5 + 0.2 in from the right side, and 1 + 0.4 in from the bottom.
+    for place in ((1.25, 0.2, 0.95), (7, 0.45, 0.4)):
+        assert not t.shape().solids()[0].is_inside(Vertex(*map(inch, place)).center())
+    (page, *_) = pages(drawing(t, tmp_path / "d.pdf"))
+    first, second = page.split("(LEFT FACE)")
+    assert "(from right side)" in first
+    assert "(from bottom side)" in second
+    # With START at the left, the left face is seen with the bottom of the tube upwards.
+    for view, name, end, edge, up in ((first, "A1", 1.25, 0.7, 1), (second, "A2", 7, 1.4, -1)):
+        along, across = pointers(view)
+        scale = (along["9.000"] - along["0"]) / 9
+        far, side = scale * end, up * scale * edge
+        assert along == pytest.approx(
+            {"0": along["0"], f"{end:.3f}  {name}": along["0"] + far, "9.000": along["9.000"]}, abs=1e-4
+        )
+        assert across == pytest.approx({"0": across["0"], f"{edge:.3f}": across["0"] + side}, abs=1e-4)
+        assert crosses(view) == [pytest.approx((along["0"] + far, across["0"] + side), abs=1e-4)]
+
+
+def test_distances_on_the_drawing_of_a_shaft_name_its_shoulders_and_grooves(tmp_path: Path) -> None:
+    s = HexShaft(
+        length=inch(8), part_id="S-8", start_turn=TurnedEnd(inch(0.375), inch(0.5)),
+        end_turn=TurnedEnd(inch(0.375), inch(0.75)), grooves=(Groove(inch(3), 1.0, 11.5),),
+    )  # fmt: skip
+    s.drill("flat0", inch(2), inch(0.1), Hole(inch(0.125)))
+    page = pages(drawing(s, tmp_path / "d.pdf"))[0]
+    along, across = pointers(page)
+    # The second shoulder is 8 - 0.75 = 7.25 in from the start.
+    expected = {"0": 0, "0.500  shoulder": 0.5, "2.000  A1": 2, "3.000  groove": 3, "7.250  shoulder": 7.25,
+                "8.000": 8}  # fmt: skip
+    assert set(along) == set(expected)
+    scale = (along["8.000"] - along["0"]) / 8
+    assert along == pytest.approx({k: along["0"] + scale * v for k, v in expected.items()}, abs=1e-4)
+    assert set(across) == {"0", "0.100"}
+    assert across["0.100"] - across["0"] == pytest.approx(scale * 0.1, abs=1e-4)
+    # The shoulders are where the outline of the picture steps in, too.
+    upright = {round((a - along["0"]) / scale, 3) for a, b, c, d in segments(page) if a == c and b != d}
+    assert {0.5, 7.25} <= upright
+
+
+def test_each_accuracy_on_the_drawing_belongs_to_its_own_way_of_working(tmp_path: Path) -> None:
+    team = load_profile()
+    given = {Accuracy.SAW: 1.0, Accuracy.GUIDE: 0.25, Accuracy.HAND: 0.9, Accuracy.LATHE: 0.05}
+    own = {k: team.accuracy[k].model_copy(update={"value": v}) for k, v in given.items()}
+    team = team.model_copy(update={"accuracy": own})
+    # 1 / 25.4 = 0.0394, 0.25 / 25.4 = 0.0098, 0.9 / 25.4 = 0.0354 and 0.05 / 25.4 = 0.0020
+    said = (
+        "cut length within 0.039 in (1.00 mm); hole position with a printed guide within 0.010 in (0.25 mm); "
+        "hole position marked by hand within 0.035 in (0.90 mm)"
+    )
+    assert f"This shop holds {said}." in words(drawing(small_tube(), tmp_path / "t.pdf", team=team))
+    shaft = HexShaft(length=100, part_id="S-1", start_turn=TurnedEnd(9.5, 12))
+    text = words(drawing(shaft, tmp_path / "s.pdf", team=team))
+    assert "This shop holds cut length within 0.039 in (1.00 mm); turned diameter within 0.002 in" in text
 
 
 def test_same_part_gives_the_same_file(tmp_path: Path) -> None:

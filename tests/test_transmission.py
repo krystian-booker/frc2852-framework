@@ -113,6 +113,11 @@ def test_gears_that_add_up_to_80_teeth_sit_two_inches_apart():
     assert to_inch(gear_center_distance(38, 42, 20)) == pytest.approx(2.0)
 
 
+def test_running_clearance_moves_gears_apart():
+    """WCP suggests 0.003 in at most: 2.000 + 0.003 = 2.003 in, and never 1.997 in, where teeth would jam."""
+    assert to_inch(gear_center_distance(38, 42, 20, extra=inch(0.003))) == pytest.approx(2.003)
+
+
 def test_a_small_pinion_is_spaced_by_its_spacing_teeth():
     """REV: the 10T NEO pinion is spaced like a 12T, so with 60T it needs 1.800 in and not 1.750 in."""
     assert to_inch(gear_center_distance(12, 60, 20)) == pytest.approx(1.8)

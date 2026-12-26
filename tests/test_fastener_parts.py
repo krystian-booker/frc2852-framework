@@ -11,6 +11,9 @@ import re
 import pytest
 
 from frccad.catalog.materials import density
+from frccad.catalog.registry import component
+from frccad.checks import manufacturing
+from frccad.checks.manufacturing import drill_for
 from frccad.core.part import LOD, Representation
 from frccad.parts import fasteners as f
 from frccad.parts.fasteners import (
@@ -43,6 +46,114 @@ def test_10_32_has_the_drill_sizes_on_every_shop_chart() -> None:
     assert t.hole("tapped").thread == "10-32"
     assert t.hole("close").for_fastener == "10-32"
     assert t.stress_area == pytest.approx(0.0200 * 25.4**2, rel=0.01)  # ASME B1.1
+
+
+# Typed in from the tap and clearance chart of LittleMachineShop.com, the lines for a 75 % thread:
+# https://sherwingroup.itst.ucsb.edu/wp-content/uploads/2025/11/imperial-tap-sizes.pdf
+# Page 82 of the Unbrako Engineering Guide has the same tap drills:
+# https://unbrako.com/images/downloads/engguide.pdf
+INCH_CHART = {  # major diameter and threads per inch, then name and size of the tap, close and free drill, in
+    "4-40": (0.1120, 40, "#43", 0.0890, "#32", 0.1160, "#30", 0.1285),
+    "6-32": (0.1380, 32, "#36", 0.1065, "#27", 0.1440, "#25", 0.1495),
+    "8-32": (0.1640, 32, "#29", 0.1360, "#18", 0.1695, "#16", 0.1770),
+    "10-24": (0.1900, 24, "#25", 0.1495, "#9", 0.1960, "#7", 0.2010),
+    "10-32": (0.1900, 32, "#21", 0.1590, "#9", 0.1960, "#7", 0.2010),
+    "1/4-20": (0.2500, 20, "#7", 0.2010, "F", 0.2570, "H", 0.2660),
+    "1/4-28": (0.2500, 28, "#3", 0.2130, "F", 0.2570, "H", 0.2660),
+    "5/16-18": (0.3125, 18, "F", 0.2570, "P", 0.3230, "Q", 0.3320),
+    "3/8-16": (0.3750, 16, "5/16 in", 0.3125, "W", 0.3860, "X", 0.3970),
+}
+# Pitch and tap drill are from the metric page of the University of Florida's chart, 75 % thread:
+# https://web.mae.ufl.edu/designlab/Lab%20Assignments/EML2322L%20Tap%20Drill%20Chart.pdf
+# The holes are ISO 273, close and normal, as printed by Albany County Fasteners:
+# https://www.albanycountyfasteners.com/media/6b/b8/g0/1764944339/clearance-hole-chart.pdf
+METRIC_CHART = {  # pitch, tap drill, close and normal hole, mm
+    "M2": (0.4, 1.6, 2.2, 2.4),
+    "M2.5": (0.45, 2.05, 2.7, 2.9),
+    "M3": (0.5, 2.5, 3.2, 3.4),
+    "M4": (0.7, 3.3, 4.3, 4.5),
+    "M5": (0.8, 4.2, 5.3, 5.5),
+    "M6": (1.0, 5.0, 6.4, 6.6),
+    "M8": (1.25, 6.8, 8.4, 9.0),
+}
+
+
+def test_every_inch_thread_has_the_drills_of_a_published_chart() -> None:
+    assert {t.name for t in f.all_threads() if not t.is_metric} == set(INCH_CHART)
+    for name, (major, per_inch, *drills) in INCH_CHART.items():
+        t = thread(name)
+        assert (t.major, t.pitch) == pytest.approx((inch(major), 25.4 / per_inch)), name
+        sizes = [t.hole(fit).diameter for fit in ("tapped", "close", "free")]
+        assert sizes == pytest.approx([inch(d) for d in drills[1::2]], abs=1e-6), name
+        # A card names the drill, and that is what a student takes from the index.
+        assert [drill_for(d).name for d in sizes] == drills[::2], name
+        # The checks read the same table a second time.
+        c = manufacturing.thread(name)
+        same = [t.major, t.pitch, *sizes]
+        assert [c.major, c.pitch, c.tap_drill, c.close_hole, c.free_hole] == pytest.approx(same), name
+
+
+def test_every_metric_thread_has_the_drills_of_a_published_chart() -> None:
+    assert {t.name for t in f.all_threads() if t.is_metric} == set(METRIC_CHART)
+    for name, (pitch, *drills) in METRIC_CHART.items():
+        t = thread(name)
+        assert (t.major, t.pitch) == (float(name[1:]), pitch), name
+        assert [t.hole(fit).diameter for fit in ("tapped", "close", "free")] == drills, name
+        c = manufacturing.thread(name)
+        assert [c.major, c.pitch, c.tap_drill, c.close_hole, c.free_hole] == [t.major, t.pitch, *drills]
+
+
+@pytest.mark.parametrize("t", f.all_threads(), ids=lambda t: t.name)
+def test_holes_of_a_thread_make_sense_together(t) -> None:
+    """Rules of thumb that hold for every size, so that a slip in a chart or in a copy of it shows."""
+    assert t.tap_drill == pytest.approx(t.major - t.pitch, abs=0.1)  # leaves about 75 % of the thread
+    assert t.major + 0.09 < t.close < t.free < 1.21 * t.major
+    # The area of a rod as strong as the screw, by ASME B1.1 in inches and ISO 898-1 in mm.
+    k = 0.9382 if t.is_metric else 0.9743
+    assert t.stress_area == pytest.approx(math.pi / 4 * (t.major - k * t.pitch) ** 2, rel=0.01)
+    assert t.pitch_diameter == pytest.approx(t.major - 0.6495 * t.pitch, abs=0.003)
+    # What the thread holds in 6061-T6 for each mm of depth: a third of the cylinder at the pitch diameter, at
+    # 0.6 of the 38 ksi (262 MPa) that the alloy pulls. This is the form of NASA RP-1228.
+    holds = manufacturing.thread(t.name).pullout_6061
+    if not t.is_metric:
+        assert holds == pytest.approx(math.pi * t.pitch_diameter / 3 * 0.6 * 262, rel=0.001)
+
+
+# Typed in from the column "Rec. Hole" for Series 19 and 29 on page 8 of Spirol's design guide, inches and mm:
+# https://uk.spirol.com/assets/files/ins-threaded-inserts-design-guide-uk.pdf
+SPIROL_HOLES = {
+    "2-56": (0.126, 3.20), "4-40": (0.157, 3.99), "6-32": (0.188, 4.78), "8-32": (0.221, 5.61),
+    "10-32": (0.252, 6.40), "1/4-20": (0.315, 8.00), "5/16-18": (0.377, 9.58),
+}  # fmt: skip
+# Typed in from the table "Hole diameter D3" of CNC Kitchen's inserts, mm:
+# https://www.3djake.com/cnc-kitchen/threaded-inserts-set-standard
+CNC_KITCHEN_HOLES = {
+    "M2": 3.2, "M2.5": 4.0, "M3": 4.0, "M3-short": 4.0, "M4": 5.6, "M5": 6.4, "M6": 8.0, "M8": 9.7,
+    "1/4-20": 8.0,
+}  # fmt: skip
+
+
+def test_the_printed_hole_of_every_insert_is_the_one_its_maker_gives() -> None:
+    rows = component("spirol.heat-set-insert-straight").record.options
+    assert {r["thread_inch"]: (r["hole_dia_in"], r["hole_dia_mm"]) for r in rows} == SPIROL_HOLES
+    rows = component("cnc-kitchen.heat-set-insert").record.options
+    assert {r["thread"]: r["hole_dia_mm"] for r in rows} == CNC_KITCHEN_HOLES
+    assert HeatSetInsert(length=inch(0.25)).hole.diameter == pytest.approx(inch(0.252))
+    assert HeatSetInsert(thread="M3", length=5.7).hole.diameter == 4.0
+
+
+def test_the_hole_of_every_blind_rivet_is_the_one_its_maker_gives() -> None:
+    """The columns "Drill No. and Hole Size", the same for steel and aluminium, in Marson's catalog.
+
+    https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5880/a3862.pdf
+    """
+    marson = {
+        "1/8": ("#30", 0.129, 0.133), "5/32": ("#20", 0.160, 0.164), "3/16": ("#11", 0.192, 0.196),
+    }  # fmt: skip
+    for family in f.RIVETS.values():
+        rows = component(family).record.options
+        found = {(r["diameter"], r["drill"], r["hole_min_in"], r["hole_max_in"]) for r in rows}
+        assert found == {(size, *hole) for size, hole in marson.items()}, family
 
 
 @pytest.mark.parametrize("name", ["#10-32", "10-32 UNF", " 10-32 "])

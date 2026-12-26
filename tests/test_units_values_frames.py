@@ -4,7 +4,28 @@ import numpy as np
 import pytest
 
 from frccad.core.frames import Frame
-from frccad.units import UnitError, inch, lb, lbf_in, parse_length, psi, to_inch, to_internal
+from frccad.units import (
+    _TO_INTERNAL,
+    UnitError,
+    foot,
+    gram,
+    inch,
+    kg,
+    lb,
+    lbf,
+    lbf_ft,
+    lbf_in,
+    mm,
+    oz,
+    parse_length,
+    psi,
+    rad_s_to_rpm,
+    rpm_to_rad_s,
+    to_inch,
+    to_internal,
+    to_lb,
+    unit_dimension,
+)
 from frccad.values import MissingDataError, Sourced, Status, weakest
 
 
@@ -32,6 +53,79 @@ def test_conversions_against_published_factors() -> None:
     assert to_internal(2.70, "g/cm3", expect="density") == pytest.approx(2700)
     with pytest.raises(UnitError):
         to_internal(1, "lb", expect="length")
+
+
+# What one of each unit is in the framework's own units: mm, kg, N, N-m, MPa, degrees, seconds.
+# Typed in from NIST Special Publication 811, appendix B.8, with the decimal point moved by hand where NIST
+# gives metres or pascals:
+# https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors/nist-guide-si-appendix-b8
+PUBLISHED = {
+    "length": {"mm": 1, "cm": 10, "m": 1000, "in": 25.4, "ft": 304.8},
+    "area": {"mm2": 1, "in2": 645.16},
+    "volume": {"mm3": 1, "in3": 16387.06},
+    "mass": {"kg": 1, "g": 0.001, "lb": 0.4535924, "oz": 0.02834952},
+    "force": {"N": 1, "lbf": 4.448222},
+    "torque": {"N*m": 1, "lbf*in": 0.1129848, "lbf*ft": 1.355818},
+    "stress": {"MPa": 1, "GPa": 1000, "psi": 0.006894757, "ksi": 6.894757, "Msi": 6894.757},
+    "density": {"kg/m3": 1, "g/cm3": 1000, "lb/in3": 27679.90, "lb/ft3": 16.01846},
+    "inertia": {"kg*m2": 1, "lb*in2": 2.926397e-4},
+    "stiffness": {"N/mm": 1, "lbf/in": 0.1751268},
+    "angle": {"deg": 1, "rad": 57.29578},
+    "speed": {"rpm": 1},
+    "linear_speed": {"m/s": 1, "ft/s": 0.3048},
+    "current": {"A": 1, "mA": 0.001},
+    "voltage": {"V": 1},
+    "power": {"W": 1, "hp": 745.6999},
+    "resistance": {"ohm": 1, "mohm": 0.001},
+    "time": {"s": 1, "ms": 0.001, "us": 1e-6},
+    "frequency": {"Hz": 1},
+    "temperature": {"degC": 1},
+    "velocity_constant": {"rpm/V": 1},
+    "torque_constant": {"N*m/A": 1},
+    "charge": {"A*h": 1},
+    "data_rate": {"Mbit/s": 1},
+    "ratio": {"": 1, "%": 0.01},
+    # 0.02834952 kg / 0.3048 m, 0.4535924 kg / 304.8 m and 1 ohm / 304.8 m
+    "linear_density": {"kg/m": 1, "lb/ft": 1.488164, "oz/ft": 0.09301024, "lb/1000ft": 0.001488164},
+    "linear_resistance": {"ohm/1000ft": 0.003280840},
+    "thermal_expansion": {"um/(m*K)": 1e-6, "in/in/degF": 1.8},  # 1 K is 1.8 degrees Fahrenheit
+    "feed": {"mm/rev": 1},
+    "twist_rate": {"twists/m": 1},
+    "wire_gauge": {"AWG": 1},
+    "hardness": {"HRC": 1},
+    "tooth_pitch": {"teeth/in": 1},
+    "text": {"text": 1},
+}
+
+
+def test_every_unit_has_the_factor_of_a_published_table() -> None:
+    typed = {unit: (kind, factor) for kind, units in PUBLISHED.items() for unit, factor in units.items()}
+    assert set(typed) == set(_TO_INTERNAL), (
+        "give a new unit its factor here, from a table and not from the code"
+    )
+    for unit, (kind, factor) in typed.items():
+        assert unit_dimension(unit) == kind, unit
+        assert to_internal(1, unit) == pytest.approx(factor, rel=1e-6), unit
+
+
+@pytest.mark.parametrize(
+    ("written", "factor"),
+    [("lbs", 0.4535924), ("grams", 0.001), ("in-lb", 0.1129848), ("in-lbs", 0.1129848), ("in*lbf", 0.1129848),
+     ("ft-lb", 1.355818), ("ft-lbs", 1.355818), ("N-m", 1), ('"', 25.4), ("inches", 25.4), ("in^2", 645.16),
+     ("g/cc", 1000), ("lb*in^2", 2.926397e-4), ("percent", 0.01)],
+)  # fmt: skip
+def test_other_ways_to_write_a_unit_mean_the_same(written: str, factor: float) -> None:
+    assert to_internal(1, written) == pytest.approx(factor, rel=1e-6)
+
+
+def test_every_conversion_function_agrees_with_the_table() -> None:
+    made = [mm(2), foot(2), gram(2), kg(2), oz(2), lb(2), lbf(2), lbf_in(2), lbf_ft(2), psi(2)]
+    assert made == pytest.approx(
+        [2, 609.6, 0.002, 2, 0.05669904, 0.9071848, 8.896444, 0.2259696, 2.711636, 0.013789514], rel=1e-6
+    )
+    assert to_lb(1) == pytest.approx(2.204622, rel=1e-6)
+    assert rpm_to_rad_s(60) == pytest.approx(6.283185)  # one turn in a second
+    assert rad_s_to_rpm(1) == pytest.approx(9.549297)
 
 
 def test_unknown_values_cannot_be_used_silently() -> None:

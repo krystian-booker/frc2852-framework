@@ -1,7 +1,10 @@
+import re
+from fractions import Fraction
+
 import pytest
 
 from frccad.catalog.editing import editing
-from frccad.catalog.registry import DATA, CatalogError, read_file
+from frccad.catalog.registry import DATA, CatalogError, catalog, read_file
 from frccad.values import MissingDataError, Status
 
 GOOD = """
@@ -63,8 +66,6 @@ def test_bad_data_is_refused_with_a_clear_message(tmp_path, old, new, message) -
 
 
 def test_every_catalog_file_loads_and_numbers_convert() -> None:
-    from frccad.catalog.registry import catalog
-
     assert len(catalog()) > 300
     for c in catalog().values():
         for name, record in c.record.values.items():
@@ -75,12 +76,51 @@ def test_every_catalog_file_loads_and_numbers_convert() -> None:
 
 
 def test_permitted_hardware_is_in_the_catalog() -> None:
-    from frccad.catalog.registry import catalog
     from frccad.team.profile import load_profile
 
     team = load_profile()
     wanted = [*team.motors.allowed, *team.controllers.allowed, team.drivetrain.module]
     assert [w for w in wanted if w not in catalog()] == []
+
+
+# Typed in from Fastenal's chart of decimal equivalents. Only drills that the catalog names are here.
+# https://crafter.fastenal.com/static-assets/pdfs/FMT_Decimal_Equivalents_Chart.pdf
+DRILLS_IN = {
+    "#43": 0.0890, "#36": 0.1065, "#32": 0.1160, "#30": 0.1285, "#29": 0.1360, "#27": 0.1440, "#25": 0.1495,
+    "#23": 0.1540, "#21": 0.1590, "#20": 0.1610, "#18": 0.1695, "#16": 0.1770, "#15": 0.1800, "#11": 0.1910,
+    "#10": 0.1935, "#9": 0.1960, "#7": 0.2010, "#5": 0.2055, "#3": 0.2130, "#2": 0.2210, "F": 0.2570,
+    "H": 0.2660, "P": 0.3230, "Q": 0.3320, "W": 0.3860, "X": 0.3970,
+}  # fmt: skip
+
+
+def test_every_drill_has_the_size_that_its_number_or_letter_stands_for() -> None:
+    seen = 0
+    for c in catalog().values():
+        for row in c.record.options:
+            for key, name in row.items():
+                named = key.startswith(("drill", "tap_drill", "clearance_")) and isinstance(name, str)
+                if not named or not re.fullmatch(r"#\d+|[A-Z]|\d+/\d+", name):
+                    continue
+                right = float(Fraction(name)) if "/" in name else DRILLS_IN[name]
+                size = next((row[k] for k in (f"{key}_in", "bore_in", "diameter_in") if k in row), None)
+                if size is not None:  # makers print 11/32 = 0.34375 as 0.3437 or 0.3438
+                    assert size == pytest.approx(right, abs=6e-5), (c.id, key, name)
+                else:  # a rivet has a range of holes, and Marson's starts 0.0005 in above its #30 drill
+                    assert row["hole_min_in"] - 0.0011 <= right <= row["hole_max_in"], (c.id, name)
+                seen += 1
+    assert seen > 100
+
+
+def test_a_size_in_inches_and_in_millimetres_is_one_size() -> None:
+    pairs = [
+        (c.id, key, value * 25.4, row[f"{key[:-3]}_mm"])
+        for c in catalog().values()
+        for row in c.record.options
+        for key, value in row.items()
+        if key.endswith("_in") and isinstance(value, (int, float)) and f"{key[:-3]}_mm" in row
+    ]
+    assert len(pairs) > 20
+    assert [p for p in pairs if abs(p[2] - p[3]) > 0.02] == []  # Spirol prints 0.157 in as 3.99 mm
 
 
 def test_every_data_file_in_the_repository_parses() -> None:
