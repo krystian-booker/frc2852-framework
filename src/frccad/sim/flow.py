@@ -266,6 +266,8 @@ class Count:
             )
             if steady and not self.caught_up:
                 lines[-1] += f": none stood still for {JAM:g} s with nothing before it"
+            if self.verdict == "STOPS AND STARTS":
+                lines[-1] += ". But the stops cost far more time, so start there"
         if self.brief_s >= JAM:
             lines.append(
                 f"other pieces stood still for less than {JAM:g} s each with nothing before them, but for "

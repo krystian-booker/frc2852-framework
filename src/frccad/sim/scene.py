@@ -210,7 +210,8 @@ class Scene:
     ``exit`` is a flat gate. A piece leaves the simulation, as when a shooter takes it, at the moment that its
     middle crosses the gate from its -Z side to its +Z side, ``exit_radius`` mm or less from the frame's
     origin. Give the radius when pieces may be beyond the gate elsewhere, such as in a hopper that is higher
-    than the exit: about half the width of the exit. Without one the gate has no edges.
+    than the exit: about half the width of the exit. Without one the gate has no edges. It may stand clear of
+    the parts, such as a goal that a shooter aims at.
     """
 
     mechanism: Mechanism

@@ -4,6 +4,7 @@ The numbers for grip and squash in here are made up. No test says how a real rob
 """
 
 import math
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import date, timedelta
@@ -15,7 +16,8 @@ import pytest
 
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
-from frccad.core.part import Mirrored
+from frccad.core.geometry import mesh
+from frccad.core.part import LOD, Mirrored
 from frccad.design import load_design
 from frccad.generators.conveyor import grip_needed
 from frccad.parts.curved_sheet import Bend, CurvedSheet
@@ -1004,6 +1006,24 @@ def pour(
         exit=Frame.looking((226, 0, top + 20), "+Z"), exit_radius=180,
     )  # fmt: skip
     return count(run(scene, 2 + balls / 4))
+
+
+@pytest.mark.parametrize(("height", "balls", "holds"), [("20in", 24, 16), ("28in", 40, 26)])
+def test_the_design_says_how_many_balls_its_hopper_really_holds(height: str, balls: int, holds: int) -> None:
+    """The fence of a heap keeps balls above the hopper that would roll off a real one."""
+    robot = load_design("demo_indexer", {"height": height}).assembly
+    side = next(p for p in robot.parts() if p.path == "left_side")
+    edge = side.frame.points(mesh(side.part, LOD.MECHANICAL).vertices)[:, 2].max()
+    low, high = (-540, -160, edge - 80), (-90, 160, edge + 1700)
+    still = Scene(
+        mechanism=mechanism(robot), feel=feel(rollers=GRIPPING), obstacles=fence(low, high),
+        pieces=heap(FUEL, low=low, high=high, count=balls), speeds={"roller2/shaft": 0, "floor6/shaft": 0},
+    )  # fmt: skip
+    lie = run(still, 3).where[-1, :, 2]
+    assert (lie < edge).sum() == pytest.approx(holds, abs=2)
+    (note,) = [n for n in robot.notes if "heaps of 16 balls" in n]
+    assert re.search(rf"about {holds}\b", note)
+    assert "walls that only the simulation has" in note
 
 
 def test_a_heap_empties_through_the_indexer_for_many_grips(indexer) -> None:

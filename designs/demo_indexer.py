@@ -137,9 +137,11 @@ def indexer(
         "the rollers of the floor and of the front wall must turn the other way from the channel's. In "
         "simulation every heap of balls jams when both stand still, and most do when the front ones turn the "
         "wrong way",
-        "two lanes, in simulation: all 40 heaps of 16 balls and all 120 of 24 emptied, and 118 of 120 heaps "
-        "of 32. In a hopper 28 in high, 77 of 80 heaps of 32 or 40 balls did. The grip and squash were made "
-        "up, and nobody has built it: see docs/guides/simulation.md",
+        "two lanes, in simulation: all 40 heaps of 16 balls emptied. The hopper holds about 16, or about 26 "
+        "when it is 28 in high. Higher heaps stood between walls that only the simulation has, as a harder "
+        "test: all 120 of 24 balls emptied, and 118 of 120 of 32. In the hopper 28 in high, 77 of 80 heaps "
+        "of 32 or 40 did. The grip and squash were made up, and nobody has built it: see "
+        "docs/guides/simulation.md",
     ]
     return robot, channel, feed
 
