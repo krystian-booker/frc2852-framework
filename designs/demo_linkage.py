@@ -39,7 +39,7 @@ RAIL = inch(3)  # middle of the frame tubes above the floor
 
 # The linkage, found by a search over its corners. The coupler and the rocker never come closer to being in
 # line than 45 degrees, and the bars pass each other's axles with room to spare.
-PIVOT = (-335.0, 498.0)  # x and z of the crank's axis
+PIVOT = (-335.0, 485.0)  # x and z of the crank's axis
 CRANK, START, TRAVEL = 335.0, -73.0, 95.0  # its length, and in degrees where it points and how far it turns
 PIN = cmath.rect(CRANK, math.radians(START))
 TOP = (56.0, 137.0)  # the rocker's pin from the crank's
