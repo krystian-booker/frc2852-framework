@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import signal
 import subprocess
@@ -469,14 +470,23 @@ def bom(
     def work() -> Answer:
         from frccad.export.bom import build_bom
         from frccad.export.reports import procurement_report, write_reports
+        from frccad.fab import guide_tools
 
         d = _design(target, settings)
-        report = procurement_report(d.assembly, robots=robots)
-        files = write_reports(d.assembly, _folder(out, target) / "lists", robots=robots)
-        data = {**_about(d), "bom": build_bom(d.assembly).to_dict(), "procurement": report.to_dict()}
+        tools = guide_tools(d.assembly)
+        report = procurement_report(d.assembly, robots=robots, settings=d.changed, tools=tools)
+        folder = _folder(out, target) / "lists"
+        files = write_reports(d.assembly, folder, robots=robots, settings=d.changed, tools=tools)
+        parts = build_bom(d.assembly, settings=d.changed)
+        data = {**_about(d), "bom": parts.to_dict(), "procurement": report.to_dict()}
         return Answer(data, report.to_text(), files=files)
 
     respond(as_json, work)
+
+
+def _workers() -> int:
+    """How many processes share a long piece of work. Each needs about half a gigabyte."""
+    return max(1, min(8, (os.cpu_count() or 2) // 2))
 
 
 @app.command()
@@ -495,13 +505,17 @@ def package(
     def work() -> Answer:
         from frccad.core.part import Origin
         from frccad.fab import PackagesError, part_packages
-        from frccad.fab.packages import READ_FIRST
+        from frccad.fab.assembly_sheets import ASSEMBLY
+        from frccad.fab.index import READ_FIRST
 
         d = _design(target, settings)
         folder = _folder(out, target) / "shop"
         failed: dict[str, str] = {}
         try:
-            made = part_packages(d.assembly, folder, base_url=url, pictures=pictures)
+            made = part_packages(
+                d.assembly, folder, base_url=url, pictures=pictures, settings=d.changed, workers=_workers(),
+                told=lambda words: None if as_json else typer.echo(f"  {words}", err=True),
+            )  # fmt: skip
         except PackagesError as problem:
             made, failed = problem.packages, {str(k): str(v) for k, v in problem.failed.items()}
         printed = len({p.part.key for p in d.assembly.parts() if p.part.origin is Origin.PRINTED})
@@ -510,8 +524,11 @@ def package(
              "files": p.files, "notes": p.notes} for p in made
         ]  # fmt: skip
         lines = [f"{d.name}: {len(made)} made parts, {sum(p.rebuilt for p in made)} packages written now"]
-        if (folder / READ_FIRST).exists():
-            lines.append(f"  {folder / READ_FIRST}  what the design says to whoever builds it")
+        papers = {
+            READ_FIRST: "every part with a picture, and what the design says to whoever builds it",
+            ASSEMBLY: "how the parts go together",
+        }
+        lines += [f"  {folder / name}  {words}" for name, words in papers.items() if (folder / name).exists()]
         for p in made:
             lines.append(
                 f"  {p.index}  revision {p.revision}" + (f"  ({len(p.notes)} notes)" if p.notes else "")

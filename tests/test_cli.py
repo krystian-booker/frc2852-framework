@@ -242,6 +242,17 @@ def test_bom_and_export_write_what_they_say(project) -> None:
     assert all(Path(f).read_text().startswith("ISO-10303-21") for f in files)
 
 
+def test_lists_and_packages_name_the_settings_and_package_says_how_far_it_is(project) -> None:
+    """The rehearsal waited for five minutes with an empty screen."""
+    made = run("package", "test-shelf", "--no-pictures", "--set", "gap=12.5")
+    assert "1 of 1: 1 x 2 x 0.125 in tube" in made.stderr
+    assert "1 of 1: " not in made.stdout
+    quiet = run("package", "test-shelf", "--no-pictures", "--set", "gap=12.5", "--json")
+    assert "1 of 1: " not in quiet.stderr
+    bought = run("bom", "test-shelf", "--set", "gap=12.5").stdout
+    assert "Built with gap=12.5" in bought
+
+
 def test_printing_in_a_design_does_not_spoil_the_json(project) -> None:
     """In a real process, where the kernel can write to the terminal without asking Python."""
     done = subprocess.run(

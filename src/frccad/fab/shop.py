@@ -9,13 +9,16 @@ here, so hole "A3" is the same hole on every sheet and on the printed guide::
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from functools import cache
+from functools import cache, cached_property
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import frccad
 from frccad.catalog.registry import component
 from frccad.checks.manufacturing import (
     LARGE_HOLE,
@@ -86,6 +89,19 @@ def refuse_to_make(assembly: Assembly) -> None:
     for node in assembly.nodes.values():
         if isinstance(node.item, Assembly):
             refuse_to_make(node.item)
+
+
+@cache
+def code_version() -> str:
+    """Changes when the code that writes papers, the shapes or the catalog change."""
+    root = Path(frccad.__file__).parent
+    digest = hashlib.sha256()
+    files = [*root.glob("fab/*.py"), *root.glob("core/*.py"), *root.glob("catalog/data/*.yaml")]
+    files += [*root.glob("parts/*.py"), root / "units.py"]
+    files += [root / "checks/manufacturing.py", root / "checks/fastening.py", root / "export/step.py"]
+    for path in sorted(files):
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
 
 
 def stamp(part: MadePart) -> str:
@@ -338,16 +354,16 @@ class DrillBushing(BoughtPart):
     component_id: str = BUSHINGS
     material: ClassVar[str] = "steel"
 
-    @property
+    @cached_property
     def bore(self) -> float:
         return inch(self.option["bore_in"])
 
-    @property
+    @cached_property
     def length(self) -> float:
         """Length of the body that sits in the pocket, below the head if there is one."""
         return inch(self.option["length_in"])
 
-    @property
+    @cached_property
     def body(self) -> float:
         """Largest body diameter. Bushings are ground oversize for a press fit."""
         nominal = float(self.option["od_nominal_in"])
@@ -356,7 +372,7 @@ class DrillBushing(BoughtPart):
             raise MissingDataError(f"the ground size of a {nominal:g} in bushing", self.component_id)
         return inch(nominal) + extra
 
-    @property
+    @cached_property
     def head(self) -> tuple[float, float] | None:
         """(diameter, height) of the head, or None for a headless bushing."""
         o = self.option
@@ -385,6 +401,12 @@ class DrillBushing(BoughtPart):
         return out - Pos(0, 0, self.length / 2) * Cylinder(self.bore / 2, 3 * (self.length + tall))
 
 
+@cache
+def drill_bushing(number: str) -> DrillBushing:
+    """The same bushing each time, because planning the guides asks for it very often."""
+    return DrillBushing(part_number=number)
+
+
 def bushing_choices(diameter: float) -> list[DrillBushing]:
     """Bushings whose bore is this drill size, best first.
 
@@ -404,7 +426,7 @@ def bushing_choices(diameter: float) -> list[DrillBushing]:
             "head_dia_in" not in r,  # a head stops the drill pushing the bushing through the print
         )
     )
-    return [DrillBushing(part_number=r["part_number"]) for r in rows]
+    return [drill_bushing(r["part_number"]) for r in rows]
 
 
 def pilot_choices(hole: DrilledHole) -> list[DrillBushing]:

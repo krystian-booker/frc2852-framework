@@ -18,13 +18,14 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 from frccad.core.assembly import Assembly
+from frccad.core.frames import Frame
 from frccad.core.part import Mirrored, Origin
 from frccad.export.bom import (
     UNKNOWN,
@@ -33,11 +34,13 @@ from frccad.export.bom import (
     Cost,
     Price,
     build_bom,
+    built_with,
     by_length,
     chosen_row,
     cut_list,
     hardware_list,
     identity,
+    is_estimate,
     pack_size,
     price_of,
     print_list,
@@ -51,6 +54,7 @@ from frccad.export.step import Exported
 from frccad.inventory import Inventory, Item, Rank, Stock, availability, load_inventory
 from frccad.inventory.model import plain_number
 from frccad.inventory.sizes import RAW_STOCK
+from frccad.parts.bought import BoughtPart
 from frccad.team.profile import TeamProfile, load_profile
 
 CURRENCY = {"CA": "CAD", "US": "USD"}
@@ -147,11 +151,21 @@ class ProcurementLine:
 
 
 @dataclass(frozen=True, slots=True)
+class ToolPart:
+    """Something to buy that helps to make the robot and is not on it, such as a drill guide's bushing."""
+
+    part: BoughtPart
+    quantity: int  # for all the robots together
+    note: str
+
+
+@dataclass(frozen=True, slots=True)
 class ProcurementReport:
     assembly: str
     robots: int
     lines: tuple[ProcurementLine, ...]
     assumptions: tuple[str, ...]
+    settings: str = ""  # of the design, those that somebody changed
 
     def of(self, *needs: Need) -> tuple[ProcurementLine, ...]:
         return tuple(line for line in self.lines if line.need in needs)
@@ -191,10 +205,28 @@ class ProcurementReport:
     def cost_of_spares(self) -> Cost:
         return Cost.of((line.name, line.spares, line.price) for line in self.spares)
 
+    def headline(self) -> str:
+        """What is known about the shopping, in one or two sentences. A gap is never written as nothing."""
+        out = []
+        if certain := self.of(Need.BUY, Need.SHORT):
+            out.append(f"{_items(certain)} must be bought: {self.cost_to_buy().describe()}.")
+        if self.confirm:
+            cost = self.cost_if_nothing_is_found()
+            words = f"{_items(self.confirm)} {_is(self.confirm)} not confirmed in stock"
+            if cost.unpriced:
+                n = len(cost.unpriced)
+                words += f", and {n} of them ha{'ve' if n != 1 else 's'} no price"
+            out.append(f"{words}.")
+        if self.replace:
+            out.append(f"{_items(self.replace)} may not be used, or cannot be had.")
+        return " ".join(out) or "Everything is in stock."
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "assembly": self.assembly,
+            "built_with": self.settings,
             "robots": self.robots,
+            "headline": self.headline(),
             "advice_only": "nothing was bought or reserved",
             "counts": {need.value: len(self.of(need)) for need in Need},
             "cost_to_buy": self.cost_to_buy().to_dict(),
@@ -210,7 +242,8 @@ class ProcurementReport:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(self.to_text(), encoding="utf-8", newline="")
             return path
-        return save_table(path, [line.to_dict() for line in self.lines], self.to_dict)
+        rows = [line.to_dict() for line in self.lines]
+        return save_table(path, built_with(self.settings, rows), self.to_dict)
 
     def to_text(self) -> str:
         """The whole report in plain words, most urgent first."""
@@ -222,7 +255,9 @@ class ProcurementReport:
             Need.AVAILABLE: "In stock",
         }
         robots = f" for {robots_text(self.robots)}" if self.robots > 1 else ""
-        out = [f"Procurement for {self.assembly}{robots}", "Advice only. Nothing was bought or reserved.", ""]
+        out = [f"Procurement for {self.assembly}{robots}"]
+        out += [f"Built with {self.settings}"] if self.settings else []
+        out += [self.headline(), "Advice only. Nothing was bought or reserved.", ""]
         for need, title in titles.items():
             lines = self.of(need)
             if not lines:
@@ -245,9 +280,10 @@ class ProcurementReport:
             out.append(f"Suggested spares ({len(self.spares)})")
             out += [f"  {line.name}: {line.spares} more; {line.spares_reason}" for line in self.spares]
             out.append("")
-        out.append(f"To buy: {self.cost_to_buy().describe()}")
+        if self.of(Need.BUY, Need.SHORT):
+            out.append(f"To buy for certain: {self.cost_to_buy().describe()}")
         if self.confirm:
-            out.append(f"Extra if none of the unconfirmed parts is found: {self._extra()}")
+            out.append(f"If none of the unconfirmed parts is found, they cost: {self._extra()}")
         if self.spares:
             out.append(f"Spares: {self.cost_of_spares().describe()}")
         if self.assumptions:
@@ -256,6 +292,14 @@ class ProcurementReport:
 
     def _extra(self) -> str:
         return self.cost_if_nothing_is_found().describe()
+
+
+def _items(lines: Sequence[ProcurementLine]) -> str:
+    return f"{len(lines)} item{'s' if len(lines) != 1 else ''}"
+
+
+def _is(lines: Sequence[ProcurementLine]) -> str:
+    return "are" if len(lines) != 1 else "is"
 
 
 def _cost(lines: Iterable[ProcurementLine]) -> Cost:
@@ -268,19 +312,31 @@ def procurement_report(
     inventory: Inventory | None = None,
     team: TeamProfile | None = None,
     robots: int = 1,
+    settings: str = "",
+    tools: Sequence[ToolPart] = (),
 ) -> ProcurementReport:
     """Compare what the design needs with what the team has. ``robots`` multiplies every quantity.
 
     Raw bars are included: the cut list says how many, and the inventory row is found by its stock id.
+    ``tools`` help to make the robot and are not on it: see :func:`frccad.fab.guide_tools`. ``settings`` are
+    those of the design that somebody changed.
     """
     if robots < 1:
         raise ValueError("robots must be at least 1")
     team = team or load_profile()
     inventory = load_inventory() if inventory is None else inventory
     currency = CURRENCY.get(team.suppliers.ship_to, "USD")
-    bom = build_bom(design, currency=currency) if isinstance(design, Assembly) else design
+    new = isinstance(design, Assembly)
+    bom = build_bom(design, currency=currency, settings=settings) if new else design
     assumptions = [f"inventory: {p}" for p in inventory.problems()]
     wanted = _bought_parts(bom, inventory, robots, assumptions)
+    for tool in tools:
+        lent = Assembly("tools")
+        for n in range(tool.quantity):
+            lent.add(tool.part, f"{n}", at=Frame.identity())
+        [one] = _bought_parts(build_bom(lent, currency=currency), inventory, 1, assumptions)
+        one["notes"].insert(0, tool.note)
+        wanted.append(one | {"used_by": {"making the parts": tool.quantity}})
     wanted += _raw_stock(bom, team, inventory, robots, currency, assumptions)
     used: Counter[int] = Counter()  # pieces that other lines have taken, by inventory row
     out = []
@@ -294,7 +350,7 @@ def procurement_report(
         out.append(_decide(**one, inventory=inventory))
     order = list(Need)
     out.sort(key=lambda p: (order.index(p.need), p.name, p.order_number or "", p.variant))
-    return ProcurementReport(bom.assembly, robots, tuple(out), tuple(assumptions))
+    return ProcurementReport(bom.assembly, robots, tuple(out), tuple(assumptions), bom.settings)
 
 
 def _bought_parts(
@@ -449,8 +505,11 @@ def _raw_stock(
     assumptions += cuts.assumptions
     for s in cuts.stock:
         places = Counter(subsystem(path) for p in s.pieces for path in p.used_in)
-        count = sum(p.quantity for p in s.pieces)
+        count = sum(p.quantity for p in s.pieces if not p.estimate)
+        guesses = sum(p.quantity for p in s.pieces if p.estimate)
         pieces = f"{count} piece{'s' if count != 1 else ''}"
+        if guesses:
+            pieces += f", and {guesses} more whose size is only an estimate, so do not order for those yet"
         if s.bars and s.bar_length and not s.too_long:
             needed = len(s.bars)
             notes = [f"bars of {s.bar_length / 25.4:g} in, for {pieces}"]
@@ -592,11 +651,16 @@ def write_reports(
     inventory: Inventory | None = None,
     team: TeamProfile | None = None,
     robots: int = 1,
+    settings: str = "",
+    tools: Sequence[ToolPart] = (),
 ) -> list[Path]:
-    """Write every list for a design into one folder, and return the files."""
+    """Write every list for a design into one folder, and return the files.
+
+    ``settings`` and ``tools`` are explained at :func:`procurement_report`.
+    """
     team = team or load_profile()
-    bom = build_bom(assembly, currency=CURRENCY.get(team.suppliers.ship_to, "USD"))
-    report = procurement_report(bom, inventory=inventory, team=team, robots=robots)
+    bom = build_bom(assembly, currency=CURRENCY.get(team.suppliers.ship_to, "USD"), settings=settings)
+    report = procurement_report(bom, inventory=inventory, team=team, robots=robots, tools=tools)
     masses = [{"subsystem": name, **mass.to_dict()} for name, mass in bom.mass_by_subsystem().items()]
     masses.append({"subsystem": "TOTAL", **bom.mass().to_dict()})
     masses = [{**row, "mass_is_for": robots_text(1)} for row in masses]
@@ -606,7 +670,7 @@ def write_reports(
         cut_list(bom, team=team, robots=robots).save(folder / "cut-list.csv"),
         print_list(bom, team=team, robots=robots).save(folder / "print-list.csv"),
         hardware_list(bom, robots=robots).save(folder / "hardware-list.csv"),
-        save_table(folder / "mass-by-subsystem.csv", masses, lambda: masses),
+        save_table(folder / "mass-by-subsystem.csv", built_with(settings, masses), lambda: masses),
         report.save(folder / "procurement.csv"),
         report.save(folder / "procurement.json"),
         report.save(folder / "procurement.txt"),
@@ -675,7 +739,7 @@ def _file_names(bom: Bom) -> dict[str, str]:
 
     names = {
         line.key: _file_name(
-            f"{' '.join(line.shop_numbers)} {line.part.description}"
+            f"{' '.join(line.shop_numbers)} {_estimate(line)}{line.part.description}"
             if line.shop_numbers
             else product_name(line.part)
         )
@@ -684,6 +748,10 @@ def _file_names(bom: Bom) -> dict[str, str]:
     # Different parts with one name need different files, and most computers treat "Hub" and "hub" as one.
     count = Counter(name.lower() for name in names.values())
     return {key: name if count[name.lower()] == 1 else f"{name}-{key[:6]}" for key, name in names.items()}
+
+
+def _estimate(line: BomLine) -> str:
+    return "ESTIMATE DO NOT CUT " if is_estimate(line.part) else ""
 
 
 def _file_name(text: str) -> str:

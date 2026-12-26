@@ -77,6 +77,7 @@ if TYPE_CHECKING:
 
     Body = Solid | Compound
 
+NOT_DRILLED = "no guide here drills"
 POSITION_TOLERANCE = 0.02  # mm between a pocket's axis and its hole's axis on the solids
 NUDGE = 0.3  # mm the guide is pushed towards each datum to prove that it really touches there
 
@@ -333,7 +334,7 @@ def check_holes(ctx: Context) -> Iterator[Finding]:
     for key, (part, path) in parts.items():
         if left := not_drilled(part, drilled[key]):
             words = place_list(left)
-            yield warning(f"no guide here drills {words}", path)
+            yield warning(f"{NOT_DRILLED} {words}", path)
 
 
 @check(

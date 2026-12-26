@@ -31,9 +31,14 @@ from frccad.export.bom import (
     stock_id,
     supply_warning,
 )
+from frccad.export.reports import procurement_report
+from frccad.fab.steps import plan_work
+from frccad.generators.winch import DrumHub
 from frccad.parts.bought import BoughtPart
-from frccad.parts.rollers import RollerTube, find_tubes
-from frccad.parts.stock import EndCut, HexShaft, Plate, RectTube
+from frccad.parts.planetary import OUTPUT_SHAFT, PlanetaryShaft
+from frccad.parts.rollers import RollerHub, RollerTube, find_tubes
+from frccad.parts.spacers import TurnedSpacer
+from frccad.parts.stock import EndCut, HexShaft, Plate, RectTube, TappedEnd
 from frccad.team.profile import ShaftStock, TubeStock, load_profile
 from frccad.units import inch
 from frccad.values import Sourced, Status
@@ -283,7 +288,7 @@ def test_roller_tube_bought_by_the_bar_keeps_its_catalog_id_and_sold_length(team
     size = next(t for t in find_tubes() if registry.component(t.stock_id).value("length").known)
     sold = registry.component(size.stock_id).get("length")
     piece = RollerTube(
-        length=sold / 2 - 10,
+        length=sold / 2 - 20,  # two of them and three saw cuts leave 31 mm, more than the reserve
         stock_id=size.stock_id,
         outside_diameter=size.outside_diameter,
         inside_diameter=size.inside_diameter,
@@ -443,20 +448,87 @@ def tube(length: float, **more) -> RectTube:
 
 
 def test_nesting_by_hand(team):
-    # A 72 in bar is 1828.8 mm. With a 3 mm kerf: 3 to square the end, then 600 + 3 three times = 1812,
-    # which leaves 16.8. The fourth 600 starts a second bar, and the 200 goes there too, because only 16.8
-    # is left on the first: 1828.8 - 3 - 603 - 203 = 1019.8.
+    # A 72 in bar is 1828.8 mm. With a 3 mm kerf: 3 to square the end, then 600 + 3 three times = 1812. That
+    # leaves 16.8, less than the reserve of 25.4 mm, so only two go on each bar. The 200 goes on the first:
+    # 1828.8 - 3 - 603 - 603 - 203 = 416.8, and 1828.8 - 3 - 603 - 603 = 619.8 on the second.
     long, short = tube(600, name="long"), tube(200, name="short")
     robot = assembly("robot", a=long, b=long, c=long, d=long, e=short)
     [bars] = cut_list(robot, team=team, kerf_mm=3).stock
-    assert [[length for _, length in bar.pieces] for bar in bars.bars] == [[600, 600, 600], [600, 200]]
-    assert [bar.offcut for bar in bars.bars] == pytest.approx([16.8, 1019.8])
+    assert [[length for _, length in bar.pieces] for bar in bars.bars] == [[600, 600, 200], [600, 600]]
+    assert [bar.offcut for bar in bars.bars] == pytest.approx([416.8, 619.8])
+
+
+def test_no_bar_is_used_to_its_last_millimetre(team):
+    """A bar can be a little short, and a cut can go wrong. The rehearsal had 0.043 in left of 72 in."""
+    left = inch(72) - 3 * 3 - inch(0.043)
+    robot = assembly("robot", a=tube(left / 2, name="a"), b=tube(left / 2, name="b"))
+    cuts = cut_list(robot, team=team, kerf_mm=3)
+    assert len(cuts.stock[0].bars) == 2
+    shared = cut_list(assembly("robot", a=tube(100), b=tube(120)), team=team)
+    assert any("1 in of every bar that is shared stays unused" in a for a in shared.assumptions)
+    [alone] = cut_list(assembly("robot", a=tube(inch(71.5), name="long")), team=team, kerf_mm=3).stock
+    assert len(alone.bars) == 1  # by itself it fits, and the list says to look first
+    assert any("measure the bar first" in n and "long" in n for n in alone.notes)
+
+
+def test_a_part_for_the_lathe_is_sawn_longer_and_the_list_gives_both_lengths(team, tmp_path):
+    """The job card and the list used to say different lengths, and neither said that the other did."""
+    shaft = HexShaft(length=inch(24.945), part_id="E-35", start_tap=TappedEnd("10-32", inch(0.159), 19))
+    spacer = TurnedSpacer(length=inch(1), bore=inch(0.196), part_id="E-36")
+    plain = HexShaft(length=inch(10), part_id="E-37")
+    path = cut_list(assembly("robot", a=shaft, b=spacer, c=plain), team=team).save(tmp_path / "cuts.csv")
+    rows = {row["part"].split()[0]: row for row in csv.DictReader(path.open())}
+    assert (rows["E-35"]["length_in"], rows["E-35"]["finished_in"]) == ("25.008", "24.945")
+    assert (rows["E-36"]["length_in"], rows["E-36"]["finished_in"]) == ("1.062", "1.0")
+    assert (rows["E-37"]["length_in"], rows["E-37"]["finished_in"]) == ("10.0", "10.0")
+    [step] = [s for s in plan_work(shaft, [], team).steps if s.title == "Cut it square to length"]
+    assert "cut it square, 25.008 in" in step.words
+    assert "The lathe takes it down to 24.945 in" in step.words
+    assert "Saw off a piece 1.062 in" in plan_work(spacer, [], team).steps[0].words
+
+
+def test_what_is_only_an_estimate_is_on_no_bar_and_has_no_size(team, tmp_path):
+    board = tube(600, name="bumper board (ESTIMATE, DO NOT CUT)", part_id="E-1")
+    cuts = cut_list(assembly("robot", a=board, b=tube(500, part_id="E-2")), team=team)
+    [[(label, _)]] = [bar.pieces for bar in cuts.stock[0].bars]
+    assert label.startswith("E-2")
+    *_, row = csv.DictReader(cuts.save(tmp_path / "cuts.csv").open())
+    assert row["bar"] == "do not cut yet"
+    assert row["length_in"] == row["length_mm"] == row["finished_in"] == ""
+    assert "settle it first" in row["notes"]
+    [stock] = procurement_report(assembly("robot", a=board), team=team).lines
+    assert stock.missing is None
+    assert "for 0 pieces, and 1 more whose size is only an estimate, so do not order" in stock.why
+
+
+def test_the_lists_say_which_settings_were_changed(team, tmp_path):
+    robot = assembly("robot", a=tube(500))
+    bom = build_bom(robot, settings="length=12in")
+    for path in (bom.save(tmp_path / "bom.csv"), cut_list(bom, team=team).save(tmp_path / "cuts.csv")):
+        assert next(csv.DictReader(path.open()))["built_with"] == "length=12in"
+    assert "built_with" not in next(csv.DictReader(build_bom(robot).save(tmp_path / "b.csv").open()))
+
+
+def test_a_bought_shaft_says_how_long_it_is():
+    row = registry.component(OUTPUT_SHAFT).record.options[0]
+    shaft = PlanetaryShaft(part_number=row["part_number"])
+    [line] = build_bom(assembly("robot", a=shaft)).bought
+    assert line.name == f"1/2in Rounded Hex Shaft, {row['length_in']:g} in long"
+
+
+def test_the_screws_of_a_roller_hub_are_in_the_hardware_list():
+    robot = assembly("robot", a=RollerHub(), b=RollerHub(), c=DrumHub())
+    short, kit = sorted(hardware_list(robot, robots=2).lines, key=lambda line: line.length_mm)
+    assert (kit.thread, kit.quantity, kit.length_mm) == ("10-32", 8, pytest.approx(inch(0.375)))
+    assert "button head screws, from the kit of the hub" in kit.style
+    assert (short.quantity, short.length_mm) == (4, pytest.approx(inch(0.3125)))
+    assert "Those in its kit are too long" in short.style
 
 
 def test_kerf_can_need_another_bar(team):
-    half = tube(inch(36))
+    half = tube(inch(35.45))  # with the reserve of 1 in, two of them leave 0.1 in for the saw
     [bars] = cut_list(assembly("robot", a=half, b=half), team=team, kerf_mm=3).stock
-    assert len(bars.bars) == 2, "two halves of a bar cannot both survive a saw cut"
+    assert len(bars.bars) == 2, "three saw cuts take 0.35 in"
     [ideal] = cut_list(assembly("robot", a=half, b=half), team=team, kerf_mm=0).stock
     assert len(ideal.bars) == 1
 

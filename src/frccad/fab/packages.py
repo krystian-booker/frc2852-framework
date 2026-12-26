@@ -18,8 +18,10 @@ The folder ``out/parts/INT-003`` then holds::
     INT-003.png             the finished part, and one picture per guide position
     package.json            versions, revision history, and what was not checked
 
-``part_packages`` also writes ``READ-FIRST.pdf`` beside those folders: what the design says to whoever builds
-it, such as how long to cut each chain and rope, which are bought and so have no package.
+``part_packages`` also writes two papers beside those folders. ``READ-FIRST.pdf`` lists every part with a
+picture, and what the design says to whoever builds it, such as how long to cut each chain and rope.
+``ASSEMBLY.pdf`` shows how the parts go together. The job card of a part then also says where it goes, what
+goes in each hole, and which holes are drilled through another part.
 
 A package is written again only when the part, the team profile, the catalog or this code has changed. A
 changed part gets the next revision letter, and files of the old revision are removed.
@@ -32,50 +34,61 @@ from __future__ import annotations
 
 import hashlib
 import json
+import pickle
 import re
 import shutil
 import tempfile
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field, replace
-from functools import cache
 from pathlib import Path
 from typing import Any
 
-import frccad
+from numpy.typing import NDArray
+
 from frccad.checks.context import Context
 from frccad.checks.findings import Severity, run_checks
 from frccad.checks.manufacturing import hole_name
 from frccad.core import geometry
-from frccad.core.assembly import Assembly
+from frccad.core.assembly import Assembly, Placed
 from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame
 from frccad.core.part import LOD, Origin, Part
+from frccad.export.bom import is_estimate
+from frccad.export.reports import ToolPart
+from frccad.fab.assembly_sheets import ASSEMBLY, assembly_sheets
 from frccad.fab.drawings import drawing, hole_cells, stock_lines, view_frame
+from frccad.fab.fits import PartUse, find_uses, part_key
 from frccad.fab.fixtures import MiterGuide, miter_guide
 from frccad.fab.guides import DrillGuide, Setup, ShaftGuide, Style, TubeGuide
-from frccad.fab.planning import drill_guides
+from frccad.fab.index import Entry, Pictures, read_first
+from frccad.fab.planning import drill_guides, drilled_by, not_drilled
 from frccad.fab.sheets import GREY, MARGIN, Sheet, line_step, look, wrap
 from frccad.fab.shop import (
     FabError,
     HoleWithoutBushingError,
     as_drilled,
+    code_version,
     datum,
     hole_table,
     is_drilled_on_lathe,
     is_drilled_with_guide,
+    place_list,
     refuse_to_make,
     stamp,
     tag_list,
 )
-from frccad.fab.steps import Step, WorkPlan, plan_work
+from frccad.fab.steps import Step, WorkPlan, drilled_through, plan_work
 from frccad.fab.templates import has_template, paper_template
-from frccad.fab.validate import check_guides
+from frccad.fab.validate import NOT_DRILLED, check_guides
+from frccad.parts.bought import BoughtPart
 from frccad.parts.stock import HexShaft, RectTube
 from frccad.team.profile import TeamProfile, load_profile
 from frccad.values import MissingDataError
 
 MANIFEST = "package.json"
-READ_FIRST = "READ-FIRST.pdf"
 Tool = DrillGuide | MiterGuide
 
 
@@ -90,6 +103,15 @@ class PartPackage:
     rebuilt: bool
     files: tuple[str, ...]
     notes: tuple[str, ...] = field(default=())  # problems and things that were not checked
+
+
+@dataclass(frozen=True, slots=True)
+class OnRobot:
+    """What a job card can say only when the design is known that the part is in."""
+
+    use: PartUse
+    where: NDArray[Any]  # a picture of the robot with this part in orange
+    settings: str = ""  # those that somebody changed
 
 
 class PackagesError(FabError):
@@ -112,19 +134,21 @@ def part_package(
     base_url: str = "",
     pictures: bool = True,
     force: bool = False,
+    about: OnRobot | None = None,
 ) -> PartPackage:
     """Write the package of one part into ``folder/<part id>``, or keep it when nothing has changed.
 
     ``base_url`` is where the parent folder will be reachable, such as a shared drive or a web server. The
     QR code points there. Without it the code holds a path relative to that folder, which a phone can show
     but not open. ``pictures=False`` skips the rendered PNG files; the card then uses line drawings.
+    ``about`` comes from :func:`part_packages`, which knows what the part is bolted to.
     """
     team = team or load_profile()
     part = _shop_part(part)
     name = name or part.name or part.description
     label = part.part_id or _slug(part.description)
     home = folder / _slug(label)
-    digest = _digest(part, name, quantity, team, style, base_url, pictures)
+    digest = _digest(part, name, quantity, team, style, base_url, pictures, about)
     old = _read(home / MANIFEST)
     if not force and old.get("digest") == digest and all((home / f).exists() for f in old["files"]):
         return PartPackage(
@@ -135,7 +159,7 @@ def part_package(
     folder.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=".making-", dir=folder))
     try:
-        writer = _Writer(part, work, label, name, revision, quantity, team, style, base_url, pictures)
+        writer = _Writer(part, work, label, name, revision, quantity, team, style, base_url, pictures, about)
         index, notes = writer.write()
         files = sorted(p.name for p in work.iterdir())
         manifest = {
@@ -151,60 +175,240 @@ def part_package(
 
 
 def part_packages(
-    assembly: Assembly, folder: Path, *, team: TeamProfile | None = None, **options: Any
-) -> list[PartPackage]:
+    assembly: Assembly, folder: Path, *, team: TeamProfile | None = None, settings: str = "",
+    workers: int = 1, told: Callable[[str], None] = lambda words: None, **options: Any,
+) -> list[PartPackage]:  # fmt: skip
     """A package for every different made part in an assembly, each with the number to make.
 
     Bought and printed parts have none. A part that fails does not stop the others: they are written first,
     and then :class:`PackagesError` says what went wrong with each part that has no package. An assembly with
     a note that starts with ``DO NOT MAKE`` gets none at all.
+
+    ``settings`` are those that somebody changed, for the papers. ``workers`` is the number of processes that
+    share the work; a script that asks for more than one needs ``if __name__ == "__main__":``. ``told`` is
+    called with a line of text whenever something is finished.
     """
     refuse_to_make(assembly)
-    read_first(assembly, folder)
-    failed: dict[str, str] = {}
-    counts: dict[tuple[str, str], list[Any]] = {}
-    for p in assembly.parts():
-        try:
-            part = made(p.part)
-        except MissingDataError as missing:
-            failed[p.path] = str(missing)
+    ctx = Context(assembly, team=team)
+    jobs, failed, without = _jobs(ctx, folder, settings)
+    places = [_clean(j.part.part_id or j.part.description) for j in jobs]
+    cards = []
+
+    def refuse(part: MadePart, why: str) -> None:
+        old = (
+            " (an old package is still there)" if (folder / _clean(_label(part)) / MANIFEST).exists() else ""
+        )
+        failed[_label(part)] = f"{why}{old}"
+
+    for j, place in zip(jobs, places, strict=True):
+        if j.part.origin is Origin.PRINTED:
             continue
-        if part is not None and part.origin is not Origin.PRINTED:
-            part = part.as_cut()
-            counts.setdefault((part.part_id, part.key), [part, 0])[1] += 1
-    folders = [_clean(part.part_id or part.description) for part, _ in counts.values()]
-    out = []
-    for place, (part, n) in zip(folders, counts.values(), strict=True):
-        try:
-            if folders.count(place) > 1:
-                raise FabError("different parts share this id; give each its own part_id")
-            out.append(part_package(part, folder, quantity=n, team=team, **options))
-        except Exception as problem:  # whatever is wrong with one part, the others go on
-            old = " (an old package is still there)" if (folder / place / MANIFEST).exists() else ""
-            failed[part.part_id or part.description] = f"{problem or type(problem).__name__}{old}"
+        if places.count(place) > 1:
+            refuse(j.part, "different parts share this id; give each its own part_id")
+            continue
+        given = {"quantity": j.quantity, "team": team, "about": j.about, **options}
+        cards.append((j.part, folder, given))
+    out: list[PartPackage] = []
+    results = _share(cards, workers, told)
+    next(results)  # the other processes have started
+    try:
+        sheets = assembly_sheets(ctx, folder, settings=settings)
+    except Exception as problem:
+        sheets = None
+        (folder / ASSEMBLY).unlink(missing_ok=True)
+        failed[ASSEMBLY] = f"{problem or type(problem).__name__}"
+    told(ASSEMBLY if sheets else f"no {ASSEMBLY}")
+    for (part, _, _), result in zip(cards, results, strict=True):
+        if isinstance(result, PartPackage):
+            out.append(result)
+        else:
+            refuse(part, result)
+    entries = [
+        Entry(j.part, j.quantity, j.about.use if j.about else None, j.picture)
+        for j in jobs if _label(j.part) not in failed
+    ]  # fmt: skip
+    read_first(
+        assembly, folder, entries, settings=settings, sheets=sheets is not None,
+        without=without | {name: why for name, why in failed.items() if name != ASSEMBLY},
+    )  # fmt: skip
     if failed:
         raise PackagesError(out, failed)
     return out
 
 
-def read_first(assembly: Assembly, folder: Path) -> Path | None:
-    """The notes of the design on paper, with a box to tick for each. None when it has no notes."""
-    path, notes = folder / READ_FIRST, assembly.all_notes()
-    if not notes:
-        path.unlink(missing_ok=True)
+@dataclass(slots=True)
+class _Job:
+    part: MadePart
+    quantity: int = 0
+    placed: list[Placed] = field(default_factory=list)
+    about: OnRobot | None = None
+    picture: NDArray[Any] | None = None
+
+
+def _label(part: MadePart) -> str:
+    return part.part_id or part.description
+
+
+def _jobs(ctx: Context, folder: Path, settings: str) -> tuple[list[_Job], dict[str, str], dict[str, str]]:
+    """What to make, what is wrong with the rest, and which parts are only an estimate, each with why."""
+    failed: dict[str, str] = {}
+    without: dict[str, str] = {}
+    jobs: dict[tuple[str, str], _Job] = {}
+    for p in ctx.assembly.parts():
+        try:
+            part = made(p.part)
+            if part is None:
+                continue
+            part = part.as_cut()
+        except MissingDataError as missing:
+            failed[p.path] = str(missing)
+            continue
+        if is_estimate(part):
+            without[_label(part)] = f"{part.name or part.description}. {ESTIMATE}"
+            _forget(folder / _clean(_label(part)))
+            continue
+        job = jobs.setdefault((part.part_id, part.key), _Job(part))
+        job.quantity += 1
+        job.placed.append(p)
+    try:
+        uses, pictures = find_uses(ctx), Pictures(ctx)
+        for job in jobs.values():
+            job.picture = pictures.alone(job.placed[0])
+            if use := uses.get(part_key(job.part)):
+                job.about = OnRobot(use, pictures.where(job.placed), settings)
+    except Exception as problem:  # the cards are still worth having
+        failed["where each part goes"] = f"{problem or type(problem).__name__}"
+    return list(jobs.values()), failed, without
+
+
+ESTIMATE = "Its size is an estimate, so it has no job card. Settle the size in the design first"
+
+
+def _forget(home: Path) -> None:
+    """Remove the package of a part that nobody should make now."""
+    for name in _read(home / MANIFEST).get("files", []):
+        if Path(name).name == name:
+            (home / name).unlink(missing_ok=True)
+    (home / MANIFEST).unlink(missing_ok=True)
+    if home.is_dir() and not any(home.iterdir()):
+        home.rmdir()
+
+
+Card = tuple[MadePart, Path, dict[str, Any]]
+
+
+def _share(cards: Sequence[Card], workers: int, told: Callable[[str], None]) -> Iterator[Any]:
+    """The package of each card, or in words why there is none, in order. First None, once work has begun."""
+    done = 0
+
+    def tell(card: Card) -> None:
+        nonlocal done
+        done += 1
+        told(f"{done} of {len(cards)}: {_label(card[0])}")
+
+    found: dict[int, PartPackage | str | None] = {}
+    if min(workers, len(cards)) > 1:
+        with ProcessPoolExecutor(min(workers, len(cards))) as pool:
+            waiting = {}
+            for i, card in enumerate(cards):
+                try:
+                    waiting[pool.submit(_make, pickle.dumps(card))] = i
+                except (pickle.PicklingError, AttributeError, TypeError):
+                    continue  # a class that another process cannot look up: its card is made here
+            yield None
+            for future in as_completed(waiting):
+                i = waiting[future]
+                try:
+                    found[i] = future.result()
+                except BrokenProcessPool:  # that process is gone, so the card is made here
+                    continue
+                if found[i] is not None:
+                    tell(cards[i])
+    else:
+        yield None
+    for i, card in enumerate(cards):
+        if found.get(i) is None:
+            found[i] = _try(card)
+            tell(card)
+        yield found[i]
+
+
+def _make(data: bytes) -> PartPackage | str | None:
+    """In another process. None when the part's class cannot be found from there."""
+    try:
+        card = pickle.loads(data)
+    except (ImportError, AttributeError):
         return None
-    s = Sheet(path, f"{assembly.name}: read this first")
-    s.text(MARGIN, s.top - 10, "Read this first", size=22, bold=True)
-    words = f"What the design of {assembly.name} says to whoever builds it. Tick what is done or clear."
-    y = s.paragraph(MARGIN, s.top - 19, words, s.right - MARGIN, size=10) - 3
-    for note in map(str, notes):
-        if y - line_step(10) * len(wrap(note, s.right - MARGIN - 7, 10)) < MARGIN + 3:
-            s.next_page()
-            y = s.top - 14
-        s.box(MARGIN, y - 0.5, 3, 3)
-        y = s.paragraph(MARGIN + 7, y, note, s.right - MARGIN - 7, size=10) - 2
-    s.save()
-    return path
+    return _try(card)
+
+
+def _try(card: Card) -> PartPackage | str:
+    part, folder, given = card
+    try:
+        return part_package(part, folder, **given)
+    except Exception as problem:  # whatever is wrong with one part, the others go on
+        return f"{problem or type(problem).__name__}"
+
+
+def _later(part: MadePart, use: PartUse | None, team: TeamProfile) -> list[str]:
+    """The holes that are drilled through another part."""
+    later = {t for x in drilled_through(part, use, team) for t in x.later}
+    return [r.tag for r in hole_table(part) if r.tag in later]
+
+
+def _plan_guides(
+    part: MadePart, use: PartUse | None, team: TeamProfile, style: Style = "clip_on"
+) -> tuple[list[DrillGuide], list[str]]:
+    """Guides for as many holes as possible, and notes. A hole that no bushing suits is marked from paper."""
+    notes: list[str] = []
+    if not any(is_drilled_with_guide(h) and not is_drilled_on_lathe(part, h) for h in part.holes):
+        return [], notes
+    skip = _later(part, use, team)
+    while True:
+        try:
+            return drill_guides(part, skip=skip, style=style, team=team), notes
+        except MissingDataError as missing:
+            if style == "corner" or part.stock().get("form") != "rectangular tube":
+                return [], [*notes, f"No drill guide: {missing}"]
+            style = "corner"  # it has no clamp side, so it fits a tube of any size
+            notes.append(f"The guides have no clamp screws, because one number is missing: {missing}")
+        except HoleWithoutBushingError as problem:
+            notes.append(f"Not in a guide: {str(problem).partition(';')[0]}")
+            skip.append(problem.tag)
+        except FabError as problem:
+            return [], [*notes, f"No drill guide: {problem}"]
+
+
+def guide_tools(assembly: Assembly, *, team: TeamProfile | None = None) -> list[ToolPart]:
+    """What to buy for the printed drill guides of a design: bushings, clamp screws and nuts.
+
+    The number of each is the most that one guide holds, because they can move on to the next guide.
+    """
+    team, parts, seen = team or load_profile(), dict[str, BoughtPart](), set[str]()
+    most, total = Counter[str](), Counter[str]()
+    try:
+        uses = find_uses(Context(assembly, team=team))
+    except Exception:  # then the guides get every hole, also those that are drilled through another part
+        uses = {}
+    for p in assembly.parts():
+        try:
+            part = made(p.part)
+            part = part and part.as_cut()
+        except MissingDataError:
+            continue  # `package` says why it has no card
+        if part is None or part.key in seen or part.origin is Origin.PRINTED or is_estimate(part):
+            continue
+        seen.add(part.key)
+        for guide in _plan_guides(part, uses.get(part_key(part)), team)[0]:
+            fittings = guide.fittings()
+            parts |= {p.key: p for p in fittings}
+            held = Counter(p.key for p in fittings)
+            most, total = most | held, total + held
+    note = (
+        "for the printed drill guides, not for the robot. No guide holds more than {}, so use the same ones "
+    )
+    note += "in the next guide. All the guides together hold {}"
+    return [ToolPart(parts[key], n, note.format(n, total[key])) for key, n in most.items()]
 
 
 def _shop_part(part: Part) -> MadePart:
@@ -217,6 +421,8 @@ def _shop_part(part: Part) -> MadePart:
         raise FabError(f"{part.description} is bought, not made, so it has no package")
     if out.origin is Origin.PRINTED:
         raise FabError(f"{part.description} is printed; write its STL file with: frc-cad export --to stl")
+    if is_estimate(out):
+        raise FabError(f"{out.name or out.description}. {ESTIMATE}")
     return out.as_cut()
 
 
@@ -234,22 +440,14 @@ def _slug(text: str) -> str:
     return out
 
 
-@cache
-def _code() -> str:
-    """Changes when this code, the shapes or the catalog change."""
-    root = Path(frccad.__file__).parent
-    digest = hashlib.sha256()
-    files = [*root.glob("fab/*.py"), *root.glob("core/*.py"), *root.glob("catalog/data/*.yaml")]
-    files += [*root.glob("parts/*.py"), root / "checks/manufacturing.py", root / "units.py"]
-    for path in sorted(files):
-        digest.update(path.read_bytes())
-    return digest.hexdigest()
-
-
 def _digest(part: MadePart, *settings: Any) -> str:
     shape = geometry.cache_name(part, LOD.MECHANICAL)  # changes with the file that the part's class is in
-    words = [part.key, part.part_id, _code(), shape]
-    words += [s.model_dump_json() if isinstance(s, TeamProfile) else repr(s) for s in settings]
+    words = [part.key, part.part_id, code_version(), shape]
+    for s in settings:
+        if isinstance(s, OnRobot):
+            words += [repr(s.use), s.settings, hashlib.sha256(s.where.tobytes()).hexdigest()]
+        else:
+            words.append(s.model_dump_json() if isinstance(s, TeamProfile) else repr(s))
     return hashlib.sha256("\n".join(words).encode()).hexdigest()[:20]
 
 
@@ -306,6 +504,7 @@ class _Writer:
     style: Style
     base_url: str
     pictures: bool
+    about: OnRobot | None = None
     tools: list[tuple[str, Tool]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)  # reasons not to make the part yet
@@ -322,16 +521,21 @@ class _Writer:
             tool.write_stl(self.folder / f"{self.stem}-{n}.stl")
         path = self.folder / f"{self.stem}-drawing.pdf"
         drawing(
-            self.part, path, name=self.name, revision=self.revision, quantity=self.quantity, team=self.team
-        )
+            self.part, path, name=self.name, revision=self.revision, quantity=self.quantity, team=self.team,
+            use=self.use,
+        )  # fmt: skip
         if has_template(self.part):
             paper_template(self.part, self.folder / f"{self.stem}-template.pdf")
         if self.pictures:
             self._render()
-        plan = plan_work(self.part, self.tools, self.team)
+        plan = plan_work(self.part, self.tools, self.team, self.use)
         index = f"{self.stem}.pdf"
         _JobCard(self, plan, self.folder / index).write()
         return index, [*self.problems, *self.notes]
+
+    @property
+    def use(self) -> PartUse | None:
+        return self.about.use if self.about else None
 
     def guide_facts(self) -> list[dict[str, Any]]:
         return [
@@ -356,13 +560,17 @@ class _Writer:
                 others.append(f.message)
         self.problems += _in_card_words(self.part, errors)
         self.notes += _in_card_words(self.part, others)
+        if self.later:
+            self.notes.append(
+                f"{tag_list(self.later)}: a guide is not good enough for these, so the card says to drill "
+                "them through the part that is bolted on there"
+            )
 
     def _make_tools(self) -> None:
         """Guides that pass their own checks. A guide with an error never leaves this function."""
-        drills, saws = [], []
-        holes = [h for h in self.part.holes if not is_drilled_on_lathe(self.part, h)]
-        if any(is_drilled_with_guide(h) for h in holes):
-            drills = self._drill_guides()
+        saws: list[MiterGuide] = []
+        drills, notes = _plan_guides(self.part, self.use, self.team, self.style)
+        self.notes += notes
         if isinstance(self.part, RectTube):
             for end, cut in (("start", self.part.start_cut), ("end", self.part.end_cut)):
                 if cut and cut.angle:
@@ -382,7 +590,13 @@ class _Writer:
             if f.severity is Severity.ERROR:
                 self.notes.append(f"No {kind}: it failed its own check {f.check}: {f.message}")
                 return []
-            if f.severity in {Severity.WARNING, Severity.UNRESOLVED}:
+            if f.message.startswith(NOT_DRILLED) and self.later:
+                left = [
+                    p for p in not_drilled(self.part, _drilled(self.part, tools)) if p[0] not in self.later
+                ]
+                if left:
+                    self.notes.append(f"Guides: {NOT_DRILLED} {place_list(left)}")
+            elif f.severity in {Severity.WARNING, Severity.UNRESOLVED}:
                 about, size = f.message.partition(";")[0], f.measured or 0.0
                 if f.check == "fixture.accuracy":
                     about = f.check  # the least accurate guide speaks for them all
@@ -391,27 +605,9 @@ class _Writer:
         self.notes += [text for _, text in said.values()]
         return list(tools)
 
-    def _drill_guides(self) -> list[DrillGuide]:
-        """Guides for as many holes as possible. A hole that no bushing suits is marked from paper."""
-        skip: list[str] = []
-        style = self.style
-        while True:
-            try:
-                return drill_guides(self.part, skip=skip, style=style, team=self.team)
-            except MissingDataError as missing:
-                if style == "corner" or self.part.stock().get("form") != "rectangular tube":
-                    self.notes.append(f"No drill guide: {missing}")
-                    return []
-                style = "corner"  # it has no clamp side, so it fits a tube of any size
-                self.notes.append(
-                    f"The guides have no clamp screws, because one number is missing: {missing}"
-                )
-            except HoleWithoutBushingError as problem:
-                self.notes.append(f"Not in a guide: {str(problem).partition(';')[0]}")
-                skip.append(problem.tag)
-            except FabError as problem:
-                self.notes.append(f"No drill guide: {problem}")
-                return []
+    @property
+    def later(self) -> list[str]:
+        return _later(self.part, self.use, self.team)
 
     def _render(self) -> None:
         from frccad.viewer import render
@@ -464,6 +660,10 @@ def _in_card_words(part: MadePart, messages: list[str]) -> list[str]:
         else:
             out.append(f"{tag_list(tags)}: each {text}")
     return out
+
+
+def _drilled(part: MadePart, tools: Sequence[Tool]) -> set[tuple[str, str]]:
+    return {d for g in tools if isinstance(g, DrillGuide) for s in g.setups for d in drilled_by(part, g, s)}
 
 
 def _tool_name(tool: Tool) -> str:
@@ -534,7 +734,9 @@ class _JobCard:
 
     def write(self) -> None:
         j = self.job
-        s = Sheet(self.path, f"{j.label} job card, revision {j.revision}", foot=f"Version {stamp(j.part)}")
+        built = f". Built with {j.about.settings}" if j.about and j.about.settings else ""
+        title = f"{j.label} job card, revision {j.revision}"
+        s = Sheet(self.path, title, foot=f"Version {stamp(j.part)}{built}")
         y = self._head(s)
         y = self._facts(s, y)
         y = self._stop(s, y)
@@ -567,9 +769,13 @@ class _JobCard:
         return low - 3
 
     def _facts(self, s: Sheet, y: float) -> float:
-        """What it is made of, beside what it looks like."""
-        j, wide, tall = self.job, 92.0, 62.0
+        """What it is made of, beside what it looks like and where it goes."""
+        j, wide = self.job, 92.0
+        tall = 44.0 if j.about else 62.0
         rows = [("Make", str(j.quantity)), *stock_lines(j.part)]
+        if j.about:
+            rows.insert(1, ("Place", _places(j.about.use.places)))
+            rows += [("Built with", j.about.settings)] if j.about.settings else []
         extra = " Printing is extra." if self.plan.printed else ""
         rows.append(("Time", f"about {self.plan.minutes} min each. A rough estimate, not measured.{extra}"))
         at = y - 5
@@ -582,8 +788,19 @@ class _JobCard:
             s.image(picture, x, y - tall, s.right - x, tall)
         else:
             _sketch(s, j.part, (x, y - tall), (s.right - x, tall))
-        s.text((x + s.right) / 2, y - tall - 3, "the finished part", size=8, align="center", color=GREY)
-        return min(at, y - tall - 6) - 2
+        words = "the finished part"
+        if j.use and j.use.marked:
+            words += ", without the holes for the hub screws"
+        s.text((x + s.right) / 2, y - tall - 3, words, size=8, align="center", color=GREY)
+        low = y - tall - 6
+        if j.about:
+            h, w = j.about.where.shape[:2]
+            high = (s.right - x) * h / w
+            s.pixels(j.about.where, x, low - high, s.right - x, high)
+            words = "in orange: where it goes, seen from the front left"
+            s.text((x + s.right) / 2, low - high - 3, words, size=8, align="center", color=GREY)
+            low -= high + 6
+        return min(at, low) - 2
 
     def _stop(self, s: Sheet, y: float) -> float:
         """Errors from the manufacturing checks, before anybody cuts metal."""
@@ -687,8 +904,11 @@ class _JobCard:
             s.next_page()
             y = s.top - 14
         s.text(MARGIN, y - 4, "Holes", size=13, bold=True)
-        heads, body, _ = hole_cells(rows, datum(self.job.part, rows[0].face).end)
-        return s.table(MARGIN, y - 7, heads, body, [11, 13, 33, 49, 54, 33.9], size=8) - 4
+        part, use = self.job.part, self.job.use
+        heads, body, _ = hole_cells(
+            rows, datum(part, rows[0].face).end, use.by_label(part, rows) if use else None
+        )
+        return s.table(MARGIN, y - 7, heads, body, [11, 12, 32, 37, 44, 57.9], size=8) - 4
 
     def _inspect(self, s: Sheet, y: float) -> None:
         checks = self.plan.checks
@@ -727,6 +947,12 @@ class _JobCard:
             y -= 0.8
 
 
+def _places(paths: Sequence[str]) -> str:
+    """Where the copies go: ``left rail`` or ``arm: right plate``."""
+    names = [p.replace("_", " ").replace("/", ": ") for p in paths]
+    return ", ".join(names if len(names) < 7 else [*names[:5], f"and {len(names) - 5} more"])
+
+
 def _sketch(s: Sheet, part: MadePart, at: tuple[float, float], room: tuple[float, float]) -> None:
     """A line drawing of the part, for when no picture could be rendered."""
     first = view_frame(part)
@@ -740,6 +966,7 @@ def _sketch(s: Sheet, part: MadePart, at: tuple[float, float], room: tuple[float
 
 
 __all__ = [
+    "OnRobot",
     "PackagesError",
     "PartPackage",
     "next_letter",

@@ -62,7 +62,10 @@ def _flat(edge: Any) -> Path2:
 class Sheet:
     """A PDF being written. Every page gets the same heading and a page number."""
 
-    def __init__(self, path: Path, title: str, *, landscape: bool = False, foot: str = "") -> None:
+    def __init__(
+        self, path: Path, title: str, *, landscape: bool = False, foot: str = "", mark: str = ""
+    ) -> None:
+        """``mark`` is written into the file where :func:`has_mark` finds it."""
         from reportlab.pdfgen.canvas import Canvas
 
         self.width, self.height = (LETTER[1], LETTER[0]) if landscape else LETTER
@@ -72,6 +75,7 @@ class Sheet:
         self.pdf: Any = Canvas(str(path), pagesize=size, invariant=1, pageCompression=1)
         self.pdf.setTitle(title)
         self.pdf.setAuthor("frccad")
+        self.pdf.setSubject(mark)
         # Ask the print dialog not to shrink the page. Not every program obeys, so templates measure it.
         self.pdf.setViewerPreference("PrintScaling", "None")
 
@@ -180,6 +184,13 @@ class Sheet:
             str(path), x * MM, y * MM, w * MM, h * MM, preserveAspectRatio=True, anchor="c", mask=None
         )
 
+    def pixels(self, pixels: Any, x: float, y: float, w: float, h: float) -> None:
+        """A picture as rows of (red, green, blue) bytes, stretched to a box of the same shape."""
+        from PIL import Image
+        from reportlab.lib.utils import ImageReader
+
+        self.pdf.drawImage(ImageReader(Image.fromarray(pixels)), x * MM, y * MM, w * MM, h * MM)
+
     def qr(self, data: str, x: float, y: float, size: float) -> None:
         """A QR code with its lower left corner at (x, y), including the quiet border it needs."""
         import segno
@@ -241,11 +252,13 @@ class Sheet:
 
     # Pages --------------------------------------------------------------------------------------------
 
-    def next_page(self) -> None:
+    def next_page(self, heading: str | None = None) -> None:
+        """Go on, on a new page. An empty heading leaves the top of it free."""
         self._foot()
         self.pdf.showPage()
         self.page += 1
-        self.text(MARGIN, self.top - 4, f"{self.title}, continued", size=11, bold=True)
+        words = f"{self.title}, continued" if heading is None else heading
+        self.text(MARGIN, self.top - 4, words, size=11, bold=True)
 
     def save(self) -> Path:
         self._foot()
@@ -257,6 +270,11 @@ class Sheet:
         self.text(
             self.right, MARGIN - 4, f"{self.title}, page {self.page}", size=7, align="right", color=GREY
         )
+
+
+def has_mark(path: Path, mark: str) -> bool:
+    """Whether a file is there that was written with this mark."""
+    return path.exists() and mark.encode() in path.read_bytes()
 
 
 def text_width(words: str, size: float, *, bold: bool = False) -> float:
@@ -328,5 +346,6 @@ def spread(wanted: Sequence[float], gap: float, low: float, high: float) -> list
 
 
 __all__ = [
-    "LETTER", "MARGIN", "Drawing2", "Sheet", "both", "inches", "look", "spread", "text_width", "wrap",
+    "LETTER", "MARGIN", "Drawing2", "Sheet", "both", "has_mark", "inches", "look", "spread", "text_width",
+    "wrap",
 ]  # fmt: skip
