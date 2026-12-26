@@ -531,6 +531,40 @@ def test_a_slow_stretch_is_named_wherever_it_is(rows: int, first: float, length:
         assert [end[0] for end in place.ends] == pytest.approx([first, first + length], abs=R / 2 + 5)
 
 
+def test_one_slow_row_of_three_is_named_with_its_place() -> None:
+    """The middle row creeps. The text once said "3 rows", and not which of them."""
+    pieces = [Piece(FUEL, (-155.0 * k, 155.0 * r, R)) for k in range(6) for r in range(3)]
+    times, speed = np.arange(0, 28.001, 0.01), np.array([QUICK, SLOW, QUICK] * 6)
+    where = np.tile(np.array([p.at for p in pieces]), (len(times), 1, 1))
+    where[:, :, 0] += times[:, None] * speed
+    left = (1000 - where[0, :, 0]) / speed
+    where[times[:, None] >= left] = math.nan
+    found = count(recorded(pieces, times, where, left, exit=Frame.looking((1000, 0, R), "+X")))
+    assert (found.verdict, found.passed) == ("SLOW IN PLACES", 18)
+    (place,) = found.slow
+    assert ([s.piece % 3 for s in place.steps], place.came) == ([1] * 6, 18)
+    assert (place.usual_s, place.ends[0][1]) == (pytest.approx(2 * R / SLOW, abs=0.05), 155)
+    assert re.search(r"  0\.67 s a piece: 6 of 18 crept from x=\S+ y=155, z=75 to x=\S+ y=155,", str(found))
+
+
+def test_a_piece_that_rocks_where_it_is_jammed_is_not_told_twice() -> None:
+    """It once swung a little further than its own size from where it came, and back. It never got on."""
+    done = driven(500, seconds=10, stops={(0, 0): (500, EVER)})
+    held = int(np.argmax(np.abs(done.where[:, 0, 0] - 500) < 6))
+    done.where[held : held + 20, 0, 0] += 30 * np.sin(np.linspace(0, math.pi, 20))
+    done.where[held - 30 : held, 0, 0] = 500 - 0.98 * 2 * R  # where it lay for a moment before
+    found = count(done)
+    assert found.jammed
+    assert found.stuck[0].piece == 0
+    assert all(s.needed_s < 1 for p in found.places for s in p.steps), str(found)
+
+
+def test_a_run_in_which_nothing_got_on_yet_says_so() -> None:
+    found = count(driven(SLOW, seconds=1.5))
+    assert (found.verdict, found.places) == ("NOT FINISHED", ())
+    assert "no piece has got on by its own size yet" in str(found)
+
+
 def test_two_slow_stretches_are_two_places_and_the_slower_one_comes_first() -> None:
     found = count(driven(lambda x: 110 if x < 500 else SLOW if x < 750 else QUICK, seconds=40, gap=200))
     slower, slow = found.slow

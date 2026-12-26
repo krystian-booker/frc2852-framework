@@ -74,12 +74,10 @@ class Place:
         return (first[0], first[1], first[2]), (last[0], last[1], last[2])
 
     def __str__(self) -> str:
-        first, many, (start, end) = self.steps[0], len(self.steps), self.ends
-        text = f"{_s(self.share_s)} s a piece: {many} of {self.came} "
-        if first.stood:
-            text += f"stood at {spot(start)}"
-        else:
-            text += f"{'crept' if self.usual_s >= LONG else 'went'} from {spot(start)} to {spot(end)}"
+        first, many, (start, end) = self.steps[0], len(self.steps), map(spot, self.ends)
+        how = "stood" if first.stood else "crept" if self.usual_s >= LONG else "went"
+        text = f"{_s(self.share_s)} s a piece: {many} of {self.came} {how} "
+        text += f"at {start}" if start == end else f"from {start} to {end}"
         if first.needed_s > 1.2 * self.usual_s + TICK:
             text += f". Half of them needed {_s(self.usual_s)} s or less, and one {_s(first.needed_s)} s"
         else:
@@ -151,8 +149,8 @@ class Count:
 
     @property
     def look_at_s(self) -> float:
-        """The best moment for a picture: the end, or when the slowest piece was at the first slow place."""
-        return self.seconds if self.stuck or not self.slow else round(self.slow[0].steps[0].end_s - 0.1, 1)
+        """The best moment for a picture: the end, or when the slowest piece was at the first place."""
+        return self.seconds if self.stuck or not self.slow else round(self.places[0].steps[0].end_s - 0.1, 1)
 
     def report(self, look: str = "") -> str:
         """The result in words. ``look`` is what to do to see a picture of the first place."""
@@ -210,8 +208,10 @@ class Count:
 
     def _slowest(self) -> list[str]:
         """The slowest places, and the longest wait at the exit to compare them with."""
-        # The first place is given even when it is quick, so that nobody has to guess how quick.
+        # The first place is given even when it is quick: it took the most time all the same.
         shown = [p for p in self.places if p in self.slow or (p is self.places[0] and not self.jammed)]
+        if not self.places and self.left > self.waiting and not self.jammed:
+            return ["no piece has got on by its own size yet, so nothing is known of the time that they need"]
         lines = [f"  {p}" for p in shown[:SHOWN]]
         if len(shown) > SHOWN:
             lines.append(f"  and {len(shown) - SHOWN} more: print(*found.places)")

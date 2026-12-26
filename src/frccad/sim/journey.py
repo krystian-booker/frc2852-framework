@@ -112,8 +112,7 @@ class Journey:
         inside = np.triu(inside) - np.eye(len(away)) / 2
         needed = TICK * inside[:, ~self.waits].sum(axis=1)  # from each row until it was its own size away
         if self.left:
-            last = self._unfinished(away)
-            needed[last:] = needed[away[last] < AHEAD] = 0
+            needed[away[-1] < 1 + AHEAD] = 0  # it is not done with the steps from there
         out = list[Step]()
         while (free := np.where(self.waits, 0, needed)).max() >= (LONG if out else TICK):
             top = int(np.argmax(free))
@@ -130,12 +129,14 @@ class Journey:
         return out
 
     def last_step(self) -> Step:
-        """What it has done since it last got on by its own size, for a piece that is left.
+        """What it has done since it came within its own size of its last place, for a piece that is left.
 
         For one that still waits behind another piece, or did until just now, ``start_s`` and ``end_s`` hold
         that time as well.
         """
-        rows = np.arange(self._unfinished(self._away()), len(self.where))
+        # In a queue they stand their size apart, so a little more than that is far.
+        far = np.flatnonzero(np.linalg.norm(self.where - self.where[-1], axis=1) >= 1.05 * self.size)
+        rows = np.arange(far[-1] + 1 if len(far) else 0, len(self.where))
         free = rows[~self.waits[rows]]
         needed = TICK * len(free)
         return replace(self._step(rows if self.waits[-1] or needed < LONG else free), needed_s=needed)
@@ -143,10 +144,6 @@ class Journey:
     def _away(self) -> Series:
         """How far it was in each row from where it was in each other one, in its own size."""
         return np.linalg.norm(self.where[:, None] - self.where, axis=2) / self.size
-
-    def _unfinished(self, away: Series) -> int:
-        """The first row from which it never got on by its own size."""
-        return int(np.argmin(np.triu(away >= 1.05).any(axis=1)))  # in a queue they stand their size apart
 
     def _step(self, own: NDArray[np.intp]) -> Step:
         """What it did in these rows."""
