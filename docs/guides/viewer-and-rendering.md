@@ -180,7 +180,7 @@ Everything is in `src/frccad/viewer/`. There is no build step: edit a file in `s
 | `static/annotate.js` | draws headings, axes, scale bar and labels |
 | `static/render.js` | the renderer's page |
 | `static/app.js`, `tree.js`, `measure.js` | the viewer's page |
-| `static/vendor/three/` | three.js; see `VENDORED.md` before updating it |
+| `static/vendor/three/` | three.js; see `src/frccad/viewer/static/vendor/three/VENDORED.md` before updating it |
 
 Run the tests with `uv run pytest tests/test_viewer.py`. After changing how something looks, also render a real
 assembly and look at the pictures.

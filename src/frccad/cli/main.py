@@ -472,6 +472,32 @@ def doctor(as_json: Json = False) -> None:
     respond(as_json, work)
 
 
+@app.command()
+def docs(
+    check: Annotated[bool, typer.Option("--check", help="only say what is out of date")] = False,
+    as_json: Json = False,
+) -> None:
+    """Write the documents that come from the code: the API reference and both coverage lists."""
+
+    def work() -> Answer:
+        from frccad.design import project_root
+        from frccad.reference import documents
+
+        old = []
+        for name, text in documents().items():
+            path, now = project_root() / name, text()
+            if path.is_file() and path.read_text("utf-8") == now:
+                continue
+            old.append(name)
+            if not check:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(now, "utf-8")
+        said = f"{'out of date' if check else 'wrote'}: {', '.join(old)}" if old else "all up to date"
+        return Answer({"changed": old, "written": not check}, said, 1 if check and old else 0)
+
+    respond(as_json, work)
+
+
 # Components --------------------------------------------------------------------------------------------
 
 
