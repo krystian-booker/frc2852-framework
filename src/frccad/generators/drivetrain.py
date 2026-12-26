@@ -6,14 +6,16 @@
     drive = swerve_drivetrain(length=inch(28), width=inch(28), ratio="L2", motor="rev.neo-vortex")
     drive.wheelbase, drive.track                       # mm between wheel centres, along X and across Y
     drive.areas["left"].size                           # free belly pan beside the battery
-    robot.mount(arm["base"], drive_node["left_top"].shifted(x=150))
+    drive_node = robot.add(drive, "drive", at=Frame.identity())
+    robot.mount(robot.add(bracket, "bracket")["bottom"], drive_node["left_top"].shifted(150))
 
 **Coordinates.** +X is forward, +Y is left, and the origin is on the floor in the middle of the frame.
 
 **What it draws.** Four 2 x 1 in rails on edge between the modules, two crossmembers, a gusset on top of each
 crossmember joint, a flat pan under the frame that is also the lower gusset, and a printed battery tray with a
-strap. The modules are screwed on with SDS's own screws, the gussets and pan are riveted, and the tray is
-bolted to the pan. Bumper bolt holes are drilled, but how the bumpers come off quickly is left to you.
+strap. The battery lies along X, or across the robot when the frame is too short for that. The modules are
+screwed on with SDS's own screws, the gussets and pan are riveted, and the tray is bolted to the pan. Bumper
+bolt holes are drilled, but how the bumpers come off quickly is left to you.
 
 **Adding to it.** The pan covers the underside of the rails and crossmembers, so a nut does not go there. Use
 ``rivet(...)`` on a rail's top, or bolt through its sides. A rivet nut (``near_wall=True, into="rivet_nut"``)
@@ -27,8 +29,10 @@ for ``back``, ``left`` and ``right``; ``crossmember_front_top`` and ``crossmembe
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import product
 from typing import Literal
 
 from frccad.catalog.registry import component
@@ -36,13 +40,14 @@ from frccad.core.assembly import Assembly, Node
 from frccad.core.features import Through
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Hole, HolePattern
+from frccad.core.part import Origin
 from frccad.generators.bumpers import BumperRules, bumpers
 from frccad.generators.fastening import fasten, rivet
 from frccad.parts.battery import Battery, BatteryBox, BatteryStrap
 from frccad.parts.fasteners import thread
 from frccad.parts.gussets import Gusset
 from frccad.parts.stock import Plate, RectTube
-from frccad.parts.swerve import MODULE, frame_hole, frame_screw, mk4i
+from frccad.parts.swerve import MODULE, MK4iWheel, frame_hole, frame_screw, mk4i
 from frccad.units import inch, to_inch
 
 CORNERS: dict[str, tuple[int, int, float]] = {  # name: side along X, side along Y, turn of the module
@@ -52,6 +57,8 @@ CORNERS: dict[str, tuple[int, int, float]] = {  # name: side along X, side along
     "fr": (1, -1, -90.0),
 }
 TUBE = (inch(1), inch(2))  # width and height: the only tube an MK4i clamps
+BESIDE_BOLT = inch(0.6)  # our choice: from a bumper bolt to the next part, for a washer and a socket
+BEHIND_BOLT = inch(2)  # our choice: free depth inside the rail for a nut and a socket wrench
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +76,6 @@ class SwerveDrivetrain(Assembly):
     width: float
     wheelbase: float  # between wheel centres along X
     track: float  # between wheel centres along Y
-    ground_clearance: float  # under the lowest flat part, with new tread
     areas: dict[str, Area]
 
     @property
@@ -77,6 +83,25 @@ class SwerveDrivetrain(Assembly):
         """Where the wheels touch the floor, for ``calc.stability``."""
         x, y = self.wheelbase / 2, self.track / 2
         return [(sx * x, sy * y) for sx, sy, _ in CORNERS.values()]
+
+    @property
+    def lowest(self) -> tuple[str, float]:
+        """The lowest part that is not a wheel, screws included, and its height above the floor on new tread.
+
+        Measured at the corners of each part's bounding box, so a part added at an angle may be higher.
+        """
+        heights = {
+            p.path: min(p.frame.point(corner)[2] for corner in product(*zip(*p.part.bounds(), strict=True)))
+            for p in self.parts()
+            if not isinstance(p.part, MK4iWheel) and p.part.origin is not Origin.REFERENCE
+        }
+        path = min(heights, key=heights.__getitem__)
+        return path, heights[path]
+
+    @property
+    def ground_clearance(self) -> float:
+        """Free height above the floor under everything but the wheels. :attr:`lowest` names what sets it."""
+        return self.lowest[1]
 
 
 def swerve_drivetrain(
@@ -103,15 +128,17 @@ def swerve_drivetrain(
 
     ``ratio``, ``motor`` and the other motor arguments go to :func:`frccad.parts.swerve.mk4i`.
     ``crossmembers`` are the X positions of the back and front crossmember; the default puts them as far apart
-    as their gussets allow. ``battery_at`` moves the battery, which lies along X between the crossmembers.
+    as their gussets allow. ``battery_at`` is the middle of the battery, which stands between them.
     ``bumper_rules`` adds bumpers; get them with ``BumperRules.from_season(...)``. Without it there are none.
+
+    The shortest frame is 23.5 in long and 19.5 in wide. The battery lies along X from 26.6 in; in a shorter
+    frame it lies across the robot.
     """
     module = component(MODULE)
     unit = SwerveDrivetrain(name)
     unit.length, unit.width = length, width
     offset = module.get("steering_axis_offset")
     unit.wheelbase, unit.track = length - 2 * offset, width - 2 * offset
-    unit.ground_clearance = module.get("ground_clearance_bottom_plate")
     layout = _Layout(length, width, rail_start, crossmembers)
 
     modules = {}
@@ -129,12 +156,12 @@ def swerve_drivetrain(
     rails = _rails(unit, modules, layout, wall)
     cross = _crossmembers(unit, rails, layout, wall)
     pan = _pan(unit, rails, cross, layout, pan_thickness, pan_material)
-    wide = _battery(unit, pan, layout, battery or Battery(), battery_at)
-    unit.areas = layout.areas(wide, battery_at)
+    held = _battery(unit, pan, layout, battery or Battery(), battery_at)
+    unit.areas = layout.areas(held)
     for area, a in unit.areas.items():
         unit.expose(f"area_{area}", pan["top"].shifted(*a.centre))
     if bumper_rules is not None:
-        _bumpers(unit, rails, layout, bumper_rules)
+        _bumpers(unit, rails, layout, bumper_rules, held)
     return unit
 
 
@@ -154,17 +181,21 @@ class _Layout:
         self.plate = module.get("plate_leg_length")
         # Motors reach further in than the plates do.
         self.module = module.get("overall_width_plan_neo") + inch(0.1)
-        shortest = 2 * self.module + inch(4)
-        if min(length, width) < shortest:
-            raise ValueError(
-                f"the frame is too small for four MK4i modules and a way between them: both sides must be at "
-                f"least {to_inch(shortest):.1f} in"
-            )
+        narrowest = 2 * self.module + inch(4)
         gusset = Gusset(kind="T-Shape")
         self.gusset_reach = max(abs(p[1]) for p in gusset.outline)
+        apart = TUBE[0] + 2 * self.gusset_reach  # crossmembers any closer have overlapping gussets
+        shortest = max(narrowest, apart + 2 * (self.plate + self.gusset_reach + 1.0))
+        if length < shortest or width < narrowest:
+            raise ValueError(
+                "the frame is too small for four MK4i modules and what goes between them: it must be at "
+                f"least {math.ceil(to_inch(shortest) * 10) / 10:.1f} in long and "
+                f"{to_inch(narrowest):.1f} in wide"
+            )
         most = length / 2 - self.plate - self.gusset_reach - 1.0
         self.cross = crossmembers or (-most, most)
         back, front = self.cross
+        self.widest = front - back > 2 * most - 1e-6  # the crossmembers cannot go further apart
         if back >= front:
             raise ValueError("crossmembers are (back, front), so the first X must be the smaller one")
         if max(front, -back) > most + 1e-6:
@@ -172,20 +203,20 @@ class _Layout:
                 f"a crossmember gusset would hit a module: keep crossmembers within {to_inch(most):.2f} in "
                 "of the middle"
             )
-        if front - back < TUBE[0] + 2 * self.gusset_reach:
+        if front - back < apart - 1e-6:
             raise ValueError("the crossmember gussets would overlap; move the crossmembers apart")
 
     def bay(self) -> tuple[float, float]:
         """X limits of the space between the crossmembers."""
         return self.cross[0] + TUBE[0] / 2, self.cross[1] - TUBE[0] / 2
 
-    def areas(self, battery_width: float, at: tuple[float, float]) -> dict[str, Area]:
+    def areas(self, held: Area) -> dict[str, Area]:
+        """What is free. ``held`` is the place of the battery with its tray and strap."""
         x0, x1 = self.bay()
         inner = self.width / 2 - TUBE[0]
+        y, half = held.centre[1], held.size[1] / 2
         out = {}
-        for name, low, high in (
-            ("left", at[1] + battery_width / 2, inner), ("right", -inner, at[1] - battery_width / 2),
-        ):  # fmt: skip
+        for name, low, high in (("left", y + half, inner), ("right", -inner, y - half)):
             if high > low:
                 out[name] = Area(((x0 + x1) / 2, (low + high) / 2), (x1 - x0, high - low))
         across = self.width - 2 * self.module
@@ -356,41 +387,58 @@ def _spread(low: float, high: float, most: float = inch(5)) -> list[float]:
 # Battery and bumpers --------------------------------------------------------------------------------------
 
 
-def _battery(unit: Assembly, pan: Node, layout: _Layout, battery: Battery, at: tuple[float, float]) -> float:
-    """Adds the tray, battery and strap. Returns how wide they are across Y."""
+def _battery(unit: Assembly, pan: Node, layout: _Layout, battery: Battery, at: tuple[float, float]) -> Area:
+    """Adds the tray, battery and strap. Returns the place they take up."""
     box = BatteryBox(battery=battery)
-    x0, x1 = layout.bay()
-    half = (box.outside[0] / 2, box.outside[1] / 2)
-    if at[0] - half[0] < x0 or at[0] + half[0] > x1:
+    side = (box.outside[1] - battery.size()[1]) / 2
+    strap = BatteryStrap(battery=battery, below=box.floor - 0.5, side=side, width=box.strap_width)
+    long, wide = box.outside[0], box.outside[1] + 2 * strap.thickness
+    turn = 0 if _between_crossmembers(layout, long, at[0]) else 90
+    held = Area(at, (long, wide) if turn == 0 else (wide, long))
+    if not _between_crossmembers(layout, held.size[0], at[0]):
+        x0, x1 = layout.bay()
+        away = abs(at[0] - (x0 + x1) / 2) > 0.5
+        ways = [
+            *(["bring battery_at to the middle between them"] if away else []),
+            *([] if layout.widest else ["move the crossmembers apart"]),
+            "use a longer frame",
+        ]
         raise ValueError(
-            f"the battery tray is {to_inch(2 * half[0]):.2f} in long and does not fit between the "
-            f"crossmembers at X = {at[0]:.0f} mm; they leave {to_inch(x1 - x0):.2f} in. Use a longer frame, "
-            "or move them"
+            f"the battery does not fit between the crossmembers at X = {to_inch(at[0]):.2f} in. They leave "
+            f"{to_inch(x0):.2f} to {to_inch(x1):.2f} in, and the tray and strap need {to_inch(wide):.2f} in "
+            f"across the robot or {to_inch(long):.2f} in along it: {', or '.join(ways)}"
         )
-    if abs(at[1]) + half[1] > layout.width / 2 - TUBE[0]:
-        raise ValueError("the battery tray would hit a side rail; bring battery_at closer to the middle")
+    if abs(at[1]) + held.size[1] / 2 > layout.width / 2 - TUBE[0]:
+        raise ValueError(
+            "the battery tray or its strap would hit a side rail; bring battery_at closer to the middle"
+        )
+    if turn:
+        unit.notes.append("The battery lies across the robot, because it does not fit lengthwise there.")
     tray = unit.add(box, "battery_box")
-    unit.mount(tray["mount"], pan["top"].shifted(*at))
+    unit.mount(tray["mount"], pan["top"].shifted(*at).turned(turn))
     sheet = pan.item
     assert isinstance(sheet, Plate)
     fasten(unit, tray["mount"], [pan], head="button", head_on=tray)
     cell = unit.add(battery, "battery")
     unit.mount(cell["mount"], tray["seat"])
-    side = (box.outside[1] - battery.size()[1]) / 2
-    strap = BatteryStrap(battery=battery, below=box.floor - 0.5, side=side, width=box.strap_width)
     unit.add(strap, "battery_strap", tags={"removable"}, at=unit.locate(cell))
     unit.expose("battery_terminals", cell["terminals"])
-    return box.outside[1] + 2 * strap.thickness
+    return held
 
 
-def _bumpers(unit: SwerveDrivetrain, rails: dict[str, Node], layout: _Layout, rules: BumperRules) -> None:
-    """Bolt the bumpers through the rails, clear of the motors and the crossmembers."""
+def _between_crossmembers(layout: _Layout, size: float, x: float) -> bool:
+    low, high = layout.bay()
+    return low <= x - size / 2 and x + size / 2 <= high
+
+
+def _bumpers(
+    unit: SwerveDrivetrain, rails: dict[str, Node], layout: _Layout, rules: BumperRules, battery: Area
+) -> None:
+    """Bolt the bumpers through the rails, clear of the motors, the crossmembers and the battery."""
     height = (layout.low + layout.top) / 2
-    clear = inch(0.6)  # a washer and a socket beside a motor or a crossmember
-    front = [-(layout.width / 2 - layout.module - clear), layout.width / 2 - layout.module - clear]
-    side = layout.length / 2 - layout.module - clear
-    if abs(side - layout.cross[1]) < TUBE[0] / 2 + clear:
-        side = layout.cross[1] - TUBE[0] / 2 - clear
+    reach = layout.width / 2 - layout.module - BESIDE_BOLT
+    front = [-reach, reach]
+    side = _side_bolt(layout, battery)
     pair = bumpers(
         length=layout.length, width=layout.width, rules=rules, front_bolts=front, side_bolts=[side],
         bolt_height=height,
@@ -405,3 +453,24 @@ def _bumpers(unit: SwerveDrivetrain, rails: dict[str, Node], layout: _Layout, ru
     for sign, name in ((1, "left"), (-1, "right")):
         for t in (-side, side):
             drill_at(unit, rails[name], "left", (t, sign * y, height), hole, "bumper bolt", "all")
+
+
+def _side_bolt(layout: _Layout, battery: Area) -> float:
+    """How far from the middle the side rails' bumper bolts are, as far out as they can be.
+
+    The two halves are alike, so each side rail has a bolt at +x and at -x and both places must be free.
+    """
+    blocked = [(x - TUBE[0] / 2, x + TUBE[0] / 2) for x in layout.cross]
+    if abs(battery.centre[1]) + battery.size[1] / 2 > layout.width / 2 - TUBE[0] - BEHIND_BOLT:
+        x, half = battery.centre[0], battery.size[0] / 2
+        blocked.append((x - half, x + half))
+    taken = [(low - BESIDE_BOLT, high + BESIDE_BOLT) for low, high in blocked]
+    taken += [(-high, -low) for low, high in taken]
+    most = layout.length / 2 - layout.module - BESIDE_BOLT
+    for x in sorted({most, *(low for low, _ in taken)}, reverse=True):
+        if BESIDE_BOLT <= x <= most and not any(low < x < high for low, high in taken):
+            return x
+    raise ValueError(
+        f"there is no room on the side rails for the bumper bolts: they need {to_inch(BESIDE_BOLT):.1f} in "
+        "to each side of a crossmember and of the battery. Move the crossmembers or battery_at"
+    )

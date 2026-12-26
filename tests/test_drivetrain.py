@@ -21,6 +21,7 @@ from frccad.parts.stock import Plate, RectTube
 from frccad.rules import judge, load_season
 from frccad.rules.engine import Outcome
 from frccad.units import inch, to_inch
+from frccad.values import MissingDataError
 
 SIDE = inch(27.5)
 VORTEX = "rev.neo-vortex"
@@ -57,6 +58,65 @@ def test_main_sizes(drive):
         assert to_inch(rail.length) == pytest.approx(19.0, abs=0.002)
     low = min(p.frame.point((0, 0, p.part.bounds()[0][2]))[2] for p in drive.parts() if "wheel" in p.path)
     assert low == pytest.approx(0, abs=0.01)
+
+
+def _bolts(d) -> set[float]:
+    """X of the bumper bolt holes in the side rails, in inches on the robot."""
+    out = set()
+    for name in ("left_rail", "right_rail"):
+        rail = d.nodes[name]
+        face = d.locate(rail) @ rail.item.interface("left").frame
+        holes = [h for h in rail.item.holes if h.reason == "bumper bolt"]
+        assert len(holes) == 2, name
+        out |= {round(to_inch(face.point((h.x, h.y, 0))[0]), 3) for h in holes}
+    return out
+
+
+@pytest.mark.parametrize(
+    ("length", "cross", "battery"),
+    [(28, (-5, 4), -0.5), (32, (-6, 7), 0.5), (32, (-7, 5), -1), (30, (-5, 6), 0.5), (30, (-6, 5), -0.5)],
+)
+def test_bumper_bolts_miss_both_crossmembers(rules, length, cross, battery):
+    """A crossmember is 1 in wide. A 1/4-20 nut is 7/16 in across, and a socket on it about 5/8 in."""
+    d = swerve_drivetrain(
+        length=inch(length), width=inch(27), ratio="L2", motor=VORTEX, bumper_rules=rules,
+        crossmembers=(inch(cross[0]), inch(cross[1])), battery_at=(inch(battery), 0),
+    )  # fmt: skip
+    for bolt in _bolts(d):
+        for middle in cross:
+            assert abs(bolt - middle) - 0.5 > 5 / 16, (bolt, middle)
+
+
+def test_bumper_bolts_stay_clear_of_a_battery_beside_the_rail(rules):
+    """In a 24 in square the battery lies across, 3.5 in wide in X, and here it is against the left rail."""
+    asked: dict[str, Any] = {"length": inch(24), "width": inch(24), "ratio": "L2", "motor": VORTEX}
+    with pytest.raises(ValueError, match="no room on the side rails for the bumper bolts"):
+        swerve_drivetrain(**asked, battery_at=(0.0, inch(5.2)), bumper_rules=rules)
+
+
+@pytest.mark.parametrize(("length", "width"), [(26, 26), (26, 32), (26.5, 28), (23.5, 19.5)])
+def test_a_short_frame_gets_its_battery_across_the_robot(length, width):
+    """The tray is 7.63 x 3.53 in, and in a 26 in frame there are only 7.06 in between the crossmembers."""
+    d = swerve_drivetrain(length=inch(length), width=inch(width), ratio="L2", motor=VORTEX)
+    battery = next(p for p in d.parts() if p.part.catalog_id == "enersys.np18-12")
+    low, high = _world_box(battery)
+    assert to_inch(high[0] - low[0]) == pytest.approx(3.0, abs=0.1)
+    assert to_inch(high[1] - low[1]) == pytest.approx(7.1, abs=0.2)
+    assert any("across the robot" in n for n in d.notes)
+    assert _clashes(d) == []
+
+
+@pytest.mark.parametrize("pan", [0.125, 0.25, 0.375])
+def test_ground_clearance_is_under_the_lowest_screw(pan):
+    """The rails' undersides are 1.75 in up. Below the pan hang a #10 washer, a nut and the screw's end."""
+    d = swerve_drivetrain(length=SIDE, width=SIDE, ratio="L2", motor=VORTEX, pan_thickness=inch(pan))
+    path, height = d.lowest
+    assert height == d.ground_clearance
+    assert path.startswith("battery_box_mount_screw")
+    # Nut 0.25 in, washer 0.05 in and at least one thread, and less than the 1/8 in steps of screws more.
+    assert 0.30 < 1.75 - pan - to_inch(height) < 0.50
+    [seen] = validate(d, only=["robot.ground-clearance"]).results
+    assert f"({to_inch(height):.2f} in)" in seen.findings[0].message
 
 
 def test_a_long_frame_keeps_its_length_along_x():
@@ -173,6 +233,8 @@ def test_a_bracket_rivets_onto_an_exposed_rail_face():
     ("change", "message"),
     [
         ({"length": inch(16)}, "too small"),
+        ({"length": inch(23.4)}, "at least 23.5 in long and 19.5 in wide"),
+        ({"width": inch(19.4)}, "at least 23.5 in long and 19.5 in wide"),
         ({"crossmembers": (inch(-9), inch(9))}, "gusset would hit a module"),
         ({"crossmembers": (inch(3), inch(-3))}, r"\(back, front\)"),
         ({"battery_at": (0.0, inch(11))}, "side rail"),
@@ -194,6 +256,28 @@ def test_bumper_limits_are_the_2026_manuals(rules):
     """2026 manual, R405: the bumper zone is from 2.5 in to 5.75 in above the floor."""
     assert to_inch(rules.zone_bottom) == pytest.approx(2.5)
     assert to_inch(rules.zone_top) == pytest.approx(5.75)
+
+
+def test_limits_that_are_only_our_estimates_are_not_taken_for_rules(rules):
+    """FIRST had published no bumper numbers for 2027 when its season package was written."""
+    season = load_season(2027)
+    with pytest.raises(MissingDataError, match=r"EST-R405.*allow_estimates=True"):
+        BumperRules.from_season(season)
+    planned = BumperRules.from_season(season, allow_estimates=True)
+    assert "EST-R405" in planned.estimates
+    asked: dict[str, Any] = {
+        "length": SIDE, "width": SIDE, "front_bolts": [0.0], "side_bolts": [inch(6)], "bolt_height": inch(4),
+    }  # fmt: skip
+    pair = bumpers(**asked, rules=planned)
+    assert any("PLANNING ESTIMATE, NOT A RULE" in n for n in pair.notes)
+    boards = [p.part.description for p in pair.parts() if "board" in p.part.description]
+    assert len(boards) == 6
+    assert all("DO NOT CUT" in b for b in boards)
+    official = bumpers(**asked, rules=rules)
+    assert rules.estimates == ()
+    assert not any(
+        "ESTIMATE" in t for t in (*official.notes, *(p.part.description for p in official.parts()))
+    )
 
 
 def test_bumpers_cover_the_zone_and_go_all_the_way_round(drive, rules):
