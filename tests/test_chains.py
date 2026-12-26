@@ -10,9 +10,12 @@ from frccad.calc.shafts import declare
 from frccad.checks.findings import Finding, Severity
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Joint
+from frccad.core.frames import Frame
+from frccad.core.part import Mirrored
 from frccad.design import load_design
 from frccad.parts.chain import chain_around
 from frccad.parts.gears import Gear, mesh_gears
+from frccad.parts.motors import Motor
 from frccad.parts.stock import Plate
 from frccad.units import STANDARD_GRAVITY as G
 
@@ -201,6 +204,15 @@ def test_every_current_limit_is_named_in_one_place() -> None:
     (named,) = look(a, "power.limits-to-set")
     assert named.data["limits_a"] == {"drive_box/motor": 17}
     assert "17 A on drive_box/motor" in named.message
+
+
+def test_a_mirrored_motor_needs_its_limit_too() -> None:
+    """The motor on the other side of the robot is the mirror image of the first."""
+    robot, motor = Assembly("robot"), Motor(component_id="rev.neo-v1-1", current_limit_a=17)
+    robot.add(motor, "left", at=Frame.at())
+    robot.add(Mirrored(base=motor), "right", at=Frame.at(y=-300))
+    (named,) = look(robot, "power.limits-to-set")
+    assert named.data["limits_a"] == {"left": 17, "right": 17}
 
 
 # Adjusters --------------------------------------------------------------------------------------------------
