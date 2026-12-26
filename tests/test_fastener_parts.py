@@ -1,0 +1,228 @@
+"""Screws, nuts, washers, rivets, inserts, rings, spacers and standoffs.
+
+Expected numbers come from outside the code: ASME B18.3 and B1.1 tables, drill charts and maker catalogs.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from frccad.catalog.materials import density
+from frccad.core.part import LOD, Representation
+from frccad.parts import fasteners as f
+from frccad.parts.fasteners import (
+    BlindRivet,
+    HeatSetInsert,
+    Nut,
+    RetainingRing,
+    RivetNut,
+    Screw,
+    ShoulderScrew,
+    UnlistedLengthError,
+    Washer,
+    row_value,
+    thread,
+)
+from frccad.parts.spacers import CrushBlock, Spacer, Standoff, TurnedSpacer, spacer
+from frccad.parts.stock import HexShaft, RectTube
+from frccad.units import inch
+from frccad.values import MissingDataError
+
+
+def test_10_32_has_the_drill_sizes_on_every_shop_chart() -> None:
+    t = thread("10-32")
+    assert t.major == pytest.approx(inch(0.190))
+    assert t.pitch == pytest.approx(25.4 / 32)
+    assert t.hole("close").diameter == pytest.approx(inch(0.196))  # #9, the team default
+    assert t.hole("free").diameter == pytest.approx(inch(0.201))  # #7
+    assert t.hole("tapped").diameter == pytest.approx(inch(0.159), abs=0.01)  # #21
+    assert t.hole("tapped").thread == "10-32"
+    assert t.hole("close").for_fastener == "10-32"
+    assert t.stress_area == pytest.approx(0.0200 * 25.4**2, rel=0.01)  # ASME B1.1
+
+
+@pytest.mark.parametrize("name", ["#10-32", "10-32 UNF", " 10-32 "])
+def test_people_write_threads_in_many_ways(name) -> None:
+    assert thread(name).name == "10-32"
+
+
+def test_metric_pitch_must_be_the_listed_one() -> None:
+    assert thread("M5x0.8").name == "M5"
+    with pytest.raises(MissingDataError, match="coarse pitch"):
+        thread("M5x0.5")
+
+
+def test_10_24_is_worked_out_from_its_name() -> None:
+    """The thread of a standard 1/4 in shoulder screw. Unbrako prints a stress area of 0.0175 in2."""
+    t = thread("10-24")
+    assert t.major == pytest.approx(inch(0.190))
+    assert t.stress_area == pytest.approx(0.0175 * 25.4**2, rel=0.01)
+    assert t.hole("close").diameter == pytest.approx(inch(0.196))
+    with pytest.raises(MissingDataError, match="tapped hole size"):
+        t.hole("tapped")
+
+
+def test_unknown_thread_says_how_to_write_one() -> None:
+    with pytest.raises(MissingDataError, match="write it like"):
+        thread("ten thirty-two")
+
+
+def test_socket_head_screw_matches_asme_b18_3() -> None:
+    s = Screw(length=inch(0.75))
+    assert s.head_diameter == pytest.approx(inch(0.312))
+    assert s.head_height == pytest.approx(inch(0.190))
+    assert s.key_size == pytest.approx(inch(5 / 32), abs=0.02)
+    low, high = s.bounds()
+    assert low[2] == pytest.approx(-s.head_height)
+    assert high[2] == pytest.approx(inch(0.75))
+    assert s.description == "10-32 x 3/4 in socket head screw"
+
+
+def test_length_of_a_flat_head_includes_the_head() -> None:
+    s = Screw(length=inch(0.75), head="flat")
+    low, high = s.bounds()
+    assert (low[2], high[2]) == pytest.approx((0.0, inch(0.75)))
+
+
+def test_only_listed_lengths_can_be_made() -> None:
+    with pytest.raises(UnlistedLengthError, match=r"not listed at 1\.100 in.*1, 1-1/4"):
+        Screw(length=inch(1.1))
+    with pytest.raises(UnlistedLengthError):
+        Screw(length=inch(1.25), head="button")  # 10-32 button heads stop at 1 in
+
+
+def test_a_length_in_mm_and_in_inches_is_one_part() -> None:
+    assert Screw(length=19.05).key == Screw(length=19.0500001).key == Screw(length=inch(0.75)).key
+
+
+def test_long_screws_are_not_threaded_to_the_head() -> None:
+    assert Screw(length=inch(0.5)).thread_start == 0
+    assert Screw(length=inch(2)).thread_start == pytest.approx(inch(2 - 0.875))  # Unbrako LT
+
+
+def test_instructions_do_not_change_what_is_ordered() -> None:
+    assert Screw(length=inch(1), threadlocker=True, reason="x").key == Screw(length=inch(1)).key
+
+
+def test_missing_screw_families_are_named() -> None:
+    with pytest.raises(MissingDataError, match="stainless button"):
+        Screw(length=inch(1), head="button", material="stainless")
+    with pytest.raises(MissingDataError, match="10-32 only"):
+        Screw(length=inch(0.5), head="shaft_end", thread="1/4-20")
+    assert not Screw(length=inch(1), material="stainless").length_is_listed
+
+
+def test_shoulder_screw_has_its_own_thread() -> None:
+    s = ShoulderScrew(shoulder="1/4", length=inch(0.5))
+    assert s.thread == "10-24"
+    assert s.shank_diameter == pytest.approx(inch(0.248), abs=0.05)
+    assert s.tip > s.length == s.thread_start
+    with pytest.raises(UnlistedLengthError):
+        ShoulderScrew(length=inch(0.55))
+    with pytest.raises(MissingDataError):
+        _ = ShoulderScrew(length=inch(0.375), maker="wcp").head_diameter
+
+
+def test_nuts_and_washers() -> None:
+    nut = Nut()
+    assert nut.across_flats == pytest.approx(inch(0.375), abs=0.05)
+    assert Nut(style="plain").height < nut.height
+    assert nut.bounds()[0][2] == pytest.approx(0)
+    assert Nut(style="flange").widest > nut.across_flats
+    wide, narrow = Washer(style="large"), Washer(style="small")
+    assert wide.outer_diameter == pytest.approx(inch(0.625))
+    assert narrow.outer_diameter == pytest.approx(inch(0.375))
+    with pytest.raises(MissingDataError, match="only #10"):
+        Washer(thread="M5", style="large")
+    with pytest.raises(MissingDataError, match="flange nut in metric"):
+        Nut(thread="M5", style="flange")
+
+
+def test_mass_uses_steel_from_the_catalog_or_stays_unknown() -> None:
+    """Unbrako prints 9.20 lb for 1000 screws of 10-32 x 1 in."""
+    mass = Screw(length=inch(1)).mass()
+    if density(f.STEEL).value is None:
+        assert mass.value is None
+        assert "density" in mass.note
+    else:
+        assert mass.value == pytest.approx(9.20 * 0.45359237 / 1000, rel=0.20)
+
+
+def test_a_rivet_says_what_is_only_drawn() -> None:
+    r = BlindRivet(part_number="M50347", stack=5.0)
+    assert r.diameter == pytest.approx(inch(3 / 16))
+    assert r.grip == pytest.approx((inch(0.126), inch(0.250)))
+    assert r.representation(LOD.MECHANICAL) is Representation.INCOMPLETE
+    assert r.bounds()[1][2] > 5.0  # the formed end stands out behind the stack
+    with pytest.raises(ValueError, match="choose_rivet"):
+        BlindRivet(stack=5.0)
+
+
+def test_rivet_nut_and_insert_carry_their_own_hole() -> None:
+    n = RivetNut(part_number="94020A335", stack=inch(0.125))
+    assert n.thread == "10-32"
+    assert n.hole.diameter > thread("10-32").major
+    i = HeatSetInsert(thread="10-32", length=inch(0.25))
+    assert i.hole.depth == pytest.approx(inch(0.25) + 2 * 25.4 / 32)  # Spirol: two pitches deeper
+    assert i.boss_diameter > i.outside_diameter
+    with pytest.raises(UnlistedLengthError):
+        HeatSetInsert(length=5.0)
+
+
+def test_retaining_ring_makes_its_own_groove() -> None:
+    ring = RetainingRing(shaft_diameter=inch(0.5))
+    groove = ring.groove(at=10)
+    assert groove.at == 10
+    assert ring.thickness < groove.width < 2 * ring.thickness
+    assert groove.diameter < inch(0.5) < ring.clearance_diameter < ring.fitting_diameter
+    shaft = HexShaft(length=50, grooves=(groove,))
+    assert shaft.shape().is_valid
+    with pytest.raises(MissingDataError, match="listed"):
+        RetainingRing(shaft_diameter=11.1)
+
+
+def test_spacer_is_stocked_or_turned() -> None:
+    stocked, turned = spacer(inch(0.75)), spacer(inch(0.83))
+    assert isinstance(stocked, Spacer)
+    assert isinstance(turned, TurnedSpacer)
+    assert stocked.inside_diameter == pytest.approx(inch(0.196))
+    assert turned.shape().volume == pytest.approx(
+        math.pi / 4 * (0.375**2 - 0.196**2) * 0.83 * 25.4**3, rel=1e-3
+    )
+    quarter = spacer(inch(0.75), "1/4-20")
+    assert isinstance(quarter, TurnedSpacer)
+    assert quarter.outside_diameter - quarter.bore > 2 * inch(0.08)
+    with pytest.raises(UnlistedLengthError, match="have one turned"):
+        Spacer(length=20.0)
+    with pytest.raises(ValueError, match="filament"):
+        TurnedSpacer(length=5, bore=5, printed=True)
+
+
+def test_standoff_ends_are_threaded_and_do_not_meet() -> None:
+    s = Standoff(length=inch(1.5))
+    for end in ("start", "end"):
+        hole = s.interface(end).spec.hole
+        assert hole.thread == "10-32"
+        assert hole.depth <= s.length / 2
+    with pytest.raises(UnlistedLengthError):
+        Standoff(length=inch(1.6))
+
+
+def test_crush_block_slides_into_the_tube() -> None:
+    tube = RectTube(length=300)
+    block = CrushBlock.inside(tube, length=20)
+    assert 0.1 < inch(0.75) - block.width < 1.0
+    assert 0.1 < inch(1.75) - block.height < 1.0
+    assert block.origin.value == "printed"
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [({"a_in": 1}, 25.4), ({"a_mm": 3}, 3), ({"a": {"value": 2, "unit": "in"}}, 50.8), ({"a_kn": 2}, 2000)],
+)
+def test_rows_are_read_in_any_unit(row, expected) -> None:
+    assert row_value(row, "test", "b", "a") == pytest.approx(expected)
+    with pytest.raises(MissingDataError, match="test: c"):
+        row_value(row, "test", "c")
