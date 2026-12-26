@@ -29,7 +29,16 @@ from frccad.fab.sheets import (
     look,
     spread,
 )
-from frccad.fab.shop import Datum, HoleRow, datum, hole_table, is_shaped, stamp, tag_words
+from frccad.fab.shop import (
+    Datum,
+    HoleRow,
+    datum,
+    hole_table,
+    is_drilled_on_lathe,
+    is_shaped,
+    stamp,
+    tag_words,
+)
 from frccad.parts.curved_sheet import FlatSheet
 from frccad.parts.rollers import SiliconeSleeve
 from frccad.parts.spacers import TurnedSpacer
@@ -331,11 +340,13 @@ def stock_lines(part: MadePart) -> list[tuple[str, str]]:
             out.append(("Keep it flat", part.how_it_curves))
         if isinstance(part, Plate) and part.corner_radius:
             out.append(("Corners", f"rounded to a radius of {both(part.corner_radius)}"))
-    elif isinstance(part, TurnedSpacer):
-        out.append(("Stock", f"round bar, {to_inch(part.outside_diameter):g} in or larger, {part.material}"))
-        out.append(("Outside", f"{both(part.outside_diameter)} diameter"))
+    elif form == "round bar":
+        d = float(s["diameter"])
+        out.append(("Stock", f"round bar, {to_inch(d):g} in or larger, {part.material}"))
+        out.append(("Outside", f"{both(d)} diameter"))
         out.append(("Length", both(length)))
-        out.append(("Hole", f"{drill_for(part.bore)}, right through"))
+        if isinstance(part, TurnedSpacer):
+            out.append(("Hole", f"{drill_for(part.bore)}, right through"))
     elif isinstance(part, SiliconeSleeve):
         out.append(("Stock", f"silicone tube, {to_inch(part.free_inside):g} in inside diameter"))
         out.append(("Cut length", both(length)))
@@ -348,9 +359,8 @@ def stock_lines(part: MadePart) -> list[tuple[str, str]]:
         out.append(("Stock", f"{size}{form}, {part.material}"))
         out.append(("Cut length", both(length)))
     if isinstance(part, RectTube):
-        for end, cut in (("start", part.start_cut), ("end", part.end_cut)):
-            if cut and cut.angle:
-                out.append((f"{end.capitalize()} cut", miter_words(part, cut.angle, cut.face)))
+        ends = (("Start cut", part.start_cut), ("End cut", part.end_cut))
+        out += [(name, miter_words(part, cut.angle, cut.face)) for name, cut in ends if cut and cut.angle]
     if isinstance(part, HexShaft):
         out += _lathe_lines(part)
     return out
@@ -387,8 +397,9 @@ def _lathe_lines(part: HexShaft) -> list[tuple[str, str]]:
 def tolerance_lines(part: MadePart, team: TeamProfile, rows: Sequence[HoleRow]) -> list[tuple[str, str]]:
     """What the shop can hold, what the screws need, and which of those numbers is still a guess."""
     a = team.accuracy
-    keys = [Accuracy.LATHE if isinstance(part, TurnedSpacer) else Accuracy.SAW]
-    keys += [Accuracy.GUIDE, Accuracy.HAND] if rows else []
+    keys = [Accuracy.LATHE if part.stock().get("form") == "round bar" else Accuracy.SAW]
+    drilled = [r for r in rows if not is_drilled_on_lathe(part, r.hole)]
+    keys += [Accuracy.GUIDE, Accuracy.HAND] if drilled else []
     if isinstance(part, HexShaft):
         keys.append(Accuracy.LATHE)
     words = {
@@ -429,7 +440,7 @@ def hole_cells(rows: Sequence[HoleRow], end: str) -> tuple[list[str], list[list[
     heads = ["Hole", "Face", f"From {end}", "From side", "Do this", "For"]
     body = []
     for r in rows:
-        middle = r.edge == "centreline"
+        middle = r.edge in {"centreline", "middle"}
         edge = f"{both(r.from_edge)}, {r.edge}"
         body.append([
             r.tag, r.face, both(r.from_end), "on the centre" if middle and abs(r.from_edge) < 1e-3 else edge,

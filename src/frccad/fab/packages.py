@@ -57,6 +57,7 @@ from frccad.fab.shop import (
     as_drilled,
     datum,
     hole_table,
+    is_drilled_on_lathe,
     is_drilled_with_guide,
     stamp,
 )
@@ -328,7 +329,8 @@ class _Writer:
     def _make_tools(self) -> None:
         """Guides that pass their own checks. A guide with an error never leaves this function."""
         drills, saws = [], []
-        if any(is_drilled_with_guide(h) for h in self.part.holes):
+        holes = [h for h in self.part.holes if not is_drilled_on_lathe(self.part, h)]
+        if any(is_drilled_with_guide(h) for h in holes):
             drills = self._drill_guides()
         if isinstance(self.part, RectTube):
             for end, cut in (("start", self.part.start_cut), ("end", self.part.end_cut)):
@@ -537,9 +539,8 @@ class _JobCard:
         """What it is made of, beside what it looks like."""
         j, wide, tall = self.job, 92.0, 62.0
         rows = [("Make", str(j.quantity)), *stock_lines(j.part)]
-        rows.append((
-            "Time", f"about {self.plan.minutes} min each. A rough estimate, not measured. Printing is extra.",
-        ))  # fmt: skip
+        extra = " Printing is extra." if self.plan.printed else ""
+        rows.append(("Time", f"about {self.plan.minutes} min each. A rough estimate, not measured.{extra}"))
         at = y - 5
         for head, words in rows:
             s.text(MARGIN, at, head, size=9, color=GREY)

@@ -12,7 +12,8 @@ measure, never from the piece before it, so errors do not add up. A plate that t
 a map that shows where each page goes.
 
 A plate that is not a plain rectangle gets a template of its whole outline, to cut it by. Paper does not lie
-flat on round stock, so round tube has no template.
+flat on round stock, so round tube has no template. The end of a round bar is flat, so holes beside its middle
+get one, to cut out along its circle.
 """
 
 from __future__ import annotations
@@ -26,7 +27,17 @@ from frccad.checks.manufacturing import Circle, Line, drill_for, face_outline
 from frccad.core.features import MadePart
 from frccad.fab.planning import shots
 from frccad.fab.sheets import GREY, MARGIN, Point, Sheet, inches, text_width
-from frccad.fab.shop import Datum, FabError, datum, hole_table, is_drilled_with_guide, is_shaped, stamp
+from frccad.fab.shop import (
+    Datum,
+    FabError,
+    datum,
+    face_limits,
+    hole_table,
+    is_drilled_on_lathe,
+    is_drilled_with_guide,
+    is_shaped,
+    stamp,
+)
 from frccad.units import inch, to_inch
 
 BAR = inch(6)
@@ -35,7 +46,7 @@ ACCEPT_IN = 0.015  # over 6 in: a quarter of one percent, or a third of a hand l
 TILE = (inch(9), inch(5.5))
 ToPage = Callable[[float, float], Point]
 GUTTER = 13.0  # mm between two strips on one page, for the labels
-ROUND = {"round tube", "round bar", "silicone tube"}
+ROUND = {"round tube", "silicone tube"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +72,8 @@ class Piece:
 def has_template(part: MadePart) -> bool:
     """Whether there is anything to print: holes in a flat face, or the shape of a plate."""
     form = str(part.stock().get("form", ""))
-    return form not in ROUND and (bool(part.holes) or is_shaped(part))
+    holes = [h for h in part.holes if not is_drilled_on_lathe(part, h)]
+    return form not in ROUND and (bool(holes) or is_shaped(part))
 
 
 def paper_template(
@@ -125,22 +137,28 @@ def pieces(part: MadePart, face: str, marks: Sequence[Mark]) -> list[Piece]:
 
     Only pieces with a hole in them are used, and for a shaped plate those that its outline passes too.
     """
-    lines = [e for e in face_outline(part, face) if isinstance(e, Line)]
-    xs, ys = zip(*(p for e in lines for p in (e.a, e.b)), strict=True)
-    if part.stock().get("form") != "sheet":  # a flat stops at a turned end, and the part goes on
+    xs, ys = face_limits(part, face)
+    form = part.stock().get("form")
+    if form not in {"sheet", "round bar"}:  # a flat stops at a turned end, and the part goes on
         xs = (0.0, float(part.stock()["length"]))
     d = datum(part, face)
-    across = _cuts(min(xs), max(xs), TILE[0], [(m.x, m.diameter / 2) for m in marks], d.way)
-    up = _cuts(min(ys), max(ys), TILE[1], [(m.y, m.diameter / 2) for m in marks], d.side)
+    across = _cuts(*xs, TILE[0], [(m.x, m.diameter / 2) for m in marks], d.way)
+    up = _cuts(*ys, TILE[1], [(m.y, m.diameter / 2) for m in marks], d.side)
     spots = [(m.x, m.y) for m in marks]
     if is_shaped(part) and face == "top":
-        for e in lines:
-            n = int(math.dist(e.a, e.b) / 3) + 2
-            spots += [
-                (e.a[0] + (e.b[0] - e.a[0]) * i / n, e.a[1] + (e.b[1] - e.a[1]) * i / n) for i in range(n + 1)
-            ]
+        spots += [p for e in face_outline(part, face) for p in _points_along(e)]
     out = [Piece(face, x, y) for y in up for x in across]
     return [p for p in out if any(p.x[0] <= x <= p.x[1] and p.y[0] <= y <= p.y[1] for x, y in spots)]
+
+
+def _points_along(e: Line | Circle) -> list[Point]:
+    """Points on an edge of the outline, a few mm apart. A hole is not part of the outline."""
+    if isinstance(e, Line):
+        n = int(math.dist(e.a, e.b) / 3) + 2
+        (ax, ay), (bx, by) = e.a, e.b
+        return [(ax + (bx - ax) * i / n, ay + (by - ay) * i / n) for i in range(n + 1)]
+    turns = [math.radians(i) for i in range(360)] if e.rim else []
+    return [(e.center[0] + e.radius * math.cos(t), e.center[1] + e.radius * math.sin(t)) for t in turns]
 
 
 def _cuts(
@@ -203,8 +221,7 @@ def _map(
         f"Place every page from {d.end.upper()} and {d.edge.upper()} with a tape measure, never from the "
         "page beside it.", size=9,
     )  # fmt: skip
-    lines = [e for e in face_outline(part, face) if isinstance(e, Line)]
-    xs, ys = zip(*(p for e in lines for p in (e.a, e.b)), strict=True)
+    xs, ys = face_limits(part, face)
     room = (sheet.right - MARGIN - 30, sheet.top - MARGIN - 34)
     scale = min(room[0] / (max(xs) - min(xs)), room[1] / (max(ys) - min(ys)))
     left, low = MARGIN + 15, MARGIN + 10
@@ -218,8 +235,11 @@ def _map(
                 (x0, y0), (x1, y1) = to_page(piece.x[0], piece.y[0]), to_page(piece.x[1], piece.y[1])
                 sheet.box(x0, y0, x1 - x0, y1 - y0, width=0.15, color=GREY)
                 sheet.text((x0 + x1) / 2, (y0 + y1) / 2 - 3, str(number), size=24, align="center", color=GREY)
-    for e in lines:
-        sheet.line([to_page(*e.a), to_page(*e.b)], width=0.35)
+    for e in face_outline(part, face):
+        if isinstance(e, Line):
+            sheet.line([to_page(*e.a), to_page(*e.b)], width=0.35)
+        elif e.rim:
+            sheet.circle(*to_page(*e.center), scale * e.radius, width=0.35)
     for m in marks:
         x, y = to_page(m.x, m.y)
         sheet.circle(x, y, max(scale * m.diameter / 2, 0.6), width=0.15)
@@ -299,10 +319,15 @@ def _piece(
     for e in face_outline(part, piece.face):
         if isinstance(e, Line):
             sheet.line([to_page(*e.a), to_page(*e.b)], width=0.18)
-        elif not _is_mark(e, marks):
+        elif e.rim or not _is_mark(e, marks):
             sheet.circle(*to_page(*e.center), e.radius, width=0.12)
     sheet.pdf.restoreState()
-    _edges(sheet, part, piece, to_page)
+    end = part.stock().get("form") == "round bar"
+    if end:
+        words = "Cut along the circle, and line it up with the rim of the bar."
+        sheet.text(at[0] + x1 - x0 + 4, at[1] + (y1 - y0) / 2, words, size=8, bold=True)
+    else:
+        _edges(sheet, part, piece, to_page)
     inside = [m for m in marks if x0 <= m.x <= x1 and y0 <= m.y <= y1]
     for m in inside:
         x, y = to_page(m.x, m.y)
@@ -316,7 +341,7 @@ def _piece(
         (a, c), (b, e) = d.measure(x0, y0), d.measure(x1, y1)
         where += f", {inches(min(a, b))} to {inches(max(a, b))} in from the {d.end}"
         where += f", {inches(min(c, e))} to {inches(max(c, e))} in from the {d.edge}"
-    elif (x0, x1) != (0.0, float(part.stock()["length"])):
+    elif not end and (x0, x1) != (0.0, float(part.stock()["length"])):
         where += f", from {inches(x0)} to {inches(x1)} in"
     # The name of a datum edge along the top goes between the piece and its heading.
     y = at[1] + y1 - y0 + (6.2 if d.side < 0 and part.stock().get("form") == "sheet" else 2.2)

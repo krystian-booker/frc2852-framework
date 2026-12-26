@@ -7,6 +7,7 @@ import json
 import math
 import re
 import zlib
+from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -32,8 +33,10 @@ from frccad.fab import packages as packages_module
 from frccad.fab.guides import PlateGuide
 from frccad.fab.packages import PackagesError, next_letter, on_short_stock
 from frccad.fab.sheets import Sheet, spread, wrap
-from frccad.fab.shop import bushing_choices
+from frccad.fab.shop import bushing_choices, datum, is_shaped
 from frccad.fab.steps import plan_work
+from frccad.fab.templates import pieces
+from frccad.parts.elevator import StopPuck
 from frccad.parts.rollers import RollerTube, SiliconeSleeve, find_tubes
 from frccad.parts.spacers import CrushBlock, TurnedSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd, TurnedEnd, cut_ends
@@ -74,6 +77,20 @@ def segments(page: str) -> list[tuple[float, float, float, float]]:
 def words(path: Path) -> str:
     joined = " ".join(re.findall(r"\((.*?)(?<!\\)\) Tj", " ".join(pages(path))))
     return joined.replace("\\(", "(").replace("\\)", ")")
+
+
+@dataclass(eq=False, kw_only=True)
+class RoundPlate(StopPuck):
+    """A disc cut from sheet."""
+
+    def faces(self) -> dict[str, Frame]:
+        return {"top": Frame.at(z=self.length), "bottom": Frame.looking((0, 0, 0), "-Z")}
+
+    def stock(self) -> dict[str, str | float]:
+        return {
+            "form": "sheet", "material": self.material, "thickness": self.length,
+            "length": self.diameter, "width": self.diameter,
+        }  # fmt: skip
 
 
 def small_tube(**extra: Any) -> RectTube:
@@ -660,6 +677,54 @@ def test_pin_hole_in_a_turned_end_is_drilled_with_a_guide(tmp_path: Path) -> Non
     package = make(s, tmp_path)
     assert "SH-flat0-start.stl" in package.files
     assert not [n for n in package.notes if "guide" in n]
+
+
+def test_the_middle_of_a_round_bar_is_drilled_on_the_lathe(tmp_path: Path) -> None:
+    """The puck of a hard stop: 1 in round, 3/8 in long, with a 10-32 thread through its middle."""
+    puck = StopPuck(part_id="P-1")
+    puck.drill("start", 0, 0, Hole(inch(0.159), thread="10-32"))
+    package = part_package(puck, tmp_path, pictures=False)
+    assert set(package.files) == {"P-1.pdf", "P-1-drawing.pdf"}
+    text = words(package.index)
+    assert "round bar, 1 in or larger" in text
+    assert "a little longer than 0.375 in" in text
+    assert "Center drill, then drill #21 (0.159 in) for A1, through" in text
+    assert "Tap A1 10-32" in text
+    assert "No guide covers" not in text
+    assert "drill press or" not in text.partition("Safety")[0]
+    assert "In the middle of the start face" in text
+    assert not any("No drill guide" in n for n in package.notes)
+
+
+def test_holes_beside_the_middle_of_a_round_bar_get_a_template(tmp_path: Path) -> None:
+    """Its face has no straight edge, so the paper is cut out along the circle."""
+    flange = StopPuck(part_id="P-2", diameter=inch(3))
+    flange.drill("end", inch(1), 0, NINE)
+    flange.drill("end", -inch(1), 0, NINE)
+    package = part_package(flange, tmp_path, pictures=False)
+    assert "P-2-template.pdf" in package.files
+    text = words(package.folder / "P-2-template.pdf")
+    assert "Cut along the circle" in text
+    assert "START" not in text
+    (page,) = pages(package.folder / "P-2-template.pdf")
+    cross = 0.196 + 2 * 2.0 / 25.4
+    level = [(a, c) for a, b, c, d in segments(page) if abs(b - d) < 1e-6 and abs(abs(a - c) - cross) < 1e-3]
+    first, second = sorted((a + c) / 2 for a, c in level)
+    assert second - first == pytest.approx(2.0, abs=2e-3)
+    card = words(package.index)
+    assert "Print the paper template" in card
+    assert "1.000 in (25.40 mm) from middle" in card
+
+
+def test_a_round_plate_is_drawn_whole_on_its_template(tmp_path: Path) -> None:
+    disc = RoundPlate(part_id="P-3", length=6, diameter=inch(8))
+    disc.drill("top", inch(3), 0, NINE)
+    assert is_shaped(disc)
+    d = datum(disc, "top")
+    assert (d.x0, d.y0, d.firm) == pytest.approx((-inch(4), -inch(4), False))
+    assert pieces(disc, "top", [])[0].x == pytest.approx((-inch(4), inch(4)))
+    text = words(paper_template(disc, tmp_path / "t.pdf"))
+    assert "TOP FACE" in text
 
 
 def test_bought_and_printed_parts_have_no_package(tmp_path: Path) -> None:

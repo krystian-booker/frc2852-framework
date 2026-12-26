@@ -19,7 +19,7 @@ from frccad.fab.fixtures import MiterGuide
 from frccad.fab.guides import DrillGuide, PlateGuide, Setup, Station, TubeGuide
 from frccad.fab.planning import drilled_by, not_drilled
 from frccad.fab.sheets import both, inches
-from frccad.fab.shop import HoleRow, datum, hole_table, is_drilled_with_guide, is_shaped
+from frccad.fab.shop import HoleRow, datum, hole_table, is_drilled_on_lathe, is_drilled_with_guide, is_shaped
 from frccad.fab.templates import has_template
 from frccad.parts.curved_sheet import FlatSheet
 from frccad.parts.rollers import SiliconeSleeve
@@ -60,8 +60,10 @@ def plan_work(
     rows = hole_table(part)
     drilling = [(n, g) for n, g in guides if isinstance(g, DrillGuide)]
     miters = [(n, g) for n, g in guides if isinstance(g, MiterGuide)]
-    loose = not_drilled(part, {d for _, g in drilling for s in g.setups for d in drilled_by(part, g, s)})
-    steps = [*_cut(part), *_mark(part, rows), *_lathe(part)]
+    turned = {r.tag for r in rows if is_drilled_on_lathe(part, r.hole)}
+    done = {d for _, g in drilling for s in g.setups for d in drilled_by(part, g, s)}
+    loose = [(tag, face) for tag, face in not_drilled(part, done) if tag not in turned]
+    steps = [*_cut(part), *_mark(part, rows), *_lathe(part, [r for r in rows if r.tag in turned])]
     if rows and family(part.material) == "polycarbonate":
         steps.append(_speeds())
     steps += [_guided(part, rows, *use) for use in _in_order(drilling)]
@@ -447,17 +449,19 @@ def _miters(part: MadePart, miters: Sequence[tuple[str, MiterGuide]]) -> list[St
     return out
 
 
-def _lathe(part: MadePart) -> list[Step]:
-    if isinstance(part, TurnedSpacer):
+def _lathe(part: MadePart, middle: Sequence[HoleRow]) -> list[Step]:
+    """``middle`` are the holes in the middle of the ends of a round bar."""
+    if _form(part) == "round bar":
+        size = {head: words.removesuffix(" diameter") for head, words in stock_lines(part)}
+        drills = [size["Hole"]] if "Hole" in size else []
+        drills += [f"{r.drill} for {r.tag}, {r.how_deep}" for r in middle]
+        words = f"Face one end square. Turn the bar to {size['Outside']} in diameter, if it is not that size "
+        words += "already."
+        if drills:
+            words += f" Center drill, then drill {'; '.join(drills)}."
         return [
-            Step(
-                "Lathe: outside and hole",
-                f"Face one end square. Turn the bar to {both(part.outside_diameter)} in diameter, if it is "
-                f"not that size already. Center drill, then drill {drill_for(part.bore)} right through.",
-            ),
-            Step(
-                "Lathe: length", f"Turn it round and face the other end, to a length of {both(part.length)}."
-            ),
+            Step("Lathe: outside and hole" if drills else "Lathe: outside", words),
+            Step("Lathe: length", f"Turn it round and face the other end, to a length of {size['Length']}."),
         ]
     if not isinstance(part, HexShaft):
         return []
@@ -501,7 +505,8 @@ def _tools(part: MadePart, rows: Sequence[HoleRow], guides: bool, loose: bool) -
         "round bar": "bandsaw or hacksaw",
     }
     out.append(saws.get(form, "chop saw with a stop block"))
-    if rows:
+    drilled = [r for r in rows if not is_drilled_on_lathe(part, r.hole)]
+    if drilled:
         out.append("drill press or hand drill" if form == "rectangular tube" else "drill press")
         out.append("two clamps")
     if guides:
@@ -524,7 +529,7 @@ def _drills(
     out = {f"{drill_for(t.diameter)}, tap drill for {t.thread}": t.diameter for t in end_taps}
     if isinstance(part, TurnedSpacer):
         out[str(drill_for(part.bore))] = part.bore
-    if out:
+    if out or any(is_drilled_on_lathe(part, r.hole) for r in rows):
         out["center drill"] = 0.0
     for r in rows:
         size = r.hole.hole.diameter
@@ -554,12 +559,12 @@ def _sizes(part: MadePart, team: TeamProfile) -> list[tuple[str, str]]:
     s = part.stock()
     if isinstance(part, SiliconeSleeve):
         return [("Length on the roller", both(part.length))]
-    if isinstance(part, TurnedSpacer):
-        return [
-            ("Overall length", f"{both(part.length)}, within {both(lathe)}"),
-            ("Outside diameter", both(part.outside_diameter)),
-            ("Hole", both(part.bore)),
+    if s.get("form") == "round bar":
+        out = [
+            ("Overall length", f"{both(float(s['length']))}, within {both(lathe)}"),
+            ("Outside diameter", both(float(s["diameter"]))),
         ]
+        return [*out, ("Hole", both(part.bore))] if isinstance(part, TurnedSpacer) else out
     out = [("Overall length", f"{both(float(s['length']))}, within {both(saw)}")]
     if s.get("form") == "sheet":
         out.append(("Width", f"{both(float(s['width']))}, within {both(saw)}"))
@@ -574,13 +579,17 @@ def _sizes(part: MadePart, team: TeamProfile) -> list[tuple[str, str]]:
 
 def _checks(part: MadePart, rows: Sequence[HoleRow], team: TeamProfile) -> list[tuple[str, str]]:
     out = _sizes(part, team)
-    if rows:
+    middle = [r for r in rows if is_drilled_on_lathe(part, r.hole)]
+    out += [(f"Hole {r.tag}", f"In the middle of the {r.face} face, {r.how_deep}") for r in middle]
+    if len(middle) < len(rows):
         out.append(("Faces and ends", "The hole pattern matches the drawing and is not mirrored"))
     # One hole per face and size, at the far end, shows every kind of mistake without measuring them all.
     shown: dict[tuple[str, float], HoleRow] = {}
     for r in rows:
         key = (r.face, round(r.hole.hole.diameter, 2))
-        if key not in shown or r.from_end > shown[key].from_end:
+        if r in middle:
+            continue
+        if key not in shown or r.from_end + r.from_edge > shown[key].from_end + shown[key].from_edge:
             shown[key] = r
     for r in shown.values():
         place = f"{both(r.from_end)} from {datum(part, r.face).end}"
@@ -629,7 +638,7 @@ def _minutes(part: MadePart, rows: Sequence[HoleRow], guides: Sequence[tuple[str
     if isinstance(part, HexShaft):
         features = (part.start_turn, part.end_turn, part.start_tap, part.end_tap, *part.grooves)
         total += PER_LATHE_FEATURE * sum(f is not None for f in features)
-    if isinstance(part, TurnedSpacer):
+    if _form(part) == "round bar":
         total += PER_LATHE_FEATURE * 2
     return int(-(-total // 5) * 5)
 

@@ -9,6 +9,7 @@ here, so hole "A3" is the same hole on every sheet and on the printed guide::
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -104,7 +105,8 @@ def datum(part: MadePart, face: str) -> Datum:
 
     Tubes use the start end, and the ``right`` or ``bottom`` face beside the drilled one. The same corner
     of the tube serves all four faces, so holes drilled from opposite sides still meet. Plates use the left
-    and lower edges of the ``top`` face, or the other pair when the finished plate has no such edge.
+    and lower edges of the ``top`` face, or the other pair when the finished plate has no such edge. The end
+    of a round bar is measured from its middle.
     """
     faces = part.faces()
     if face not in faces:
@@ -121,6 +123,8 @@ def datum(part: MadePart, face: str) -> Datum:
         names = ("left edge" if way > 0 else "right edge", "lower edge" if side > 0 else "upper edge")
         seen = 1 if face == "top" else -1  # Y reads mirrored on the bottom
         return Datum(*names, x, seen * y, seen * side, way, firm)
+    if form == "round bar" and face in {"start", "end"}:
+        return Datum("middle", "middle", 0.0, 0.0, 1)
     return Datum("start", "centreline", 0.0, 0.0, 1)
 
 
@@ -131,7 +135,7 @@ def _plate_corner(part: MadePart) -> tuple[tuple[float, int], tuple[float, int],
     straight edges. False at the end means that no pair is good enough.
     """
     lines = [e for e in face_outline(part, "top") if not isinstance(e, Circle)]
-    xs, ys = zip(*outline_corners(part, "top"), strict=True)
+    xs, ys = face_limits(part, "top")
     pairs = []
     for x, way in ((min(xs), 1), (max(xs), -1)):
         for y, side in ((min(ys), 1), (max(ys), -1)):
@@ -148,7 +152,10 @@ def is_shaped(part: MadePart) -> bool:
     """Whether a plate is more than a rectangle, so that its outline must be cut from a drawing."""
     if part.stock().get("form") != "sheet":
         return False
-    ends = [(e.a, e.b) for e in face_outline(part, "top") if not isinstance(e, Circle)]
+    outline = face_outline(part, "top")
+    if any(isinstance(e, Circle) and e.rim for e in outline):
+        return True
+    ends = [(e.a, e.b) for e in outline if not isinstance(e, Circle)]
     limits = [(f(p[k] for e in ends for p in e), k) for k in (0, 1) for f in (min, max)]
     return not all(any(abs(a[k] - v) < 0.01 and abs(b[k] - v) < 0.01 for v, k in limits) for a, b in ends)
 
@@ -161,8 +168,8 @@ def as_drilled(part: MadePart) -> MadePart:
     if isinstance(part, RectTube) and (part.start_cut or part.end_cut):
         return replace(part, start_cut=None, end_cut=None)
     if isinstance(part, Plate) and is_shaped(part):
-        xs, ys = zip(*outline_corners(part, "top"), strict=True)
-        low, high = (min(xs), min(ys)), (max(xs), max(ys))
+        xs, ys = face_limits(part, "top")
+        low, high = (xs[0], ys[0]), (xs[1], ys[1])
         blank = (low, (high[0], low[1]), high, (low[0], high[1]))
         return replace(part, size=None, outline=blank, corner_radius=0.0, cutouts=())
     return part
@@ -182,6 +189,16 @@ def tag_words(tags: Sequence[str], to: str = " to ") -> str:
 def outline_corners(part: MadePart, face: str) -> list[tuple[float, float]]:
     """The end points of every straight edge of a face."""
     return [p for e in face_outline(part, face) if not isinstance(e, Circle) for p in (e.a, e.b)]
+
+
+def face_limits(part: MadePart, face: str) -> tuple[tuple[float, float], tuple[float, float]]:
+    """The least and the greatest X, and the same for Y, of a face with straight or round edges."""
+    ends = outline_corners(part, face)
+    for e in face_outline(part, face):
+        if isinstance(e, Circle) and e.rim:
+            ends += [(e.center[0] + s * e.radius, e.center[1] + s * e.radius) for s in (-1, 1)]
+    xs, ys = zip(*ends, strict=True)
+    return (min(xs), max(xs)), (min(ys), max(ys))
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,6 +379,12 @@ def pilot_choices(hole: DrilledHole) -> list[DrillBushing]:
     sizes = sorted({inch(r["bore_in"]) for r in component(BUSHINGS).record.options}, reverse=True)
     limit = 0.8 * hole.hole.diameter
     return [b for size in sizes if size <= limit for b in bushing_choices(size)]
+
+
+def is_drilled_on_lathe(part: MadePart, hole: DrilledHole) -> bool:
+    """Whether a hole is in the middle of the end of a round bar, where the lathe drills it."""
+    end = part.stock().get("form") == "round bar" and hole.face in {"start", "end"}
+    return end and math.hypot(hole.x, hole.y) < 0.01
 
 
 def is_drilled_with_guide(hole: DrilledHole) -> bool:

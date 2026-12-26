@@ -446,7 +446,8 @@ def check_stock(ctx: Context) -> Iterator[Finding]:
     for form, needed in not_said.items():
         names = sorted({part.description for _, part in needed})
         yield unresolved(
-            f"nobody has said which {form} the team has, and {len(names)} parts need it: {'; '.join(names)}",
+            f"nobody has said which {form} the team has, and {len(names)} part{'s' * (len(names) > 1)} "
+            f"need{'s' * (len(names) == 1)} it: {'; '.join(names)}",
             *(path for path, _ in needed), fix="list it under stock: round: in team/profile.yaml",
         )  # fmt: skip
     for path, part, _ in ctx.examine([i for i in parts if i[1].origin is Origin.PRINTED]):
