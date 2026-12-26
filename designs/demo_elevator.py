@@ -134,7 +134,7 @@ def _tray(apart: float) -> Assembly:
         node = tray.add(arm, f"{label}_arm")
         tray.mount(node["start"], back["top"].shifted(x=y))
         plug = tray.add(TubePlug.for_tube(arm), f"{label}_plug")
-        tray.mount(plug["flush"], node["start"], contact="clear", note="level with the tube's end")
+        tray.mount(plug["flush"], node["start"])
         fasten(tray, plug["left"], [node], only=[0, 2], head="button", reason="tube plug")
         fasten(tray, plug["mount"], [back], reason="tray arm")
         tray.mount(shelf["bottom"].shifted(y=-y), node["top"].shifted(x=ARM / 2))

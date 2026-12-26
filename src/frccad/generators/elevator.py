@@ -158,7 +158,7 @@ def _plugs(frame: Stage, tube: Node, start: Node, end: Node) -> None:
     assert isinstance(tube.item, RectTube)
     for which, side in (("start", start), ("end", end)):
         plug = frame.add(TubePlug.for_tube(tube.item), f"{tube.name}_{which}_plug")
-        frame.mount(plug["flush"], tube[which], contact="clear", note="level with the tube's end")
+        frame.mount(plug["flush"], tube[which])
         fasten(frame, plug["left"], [tube], only=[0, 2], head="button", reason="tube plug")
         fasten(frame, plug["mount"], [side], crush="sleeve", reason="cross tube")
 
