@@ -2,7 +2,7 @@
 
 <!-- Written by `uv run frc-cad docs`. Do not edit; change the code or the catalog. -->
 
-337 components in 35 categories, with 2184 sizes and versions. `uv run frc-cad components show <id>` prints every number of one, with its source.
+337 components in 35 categories, with 2187 sizes and versions. `uv run frc-cad components show <id>` prints every number of one, with its source.
 
 The status is that of the least certain number that the whole entry shares. *Unknown* means that the entry has no such number: its sizes are in the table of versions, each with a status. A check that needs a missing number says that it is not known.
 
@@ -39,7 +39,7 @@ The status is that of the least certain number that the whole entry shares. *Unk
 | spring | 2 | 2 | 1 |  |  |  | 1 |  | 0 | 0 |
 | sprocket | 8 | 167 | 2 | 2 |  |  | 2 | 2 | 0 | 2 |
 | swerve module | 6 | 19 | 5 |  | 1 |  |  |  | 2 | 6 |
-| tool | 7 | 93 | 2 | 1 |  |  |  | 4 | 0 | 1 |
+| tool | 7 | 96 | 2 | 1 |  |  |  | 4 | 0 | 1 |
 | tube | 11 | 54 | 8 | 1 |  |  | 2 |  | 1 | 5 |
 | washer | 3 | 17 |  |  |  |  |  | 3 | 0 | 0 |
 | wheel | 17 | 97 | 9 | 2 |  |  | 3 | 3 | 2 | 8 |

@@ -552,7 +552,7 @@ def package(
         printed = len({p.part.key for p in d.assembly.parts() if p.part.origin is Origin.PRINTED})
         rows = [
             {"folder": str(p.folder), "job_card": str(p.index), "revision": p.revision, "rebuilt": p.rebuilt,
-             "files": p.files, "notes": p.notes, "was": p.was} for p in made
+             "files": p.files, "stop": p.stop, "notes": p.notes, "was": p.was} for p in made
         ]  # fmt: skip
         lines = [f"{d.name}: {len(made)} made parts, {sum(p.rebuilt for p in made)} packages written now"]
         papers = {
@@ -568,12 +568,14 @@ def package(
             f"  NUMBER REUSED {p.folder.name} was {p.was!r} until now. If that was another part, collect its "
             "printed cards and any part with that number" for p in made if p.was
         ]  # fmt: skip
+        lines += [f"  DO NOT MAKE {p.folder.name} YET: {why}" for p in made for why in p.stop]
         lines += [f"  NOT MADE {name}: {reason}" for name, reason in failed.items()]
         if printed:
             lines.append(f"  {printed} printed parts: frc-cad export {target} --to stl")
         data = {**_about(d), "packages": rows, "failed": failed, "printed_parts": printed,
                 "notes": note_data(d.assembly)}  # fmt: skip
-        return Answer(data, "\n".join([*lines, *note_lines(d.assembly)]), 1 if failed else 0)
+        wrong = bool(failed) or any(p.stop for p in made)
+        return Answer(data, "\n".join([*lines, *note_lines(d.assembly)]), int(wrong))
 
     respond(as_json, work)
 

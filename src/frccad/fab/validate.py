@@ -58,6 +58,7 @@ from frccad.fab.guides import (
     print_strength,
 )
 from frccad.fab.planning import (
+    clamps_reach,
     drill_needed,
     drilled_by,
     error_stack,
@@ -611,7 +612,8 @@ def check_removal(ctx: Context) -> Iterator[Finding]:
     assumes=[f"A clamp screw turned hard by hand pushes about {FINGER_FORCE:.0f} N (estimate).",
              "Strength across print layers is a quarter of the datasheet value."],
     limits=["Assumes a solid print. Thin walls and low infill are weaker.",
-            "Does not know which clamps the team owns."],
+            "Clamps are taken to reach as far as 'clamp_reach_mm' in the team profile says.",
+            "Does not check that the frame of a clamp stays clear of the drill chuck."],
 )  # fmt: skip
 def check_clamps(ctx: Context) -> Iterator[Finding]:
     for j in ctx.examine(_jobs(ctx)):
@@ -627,6 +629,8 @@ def check_clamps(ctx: Context) -> Iterator[Finding]:
                 "there is no clear place on this guide for a clamp foot", j.path,
                 fix="hold the work and the guide together in a vise with soft jaws",
             )  # fmt: skip
+        if isinstance(guide, PlateGuide):
+            yield from _clamps_on_a_plate(j.part, guide, ctx.team, j.path)
         part, into = as_drilled(j.part), j.work.frame.inverse() @ j.at
         whole, drilled = replace(part, holes=[]).shape(), part.shape()
         for what, at in guide.presses():
@@ -651,6 +655,22 @@ def check_clamps(ctx: Context) -> Iterator[Finding]:
                 yield error(
                     "a clamp screw can snap the clamp ear", j.path, measured=stress, limit=strong, unit="MPa"
                 )
+
+
+def _clamps_on_a_plate(
+    part: MadePart, guide: PlateGuide, team: TeamProfile | None, path: str
+) -> Iterator[Finding]:
+    """Whether common clamps reach the marks, and hold a guide still that is pushed against nothing."""
+    alone, fix = guide.line is not None, "make the guides again"
+    if alone and len(guide.pads) < 2:
+        yield error("this guide stands on one hole, and one clamp lets it turn round it", path, fix=fix)
+    known, needs = team.limits.get("clamp_reach_mm") if team else None, clamps_reach(part, guide)
+    if known and needs > known.value + 0.1:
+        yield (error if alone else warning)(
+            f"a clamp must reach {needs:.0f} mm in from the edge of the plate, and a common one reaches "
+            f"{known.value:.0f} mm", path, measured=needs, limit=known.value, unit="mm",
+            fix=fix if alone else "find a clamp with a deeper throat",
+        )  # fmt: skip
 
 
 @check(

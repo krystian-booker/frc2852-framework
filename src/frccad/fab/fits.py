@@ -17,7 +17,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from frccad.calc.transmission import LoopError, fit_loop
@@ -80,8 +80,23 @@ class Through:
     hole: float = 0.0  # mm: the size of its holes. 0 when nobody said
     seats: tuple[Seat, ...] = ()  # one for each group; empty for a part that has no card of its own
     behind: bool = False  # "try": its threads go right through, so a pen reaches these holes from behind
-    # "try", one for each group: what the belts and chains need that run from its shaft without a tensioner
-    loops: tuple[tuple[str, ...], ...] = ()
+    # "try", one for each group: a plate of ours with a bearing for the shaft that comes out between its
+    # holes, and the holes here that hold that plate. ("", ()) when there is none
+    outer: tuple[tuple[str, tuple[int, ...]], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Loop:
+    """A belt or a chain between two shafts that nothing can move, so only the holes set how tight it is."""
+
+    name: str
+    belt: bool
+    low: float  # mm that its shafts may be closer together than drawn
+    high: float  # mm that they may be further apart
+    needs: str  # the distance of the shafts, for somebody who measures it
+    shafts: tuple[
+        tuple[int, ...], ...
+    ]  # the holes here that hold each shaft. Only one, if another part has the other
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +113,7 @@ class PartUse:
     holes: tuple[HoleUse, ...]
     plan: tuple[Through, ...] = ()
     marked: tuple[Marked, ...] = ()
+    loops: tuple[Loop, ...] = ()
 
     def by_label(self, part: MadePart, rows: Sequence[HoleRow]) -> dict[str, str]:
         """What goes in each hole, by its label in the hole table of ``part``."""
@@ -164,16 +180,28 @@ def find_uses(ctx: Context) -> dict[tuple[str, str], PartUse]:
         p.path: first.setdefault(shop_number(whole(p.part)) or called(p.part), called(p.part))
         for p in study.parts
     }
-    loops = list(_fixed_loops(ctx))
+    bearings, fixed = [p for p in inside if isinstance(p.part, Bearing)], list(_fixed_loops(ctx))
+    held = {}
+    for p in (p for placed in groups.values() for p in placed):
+        tried = _tried(p, at_hole)
+        held[p.path] = [[_holds(p, end, tried, at_hole, bearings) for end in ends] for _, ends in fixed]
+    # The card of a part that holds both shafts says it. Without such a part, that of each one that holds one.
+    whole_loops = {n for shafts in held.values() for n, two in enumerate(shafts) if all(two)}
     out = {}
     for key, placed in groups.items():
         base = _made(placed[0].part)
         assert base is not None
         holes = [_hole_use(placed, i, at_hole, inside, names) for i in range(len(base.holes))]
         marked = dict.fromkeys(m for p in placed for m in _marked(p, study.parts))
+        loops = dict.fromkeys(
+            replace(loop, shafts=tuple(filter(None, two)))
+            for p in placed for n, ((loop, _), two) in enumerate(zip(fixed, held[p.path], strict=True))
+            if all(two) or (any(two) and n not in whole_loops)
+        )  # fmt: skip
         out[key] = PartUse(
-            tuple(p.path for p in placed), tuple(holes), _plan(placed, at_hole, names, loops), tuple(marked)
-        )
+            tuple(p.path for p in placed), tuple(holes), _plan(placed, at_hole, names, bearings, study.parts),
+            tuple(marked), tuple(loops),
+        )  # fmt: skip
     return out
 
 
@@ -301,8 +329,8 @@ def _needs(f: _Fastener) -> list[float]:
     return out
 
 
-def _fixed_loops(ctx: Context) -> Iterator[tuple[str, Frame]]:
-    """Belts and chains between two shafts that nothing can move: what each needs, once for each shaft."""
+def _fixed_loops(ctx: Context) -> Iterator[tuple[Loop, list[Frame]]]:
+    """Belts and chains between two shafts that nothing can move, each with its two shafts."""
     model = power_model(ctx)
     for run in model.loops:
         joined = [k.other(run.path).part for k in model.by_part[run.path]]
@@ -311,18 +339,47 @@ def _fixed_loops(ctx: Context) -> Iterator[tuple[str, Frame]]:
         a, b = run.wheels
         way = (b.x - a.x, b.y - a.y)
         try:
-            right = math.hypot(*way) + fit_loop(run.wheels, run.part.nominal_length, 1, way)
+            more = fit_loop(run.wheels, run.part.nominal_length, 1, way)
         except (LoopError, MissingDataError):
             continue  # power.belt-length and power.chain-length report it
         belt = isinstance(run.part, Belt)
         tight, slack = (BELT_TIGHT, BELT_SLACK) if belt else (CHAIN_TIGHT, CHAIN_SLACK)
-        name = run.path.rpartition("/")[2].replace("_", " ")
-        words = f"the {name} needs its two shafts {both(right - slack)} to {both(right + tight)} apart"
-        yield from ((words, end.frame) for end in run.ends)
+        name, right = run.path.rpartition("/")[2].replace("_", " "), math.hypot(*way) + more
+        needs = f"{both(right - slack)} to {both(right + tight)}"
+        yield (
+            Loop(name, belt, round(slack - more, 3), round(tight + more, 3), needs, ()),
+            [end.frame for end in run.ends],
+        )
 
 
-def _runs_from(p: Placed, holes: set[int], loops: Sequence[tuple[str, Frame]]) -> Iterator[str]:
-    """What the belts and chains need whose shaft comes out between these holes."""
+def _tried(p: Placed, at_hole: dict[tuple[str, int], list[_Fastener]]) -> list[set[int]]:
+    """The groups of holes in a part that meet the threads of something bought, such as a gearbox."""
+    base = _made(p.part)
+    assert base is not None
+    groups: dict[str, set[int]] = defaultdict(set)
+    for i in range(len(base.holes)):
+        for f in at_hole.get((p.path, i), []):
+            for how, m in _who_leads(p.path, _mates(f)):
+                if how == "try":
+                    groups[m.placed.path].add(i)
+    return [holes for holes in groups.values() if len(holes) > 1]
+
+
+def _holds(
+    p: Placed, shaft: Frame, tried: Sequence[set[int]], at_hole: dict[tuple[str, int], list[_Fastener]],
+    bearings: Sequence[Placed],
+) -> tuple[int, ...]:  # fmt: skip
+    """The holes of a part that hold a shaft: those of its gearbox, or that of its bearing or its screw."""
+    base = _made(p.part)
+    assert base is not None
+    if around := next((holes for holes in tried if _comes_out(p, holes, shaft)), None):
+        return tuple(sorted(around))
+    there = (i for i in range(len(base.holes)) if _on(p, base, i, shaft))
+    return tuple(i for i in there if at_hole.get((p.path, i)) or any(_is_in(p, base, i, b) for b in bearings))
+
+
+def _comes_out(p: Placed, holes: set[int], shaft: Frame) -> bool:
+    """Whether a shaft comes out between these holes, straight."""
     base = _made(p.part)
     assert base is not None
     axes = [p.frame @ _axis(p, base, i) for i in holes]
@@ -330,15 +387,34 @@ def _runs_from(p: Placed, holes: set[int], loops: Sequence[tuple[str, Frame]]) -
     spots = [face.point(a.origin)[:2] for a in axes]
     x, y = (sum(v) / len(v) for v in zip(*spots, strict=True))
     wide = max(math.dist((x, y), s) for s in spots)
-    for words, shaft in loops:
-        there = face.point(shaft.origin)
-        if abs(face.direction(shaft.z_axis)[2]) > 0.999 and math.dist((x, y), there[:2]) < wide:
-            yield words
+    there = face.point(shaft.origin)
+    return abs(face.direction(shaft.z_axis)[2]) > 0.999 and math.dist((x, y), there[:2]) < wide
+
+
+def _outer(
+    p: Placed, holes: set[int], at_hole: dict[tuple[str, int], list[_Fastener]], names: dict[str, str],
+    bearings: Sequence[Placed], parts: Sequence[Placed],
+) -> tuple[str, tuple[int, ...]]:  # fmt: skip
+    """The plate that has a bearing for the shaft between these holes, and the holes here that hold it."""
+    base = _made(p.part)
+    assert base is not None
+    for b in (b for b in bearings if _comes_out(p, holes, b.frame)):
+        for q in parts:
+            plate = _made(q.part)
+            if q.path == p.path or plate is None or plate.stock().get("form") != "sheet":
+                continue
+            if any(_is_in(q, plate, i, b) for i in range(len(plate.holes))):
+                posts = (
+                    i for i in range(len(base.holes)) for f in at_hole.get((p.path, i), [])
+                    if any(m.placed.path == q.path for m in _mates(f))
+                )  # fmt: skip
+                return names[q.path], tuple(dict.fromkeys(posts))
+    return "", ()
 
 
 def _plan(
     placed: list[Placed], at_hole: dict[tuple[str, int], list[_Fastener]], names: dict[str, str],
-    loops: Sequence[tuple[str, Frame]],
+    bearings: Sequence[Placed], parts: Sequence[Placed],
 ) -> tuple[Through, ...]:  # fmt: skip
     """Which holes are drilled through which part. One screw alone always finds its hole and needs no plan."""
     base = _made(placed[0].part)
@@ -347,7 +423,7 @@ def _plan(
     sizes: dict[tuple[str, str], tuple[float, float]] = {}  # of the other part's holes, and of these
     away: set[str] = set()  # the parts that no drill may come near
     behind: set[str] = set()
-    runs: dict[tuple[str, str], list[tuple[str, ...]]] = defaultdict(list)
+    outer: dict[tuple[str, str], list[tuple[str, tuple[int, ...]]]] = defaultdict(list)
     seats: dict[tuple[str, str], list[Seat]] = defaultdict(list)
     for p in placed:
         groups: dict[tuple[str, str], set[int]] = defaultdict(set)
@@ -368,7 +444,7 @@ def _plan(
                 side, tags = lies.get((how, path), ("", {}))
                 seats[how, names[path]].append(Seat(side, tuple(sorted(tags.items()))))
                 if how == "try":
-                    runs[how, names[path]].append(tuple(_runs_from(p, holes, loops)))
+                    outer[how, names[path]].append(_outer(p, holes, at_hole, names, bearings, parts))
     out = []
     for (how, other), times in sorted(found.items()):
         theirs, ours = sizes[how, other]
@@ -376,7 +452,7 @@ def _plan(
             then = _then(how, theirs, ours, other in away)
             out.append(Through(
                 how, other, tuple(times), then, theirs, tuple(seats[how, other]),
-                behind=other in behind, loops=tuple(runs[how, other]),
+                behind=other in behind, outer=tuple(outer[how, other]),
             ))  # fmt: skip
     return tuple(out)
 
@@ -445,4 +521,15 @@ def _who_leads(path: str, mates: list[_Mate]) -> list[tuple[str, _Mate]]:
     return [("try", ready[0])] if ready else [("first", m) for m in others]
 
 
-__all__ = ["HoleUse", "Marked", "PartUse", "Through", "called", "find_uses", "part_key", "tags_of", "whole"]
+__all__ = [
+    "HoleUse",
+    "Loop",
+    "Marked",
+    "PartUse",
+    "Through",
+    "called",
+    "find_uses",
+    "part_key",
+    "tags_of",
+    "whole",
+]

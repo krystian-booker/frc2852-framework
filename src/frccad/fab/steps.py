@@ -28,12 +28,15 @@ from frccad.fab.fits import PartUse, Seat, Through, tags_of
 from frccad.fab.fixtures import MiterGuide
 from frccad.fab.guides import DrillGuide, PlateGuide, Setup, Station, TubeGuide
 from frccad.fab.planning import (
+    clamps_reach,
     drilled_by,
     far_wall_error,
     group_error,
     not_drilled,
     place_error,
+    shafts_error,
     turned_error,
+    why_no_guide,
     work_depth,
 )
 from frccad.fab.sheets import both, inches
@@ -55,7 +58,7 @@ from frccad.parts.rollers import SiliconeSleeve
 from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd, TurnedEnd
 from frccad.team.profile import Accuracy, TeamProfile
-from frccad.units import inch
+from frccad.units import inch, to_inch
 
 # Minutes, guessed by the author and not measured in any shop. They only help to plan an evening.
 FETCH, PER_CUT, PER_GUIDE_SETUP, PER_HOLE, PER_LARGE_HOLE, PER_TAP, PER_LATHE_FEATURE = 10, 6, 5, 1, 6, 2, 12
@@ -112,6 +115,9 @@ def plan_work(
         steps.append(_speeds())
     if use is None:
         steps += _through_the_mate(rows, drilling, {tag for tag, _ in loose}, team)
+    centers = [g.setups[0].tags[0] for _, g in drilling if g.setups[0].locate == "hole"]
+    if centers:
+        steps.append(_centers([*centers, *(tag for tag, _ in loose)]))
     for place in _in_order(drilling):
         steps.append(
             _on_a_line(part, rows, team, use, *place)
@@ -122,7 +128,7 @@ def plan_work(
     steps += finish if not through else []
     pins = _pins(through, {tag for tag, _ in loose})
     if loose:
-        steps.append(_by_hand(part, rows, loose, team, pins))
+        steps.append(_by_hand(part, rows, loose, team, pins, punched=bool(centers)))
     if through:  # another part is pinned at a hole that still has its pilot size
         steps += [*(_through(part, x) for x in through), *_open_pins(rows, pins), *finish]
     steps += _tap(part, rows)
@@ -153,10 +159,11 @@ def plan_work(
         tools=_tools(part, rows, [g for _, g in guides], bool(loose), use),
         drills=_drills(part, rows, drilling, end_taps, use, through),
         taps=[f"{t} tap, with {_coolant(part)}" for t in sorted(threads | {t.thread for t in end_taps})],
-        printed=_printed(guides), steps=steps, checks=_checks(part, rows, team),
+        printed=_printed(guides), steps=steps, checks=_checks(part, rows, team, use),
         safety=_safety(part, rows, use),
         minutes=_minutes(part, rows, drilling), unguided=[place_list([p]) for p in loose],
-        said=shop_notes(part), stop=list(dict.fromkeys(too_far.values())),
+        said=shop_notes(part),
+        stop=[*dict.fromkeys(too_far.values()), *_loose_loops(part, use, [g for _, g in drilling], team)],
     )  # fmt: skip
 
 
@@ -237,13 +244,47 @@ def _too_far(
     paper = team.accuracy[Accuracy.HAND].value
     for room, tags, t, _ in must_fit(part, use) if use else ():
         if room < group_error(part, guides, tags, team) and not by_hand.isdisjoint(tags):
+            why, what = why_no_guide(part, tags, team)
             words = (
                 f"Do not make {tag_list(tags)} by hand marks alone. They must fit the threads of {t.other}: "
                 f"each must be within {both(room)} of its place, and a hand mark is only good to "
-                f"{both(paper)}. No printed guide holds them. Show this to a mentor before you cut anything. "
-                "The designer has to move these holes, or hold that part in another way."
+                f"{both(paper)}. No printed guide holds them{f': {why}' if why else ''}. Show this to a "
+                f"mentor before you cut anything. The designer has to {what or 'find out why'}."
             )
             out |= dict.fromkeys(tags, words)
+    return out
+
+
+def _loose_loops(
+    part: MadePart, use: PartUse | None, guides: Sequence[DrillGuide], team: TeamProfile
+) -> list[str]:  # fmt: skip
+    """Belts and chains that nothing can adjust, where these holes may put the shafts at a wrong distance."""
+    rows, out = hole_table(part), []
+    for belt in (True, False):
+        loose, off = [], 0.0
+        for loop in (x for x in (use.loops if use else ()) if x.belt is belt):
+            holds = [tags_of(part, rows, s) for s in loop.shafts]
+            if len(holds) < 2:  # another part has the other shaft, and nobody knows how well the two meet
+                loose.append(loop)
+            elif (error := shafts_error(part, guides, holds[0], holds[1], team)) > min(loop.low, loop.high):
+                loose.append(loop)
+                off = max(off, error)
+        if not loose:
+            continue
+        kind = "belt" if belt else "chain"
+        names, many = [loop.name for loop in loose], len(loose) > 1
+        cure = "something that takes up its slack, such as a printed cam"
+        if belt:
+            cure = "an idler on a screw that can move, like the one in designs/demo_intake.py"
+        out.append(
+            f"Nothing can adjust {f'these {kind}s' if many else f'this {kind}'}: "
+            f"{' and '.join(filter(None, [', '.join(names[:-1]), names[-1]]))}. "
+            f"{'Their' if many else 'Its'} two shafts may be {both(min(x.high for x in loose))} further "
+            f"apart than drawn, or {both(min(x.low for x in loose))} closer together, and no more. "
+            f"{f'These holes can put them {both(off)} off' if off else 'One of them sits in another part'}. "
+            "Show this to a mentor before you cut anything. The designer has to give "
+            f"{'each' if many else 'the'} {kind} {cure}: see docs/guides/mechanisms.md."
+        )
     return out
 
 
@@ -463,9 +504,11 @@ def _guided(
         more = " Then turn it all over and drill from the far side, without moving the guide."
     where = f", place {n}" if len(g.setups) > 1 else ""
     what = "the version and the face" if isinstance(g, PlateGuide) else "the version, the face and the end"
+    pin = _pin(g, s)
+    hold = _hold(part, g) + (_pull(pin) if pin else "")
     return Step(
         f"Drill with guide {name}{where}",
-        f"{_put(part, g, s)}{_locate(part, g, s)}. Check {what} engraved on it. {_hold(g)}. "
+        f"{_put(part, g, s)}{_locate(part, g, s)}. Check {what} engraved on it. {hold}. "
         f"Drill {_which_drills(g, s, of)}.{more} {_how_close(part, of, team, g, s)}",
         picture=f"{name}-{n}",
     )
@@ -493,29 +536,40 @@ def _on_a_line(
     edge = g.edges[g.line].upper()
     away = abs(g.corner[g.line] - (d.x0, d.y0)[g.line])
     todo = [
-        f"Print the paper template at 100 %, measure both 6 in bars, and tape it on. Center punch {first} "
-        f"through it, and only {first}. Take it off and drill {first} with {drill}, right through.",
+        f"Drill {first} with {drill}, right through, at its center mark.",
         f"Measure {both(away)} from {edge} near both ends of the plate, and draw a straight line through the "
         "two marks.",
         f"Put the guide on the {s.face.upper()} face with its LINE side towards {edge}. Put the shank of a "
         f"second {drill} drill through its bushing {first} into the hole. Check the version and the face "
         "engraved on it.",
         "Turn the guide until its LINE side lies on the line, or is equally far from it at both ends. "
-        f"{_hold(g)}.",
+        f"{_hold(part, g)}{_pull((g.stations[0], first))}.",
         f"Drill {_which_drills(g, s, of, but=first)}.",
     ]
     words = (
-        "These holes are too far from the edges for a guide that is pushed against them. This guide goes on "
-        "one hole that you drill by hand, and that puts all the others in their places beside it:\n"
+        f"These holes are too far from {d.end.upper()} and {d.edge.upper()} for a guide that is pushed "
+        "against them. This guide goes on one hole that you drill by hand, and that puts all the others in "
+        "their places beside it:\n"
     )
     words += "\n".join(f"- {t}" for t in todo)
-    among = group_error(part, [g], s.tags, team)
+    among, x, y = group_error(part, [g], s.tags, team), g.stations[0].x, g.stations[0].y
+    slip = max(math.hypot(o.x - x, o.y - y) for o in g.stations) / max(g.size)
     words += (
         f"\nEach hole is then within {both(among)} of its place beside the others. All of them together may "
-        f"be {both(turned_error(part, g, team))} from their place on the plate. "
-        f"{_moved_together(part, use, s)}"
+        f"be {both(turned_error(part, g, team))} from their place on the plate. That does not count how well "
+        "the guide lies on the line: if one end of the LINE side is 1 mm further from it than the other, the "
+        f"farthest hole moves {slip:.1f} mm. {_moved_together(part, use, s)}"
     )
     return Step(f"Drill with guide {name}", words.rstrip(), picture=f"{name}-{n}")
+
+
+def _centers(tags: Sequence[str]) -> Step:
+    """All center marks of a plate at once, so that the template is printed and taped on one time."""
+    words = (
+        f"Print the paper template at 100 %, measure both 6 in bars, and tape it on. Center punch "
+        f"{tag_list(tags)} through it, and no other hole. Take the template off."
+    )
+    return Step("Mark the centers", words)
 
 
 def _moved_together(part: MadePart, use: PartUse | None, s: Setup) -> str:
@@ -526,11 +580,6 @@ def _moved_together(part: MadePart, use: PartUse | None, s: Setup) -> str:
         out.append(
             "A tube between two plates then leans a little. That does no harm if you put in all its screws "
             "before you tighten any."
-        )
-    for words in dict.fromkeys(w for t, n in here if t.loops for w in t.loops[n]):
-        out.append(
-            f"But {words}, and this guide cannot promise that. Measure it when both shafts are in. If it is "
-            "less or more, do not run it: show it to a mentor."
         )
     return " ".join(out)
 
@@ -582,7 +631,12 @@ def _put(part: MadePart, g: DrillGuide, s: Setup) -> str:
     return f"Slide the guide on so that the bushing is over {face}"
 
 
-def _hold(g: DrillGuide) -> str:
+def _pull(pin: tuple[Station, str]) -> str:
+    """The shank of a drill stands far out of its bushing, where the chuck has to come down beside it."""
+    return f". The guide is held now, so take the drill out of {pin[1]} again: the drill chuck needs its room"
+
+
+def _hold(part: MadePart, g: DrillGuide) -> str:
     vise = "hold the work and the guide together in a vise with soft jaws"
     if isinstance(g, TubeGuide):
         if g.style == "corner":
@@ -591,9 +645,15 @@ def _hold(g: DrillGuide) -> str:
         clamp = "put a shop clamp on the CLAMP mark" if g.pads else vise
         return f"Tighten the clamp screws by hand, then {clamp}"
     if isinstance(g, PlateGuide):
-        clamp = "Clamp it on the CLAMP marks, with scrap wood under the plate"
-        return clamp if g.pads else vise.capitalize()
+        marks = "both CLAMP marks" if len(g.pads) > 1 else "the CLAMP mark"
+        clamp = f"Clamp it on {marks}, with scrap wood under the plate. The clamps must reach "
+        return f"{clamp}{_far_in(clamps_reach(part, g))}" if g.pads else vise.capitalize()
     return "Tighten the screw by hand, so that the shaft sits down in the V"
+
+
+def _far_in(reach: float) -> str:
+    """Rounded up, for somebody who picks a clamp."""
+    return f"{math.ceil(to_inch(reach) * 4) / 4:g} in from the edge of the plate"
 
 
 def _locate(part: MadePart, g: DrillGuide, s: Setup) -> str:
@@ -657,9 +717,12 @@ def _finish(part: MadePart, rows: Sequence[HoleRow], guides: Sequence[tuple[str,
 
 def _by_hand(
     part: MadePart, rows: Sequence[HoleRow], loose: Sequence[tuple[str, str]], team: TeamProfile,
-    pins: Mapping[str, float],
+    pins: Mapping[str, float], *, punched: bool = False,
 ) -> Step:  # fmt: skip
-    """Holes that no guide covers: marked from paper, or with a rule where paper does not lie flat."""
+    """Holes that no guide covers: marked from paper, or with a rule where paper does not lie flat.
+
+    ``punched``: the centers of the plate were marked before the first guide.
+    """
     of = {r.tag: r for r in rows}
     names = place_list(loose)
     jobs: dict[str, list[tuple[str, str]]] = {}
@@ -670,14 +733,17 @@ def _by_hand(
             job = f"drill {drill_for(pins[tag])} for now, {row.how_deep}. It is opened to {row.drill} later, "
             job += "because the next part is pinned here first"
         jobs.setdefault(job, []).append((tag, face))
-    if has_template(part):
+    if punched:
+        words = "Their centers are marked already."
+    elif has_template(part):
         words = "Print the paper template at 100 %, measure both 6 in bars, and tape it on."
     else:
         words = "Measure every hole from START along its line, with the distances in the list of holes."
         if _form(part) == "round tube":
             words += " Hold the tube in a V-block."
     paper = both(team.accuracy[Accuracy.HAND].value)
-    words += f" Center punch every hole. A hole marked this way is within {paper} of its place. "
+    words += "" if punched else " Center punch every hole."
+    words += f" A hole marked this way is within {paper} of its place. "
     if any(is_drilled_with_guide(of[t].hole) and of[t].hole.hole.diameter > inch(0.125) for t, _ in loose):
         words += "Drill a small pilot first in every hole over 1/8 in. "
     words += ". ".join(f"{place_list(these)}: {job}" for job, these in jobs.items()) + "."
@@ -827,7 +893,15 @@ def _try(
         )
     else:
         words += "Do not drill through its threads either: that spoils them. "
-    return Step(f"Try {_short_name(t.other)}", words + "Stop and show it to a mentor.")
+    words += "Stop and show it to a mentor."
+    for plate in dict.fromkeys(name for name, _ in t.outer if name):
+        words += (
+            f"\nIts shaft also runs in a bearing in {plate}. When that is on, turn the shaft by hand before "
+            "you tighten any screw: it must turn freely. If it does not, loosen the screws of both, and "
+            "tighten them a little at a time while somebody turns the shaft. If it still binds, stop and "
+            "show it to a mentor."
+        )
+    return Step(f"Try {_short_name(t.other)}", words)
 
 
 def _tap(part: MadePart, rows: Sequence[HoleRow]) -> list[Step]:
@@ -952,7 +1026,8 @@ def _tools(
     drilled = [r for r in rows if not is_drilled_on_lathe(part, r.hole)]
     if drilled or marked:
         out.append("drill press or hand drill" if form == "rectangular tube" else "drill press")
-        out.append("two clamps")
+        reach = max((clamps_reach(part, g) for g in guides if isinstance(g, PlateGuide)), default=0.0)
+        out.append(f"two clamps that reach {_far_in(reach)}" if reach else "two clamps")
     if guides:
         out.append("the printed guides listed below")
     by_line = any(isinstance(g, PlateGuide) and g.line is not None for g in guides)
@@ -1031,7 +1106,9 @@ def _sizes(part: MadePart, team: TeamProfile) -> list[tuple[str, str]]:
     return out
 
 
-def _checks(part: MadePart, rows: Sequence[HoleRow], team: TeamProfile) -> list[tuple[str, str]]:
+def _checks(
+    part: MadePart, rows: Sequence[HoleRow], team: TeamProfile, use: PartUse | None
+) -> list[tuple[str, str]]:  # fmt: skip
     out = _sizes(part, team)
     middle = [r for r in rows if is_drilled_on_lathe(part, r.hole)]
     out += [(f"Hole {r.tag}", f"In the middle of the {r.face} face, {r.how_deep}") for r in middle]
@@ -1060,6 +1137,9 @@ def _checks(part: MadePart, rows: Sequence[HoleRow], team: TeamProfile) -> list[
         out.append((f"{t} threads", f"A {thread(t).name} screw turns in by hand"))
     if not isinstance(part, SiliconeSleeve):
         out.append(("Edges", "No burr or sharp corner anywhere"))
+    for loop in use.loops if use else ():
+        words = f"{loop.needs}, measured when both are in. If not, do not run it: show it to a mentor"
+        out.append((f"Shafts of the {loop.name}, middle to middle", words))
     return out
 
 
@@ -1072,6 +1152,7 @@ def _safety(part: MadePart, rows: Sequence[HoleRow], use: PartUse | None) -> lis
         out += [
             "No gloves at the drill press or the lathe: a spinning drill catches them.",
             "Clamp the work. A drill guide does not replace a clamp.",
+            "Before you switch on, bring the drill down: the chuck must not touch a clamp or a guide.",
             "Take the chuck key out before you switch on.",
             "Ease off just before the drill breaks through. That is when it grabs.",
             "Clear chips with a brush, never with your hand.",

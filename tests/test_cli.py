@@ -263,6 +263,34 @@ def test_lists_and_packages_name_the_settings_and_package_says_how_far_it_is(pro
     assert "Built with gap=12.5" in bought
 
 
+def test_package_says_which_part_must_not_be_made_yet(project) -> None:
+    (project / "designs" / "far-motor.py").write_text(
+        "from frccad.core.assembly import Assembly\n"
+        "from frccad.core.frames import Frame\n"
+        "from frccad.generators.fastening import fasten\n"
+        "from frccad.parts.motors import motor\n"
+        "from frccad.parts.stock import Plate\n\n\n"
+        "def design(size: float = 900):\n"
+        "    robot = Assembly('far motor')\n"
+        "    sheet = Plate(thickness=6.35, size=(size, size), material='polycarbonate', part_id='M-1')\n"
+        "    plate = robot.add(sheet, 'plate', at=Frame.identity())\n"
+        "    drive = robot.add(motor('rev.neo-550', current_limit_a=20), 'motor')\n"
+        "    robot.mount(drive['mount'], plate['bottom'])\n"
+        "    fasten(robot, drive['mount'], [plate])\n"
+        "    return robot\n"
+    )
+    said = run("package", "far-motor", "--no-pictures")
+    assert said.exit_code == 1
+    assert "DO NOT MAKE M-1 YET: Do not make A1 to A4 by hand marks alone" in said.stdout
+    asked = run("package", "far-motor", "--no-pictures", "--json")
+    assert asked.exit_code == 1
+    [stop] = json.loads(asked.stdout)["packages"][0]["stop"]
+    assert "to where a common clamp reaches" in stop
+    fine = run("package", "far-motor", "--no-pictures", "--set", "size=130", "--json")
+    assert fine.exit_code == 0
+    assert json.loads(fine.stdout)["packages"][0]["stop"] == []
+
+
 def test_bom_prints_the_current_limits_and_what_the_design_says() -> None:
     said = run("bom", "demo_roller").stdout
     assert "Set these current limits in the robot code:\n  drive_gearbox/motor/motor: 80 A" in said

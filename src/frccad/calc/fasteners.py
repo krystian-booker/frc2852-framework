@@ -34,7 +34,7 @@ EDGE_TARGET = 2.0  # hole centre to edge, in fastener diameters: NASA RP-1228 no
 EDGE_MINIMUM = 1.5  # NASA RP-1228 minimum
 EDGE_TARGET_PLASTIC = 2.5  # estimated: cracks start at holes in polycarbonate (research 07, FAS-04)
 SPACING_TARGET = 4.0  # NASA RP-1228 nominal spacing, in diameters
-SPACING_MINIMUM = 2.5  # Aluminum Design Manual 2015 J.5, screws; the 1/2 in grid gives 2.63 for a #10
+SPACING_MINIMUM = 2.5  # x the screw's own diameter: Aluminum Design Manual 2015 J.5.2; #10 on 1/2 in: 2.63
 
 OVERLAP = 1.0  # mm that a head, washer or nut must be wider than its hole; estimated, half on each side
 

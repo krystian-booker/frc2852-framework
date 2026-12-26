@@ -128,7 +128,7 @@ Bolts do not squeeze hollow tube, or parts that do not meet. *Mesh.*
 Holes keep their distance from edges and from each other. *Mesh.*
 
 - Takes for granted: 1.5 diameters is the least and 2 normal from hole to edge (NASA RP-1228); 2.5 for plastic
-- Takes for granted: holes 2.5 diameters apart do not weaken each other much (Aluminum Design Manual)
+- Takes for granted: screws keep 2.5 of their own diameters between their middles, whatever the size of their holes (Aluminum Design Manual 2015, J.5.2). Rivets and other holes count with the size of the hole
 - Does not see: judges parts the team makes, not bought ones
 - Does not see: ignores the direction of the load
 - Does not see: compares only holes that are drilled from the same face
@@ -209,7 +209,8 @@ There is room to clamp the guide, and it survives clamping. *Calculation.*
 - Takes for granted: A clamp screw turned hard by hand pushes about 300 N (estimate).
 - Takes for granted: Strength across print layers is a quarter of the datasheet value.
 - Does not see: Assumes a solid print. Thin walls and low infill are weaker.
-- Does not see: Does not know which clamps the team owns.
+- Does not see: Clamps are taken to reach as far as 'clamp_reach_mm' in the team profile says.
+- Does not see: Does not check that the frame of a clamp stays clear of the drill chuck.
 
 ### `fixture.drill-path`
 

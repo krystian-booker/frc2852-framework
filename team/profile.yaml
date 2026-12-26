@@ -68,6 +68,7 @@ limits:
   saw_kerf_mm: {value: 3.2, confirmed: false, note: "Assumed miter saw blade. Measure one cut."}
   planetary_safety_factor: {value: 2, confirmed: false, note: "Applied to REV's published breaking loads. REV gives no factor."}
   planetary_stage_efficiency: {value: 0.9, confirmed: false, note: "For each planetary gear set. REV publishes none; measure one."}
+  clamp_reach_mm: {value: 87, confirmed: false, note: "How far in from an edge a clamp holds. Shops give a 6 in C-clamp, Irwin 225106, a throat of 3-1/2 in or 87 mm. Measure yours."}
 
 printers:
   - {name: default, build_mm: [256, 256, 256], materials: [PLA, PETG, ASA, PA-CF, TPU], nozzle_mm: 0.4,

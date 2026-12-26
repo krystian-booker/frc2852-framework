@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Collection, Iterable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from functools import partial
+from itertools import combinations
 from typing import Any, Literal
 
 import numpy as np
@@ -44,6 +46,7 @@ from frccad.fab.guides import (
     TubeGuide,
     Use,
 )
+from frccad.fab.sheets import inches
 from frccad.fab.shop import (
     DrillBushing,
     FabError,
@@ -367,6 +370,30 @@ def group_error(
             return sum(v for _, v in _by_a_hole(team)) if by_hole else team.accuracy[Accuracy.GUIDE].value
     paper = team.accuracy[Accuracy.HAND].value
     return max(max((place_error(g, i, team) for g, i, m in places if t in m), default=paper) for t in tags)
+
+
+def shafts_error(
+    part: MadePart, guides: Sequence[DrillGuide], first: Collection[str], second: Collection[str],
+    team: TeamProfile,
+) -> float:  # fmt: skip
+    """How far the distance between two shafts may be off, in mm, worst case, from the holes that hold each.
+
+    Both ends can be wrong in opposite ways, so it is twice the error in one guide. In different guides, or by
+    hand, each shaft is as far off as its own holes are on the plate.
+    """
+    off = dict.fromkeys([*first, *second], team.accuracy[Accuracy.HAND].value)
+    for g in guides:
+        for i, s in enumerate(g.setups):
+            tags, alone = {tag for tag, _ in drilled_by(part, g, s)}, s.locate == "hole"
+            if tags >= off.keys():
+                return 2 * group_error(part, [g], off, team)
+            whole = (
+                turned_error(part, g, team)
+                if alone and isinstance(g, PlateGuide)
+                else place_error(g, i, team)
+            )
+            off |= dict.fromkeys(tags & off.keys(), whole)
+    return max(off[t] for t in first) + max(off[t] for t in second)
 
 
 def turned_error(part: MadePart, guide: PlateGuide, team: TeamProfile) -> float:
@@ -1008,19 +1035,30 @@ def _plate_guide(job: _Job, c: _Corner, axis: int, w: Window, pinned: Drilled | 
         blank, stations=stations, setups=(setup,), chip_gap=gap, roof=roof, corner=corner,
         size=(round(max(need[0], 2 * PAD), 2), round(max(need[1], PAD), 2)),
     )  # fmt: skip
-    return _with_pads(guide, work, beds)
+    return _with_pads(guide, work, beds, _clamp_reach(job.team))
 
 
-def _with_pads(guide: PlateGuide, work: MadePart, beds: Sequence[float]) -> PlateGuide:
-    """The guide with room for a clamp, a little larger if it must be."""
-    face = guide.setups[0].face
-    for more in ((0.0, 0.0), (PAD, 0.0), (0.0, PAD), (PAD, PAD)):
-        size = (round(guide.size[0] + more[0], 2), round(guide.size[1] + more[1], 2))
-        larger = replace(guide, size=size)
-        pads = _fits_bed(larger, beds) and _pads(work, face, guide.stations, guide.corner, guide.toward, size)
-        if pads:
-            return replace(larger, pads=pads)
+def _with_pads(guide: PlateGuide, work: MadePart, beds: Sequence[float], reach: float) -> PlateGuide:
+    """The guide with room for a clamp, a little larger if it must be, and where a clamp reaches if it can."""
+    for far in (reach, math.inf):
+        for more in ((0.0, 0.0), (PAD, 0.0), (0.0, PAD), (PAD, PAD)):
+            size = (round(guide.size[0] + more[0], 2), round(guide.size[1] + more[1], 2))
+            larger = replace(guide, size=size)
+            if _fits_bed(larger, beds) and (pads := _pads(work, larger, far)):
+                return replace(larger, pads=pads)
     return guide
+
+
+def _clamp_reach(team: TeamProfile) -> float:
+    """How far from the edge of a plate a common clamp still holds, in mm. No limit when nobody said."""
+    known = team.limits.get("clamp_reach_mm")
+    return known.value if known else math.inf
+
+
+def clamps_reach(part: MadePart, guide: PlateGuide) -> float:
+    """How far from the nearest edge of the blank its farthest CLAMP mark is, in mm. 0 when it has none."""
+    lines = [e for e in face_outline(as_drilled(part), guide.setups[0].face) if isinstance(e, Line)]
+    return max((min(e.distance(*pad) for e in lines) for pad in guide.pads), default=0.0)
 
 
 def _slide_from(part: MadePart, c: _Corner, axis: int, first: float, last: float, room: float) -> float:
@@ -1041,15 +1079,14 @@ def _slide_from(part: MadePart, c: _Corner, axis: int, first: float, last: float
     )
 
 
-def _pads(
-    part: MadePart,
-    face: str,
-    stations: Sequence[Station],
-    corner: tuple[float, float],
-    toward: tuple[int, int],
-    size: tuple[float, float],
-) -> tuple[tuple[float, float], ...]:
-    """Up to two places where a clamp foot fits on the roof with the plate underneath."""
+def _pads(part: MadePart, guide: PlateGuide, reach: float) -> tuple[tuple[float, float], ...]:
+    """Up to two places where a clamp foot fits on the roof with the plate underneath.
+
+    A clamp comes straight in from the nearest edge of the plate, and goes no further than ``reach``. So two
+    clamps from one edge stand side by side: one behind the other would be in the way.
+    """
+    face, stations = guide.setups[0].face, guide.stations
+    corner, toward, size = guide.corner, guide.toward, guide.size
     lines = [e for e in face_outline(part, face) if isinstance(e, Line)]
     circles = [e for e in face_outline(part, face) if isinstance(e, Circle)]
     foot = PAD / 2 - 2
@@ -1063,14 +1100,22 @@ def _pads(
             solid = not is_outside(lines, x, y) and all(
                 math.hypot(c.center[0] - x, c.center[1] - y) > c.radius for c in circles
             )
-            if room >= foot and solid and min(e.distance(x, y) for e in lines) >= FOOT_OVER:
-                spots.append((room, x, y))
+            edge = min(lines, key=lambda e: e.distance(x, y))
+            if room >= foot and solid and FOOT_OVER <= edge.distance(x, y) <= reach:
+                way = 0 if abs(edge.b[0] - edge.a[0]) > abs(edge.b[1] - edge.a[1]) else 1
+                spots.append((room, x, y, lines.index(edge), (x, y)[way]))
     if not spots:
         return ()
-    first = max(spots)
-    others = [s for s in spots if math.hypot(s[1] - first[1], s[2] - first[2]) > 2 * PAD]
-    chosen = [first] + ([max(others, key=lambda s: math.dist(s[1:], first[1:]))] if others else [])
-    return tuple((round(x, 2), round(y, 2)) for _, x, y in chosen)
+    ends = []
+    for edge in {s[3] for s in spots}:
+        side = [s for s in spots if s[3] == edge]
+        ends += [min(side, key=lambda s: (s[4], -s[0])), max(side, key=lambda s: (s[4], s[0]))]
+    pairs = [
+        (a, b) for a, b in combinations(ends, 2)
+        if math.dist(a[1:3], b[1:3]) > 2 * PAD and (a[3] != b[3] or abs(a[4] - b[4]) > 2 * PAD)
+    ]  # fmt: skip
+    chosen = max(pairs, key=lambda p: math.dist(p[0][1:3], p[1][1:3]), default=(max(spots),))
+    return tuple((round(s[1], 2), round(s[2], 2)) for s in chosen)
 
 
 # Groups far from every edge -----------------------------------------------------------------------------
@@ -1088,20 +1133,58 @@ def group_guides(
 
     The first hole of each is drilled from a mark made by hand, and the guide is turned to a line: see
     :class:`PlateGuide`. ``groups`` are labels of ``hole_table(part)``. Other holes between those of a group,
-    such as the one for a gearbox's shaft, are drilled too, but for ``skip``. A group that no such guide can
-    hold is left out.
+    such as the one for a gearbox's shaft, are drilled too, but for ``skip`` and those of another guide. A
+    group that no such guide can hold is left out.
     """
-    team, part = team or load_profile(), part.as_cut()
+    job, out = _group_job(part, team or load_profile(), skip, material), []
+    taken = {tag for tags in groups for tag in tags}
+    for tags in groups:
+        with suppress(FabError):
+            out.append(_line_guide(job, tags, taken))
+            taken.update(out[-1].setups[0].tags)
+    return out
+
+
+def _group_job(part: MadePart, team: TeamProfile, skip: Sequence[str] = (), material: str = "PETG") -> _Job:
     printer = max(team.printers, key=lambda p: math.prod(p.build_mm))
-    job = _Job(part, printer, material, "clip_on", frozenset(skip), team)
-    return [guide for tags in groups if (guide := _line_guide(job, tags))]
+    return _Job(part.as_cut(), printer, material, "clip_on", frozenset(skip), team)
 
 
-def _line_guide(job: _Job, tags: Sequence[str]) -> PlateGuide | None:
-    """The smallest guide for these holes, with either side along the line. None when there is none."""
+def why_no_guide(part: MadePart, tags: Sequence[str], team: TeamProfile) -> tuple[str, str]:
+    """Why no printed guide holds these holes, and what the designer can do. Two empty texts if one could."""
+    job, rows = _group_job(part, team), [r for r in hole_table(part) if r.tag in tags]
+    another = "or hold that part in another way"
+    try:
+        choose_bushings(
+            [Point(r.face, r.hole.x, r.hole.y, r.hole, r.tag) for r in rows], job.printer.clearance_press_mm
+        )
+        if part.stock().get("form") != "sheet":
+            return (
+                "they are too far from both ends for one guide that holds them all",
+                f"move these holes nearer to an end, {another}",
+            )
+        _line_guide(job, tags)
+    except HolesTooCloseError as close:
+        return str(close).partition(";")[0], "hold that part in another way"
+    except HoleWithoutBushingError as problem:
+        size = next(r.drill for r in rows if r.tag == problem.tag)
+        return (
+            f"the catalog has no drill bushing for {size}, and none for a smaller drill to start with",
+            "choose another drill for these holes, or add a bushing for it to the catalog, with its source",
+        )
+    except FabError as problem:
+        return str(problem), f"move these holes nearer to an edge, {another}"
+    return "", ""
+
+
+def _line_guide(job: _Job, tags: Sequence[str], taken: Collection[str] = ()) -> PlateGuide:
+    """The smallest guide for these holes, with either side along the line. FabError says why not.
+
+    It also takes the holes between them, except those that are ``taken``.
+    """
     shots = {s.tag: s for s in job.shots()}
     if not set(tags) <= shots.keys() or len({shots[t].face for t in tags}) > 1:
-        return None
+        raise FabError("they are not all drilled from one face")
     d = datum(job.part, shots[tags[0]].face)
     corner = _Corner(shots[tags[0]].face, (d.x0, d.y0), (d.way, d.side), (d.end, d.edge))
     mine = [corner.measured(shots[t], 0) for t in tags]
@@ -1109,57 +1192,96 @@ def _line_guide(job: _Job, tags: Sequence[str]) -> PlateGuide | None:
     first = min(mine, key=lambda s: math.dist((s.x, s.y), middle))  # it is near to all the others
     mine = [first, *(s for s in mine if s is not first)]
     xs, ys = [s.x for s in mine], [s.y for s in mine]
-    others = [corner.measured(s, 0) for t, s in shots.items() if t not in tags and s.face == corner.face]
+    others = [
+        corner.measured(s, 0) for t, s in shots.items()
+        if t not in tags and t not in taken and s.face == corner.face
+    ]  # fmt: skip
     between = [s for s in others if min(xs) <= s.x <= max(xs) and min(ys) <= s.y <= max(ys)]
-    found = []
-    for along in (0, 1):
-        for items in ([*mine, *between], mine):
+    problem = FabError("no guide with a LINE side fits there")
+    for items in ([*mine, *between], mine):  # without the holes between them there may be enough plastic
+        found = []
+        for along in (0, 1):
             try:
-                guide = _one_line_guide(job, corner, along, items)
-            except (HolesTooCloseError, HoleWithoutBushingError):
-                continue  # without the holes between them there may be enough plastic
-            if guide:
-                found.append(guide)
-            break
-    return min(found, key=lambda g: (not g.pads, math.prod(g.size)), default=None)
+                found.append(_one_line_guide(job, corner, along, items))
+            except FabError as why:
+                problem = why
+        if found:
+            return min(found, key=lambda g: math.prod(g.size))
+    raise problem
 
 
-def _one_line_guide(job: _Job, c: _Corner, along: int, items: Sequence[Shot]) -> PlateGuide | None:
+def _one_line_guide(job: _Job, c: _Corner, along: int, items: Sequence[Shot]) -> PlateGuide:
     """A guide whose longer side, parallel to the plate's first or second datum edge, is marked LINE."""
     work = as_drilled(job.part)
     points = [Point("+Z", *c.point(s.x, s.y, 0), s.hole, s.tag) for s in items]
     chosen = choose_bushings(points, job.printer.clearance_press_mm)
     radii = [b.body / 2 + EDGE + LAND for b, _ in chosen]
     plate = [high - low for low, high in face_limits(work, c.face)]
-    low, size = [0.0, 0.0], [0.0, 0.0]
+    low, high = [0.0, 0.0], [0.0, 0.0]
     for k, at in enumerate(([s.x for s in items], [s.y for s in items])):
-        first = min(a - r for a, r in zip(at, radii, strict=True))
-        last = max(a + r for a, r in zip(at, radii, strict=True))
-        if k == along and last - first < LINE_SIDE:
-            middle = min(max((first + last) / 2, LINE_SIDE / 2), plate[k] - LINE_SIDE / 2)
-            first, last = min(first, middle - LINE_SIDE / 2), max(last, middle + LINE_SIDE / 2)
-        low[k] = first if k == along else NEAT * math.floor(first / NEAT)
-        size[k] = last - low[k] + (0.0 if k == along else NAME)
-    if min(low) < 0 or size[along] <= size[1 - along]:
-        return None  # over the edge that the line is measured from, or the other side is the longer one
+        low[k] = min(a - r for a, r in zip(at, radii, strict=True))
+        high[k] = max(a + r for a, r in zip(at, radii, strict=True)) + (0.0 if k == along else NAME)
+    beds, reach = [b - 6 for b in job.printer.build_mm[:2]], _clamp_reach(job.team)
+    wide = [b - a for a, b in zip(low, high, strict=True)]
+    if any(w > bed for w, bed in zip(sorted(wide), sorted(beds), strict=True)):
+        raise FabError(
+            f"a guide for them is {inches(max(wide))} in long, and the printer makes {inches(max(beds))} in"
+        )
+    if wide[along] < LINE_SIDE:
+        middle = min(max((low[along] + high[along]) / 2, LINE_SIDE / 2), plate[along] - LINE_SIDE / 2)
+        low[along] = min(low[along], middle - LINE_SIDE / 2)
+        high[along] = max(high[along], middle + LINE_SIDE / 2)
     gap, roof = _heights([b for b, _ in chosen], job.printer.clearance_press_mm)
-    guide = PlateGuide(
-        **job.common(), chip_gap=gap, roof=roof, corner=c.point(low[0], low[1], 0), toward=c.toward,
-        size=(round(size[0], 2), round(size[1], 2)), edges=c.edges, fences=(False, False),
-        thickness=float(job.part.stock()["thickness"]),
-        stations=tuple(
-            Station("+Z", p.x, p.y, p.hole.hole.diameter, b.part_number or "", use)
-            for p, (b, use) in zip(points, chosen, strict=True)
-        ),
-        setups=(Setup(c.face, locate="hole", tags=tuple(s.tag for s in items)),),
-    )  # fmt: skip
-    beds = [b - 6 for b in job.printer.build_mm[:2]]
-    guide = _with_pads(guide, work, beds)
-    return guide if _fits_bed(guide, beds) and guide.line == 1 - along else None
+    problem = "they are too near to an edge for a guide with a LINE side"
+    for start, end in _longer(low, high, plate, reach):
+        start[1 - along] = NEAT * math.floor(start[1 - along] / NEAT)
+        size = [b - a for a, b in zip(start, end, strict=True)]
+        if min(start) < 0 or size[along] <= size[1 - along]:
+            continue  # over the edge that the line is measured from, or the other side is the longer one
+        guide = PlateGuide(
+            **job.common(), chip_gap=gap, roof=roof, corner=c.point(start[0], start[1], 0), toward=c.toward,
+            size=(round(size[0], 2), round(size[1], 2)), edges=c.edges, fences=(False, False),
+            thickness=float(job.part.stock()["thickness"]),
+            stations=tuple(
+                Station("+Z", p.x, p.y, p.hole.hole.diameter, b.part_number or "", use)
+                for p, (b, use) in zip(points, chosen, strict=True)
+            ),
+            setups=(Setup(c.face, locate="hole", tags=tuple(s.tag for s in items)),),
+        )  # fmt: skip
+        if _fits_bed(guide, beds) and len(pads := _pads(work, guide, reach)) == 2:  # one would let it turn
+            return replace(guide, pads=pads)
+        problem = (
+            "no guide that the printer can make goes from there to where a common clamp reaches, "
+            f"{inches(reach)} in from an edge of the plate"
+        )
+    raise FabError(problem)
+
+
+def _longer(
+    low: Sequence[float], high: Sequence[float], plate: Sequence[float], reach: float
+) -> list[tuple[list[float], list[float]]]:
+    """The box round the holes, and boxes that go on towards one edge until clamps reach them, small first.
+
+    Those are wide enough for two clamps side by side.
+    """
+    boxes, wide = [(list(low), list(high))], 3 * PAD + 6
+    for k in (0, 1):
+        start, end, other = list(low), list(high), 1 - k
+        if end[other] - start[other] < wide:
+            middle = min(max((start[other] + end[other]) / 2, wide / 2), plate[other] - wide / 2)
+            start[other] = min(start[other], middle - wide / 2)
+            end[other] = max(end[other], middle + wide / 2)
+        for more in (0.0, PAD):
+            near, far = list(start), list(end)
+            near[k] = min(near[k], max(0.0, min(near[k], reach - PAD / 2) - more))
+            far[k] = max(far[k], min(plate[k], max(far[k], plate[k] - reach + PAD / 2) + more))
+            boxes += [(near, list(end)), (list(start), far)]
+    return sorted(boxes, key=lambda b: math.prod(e - s for s, e in zip(*b, strict=True)))
 
 
 __all__ = [
-    "DRILL_CLEARANCE", "OPPOSITE", "Shot", "Window", "drill_guides", "drill_needed", "drilled_by",
-    "error_stack", "far_wall_error", "goes_through_both", "group_error", "group_guides", "not_drilled",
-    "place_error", "shots", "split", "tube_variation", "turned_error", "work_depth",
+    "DRILL_CLEARANCE", "OPPOSITE", "Shot", "Window", "clamps_reach", "drill_guides", "drill_needed",
+    "drilled_by", "error_stack", "far_wall_error", "goes_through_both", "group_error", "group_guides",
+    "not_drilled", "place_error", "shafts_error", "shots", "split", "tube_variation", "turned_error",
+    "why_no_guide", "work_depth",
 ]  # fmt: skip

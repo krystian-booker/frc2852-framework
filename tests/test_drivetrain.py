@@ -43,6 +43,7 @@ from frccad.parts.spacers import Spacer
 from frccad.parts.stock import Plate, RectTube
 from frccad.rules import judge, load_season
 from frccad.rules.engine import Outcome
+from frccad.team.profile import Accuracy, load_profile
 from frccad.units import inch, to_inch
 from frccad.values import MissingDataError
 
@@ -112,8 +113,6 @@ def test_bumper_bolts_miss_both_crossmembers(rules, length, cross, battery):
 
 def test_the_margin_for_saw_cuts_comes_from_the_team_profile():
     """By hand: 0.8 mm for the saw and 2 x 0.3 mm for two drill guides on each of four sides."""
-    from frccad.team.profile import Accuracy, load_profile
-
     assert perimeter_margin() == pytest.approx(5.6)
     team = load_profile()
     saw = team.accuracy[Accuracy.SAW].model_copy(update={"value": 2.0})
@@ -281,6 +280,23 @@ def test_rail_holes_match_the_modules(drive):
         holes = [h for h in rail.holes if h.reason == "swerve module"]
         assert sorted(to_inch(h.x) for h in holes) == pytest.approx([0.25, 1.25, 2.25, 16.75, 17.75, 18.75])
         assert all(abs(h.y) < 1e-6 and h.through == "all" for h in holes)
+
+
+def test_a_printed_guide_is_good_enough_for_the_holes_of_the_modules(drive):
+    """0.201 in, as SDS's CAD file has it, forgives 0.14 mm. A guide is good to 0.30 mm."""
+    guide = load_profile().accuracy[Accuracy.GUIDE].value
+    spacers = [p.part for p in drive.parts() if "_sleeve_x" in p.path or "_sleeve_y" in p.path]
+    for side in ("front", "left", "back", "right"):
+        rail = drive.find(f"{side}_rail").item
+        holes = [h for h in rail.holes if h.reason == "swerve module"]
+        assert len(holes) == 6
+        for h in holes:
+            room = (h.hole.diameter - 4.826) / 2
+            assert room > guide
+            # The spacer in the tube still stands on metal all round, also when the hole is off.
+            assert min(s.outside_diameter for s in spacers) / 2 - h.hole.diameter / 2 - room > 1.5
+            assert min(h.x, rail.length - h.x) - h.hole.diameter / 2 > 3.5
+    assert any("7/32 in. SDS's CAD file shows 0.201 in" in str(n) for n in drive.notes)
 
 
 def test_fasteners_are_the_ones_a_shop_would_use(drive):

@@ -13,9 +13,11 @@ from frccad.checks.findings import run_checks
 from frccad.checks.interference import find_overlaps, intended_contacts
 from frccad.core import geometry
 from frccad.core.assembly import Assembly, Joint, Node
+from frccad.core.features import DrilledHole
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole
 from frccad.core.part import Mirrored, Part
+from frccad.fab.shop import bushing_choices, pilot_choices
 from frccad.generators.fastening import (
     FastenError,
     crossings,
@@ -26,13 +28,14 @@ from frccad.generators.fastening import (
 )
 from frccad.parts.battery import Battery
 from frccad.parts.electrical import PDH, Systemcore, device
-from frccad.parts.fasteners import BlindRivet, Nut, RivetNut, Screw, Washer
+from frccad.parts.fasteners import BlindRivet, Nut, RivetNut, Screw, Washer, thread
 from frccad.parts.gussets import Gusset, TubePlug
 from frccad.parts.motors import motor
 from frccad.parts.sensors import CANcoder, LimitSwitch
 from frccad.parts.spacers import CrushBlock, Spacer, Standoff, TurnedSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd
 from frccad.select.fasteners import NoFastenerError, fastener_list, fastener_table
+from frccad.team.profile import Accuracy, load_profile
 from frccad.units import inch
 
 EIGHTH, QUARTER = inch(0.125), inch(0.25)
@@ -92,10 +95,27 @@ def test_parts_that_are_drilled_through_each_other_keep_their_close_holes() -> N
     assert all(h.hole.diameter == CLOSE for h in (*plate.item.holes, *tube.item.holes))
 
 
-def test_the_normal_size_of_each_thread() -> None:
-    assert roomy_hole("10-32").diameter == pytest.approx(inch(7 / 32))
-    assert roomy_hole("1/4-20").diameter == pytest.approx(inch(9 / 32))
-    assert roomy_hole("M4").diameter == pytest.approx(4.5)
+@pytest.mark.parametrize(
+    ("name", "size"),
+    [
+        ("8-32", inch(0.196)), ("10-32", inch(7 / 32)), ("1/4-20", inch(9 / 32)), ("M3", inch(0.1495)),
+        ("M4", inch(0.196)), ("M5", 5.8), ("M6", 7.0),
+    ],
+)  # fmt: skip
+def test_the_hole_for_bought_threads_forgives_what_a_guide_needs_and_can_have_one(name, size) -> None:
+    hole = roomy_hole(name)
+    assert (hole.diameter, hole.for_fastener) == (pytest.approx(size, abs=0.01), name)
+    team, screw = load_profile(), thread(name)
+    assert (hole.diameter - screw.major) / 2 >= team.accuracy[Accuracy.GUIDE].value
+    drilled = DrilledHole("top", 0, 0, hole)
+    assert bushing_choices(hole.diameter) or pilot_choices(drilled)
+    if name.startswith("M"):  # the coarse series of ISO 273, with its tolerance H14
+        coarse = {"M3": 3.6, "M4": 4.8, "M5": 5.8, "M6": 7.0}[name]
+        assert coarse - 0.05 < hole.diameter < coarse + 0.30
+
+
+def test_a_thread_with_no_larger_hole_that_a_guide_can_place_keeps_its_close_hole() -> None:
+    assert roomy_hole("M2") == thread("M2").hole("close")
 
 
 def test_through_bolt_is_measured_across_the_hollow() -> None:

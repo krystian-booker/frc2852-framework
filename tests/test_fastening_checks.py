@@ -585,6 +585,17 @@ def test_holes_too_close_together() -> None:
     assert len(found(a, "edge-distance", E)) == 1
 
 
+@pytest.mark.parametrize(("apart", "warned"), [(12.7, False), (11.8, True)])
+@pytest.mark.parametrize("size", [0.196, 7 / 32])
+def test_the_distance_between_screws_counts_in_screws_and_not_in_holes(apart, warned, size) -> None:
+    """Aluminum Design Manual 2015, J.5.2: 2.5 x the nominal diameter of the screw, 12.07 mm for a #10."""
+    a = Assembly("two screws")
+    plate = a.add(Plate(thickness=inch(0.25), size=(80, 80)), "plate", at=Frame.identity())
+    for x in (0, apart):
+        plate.item.drill("top", x, 0, Hole(inch(size), for_fastener="10-32"))
+    assert bool(found(a, "edge-distance", W)) is warned
+
+
 def test_threadlocker_on_polycarbonate() -> None:
     a, _, _, r = joint(material="polycarbonate", threadlocker=True, points=[(0, 0)])
     (f,) = found(a, "threadlocker", E)

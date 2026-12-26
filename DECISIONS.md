@@ -66,3 +66,22 @@ the MIT licence on 2026-12-25. Work added after Kickoff is not affected, but any
 be in the public repository by then to be used on the robot.
 
 *Revisit when* the 2027 manual is released: check that R303 still says this.
+
+## 11. The rails have 7/32 in holes for the swerve modules, and not 0.201 in
+
+SDS's CAD file of the MK4i (`SDS MK4i Swerve Module, 10-32, NEOs.STEP`, 2023-08-16) has 0.201 in holes for the six
+frame screws in the module's bottom plate. For the tube SDS says only "10-32 clearance". The screws go into threads in
+the main plate, so nothing averages out: a 0.201 in hole may be 0.14 mm from its place, and a printed guide is good to
+0.30 mm. In a 7/32 in hole it may be 0.37 mm off.
+
+What the larger hole costs, for the 1 x 2 x 1/8 in rail:
+
+- The heads sit in the bottom plate and never touch the tube. The tube is squeezed between that plate and a 3/8 in
+  spacer round each screw. The spacer covers the hole with 2.0 mm all round, or 1.6 mm when the hole is as far off as it
+  may be. They touch on 47 mm2 instead of 51 mm2.
+- The first hole is 0.25 in from the end of the rail, where the module puts it. The metal left there goes from 3.8 mm to
+  3.6 mm.
+- A module may sit 0.37 mm to one side, instead of 0.14 mm. Round the whole frame that can add 2.9 mm to the string.
+
+*Revisit when* the team has measured how good its guides are, or has a real module in hand: rails could be drilled
+through its bottom plate at 0.201 in if that plate really has no threads.

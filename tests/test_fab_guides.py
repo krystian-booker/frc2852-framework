@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 import struct
 from dataclasses import fields, replace
 from typing import Any
@@ -33,12 +34,14 @@ from frccad.fab import guides as guides_module
 from frccad.fab.fixtures import MiterGuide
 from frccad.fab.guides import PlateGuide, ShaftGuide
 from frccad.fab.planning import (
+    clamps_reach,
     error_stack,
     group_error,
     group_guides,
     place_error,
     split,
     turned_error,
+    why_no_guide,
 )
 from frccad.fab.printed import box, join
 from frccad.fab.shop import bushing_choices, datum, tag_list
@@ -511,6 +514,19 @@ def test_a_group_guide_drills_the_hole_in_its_middle_too_and_leaves_out_what_it_
     assert group_guides(p, [tags], skip=tags[:1]) == []
 
 
+def test_no_hole_is_drilled_through_two_guides_that_stand_on_one_hole() -> None:
+    """The guide for the outer pattern took a hole of the inner one. A second guide then drills beside it."""
+    p = Plate(thickness=inch(0.25), size=(600, 480), material="polycarbonate", part_id="F-13", name="Side")
+    for x, y in ((-40, -30), (40, -30), (-40, 30), (40, 30), (-12.7, 0), (0, 0), (12.7, 0), (0, 25)):
+        p.drill("top", x, y, NINE)
+    rows = {(r.hole.x, r.hole.y): r.tag for r in hole_table(p)}
+    outer = [rows[x, y] for x in (-40, 40) for y in (-30, 30)]
+    inner = [rows[x, 0] for x in (-12.7, 0, 12.7)]
+    guides = group_guides(p, [outer, inner])
+    drilled = [set(g.setups[0].tags) for g in guides]
+    assert drilled == [{*outer, rows[0, 25]}, set(inner)]
+
+
 def test_a_group_that_no_guide_can_hold_gets_none() -> None:
     p = Plate(thickness=inch(0.25), size=(900, 900), part_id="P-13")
     for x in (-150, 150):
@@ -519,6 +535,54 @@ def test_a_group_that_no_guide_can_hold_gets_none() -> None:
         p.drill("top", x, 200, ROOMY)  # no plastic between two bushings
     wide, close = ([r.tag for r in hole_table(p) if (r.hole.y > 100) is up] for up in (False, True))
     assert group_guides(p, [wide, close]) == []
+    why, _ = why_no_guide(p, wide, load_profile())
+    assert re.fullmatch(r"a guide for them is 12\.\d+ in long, and the printer makes 9\.\d+ in", why)
+    assert "too close for two bushings" in why_no_guide(p, close, load_profile())[0]
+
+
+@pytest.mark.parametrize("at", [(0, 0), (-90, 60), (150, -40), (60, 125)])
+@pytest.mark.parametrize("turned", [0, 40, 90])
+def test_two_common_clamps_reach_a_guide_that_stands_on_one_hole(at, turned) -> None:
+    """The marks were up to 10.5 in from every edge, and a 6 in C-clamp reaches 3.5 in."""
+    p = Plate(thickness=inch(0.25), size=(620, 500), part_id="P-15")
+    for n in (-1, 0, 1):
+        x, y = (12.7 * n * f(math.radians(turned)) for f in (math.cos, math.sin))
+        p.drill("top", at[0] + x, at[1] + y, ROOMY)
+    team = load_profile()
+    [guide] = group_guides(p, [["A1", "A2", "A3"]])
+    assert clamps_reach(p, guide) <= team.limits["clamp_reach_mm"].value
+    (ax, ay), (bx, by) = guide.pads
+    edges = {
+        "left": (ax + 310, bx + 310), "right": (310 - ax, 310 - bx), "low": (ay + 250, by + 250),
+        "high": (250 - ay, 250 - by),
+    }  # fmt: skip
+    first, second = (min(edges, key=lambda e: edges[e][i]) for i in (0, 1))
+    if first == second:  # side by side, so that neither clamp is in the other's way
+        assert abs(ay - by if first in {"left", "right"} else ax - bx) > 48
+    assert not failed(check_guides(p, guide))
+    for pads in (guide.pads[:1], ((at[0] + 40, at[1]), guide.pads[1])):  # it turns, or no clamp gets there
+        assert "fixture.clamps" in failed(check_guides(p, replace(guide, pads=pads)))
+
+
+def test_the_true_reason_is_given_when_no_guide_holds_a_group() -> None:
+    team = load_profile()
+    p = Plate(thickness=inch(0.25), size=(900, 900), part_id="P-16")
+    p.drill("top", -13, 0, ROOMY)
+    p.drill("top", 13, 0, ROOMY)
+    assert group_guides(p, [["A1", "A2"]]) == []
+    why, what = why_no_guide(p, ["A1", "A2"], team)
+    assert "to where a common clamp reaches, 3.425 in from an edge of the plate" in why
+    assert "nearer to an edge" in what
+    small = Plate(thickness=inch(0.125), size=(100, 100), part_id="P-17")
+    for x in (-15, 15):
+        small.drill("top", x, 0, Hole(2.2, for_fastener="M2"))
+    why, what = why_no_guide(small, ["A1", "A2"], team)
+    assert "the catalog has no drill bushing for #43" in why
+    assert "add a bushing for it to the catalog, with its source" in what
+    small.holes.clear()
+    small.drill("top", -30, 0, ROOMY)
+    small.drill("top", 30, 0, ROOMY)
+    assert why_no_guide(small, ["A1", "A2"], team) == ("", "")
 
 
 def test_how_far_the_holes_of_a_group_are_off_beside_each_other() -> None:

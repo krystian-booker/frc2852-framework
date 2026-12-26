@@ -53,7 +53,8 @@ A mirrored part has its own number, which ends in `-M`, and its own holes.
 
 Add `--json` for one JSON object on standard output. Every command has it except `viewer`, which runs until it is
 stopped. The exit code says what happened: 0 clear, 1 problems found, 2 the request was wrong, 3 nothing wrong was
-found but something was not checked.
+found but something was not checked. For `package`, a part whose card says "Do not make this part yet" is a problem too:
+the text says `DO NOT MAKE` and why, and its row in `packages` has the reasons under `stop`.
 
 | Key | When it is there |
 |---|---|
