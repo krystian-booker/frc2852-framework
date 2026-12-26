@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from frccad.catalog.assets import LocalCad
 from frccad.catalog.registry import catalog, component
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
@@ -72,10 +73,32 @@ class Motor(BoughtPart):
 
     ``current_limit_a`` is the limit set in the controller. Checks need it: the SPARK default is 80 A, which
     burns out a stalled NEO 550 in about two seconds.
+
+    ``shaft_cut_to`` is the length in mm, from the mounting face, that the shaft is cut to. Leave it out for a
+    shaft as sold.
     """
 
     current_limit_a: float | None = field(default=None, metadata={"key": False})
+    shaft_cut_to: float | None = None
     color: str = "#565b64"
+
+    def __post_init__(self) -> None:
+        if self.shaft_cut_to is None:
+            return
+        boss, whole = self.component.value("pilot_height").value or 0.0, self._full_shaft_length()
+        if not boss < self.shaft_cut_to <= whole:
+            raise ValueError(
+                f"a {self.component.name} shaft can be cut to between {boss:g} and {whole:g} mm from the "
+                f"mounting face, not {self.shaft_cut_to:g}"
+            )
+
+    @property
+    def description(self) -> str:
+        cut = "" if self.shaft_cut_to is None else f", shaft cut to {self.shaft_cut_to:g} mm"
+        return self.name or f"{self.component.name}{cut}"
+
+    def _vendor(self) -> LocalCad | None:
+        return super()._vendor() if self.shaft_cut_to is None else None  # REV's CAD has the full shaft
 
     @property
     def body_length(self) -> float:
@@ -90,11 +113,14 @@ class Motor(BoughtPart):
         width = diameter.require("body_diameter", c.id)
         return width, across.value if across.value is not None else width
 
+    def _full_shaft_length(self) -> float:
+        """From the mounting face to the tip, as sold."""
+        length = self.component.value("shaft_length_from_face").value
+        return self.dim("pilot_height") + self.dim("shaft_length_above_pilot") if length is None else length
+
     def _shaft(self) -> Shaft:
         c = self.component
-        length = c.value("shaft_length_from_face").value
-        if length is None:
-            length = self.dim("pilot_height") + self.dim("shaft_length_above_pilot")
+        length = self._full_shaft_length() if self.shaft_cut_to is None else self.shaft_cut_to
         if spline := c.text("shaft_spline"):
             return Shaft(Profile.SPLINE, spline_diameter(spline), length, SPLINE_15T)
         # A NEO 550 pinion is pressed onto a plain round shaft. The NEO V1.1 has an 8 mm shaft with a key.

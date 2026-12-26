@@ -51,28 +51,35 @@ def _linked(a: str, b: str) -> bool:
     return b in component(a).record.compatible_with or a in component(b).record.compatible_with
 
 
+def _is_adapter(controller: str) -> bool:
+    return component(controller).flag("is_adapter")
+
+
 def how_to_drive(motor: str, controller: str) -> Drive:
     """Whether ``controller`` runs ``motor`` directly, through an adapter, or not at all.
 
-    Read from the ``compatible_with`` lists in the catalog, which follow REV's documentation.
+    Read from the ``compatible_with`` lists in the catalog, which follow REV's documentation. A Solo Adapter
+    or a Flex Dock runs nothing by itself, so as a ``controller`` it is always refused.
     """
     if component(motor).category != "motor":
         raise ValueError(f"{motor} is not a motor")
     if component(controller).category != "motor_controller":
         raise ValueError(f"{controller} is not a motor controller")
     name, box = component(motor).name, component(controller).name
+    if _is_adapter(controller):
+        reason = f"{box} is an adapter, not a controller: it only joins a motor to a controller"
+        return Drive(False, motor, controller, None, reason)
     if _linked(motor, controller):
         return Drive(True, motor, controller, None, f"{box} drives {name} directly")
     for c in of_category("motor_controller"):
-        if c.id not in (motor, controller) and _linked(c.id, controller) and _linked(c.id, motor):
+        if _is_adapter(c.id) and _linked(c.id, controller) and _linked(c.id, motor):
             return Drive(True, motor, controller, c.id, f"{box} drives {name} through a {c.name}")
     return Drive(False, motor, controller, None, f"REV documents no way to run {name} from a {box}")
 
 
 def controllers_for(motor: str) -> list[Drive]:
     """Every controller that can run a motor. Direct ones come first."""
-    standalone = [c.id for c in of_category("motor_controller") if c.value("continuous_current").known]
-    found = [how_to_drive(motor, c) for c in standalone if c != motor]
+    found = [how_to_drive(motor, c.id) for c in of_category("motor_controller")]
     return sorted((d for d in found if d.ok), key=lambda d: (d.adapter is not None, d.controller))
 
 
