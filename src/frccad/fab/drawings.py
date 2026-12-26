@@ -37,6 +37,7 @@ from frccad.fab.shop import (
     is_drilled_on_lathe,
     is_shaped,
     stamp,
+    tag_list,
     tag_words,
 )
 from frccad.parts.curved_sheet import FlatSheet
@@ -137,7 +138,8 @@ def _title(
 ) -> None:
     x, y, w = MARGIN, sheet.top - TITLE, sheet.right - MARGIN
     sheet.box(x, y, w, TITLE, width=0.4)
-    sheet.text(x + 3, y + TITLE - 8, part.part_id or "no part id", size=18, bold=True)
+    label = part.part_id or name
+    sheet.text(x + 3, y + TITLE - 8, label, size=18 if len(label) < 24 else 12, bold=True)
     sheet.text(x + 3, y + TITLE - 14.5, name, size=11)
     sheet.text(x + 3, y + 3, f"Team {team.team}   Inches first, mm in brackets", size=8, color=GREY)
     cells = (
@@ -342,7 +344,7 @@ def stock_lines(part: MadePart) -> list[tuple[str, str]]:
             out.append(("Corners", f"rounded to a radius of {both(part.corner_radius)}"))
     elif form == "round bar":
         d = float(s["diameter"])
-        out.append(("Stock", f"round bar, {to_inch(d):g} in or larger, {part.material}"))
+        out.append(("Stock", f"round bar, {round(to_inch(d), 3):g} in or larger, {part.material}"))
         out.append(("Outside", f"{both(d)} diameter"))
         out.append(("Length", both(length)))
         if isinstance(part, TurnedSpacer):
@@ -412,8 +414,7 @@ def tolerance_lines(part: MadePart, team: TeamProfile, rows: Sequence[HoleRow]) 
     needs = [(n, r.tag) for r in rows if (n := position_needed(r.hole)) is not None]
     if needs:
         least = min(needs)[0]
-        tags = [t for n, t in needs if n < least + 0.01]
-        some = ", ".join(tags[:6]) + (" and others" if len(tags) > 6 else "")
+        some = tag_list([t for n, t in needs if n < least + 0.01])
         text = f"The screws still fit if a hole is up to {_small(least)} out of place ({some})."
         if least < a[Accuracy.GUIDE].value:
             text += " That is tighter than a guide holds: drill these with the mating part clamped on."

@@ -284,6 +284,14 @@ def position_needed(hole: DrilledHole) -> float | None:
     return None if known is None else hole.hole.diameter - thread(known).major
 
 
+def fastener_words(name: str) -> str:
+    """What a hole is for, as people say it: ``3/16 in rivet``, or ``10-32 screw``."""
+    if rivet := re.fullmatch(r"([\d.]+) in rivet", name):
+        size = Fraction(float(rivet[1])).limit_denominator(64)
+        return f"{size if abs(size - float(rivet[1])) < 1e-3 else rivet[1]} in rivet"
+    return f"{name} screw" if name in threads() else name
+
+
 # Checks -----------------------------------------------------------------------------------------------
 
 
@@ -1044,7 +1052,7 @@ def check_hole_accuracy(ctx: Context) -> Iterator[Finding]:
             elif need > 0:  # otherwise the screw does not go in at all, which manufacturing.hole-size says
                 tight.setdefault((round(need, 3), h.hole.for_fastener or ""), []).append(h)
         for (need, screw), holes in sorted(tight.items()):
-            some = f"{len(holes)} {screw} hole{'s' * (len(holes) > 1)}"
+            some = f"{len(holes)} hole{'s' * (len(holes) > 1)} for a {fastener_words(screw)}"
             if need < guide.value:
                 yield warning(
                     f"{part.description}: {some} may be out of place by {need:.2f} mm at most; "

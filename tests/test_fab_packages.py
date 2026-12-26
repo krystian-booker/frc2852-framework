@@ -34,13 +34,13 @@ from frccad.fab import packages as packages_module
 from frccad.fab.guides import PlateGuide
 from frccad.fab.packages import PackagesError, next_letter, on_short_stock
 from frccad.fab.sheets import Sheet, spread, wrap
-from frccad.fab.shop import bushing_choices, datum, is_shaped
+from frccad.fab.shop import bushing_choices, datum, is_shaped, place_list, tag_list
 from frccad.fab.steps import plan_work
 from frccad.fab.templates import pieces
 from frccad.parts.elevator import StopPuck
 from frccad.parts.rollers import RollerTube, SiliconeSleeve, find_tubes
 from frccad.parts.spacers import CrushBlock, TurnedSpacer
-from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd, TurnedEnd, cut_ends
+from frccad.parts.stock import Groove, HexShaft, Plate, RectTube, TappedEnd, TurnedEnd, cut_ends
 from frccad.team.profile import load_profile
 from frccad.units import inch
 
@@ -429,6 +429,71 @@ def test_card_asks_for_a_shop_clamp_only_where_the_guide_has_room_for_one() -> N
     assert "CLAMP mark" not in text(1)
 
 
+def test_card_says_to_drill_through_the_other_part_when_a_guide_is_not_accurate_enough() -> None:
+    """A 10-32 screw in a #9 hole forgives 0.15 mm, and a printed guide places holes within 0.30 mm."""
+    title = "Is the part that bolts on already drilled?"
+
+    def steps(hole: Hole) -> dict[str, str]:
+        plate = Plate(thickness=inch(0.25), size=(150, 100), part_id="P-1")
+        for x in (-50, -25, 0, 25):
+            plate.drill("top", x, 20, hole)
+        plate.drill("top", 60, 0, Hole(inch(1.125)), reason="bearing")  # says nothing of a screw
+        guides = [("top", g) for g in drill_guides(plate)]
+        return {s.title: s.words for s in plan_work(plate, guides, load_profile()).steps}
+
+    tight = steps(NINE)
+    order = list(tight)
+    assert order.index("Mark the edges") < order.index(title) < order.index("Drill with guide top")
+    assert tight[title].startswith("A1 to A4 must be within 0.006 in (0.15 mm) of the holes they meet")
+    assert "a guide only gives 0.012 in (0.30 mm)" in tight[title]
+    assert title not in steps(Hole(inch(0.201), for_fastener="8-32"))  # that leaves 0.94 mm
+
+
+def test_holes_in_a_row_are_named_in_short() -> None:
+    assert tag_list(["A7", "A8", "A9", "A10", "A12", "A13", "B1"]) == "A7 to A10, A12, A13, B1"
+    assert tag_list(["A2", "A1", "AB1", "AB2", "AB3"]) == "A2, A1, AB1 to AB3"
+    walls = [("A1", "top"), ("A2", "top"), ("A3", "top"), ("B1", "")]
+    assert place_list(walls) == "A1 to A3 in the top wall, B1"
+    plate = Plate(thickness=3, size=(300, 100), part_id="P-1")
+    for i in range(20):
+        plate.drill("top", -140 + 14 * i, 10 * (i % 2), Hole(inch(3 / 32)))
+    (step,) = [s for s in plan_work(plate, [], load_profile()).steps if s.title.startswith("Mark and drill")]
+    assert step.title == "Mark and drill A1 to A20"
+    assert "No guide covers A1 to A20." in step.words
+    assert "pilot" not in step.words  # nothing is smaller than a small pilot
+    for i in range(12):
+        plate.drill("top", -140 + 20 * i, 40, Hole(4 + i / 4))
+    (step,) = [s for s in plan_work(plate, [], load_profile()).steps if s.title.startswith("Mark and drill")]
+    assert step.title == "Mark and drill 32 holes"  # thirteen names do not fit on its line
+    assert "Drill a small pilot first in every hole over 1/8 in." in step.words
+
+
+def test_card_of_a_shaft_speaks_only_of_what_the_shaft_has(tmp_path: Path) -> None:
+    shaft = HexShaft(
+        length=100, name="Idler", start_tap=TappedEnd("10-32", inch(0.159), 19), part_id="S-1",
+        grooves=(Groove(at=50, width=1.1, diameter=11),),
+    )  # fmt: skip
+    text = words(make(shaft, tmp_path).index)
+    assert "cut it square, 1/16 in longer than 3.937 in (100.00 mm)" in text
+    assert "10-32 threads A 10-32 screw turns in by hand" in text
+    assert "Ring groove 0.433 in (11.00 mm) diameter" in text
+    for absent in ("end stop of a guide", "Look at the marks", "Every hole"):  # it has no guide and no holes
+        assert absent not in text
+    plain = words(make(HexShaft(length=100, part_id="S-2"), tmp_path).index)
+    assert "cut it square, 3.937 in (100.00 mm) long" in plain
+    assert "threads" not in plain
+
+
+def test_card_and_drawing_call_things_by_their_names(tmp_path: Path) -> None:
+    plate = Plate(thickness=inch(0.125), size=(150, 100), name="Wing plate")
+    for x in (-50, 50):
+        plate.drill("top", x, 0, Hole(inch(0.191), for_fastener="0.1875 in rivet"))
+    text = words(make(plate, tmp_path).index)
+    assert "3/16 in rivet Drops through both of its holes" in text
+    assert "2 holes for a 3/16 in rivet may be out of place by 0.09 mm at most" in text
+    assert words(tmp_path / "Wing-plate" / "Wing-plate-drawing.pdf").startswith("Wing plate")
+
+
 def test_pins_go_in_after_their_holes_are_drilled() -> None:
     """Guides that print the same are listed once, so the list alone is not the order of work."""
     t = RectTube(length=inch(52), part_id="PIN-2")
@@ -535,7 +600,7 @@ def test_notes_name_holes_as_the_card_does_and_say_things_once(tmp_path: Path) -
         t.drill("top", inch(x), inch(0.25), NINE, through="wall")
     notes = make(t, tmp_path).notes
     corner = [n for n in notes if "corner of the tube" in n]
-    assert corner == ["A1, A2, A3: each is 0.250 in (6.35 mm) from the corner of the tube"]
+    assert corner == ["A1 to A3: each is 0.250 in (6.35 mm) from the corner of the tube"]
     # Beside a hole drawn on the bottom of a plate: the card calls it by its label too.
     p = Plate(thickness=inch(0.25), size=(80, 60), part_id="P-9")
     p.drill("bottom", 33, 0, NINE)

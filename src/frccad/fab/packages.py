@@ -61,6 +61,7 @@ from frccad.fab.shop import (
     is_drilled_with_guide,
     refuse_to_make,
     stamp,
+    tag_list,
 )
 from frccad.fab.steps import Step, WorkPlan, plan_work
 from frccad.fab.templates import has_template, paper_template
@@ -434,7 +435,7 @@ def _in_card_words(part: MadePart, messages: list[str]) -> list[str]:
         elif len(tags) == 1:
             out.append(f"{tags[0]} {text}")
         else:
-            out.append(f"{', '.join(tags)}: each {text}")
+            out.append(f"{tag_list(tags)}: each {text}")
     return out
 
 

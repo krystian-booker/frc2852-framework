@@ -12,20 +12,37 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from frccad.checks.manufacturing import LARGE_HOLE, drill_for, family, thread
+from frccad.checks.manufacturing import (
+    LARGE_HOLE,
+    drill_for,
+    family,
+    fastener_words,
+    position_needed,
+    thread,
+)
 from frccad.core.features import MadePart
 from frccad.fab.drawings import miter_words, stock_lines
 from frccad.fab.fixtures import MiterGuide
 from frccad.fab.guides import DrillGuide, PlateGuide, Setup, Station, TubeGuide
 from frccad.fab.planning import drilled_by, not_drilled
 from frccad.fab.sheets import both, inches
-from frccad.fab.shop import HoleRow, datum, hole_table, is_drilled_on_lathe, is_drilled_with_guide, is_shaped
+from frccad.fab.shop import (
+    HoleRow,
+    datum,
+    hole_table,
+    is_drilled_on_lathe,
+    is_drilled_with_guide,
+    is_shaped,
+    place_list,
+    tag_list,
+)
 from frccad.fab.templates import has_template
 from frccad.parts.curved_sheet import FlatSheet
 from frccad.parts.rollers import SiliconeSleeve
 from frccad.parts.spacers import TurnedSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd, TurnedEnd
 from frccad.team.profile import Accuracy, TeamProfile
+from frccad.units import inch
 
 # Minutes, guessed by the author and not measured in any shop. They only help to plan an evening.
 FETCH, PER_CUT, PER_GUIDE_SETUP, PER_HOLE, PER_LARGE_HOLE, PER_TAP, PER_LATHE_FEATURE = 10, 6, 5, 1, 6, 2, 12
@@ -63,9 +80,11 @@ def plan_work(
     turned = {r.tag for r in rows if is_drilled_on_lathe(part, r.hole)}
     done = {d for _, g in drilling for s in g.setups for d in drilled_by(part, g, s)}
     loose = [(tag, face) for tag, face in not_drilled(part, done) if tag not in turned]
-    steps = [*_cut(part), *_mark(part, rows), *_lathe(part, [r for r in rows if r.tag in turned])]
+    steps = [*_cut(part, bool(drilling)), *_mark(part, rows)]
+    steps += _lathe(part, [r for r in rows if r.tag in turned])
     if rows and family(part.material) == "polycarbonate":
         steps.append(_speeds())
+    steps += _through_the_mate(rows, team)
     steps += [_guided(part, rows, *use) for use in _in_order(drilling)]
     steps += _finish(part, rows, drilling)
     if loose:
@@ -91,7 +110,7 @@ def plan_work(
         tools=_tools(part, rows, bool(guides), bool(loose)), drills=_drills(part, rows, drilling, end_taps),
         taps=[f"{t} tap, with {_coolant(part)}" for t in sorted(threads | {t.thread for t in end_taps})],
         printed=_printed(guides), steps=steps, checks=_checks(part, rows, team), safety=_safety(part, rows),
-        minutes=_minutes(part, rows, drilling), unguided=[_place(t, f) for t, f in loose],
+        minutes=_minutes(part, rows, drilling), unguided=[place_list([p]) for p in loose],
     )  # fmt: skip
 
 
@@ -109,14 +128,10 @@ def _coolant(part: MadePart) -> str:
     return known.get(family(part.material), f"the coolant that suits {part.material}")
 
 
-def _place(tag: str, face: str) -> str:
-    return f"{tag} in the {face} wall" if face else tag
-
-
 # Steps ------------------------------------------------------------------------------------------------
 
 
-def _cut(part: MadePart) -> list[Step]:
+def _cut(part: MadePart, guides: bool) -> list[Step]:
     lines = dict(stock_lines(part))
     form = _form(part)
     if form == "sheet":
@@ -140,14 +155,16 @@ def _cut(part: MadePart) -> list[Step]:
         words = f"Take {lines['Stock']}. Saw off a piece a little longer than {lines['Length']}."
         return [Step("Cut a piece of bar", words)]
     long = " The length is to the long point of the angled end." if _angled(part) else ""
+    size = f"{lines['Cut length']} long"
     if isinstance(part, HexShaft) and any((part.start_turn, part.end_turn, part.start_tap, part.end_tap)):
-        long = " Leave 1/16 in extra, because the lathe faces it to its final length."
+        size = f"1/16 in longer than {lines['Cut length']}"
+        long = " The lathe takes the rest off when it faces the ends."
     return [
         Step(
             "Cut it square to length",
             f"Take {lines['Stock']}. Check its size with calipers. Clamp a stop block to the saw fence and "
-            f"cut it square, {lines['Cut length']} long.{long} Take the burr off both ends"
-            f"{'.' if form == 'round tube' else ', or the end stop of a guide will not sit flat.'}",
+            f"cut it square, {size}.{long} Take the burr off both ends"
+            f"{', or the end stop of a guide will not sit flat.' if guides else '.'}",
         )
     ]
 
@@ -231,6 +248,22 @@ def _speeds() -> Step:
     )
 
 
+def _through_the_mate(rows: Sequence[HoleRow], team: TeamProfile) -> list[Step]:
+    """For holes that must meet the holes of another part more closely than a guide can place them."""
+    guide = team.accuracy[Accuracy.GUIDE].value
+    needs = {r.tag: n for r in rows if (n := position_needed(r.hole)) is not None and 0 < n < guide}
+    if not needs:
+        return []
+    return [Step(
+        "Is the part that bolts on already drilled?",
+        f"{tag_list(list(needs))} must be within {both(min(needs.values()))} of the holes they meet, and a "
+        f"guide only gives {both(guide)}. So if the other part has its holes already, clamp it on in its "
+        "place, and drill through its holes instead of a guide. If its holes are threaded, do not drill "
+        "through them: mark their centers through it. If it is not drilled yet, go on, and drill that part "
+        "through this one.",
+    )]  # fmt: skip
+
+
 Use = tuple[str, DrillGuide, Setup, int]
 
 
@@ -261,7 +294,7 @@ def _guided(part: MadePart, rows: Sequence[HoleRow], name: str, g: DrillGuide, s
             use = " as a pilot" if station.use == "pilot" else ""
             how = f"with {drill_for(station.part.bore).name}{use}, {_how_far(of[tag], station)}"
             drills.setdefault(how, []).append(tag)
-    do = "; ".join(f"{', '.join(dict.fromkeys(tags))} {how}" for how, tags in drills.items())
+    do = "; ".join(f"{tag_list(tags)} {how}" for how, tags in drills.items())
     more = ""
     if isinstance(g, TubeGuide) and g.style == "slip_on" and any(x.wall == "-Z" for x in g.stations):
         more = " Then turn it all over and drill from the far side, without moving the guide."
@@ -380,13 +413,12 @@ def _finish(part: MadePart, rows: Sequence[HoleRow], guides: Sequence[tuple[str,
 def _by_hand(part: MadePart, rows: Sequence[HoleRow], loose: Sequence[tuple[str, str]]) -> Step:
     """Holes that no guide covers: marked from paper, or with a rule where paper does not lie flat."""
     of = {r.tag: r for r in rows}
-    names = ", ".join(_place(t, f) for t, f in loose)
-    jobs: dict[str, list[str]] = {}
+    names = place_list(loose)
+    jobs: dict[str, list[tuple[str, str]]] = {}
     for tag, face in loose:
         row = of[tag]
-        jobs.setdefault(f"{row.work}, through this wall only" if face else row.action, []).append(
-            _place(tag, face)
-        )
+        job = f"{row.work}, through this wall only" if face else row.action
+        jobs.setdefault(job, []).append((tag, face))
     if has_template(part):
         words = "Print the paper template at 100 %, measure both 6 in bars, and tape it on."
     else:
@@ -394,10 +426,12 @@ def _by_hand(part: MadePart, rows: Sequence[HoleRow], loose: Sequence[tuple[str,
         if _form(part) == "round tube":
             words += " Hold the tube in a V-block."
     words += " Center punch every hole. "
-    if any(is_drilled_with_guide(of[t].hole) for t, _ in loose):
-        words += "Drill a small pilot before the full size. "
-    words += ". ".join(f"{', '.join(tags)}: {job}" for job, tags in jobs.items()) + "."
-    return Step(f"Mark and drill {names}", f"No guide covers {names}. {words}")
+    if any(is_drilled_with_guide(of[t].hole) and of[t].hole.hole.diameter > inch(0.125) for t, _ in loose):
+        words += "Drill a small pilot first in every hole over 1/8 in. "
+    words += ". ".join(f"{place_list(these)}: {job}" for job, these in jobs.items()) + "."
+    n = len({t for t, _ in loose})
+    title = f"Mark and drill {names}" if len(names) < 40 else f"Mark and drill {n} holes"
+    return Step(title, f"No guide covers {names}. {words}")
 
 
 def _tap(part: MadePart, rows: Sequence[HoleRow]) -> list[Step]:
@@ -490,7 +524,7 @@ def _lathe(part: MadePart, middle: Sequence[HoleRow]) -> list[Step]:
             "The lathe may have rubbed off START, END or the names of the flats. Write them again where they "
             "were. Every hole is measured from START.",
         ))  # fmt: skip
-    return out
+    return out if part.holes else out[:-1]
 
 
 # Lists ------------------------------------------------------------------------------------------------
@@ -574,6 +608,7 @@ def _sizes(part: MadePart, team: TeamProfile) -> list[tuple[str, str]]:
         for end, t in (("START", part.start_turn), ("END", part.end_turn)):
             if t:
                 out.append((f"Turned {end} diameter", f"{both(t.diameter)}, within {both(lathe)}"))
+        out += [("Ring groove", words) for head, words in stock_lines(part) if head == "Groove"]
     return out
 
 
@@ -597,10 +632,12 @@ def _checks(part: MadePart, rows: Sequence[HoleRow], team: TeamProfile) -> list[
         out.append((f"Hole {r.tag}, {r.face} face", f"{place}{side}"))
     for screw in sorted({r.hole.hole.for_fastener for r in rows if r.hole.hole.for_fastener}):
         n = sum(r.hole.hole.for_fastener == screw for r in rows)
-        out.append(
-            (f"{screw} screw", f"Drops through all {n} of its holes" if n > 1 else "Drops through its hole")
-        )
-    for t in sorted({r.hole.hole.thread for r in rows if r.hole.hole.thread}):
+        holes = "its hole" if n == 1 else "both of its holes" if n == 2 else f"all {n} of its holes"
+        out.append((fastener_words(screw), f"Drops through {holes}"))
+    threads = {r.hole.hole.thread for r in rows if r.hole.hole.thread}
+    if isinstance(part, HexShaft):
+        threads |= {t.thread for t in (part.start_tap, part.end_tap) if t}
+    for t in sorted(threads):
         out.append((f"{t} threads", f"A {thread(t).name} screw turns in by hand"))
     if not isinstance(part, SiliconeSleeve):
         out.append(("Edges", "No burr or sharp corner anywhere"))

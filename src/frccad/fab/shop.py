@@ -92,6 +92,26 @@ def stamp(part: MadePart) -> str:
     return part.key[:6].upper()
 
 
+def tag_list(tags: Sequence[str]) -> str:
+    """Hole labels for a sentence, with three or more in a row in short: ``A1, A2, B1 to B14, C3``."""
+    runs: list[list[str]] = []
+    for tag in dict.fromkeys(tags):
+        letter, number = tag.rstrip("0123456789"), tag.lstrip("ABCDEFGHJKLMNPQRSTUVWXYZ")
+        if runs and number.isdigit() and runs[-1][-1] == f"{letter}{int(number) - 1}":
+            runs[-1].append(tag)
+        else:
+            runs.append([tag])
+    return ", ".join(f"{r[0]} to {r[-1]}" if len(r) > 2 else ", ".join(r) for r in runs)
+
+
+def place_list(places: Sequence[tuple[str, str]]) -> str:
+    """The same for (hole, wall) pairs. The wall is empty for a hole that has only one place."""
+    walls: dict[str, list[str]] = {}
+    for tag, face in places:
+        walls.setdefault(face, []).append(tag)
+    return ", ".join(tag_list(t) + (f" in the {face} wall" if face else "") for face, t in walls.items())
+
+
 # Datums and hole labels -------------------------------------------------------------------------------
 
 
