@@ -138,14 +138,23 @@ hole may be off by the gap round its screw, which is half of what the hole and t
 - The holes for SDS MK4i modules are 7/32 in too. SDS's CAD file shows 0.201 in, which leaves less room than a
   guide needs. See `DECISIONS.md`, 11.
 
-### A belt or a chain that nothing can adjust
+### The two shafts of a belt or a chain
 
 The shafts of a belt may be 0.08 mm too far apart or 0.51 mm too close, and those of a chain 0.46 or 1.52 mm: these are
-the limits of `power.belt-length` and `power.chain-length`. One guide can put two holes 0.6 mm from their distance, or
-0.7 mm where the guide starts from a hole. Two hand marks can be 1.6 mm off. So the software compares the two for every
-belt and chain between two fixed shafts, and drills both shafts with one guide where one can be printed. If the worst
-holes would not fit, the first page says "Do not make this part yet", with the numbers. The cure is an adjuster: see
-[mechanisms.md](mechanisms.md#every-chain-needs-an-adjuster). The checklist also gives the distance to measure.
+the limits of `power.belt-length` and `power.chain-length`. An idler, a cam or a turnbuckle allows more, and says how
+much. One guide can put two holes 0.6 mm from their distance, or 0.7 mm where the guide starts from a hole. Two hand
+marks can be 1.6 mm off. So the software compares the two for every belt and chain:
+
+- It drills the holes for both shafts with one guide, where one can be printed. For the shaft of a gearbox these are the
+  holes of its screws, and for a hood those of the printed journal that it turns on.
+- A row of rollers that is longer than one guide gets several. Each is put on a hole of the one before, with the drill
+  through the bushing marked PIN. So that hole must keep its pilot size until all guides are done.
+- If the worst holes would still not fit, the first page says "Do not make this part yet", with the numbers. See
+  [mechanisms.md](mechanisms.md#make-every-belt-and-chain-fit).
+- The checklist gives the distance to measure. A gearbox can be pushed 0.37 mm in its 7/32 in holes. Where the chain
+  needs that room, the checklist says to set the distance before the screws are tight.
+
+`power.loop-fit` compares the same numbers in `uv run frc-cad validate`. It does not try whether one guide can be made.
 
 ### Two lengths for the lathe
 

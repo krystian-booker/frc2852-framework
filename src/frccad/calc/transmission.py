@@ -19,6 +19,7 @@ from functools import cached_property, partial
 from itertools import pairwise
 
 from frccad.catalog.registry import catalog, component
+from frccad.core.assembly import Ref
 from frccad.units import inch, lbf_in
 from frccad.values import MissingDataError, Sourced
 
@@ -77,9 +78,30 @@ def gear_center_distance(
     return inch((spacing_teeth_a + spacing_teeth_b) / (2 * diametral_pitch)) + extra
 
 
+# How far the shafts of a belt or a chain may be from where it is exactly tight. The comment says where each
+# number comes from.
+BELT_TIGHT = inch(0.003)  # mm further apart: Gates' tolerance for fixed centres
+BELT_SLACK = inch(0.020)  # mm closer: the most WCP suggests, for short roller belts
+CHAIN_TIGHT = inch(0.018)  # mm further apart: the most Spectrum adds for chain
+CHAIN_SLACK = inch(0.060)  # mm closer: our estimate of where #25 chain starts to jump
+# mm closer than exact, in the middle of what a chain allows: a hole may then be as far off either way
+CHAIN_CLOSER = (CHAIN_SLACK - CHAIN_TIGHT) / 2
+
 # Loops round any number of wheels -------------------------------------------------------------------------
 
 Point = tuple[float, float]
+
+
+@dataclass(frozen=True, slots=True)
+class Adjuster:
+    """An idler that can be moved to tighten its belt or chain. Hand it to :func:`frccad.calc.shafts.declare`.
+
+    ``wheel`` is the face that the belt runs on. ``travel`` is how far it can be moved, in mm, from where it
+    is drawn: against the belt, and just as far back.
+    """
+
+    wheel: Ref
+    travel: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,12 +347,18 @@ def _touch(w: Wheel, heading: float) -> Point:
 
 
 def fit_loop(
-    wheels: Sequence[Wheel], length: float, move: int, along: tuple[float, float], limit: float = 200.0
+    wheels: Sequence[Wheel],
+    length: float,
+    move: int,
+    along: tuple[float, float],
+    limit: float = 200.0,
+    order: tuple[int, ...] | None = None,
 ) -> float:
     """How far wheel ``move`` must travel along a direction for the loop to have exactly ``length``.
 
     Use it to place an idler or a sliding motor mount. The answer is the smallest move, and is negative
-    when it goes against ``along``. The belt stays on the side of each wheel where it is at the start. Raises
+    when it goes against ``along``. The belt stays on the side of each wheel where it is at the start. When it
+    could be on either side there, ``order`` says which: that of the :class:`Loop` it comes from. Raises
     :class:`LoopError` when nothing within ``limit`` mm fits.
     """
     size = math.hypot(*along)
@@ -348,12 +376,13 @@ def fit_loop(
             return None
 
     both = _directions(wheels)
-    orders = [order for order in both if error(order, 0.0) is not None] or both
+    orders = [o for o in both if error(o, 0.0) is not None] or both
+    orders = [order] if order else orders
     found = [
         fit
-        for order in orders
+        for o in orders
         for way in (limit, -limit)
-        if (fit := _first_zero(partial(error, order), way)) is not None
+        if (fit := _first_zero(partial(error, o), way)) is not None
     ]
     if not found:
         raise LoopError(f"moving wheel {move + 1} up to {limit:g} mm does not give a {length:.2f} mm loop")
@@ -384,15 +413,73 @@ def _first_zero(error: Callable[[float], float | None], limit: float) -> float |
     return None
 
 
-def _halve(a: float, b: float, like_a: Callable[[float], bool]) -> tuple[float, float]:
+def _halve(a: float, b: float, like_a: Callable[[float], bool], times: int = 60) -> tuple[float, float]:
     """Closes in on the place between a and b where ``like_a`` stops being true."""
-    for _ in range(60):
+    for _ in range(times):
         middle = (a + b) / 2
         if like_a(middle):
             a = middle
         else:
             b = middle
     return a, b
+
+
+# Adjusters ------------------------------------------------------------------------------------------------
+
+
+def pushes(loop: Loop, wheel: int) -> Point:
+    """The way in which a wheel pushes on its loop, as a unit vector from its middle."""
+    contact, way = loop.contacts[wheel], -1 if loop.wheels[wheel].outside else 1
+    middle = math.radians(contact.start_deg + way * contact.wrap_deg / 2)
+    return math.cos(middle), math.sin(middle)
+
+
+def take_up(
+    wheels: Sequence[Wheel],
+    idler: int,
+    length: float,
+    pressed: Point,
+    released: Point,
+    room: Callable[[Pass], float] = lambda past: 0.0,
+) -> tuple[float, float]:
+    """How much closer together, and how much further apart, two wheels may be than given, in mm.
+
+    ``wheels`` are those two and an ``idler``, which can go from ``released`` to where it is ``pressed``
+    furthest into the loop. The loop is exactly tight at both ends of that. Further back than where the idler
+    just touches the loop it makes no difference. On the way in it may bring the loop too near to a wheel or
+    to the rest of itself: it is of no use past there. ``room`` is how much each :class:`Pass` needs.
+    """
+    first, last = (w for i, w in enumerate(wheels) if i != idler)
+    second, drawn = wheels.index(last), wheels[idler]
+    way = last.x - first.x, last.y - first.y
+    order = wrap_loop(wheels, length).order
+
+    def there(at: Point) -> list[Wheel]:
+        return [replace(w, x=at[0], y=at[1]) if i == idler else w for i, w in enumerate(wheels)]
+
+    def presses(share: float) -> float | None:
+        """How far the last wheel moves away, with the idler this far on its way in. None: it cannot be."""
+        at = drawn.x + share * (pressed[0] - drawn.x), drawn.y + share * (pressed[1] - drawn.y)
+        try:
+            far = fit_loop(there(at), length, second, way, order=order)
+            each = far / math.hypot(*way)
+            moved = replace(last, x=last.x + each * way[0], y=last.y + each * way[1])
+            loop = wrap_in_order([moved if i == second else w for i, w in enumerate(there(at))], order)
+        except LoopError:
+            return None
+        return None if any(p.gap < room(p) for p in loop.passes) else far
+
+    try:
+        alone = fit_loop([first, last], length, 1, way)
+    except LoopError:
+        alone = 200.0  # mm: further than fit_loop looks
+    try:
+        apart = min(alone, fit_loop(there(released), length, second, way, order=order))
+    except LoopError:  # there it does not touch the loop
+        apart = alone
+    if (nearer := presses(1.0)) is None:
+        nearer = presses(_halve(0.0, 1.0, lambda s: presses(s) is not None, 12)[0])
+    return -(nearer or 0.0), apart
 
 
 # Two wheels -----------------------------------------------------------------------------------------------

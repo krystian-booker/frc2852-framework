@@ -69,8 +69,8 @@ CURVE_STEP = 45.0  # degrees between the tubes behind a curved wall
 OVER_ROLLER = 6.0  # mm between the first roller and the front wall of a hopper
 # mm between two rollers beside a heap, at most. At 80, a few balls were drawn through them in simulation.
 FLOOR_APART = 65.0
-FLOOR_FIRST = 30.0  # mm from the end of the channel's wall to the first of them: room for its bearing
-FRONT_FIRST = 45.0  # mm up the front wall of a hopper to its first roller, at most
+FLOOR_FIRST = 36.0  # mm from the end of the channel's wall to the first of them: room for its bearing
+FRONT_FIRST = 34.0  # mm up the front wall of a hopper to its first roller, at most
 FRONT_PROUD = 20.0  # mm that the front rollers stand out of that wall. Both were tried in simulation only
 SHEET_BEHIND = 4.0  # mm of air between the last of them and the still sheet that follows
 SHEET_BELOW = 8.0  # mm that this sheet lies lower than the rollers, so that no ball stops against its edge
@@ -200,14 +200,18 @@ def wall_stiffness(
 
 @dataclass(frozen=True)
 class Link:
-    """A belt or chain between two equal rollers. ``spacing`` is the exact distance between their shafts."""
+    """A belt or chain between two equal rollers. ``spacing`` is how far apart their shafts have to be drawn.
+
+    A belt is exactly tight there. A chain hangs slack by half of what it allows, so that the holes for the
+    shafts may be off either way.
+    """
 
     option: DriveOption
     wide: float = 0.0  # give it at least this much shaft
 
     @property
     def spacing(self) -> float:
-        return self.option.center_distance
+        return self.option.fixed_distance
 
     @property
     def lane(self) -> float:

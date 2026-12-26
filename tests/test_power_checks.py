@@ -15,6 +15,7 @@ import frccad.checks.performance
 import frccad.checks.power  # noqa: F401 - registers the checks
 from frccad.calc.shafts import PartLoad, ShaftDuty, declare
 from frccad.calc.transmission import (
+    Adjuster,
     Wheel,
     belt_center_distance,
     chain_center_distance,
@@ -835,6 +836,89 @@ def test_a_roller_that_runs_free_on_the_carriage_still_needs_a_motor(monkeypatch
     robot.on_shaft(robot.add(HexShaft(length=60), "roller", tags={"load"})["axis"], bearing["bore"])
     result = run(robot)["power.torque-path"]
     assert [f.parts for f in result.findings if f.severity is Severity.ERROR] == [("roller",)]
+
+
+# Holes that are drilled by hand ---------------------------------------------------------------------------
+
+
+def loops_fit(a: Assembly) -> CheckResult:
+    name = "power.loop-fit"
+    [result] = [r for r in run_checks(Context(a), only=[name]).results if r.id == name]
+    return result
+
+
+def test_a_belt_that_nothing_adjusts_is_a_warning_and_a_chain_in_the_middle_of_its_limits_is_not():
+    """At its exact distance a chain is only 0.457 mm from too tight, and one guide may be 0.6 mm off."""
+    exact = loops_fit(drive())
+    assert exact.examined == 2
+    assert [f.severity for f in exact.findings] == [Severity.WARNING] * 2, text(exact)
+    assert [round(f.measured or 0, 3) for f in exact.findings] == [0.076, 0.457]
+    assert [f.limit for f in exact.findings] == [0.6, 0.6]
+    assert "0.08 mm (0.003 in) further apart, and nothing drawn tightens it" in text(exact)
+
+    belt, chain = loops_fit(drive(chain_off=-0.533)).findings
+    assert belt.severity is Severity.WARNING
+    assert chain.severity is Severity.INFO
+    assert chain.measured == pytest.approx(0.99, abs=0.001)
+    assert "It fits if one printed guide drills the holes of both shafts" in chain.message
+
+
+@pytest.mark.parametrize(
+    ("travel", "severity"), [(5.0, Severity.INFO), (1.6, Severity.WARNING), (0.5, Severity.WARNING)]
+)
+def test_an_idler_counts_only_as_far_as_it_reaches(travel, severity):
+    """The hole of its own screw may be 0.8 mm off, so that much of its travel is lost."""
+    a = idler_drive(tags={"idle"})
+    declare(a, Adjuster(a.nodes["wheel2"]["pitch"], travel=travel))
+    result = loops_fit(a)
+    assert [f.severity for f in result.findings] == [severity], text(result)
+    assert "wheel2 takes up no more" in text(result)
+
+
+def test_an_idler_that_nobody_gave_a_reach_is_not_checked():
+    result = loops_fit(idler_drive(tags={"idle"}))
+    [found] = result.findings
+    assert found.severity is Severity.UNRESOLVED
+    assert "how far wheel2 can be moved" in found.message
+    assert "Adjuster(wheel, travel=...)" in found.fix
+
+
+def two_sprockets(apart: float, plates: int = 1) -> Assembly:
+    """A shaft for each, held by one plate or each by its own, and 0.533 mm closer than exact."""
+    links = 2 * round(apart / inch(0.25)) + 16
+    apart = chain_center_distance(16, 16, links, inch(0.25)) - 0.533
+    a, wheels = Assembly("chain"), []
+    middles = [apart / 2] if plates == 1 else [0, apart]
+    long = apart + 100 if plates == 1 else 90
+    held = [
+        a.add(Plate(thickness=THICK, size=(long, 100)), f"plate{i}", at=Frame.at(x))
+        for i, x in enumerate(middles)
+    ]
+    for i, x in enumerate((0, apart)):
+        shaft = a.add(HexShaft(length=60), f"shaft{i}", at=Frame.at(x))
+        bearing, sprocket = (
+            half_hex_bearing(),
+            Sprocket(component_id="rev.25-sprocket", part_number="REV-21-2016"),
+        )
+        rise = flange_height(bearing)
+        node = a.add(bearing, f"bearing{i}")
+        a.on_shaft(node["bore"], shaft["axis"], at=THICK + rise - bearing.width)
+        a.mount(node["mount"], held[min(i, plates - 1)]["top"].shifted(x=x - middles[min(i, plates - 1)]))
+        wheels.append(a.add(sprocket, f"wheel{i}"))
+        a.on_shaft(wheels[-1]["bore"], shaft["axis"], at=THICK + rise)
+    chain_around(a, "ansi.25-chain", links=links, on=wheels)
+    return a
+
+
+def test_two_shafts_that_no_guide_can_hold_together_are_a_warning():
+    near = loops_fit(two_sprockets(150))
+    assert [f.severity for f in near.findings] == [Severity.INFO], text(near)
+    far = loops_fit(two_sprockets(300))
+    assert [f.severity for f in far.findings] == [Severity.WARNING]
+    assert "too far apart for one printed guide" in text(far)
+    apart = loops_fit(two_sprockets(150, plates=2))
+    assert [f.severity for f in apart.findings] == [Severity.WARNING], text(apart)
+    assert "No one part holds both shafts" in text(apart)
 
 
 def test_an_empty_design_is_not_applicable_and_not_a_pass():

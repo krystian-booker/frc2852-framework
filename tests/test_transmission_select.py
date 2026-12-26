@@ -52,6 +52,15 @@ def test_revs_own_ratio_plate_is_found():
     assert (option.rating, option.utilisation) == ("no vendor rating", None)
 
 
+def test_a_chain_that_nothing_adjusts_is_drawn_in_the_middle_of_what_it_allows(everything):
+    for o in everything.options:
+        closer = o.center_distance - o.fixed_distance
+        assert closer == pytest.approx((1.524 - 0.457) / 2 if o.kind == "chain" else 0, abs=0.001)
+        x, y = o.fixed_at(o.new_driven)
+        assert math.hypot(x, y) == pytest.approx(o.fixed_distance)
+        assert y / x == pytest.approx(40 / 120)
+
+
 def test_every_option_closes_exactly_and_is_where_it_says(everything):
     assert {o.kind for o in everything.options} >= {"belt", "chain"}
     asked = math.hypot(120, 40)

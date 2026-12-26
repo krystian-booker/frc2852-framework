@@ -385,12 +385,15 @@ squash were made up**, and nobody has built it. Each number is how many heaps di
 they jammed, lost a ball, or were not done after 6, 8 and 10 s. "Of 40" is five sets of made-up numbers with eight
 starts each. A few heaps more or less may be luck: only a big difference in a row means something.
 
+The first row is this design as it is. All others were run with the first floor roller 6 mm nearer to the channel, and
+the first front roller 11 mm higher. In that layout the first row was 0 of 40, 0 of 120 and 2 of 120.
+
 This hopper holds about 16 balls, of which some stick out over the edge. The heaps of 24 and 32 stood between walls that
 only the simulation has, as a harder test. **It does not carry 32 balls.**
 
 | Two lanes, hopper 20 in high | 16 balls | 24 balls | 32 balls |
 |---|---|---|---|
-| **As it is now**: six floor rollers 2.5 in apart, and three in the front wall that move up | **0 of 40** | **0 of 120** | **2 of 120** |
+| **As it is now**: six floor rollers 2.5 in apart, and three in the front wall that move up | **0 of 40** | **1 of 120** | **0 of 120** |
 | The first version: three floor rollers 3.1 in apart, still front wall | 2 of 40 | 5 of 40 | 14 of 40 |
 | Six floor rollers 2.5 in apart, still front wall | 0 of 40 | 1 of 40 | 4 of 40 |
 | Three floor rollers in place of six | 0 of 40 | 3 of 40 | 4 of 40 |
@@ -409,8 +412,8 @@ only the simulation has, as a harder test. **It does not carry 32 balls.**
 
 | As it is now, in another size | It holds about | Heaps that did not come out |
 |---|---|---|
-| Hopper 28 in high in place of 20 in | 26 balls | 2 of 40 with 32 balls, 1 of 40 with 40 balls |
-| One lane | 8 balls | 1 of 40 with 8 balls, 0 of 40 with 12, 2 of 40 with 16 |
+| Hopper 28 in high in place of 20 in | 26 balls | 0 of 40 with 32 balls, 1 of 40 with 40 balls |
+| One lane | 8 balls | 0 of 40 with 8 balls, 1 of 40 with 12, 1 of 40 with 16 |
 | Three lanes | 24 balls | 0 of 40 with 24 balls, 0 of 40 with 36 |
 
 "It holds" counts the balls that lie with their middle below the top edge of the side plates, when all rollers stand
@@ -418,7 +421,7 @@ still. Up to a quarter of them stick out over it.
 
 - **Drive the floor**, all the way under the heap and not only at the entrance. This matters most by far. An arch must
   stand on something still.
-- **Drive the front wall too, upward.** It keeps the flow even: of the heaps that emptied, 1 in 278 had a wait of over
+- **Drive the front wall too, upward.** It keeps the flow even: of the heaps that emptied, 0 in 279 had a wait of over
   1 s between two balls, against 8 in 115 with a still wall. Check the direction before the first test. The other way
   is far worse than no rollers at all.
 - **Keep the rollers close together.** At 3.1 in apart, 7 balls in 80 heaps were drawn through between two of them. Real

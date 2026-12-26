@@ -60,6 +60,7 @@ from frccad.generators.drives import (
     pick_link,
 )
 from frccad.generators.fastening import fasten
+from frccad.generators.idlers import Side, Tightened, with_room
 from frccad.generators.pivots import CHAIN_ROOM, PLAY, SPROCKET_GAP, Pivot, stop_block
 from frccad.generators.rollers import Roller
 from frccad.generators.structure import brace
@@ -464,7 +465,11 @@ def _journal(assembly: Assembly, face: Ref, stand_off: float, name: str) -> Node
     node = assembly.add(part, name)
     assembly.mount(node["base"], face)
     outside = crossing(assembly, face, face.node[{"top": "bottom", "bottom": "top"}[face.name]])
-    fasten(assembly, outside, [node], points=part.screws(), into="insert", reason=name.replace("_", " "))
+    # One printed guide drills these holes with those for the shaft and for the gearbox, if they are roomy.
+    fasten(
+        assembly, outside, [node], points=part.screws(), into="insert", fit="roomy",
+        reason=name.replace("_", " "),
+    )  # fmt: skip
     return node
 
 
@@ -499,13 +504,15 @@ END_HELD = f"retained: end screw {END_SCREW} in the motor's shaft"
 class BeltDrive:
     """A motor with a pulley on its own shaft, and a belt to the wheels. There is no gearbox.
 
-    ``motor_at`` is the exact place for the motor, from the wheels' axis, where the belt runs tight.
+    ``motor_at`` is the exact place for the motor, from the wheels' axis, where the belt runs tight. With an
+    ``idler`` the next longer belt runs there.
     """
 
     motor: str
     current_limit_a: float
     link: DriveOption
     motor_at: tuple[float, float]
+    idler: Side = 0  # see plan_belt
 
     @property
     def width(self) -> float:
@@ -563,7 +570,8 @@ class BeltDrive:
             stack.append((hex_spacer(room), "inner_spacer", base))
         for part, label, at in stack:
             assembly.on_shaft(assembly.add(part, f"{name}_{label}")["bore"], axis, at=at)
-        self.link.connect(assembly, first, assembly.nodes[f"{name}_driven"], name=f"{name}_belt")
+        link = Tightened.of(self.link, plate=plate.node, side=self.idler) if self.idler else self.link
+        link.connect(assembly, first, assembly.nodes[f"{name}_driven"], name=f"{name}_belt")
         assembly.notes.append(
             f"{name}: hold the pulley on the motor's shaft with a {END_SCREW} end screw, which is not drawn. "
             "Check that the spacer behind it presses on the shaft or the inner ring of the motor's bearing, "
@@ -600,13 +608,15 @@ def plan_belt(
     motors: Sequence[str] = ("rev.neo-vortex", "rev.neo-v1-1"),
     current_limit_a: float | None = None,
     plate: float = inch(0.25),
+    idler: Side = 0,
     availability: Availability | None = None,
 ) -> BeltDrive:
     """Choose a motor and a belt that turn the wheels straight from the motor's shaft.
 
     ``speed_rpm`` is the wheels' speed, ``ratio`` motor turns for each of theirs, and ``plate`` the thickness
     of the plate between motor and belt. The first of ``motors`` that can do it is used, at the lowest
-    current limit that REV suggests. The belt is sized for all the torque that this limit allows.
+    current limit that REV suggests. The belt is sized for all the torque that this limit allows. ``idler`` is
+    as in :func:`~frccad.generators.rollers.plan_drive`: give 1 or -1, unless you can move the motor.
     """
     no = []
     for name in motors:
@@ -629,13 +639,15 @@ def plan_belt(
         sticks_out = _shaft_length(name) - plate - HEAD_ROOM
         fits = [o for o in links.options if along_shaft(o.driver.part()) <= sticks_out]
         try:
-            link = pick_link(links, fits, f"belt on the shaft of {name}")
+            link = pick_link(
+                links, with_room(fits, motor_at) if idler else fits, f"belt on the shaft of {name}"
+            )
         except LookupError as problem:
             no.append(str(problem.args[0]))
             continue
         dx, dy = link.new_driven
         at = (motor_at[0] - dx, motor_at[1] - dy)
-        return BeltDrive(motor=name, current_limit_a=limit, link=link, motor_at=at)
+        return BeltDrive(motor=name, current_limit_a=limit, link=link, motor_at=at, idler=idler)
     raise LookupError("no motor can drive this shaft with one belt. " + ". ".join(no))
 
 

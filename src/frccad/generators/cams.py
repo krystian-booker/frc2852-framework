@@ -22,6 +22,7 @@ from frccad.core.assembly import Assembly, Node, Ref
 from frccad.generators.drives import crossing, height_above
 from frccad.generators.fastening import fasten
 from frccad.parts.chain import Chain, ChainCam, chain_wheels
+from frccad.team.profile import Accuracy, load_profile
 
 FIRST = 2.0  # mm that the cam presses in to begin with, when we look for the depth that takes up the slack
 
@@ -84,7 +85,9 @@ def chain_cam(
     # The screw comes from outside, so its head is not in the way of what moves past the chain.
     fasten(assembly, outside, [node], into="insert", reason=f"{title} cam")
 
-    near, far = -slack(depth + ChainCam.OFF), slack(max(depth - ChainCam.OFF, 0.0))
+    # The hole for its screw may be as far off as a mark made by hand, and that is lost at both ends.
+    reach = ChainCam.OFF - load_profile().accuracy[Accuracy.HAND].value
+    near, far = -slack(depth + reach), slack(max(depth - reach, 0.0))
     apart = float(np.linalg.norm(ahead))
     tight = apart + fit_loop([a, b], chain.nominal_length, 0, (-ahead[0], -ahead[1]))
     assembly.notes.append(

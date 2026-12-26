@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from frccad.calc.transmission import (
+    CHAIN_CLOSER,
     RT25,
     RT25_GUIDE,
     BeltRating,
@@ -122,7 +123,7 @@ class DriveOption:
     driver: WheelChoice
     driven: WheelChoice
     ratio: float  # driver turns for each turn of the driven shaft
-    center_distance: float  # exact. Drill to this
+    center_distance: float  # exact. Drill to ``fixed_distance`` when nothing adjusts it
     shift: float  # how far the driven shaft moves away from the driver; negative is closer
     new_driven: tuple[float, float]
     loop: Item | None  # the belt or chain
@@ -146,6 +147,19 @@ class DriveOption:
     problems: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     same_geometry: int = 1  # how many catalog choices give exactly this geometry
+
+    @property
+    def fixed_distance(self) -> float:
+        """How far apart to draw the shafts when nothing can adjust the belt or chain.
+
+        A chain hangs a little slack there, so that drilled holes may be off by the same either way.
+        """
+        return self.center_distance - (CHAIN_CLOSER if self.kind == "chain" else 0.0)
+
+    def fixed_at(self, exact: tuple[float, float]) -> tuple[float, float]:
+        """That distance from (0, 0), for a shaft whose exact place is given."""
+        share = self.fixed_distance / math.hypot(*exact)
+        return exact[0] * share, exact[1] * share
 
     @property
     def shopping(self) -> tuple[Item, ...]:

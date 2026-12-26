@@ -53,8 +53,9 @@ has seen a result yet, so take Windows and Linux as not tried. Look at the first
 - Several numbers are our own choice and wait for somebody to confirm them: 0.22 in between the frame and the largest
   perimeter that the rules allow, how straight the saw cuts, and how well a guide holds a drill.
 - A jam loads the chain of `demo_linkage` to 99 % of what it may carry, that of `demo_intake` to 96 %, and the belt of
-  `demo_roller` to 96 %. Copy the method, not the margin.
-- A belt has no part that tightens it. Chains have a printed cam (`ChainCam`); nobody has built one, and it will wear.
+  `demo_roller` to 91 %. Copy the method, not the margin.
+- Nobody has built the printed cam for a chain (`ChainCam`) or the idler for a belt (`frccad.generators.idlers`). The
+  cam will wear. How tight a belt has to be is not in the catalog.
 - **Screws that shake loose**: lock washers are not shown to work (NASA RP-1228), and threadlocker cracks polycarbonate. The
   warning beside polycarbonate cannot be cleared with a part that the catalog has. Draw a line across each head and
   look at the lines before every match.
@@ -100,10 +101,13 @@ has seen a result yet, so take Windows and Linux as not tried. Look at the first
 - A guide holds about 0.3 mm (assumed). A #10 clearance hole forgives 0.15 mm. The card warns where that matters.
 - A bolt pattern far from the edges of a plate is right in itself, but may be 0.8 to 1.4 mm from its place. Laying its
   guide on the line by eye adds more, which nobody has measured. Each card says how much a small slip moves the last hole.
-- **No belt or chain between two fixed shafts surely fits**, because even one guide can put the shafts 0.6 to 0.7 mm off.
-  The card then starts with "Do not make this part yet". So `demo_roller`, `demo_shooter`, `demo_intake`, `demo_robot`
-  and `demo_indexer` have side plates with that box: they show mechanisms, and still need adjusters before a team cuts
-  them. The framework has none ready for a chain that turns all the time.
+- **No belt between two fixed shafts surely fits**: it allows 0.59 mm in all, and even one guide can put the shafts 0.6 to
+  0.7 mm off. It needs an idler. A chain fits if one guide drills the holes for both shafts, because the generators draw
+  it 0.5 mm closer than exact, and it may then be 1.0 mm off either way. Of that, how close is too close is our estimate.
+- **There is no idler for a chain that turns all the time**: the catalog has no sprocket that is known to turn on a bearing
+  of its own. So a chain that is longer than one guide, or that has worn, has only a printed cam, on which it slides.
+- In a long row of rollers each guide starts from a hole of the one before. Neighbours are right to 0.7 mm, but the last
+  roller may be 2 mm from its place.
 - No check looks at the drill chuck or the press head. Bring the drill down beside the clamps before you switch on.
 - How far a clamp reaches is a number from a shop's page for one clamp (`clamp_reach_mm` in `team/profile.yaml`).
 - Print the card, drawing, template and guide of one part together. Do not mix them with older prints.

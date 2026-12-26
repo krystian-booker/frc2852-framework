@@ -54,15 +54,15 @@ from frccad.fab.fits import (
 )
 from frccad.fab.guides import DrillGuide, PlateGuide
 from frccad.fab.packages import PackagesError, next_letter, on_short_stock
-from frccad.fab.planning import drilled_by, group_error
+from frccad.fab.planning import drilled_by, group_error, shafts_error
 from frccad.fab.sheets import Sheet, spread, wrap
 from frccad.fab.shop import bushing_choices, datum, hole_table, is_shaped, place_list, tag_list
 from frccad.fab.steps import WorkPlan, must_fit, plan_work
 from frccad.fab.templates import AIR, TILE, _cuts, _marks, has_template, pieces
 from frccad.generators.fastening import fasten, mount_and_fasten
+from frccad.generators.shooter import HoodJournal
 from frccad.generators.structure import brace
 from frccad.generators.winch import plan_winch
-from frccad.parts.belts import Belt
 from frccad.parts.electrical import PDH
 from frccad.parts.elevator import StopPuck
 from frccad.parts.motors import motor
@@ -1451,7 +1451,8 @@ def test_the_holes_of_a_far_plug_are_drilled_with_a_guide_and_never_from_marks_a
     card = words(low.index)
     assert (low.folder / "F-6-top-line.stl").exists()
     order = [card.index(t) for t in (
-        "Center punch A2 through it, and no other hole", "too far from LEFT EDGE and LOWER EDGE",
+        "Center punch A2 through it, and no other hole",
+        "No guide that is pushed against LEFT EDGE and LOWER EDGE holds all these holes",
         "Drill A2 with #21, right through, at its center mark", "draw a straight line through the two marks",
         "with its LINE side towards", "Put the shank of a second #21 drill through its bushing A2",
         "lies on the line, or is equally far from it at both ends",
@@ -1499,6 +1500,25 @@ def test_a_neo_550_is_bolted_to_a_plate_with_a_guide(tmp_path: Path) -> None:
     assert "McMaster-Carr 8491A028" in card
     assert "Do not make this part yet" not in card
     assert "That can happen here" not in card
+
+
+def test_the_lists_name_the_second_drill_that_is_a_pin_and_how_far_the_drill_press_must_reach() -> None:
+    """The holes of a NEO 550 are drilled to size at once, so no pilot is there to name the second drill."""
+    lists = {}
+    for size in (130, 500):
+        robot = small_motor(size)
+        [(key, use)] = find_uses(Context(robot)).items()
+        [part] = [m.as_cut() for p in robot.parts() if (m := made(p.part)) and part_key(m) == key]
+        lists[size] = guides_and_plan(part, use)[1]
+    assert "Put the shank of a second #25 drill" in " ".join(s.words for s in lists[500].steps)
+    assert lists[500].drills == ["#25 (0.149 in), and a second one as a pin"]
+    assert lists[130].drills == ["#25 (0.149 in)"]
+    [press] = [t for t in lists[500].tools if t.startswith("drill press")]
+    assert (
+        press
+        == "drill press that reaches 9.5 in from the edge of the plate, or a hand drill, held square to it"
+    )
+    assert "drill press" in lists[130].tools
 
 
 def test_a_package_that_says_stop_says_so_to_whoever_asked_for_it(tmp_path: Path) -> None:
@@ -1592,8 +1612,8 @@ def test_a_gearbox_its_outer_plate_and_the_shaft_it_drives_come_from_one_guide()
     [(gearbox, (plate, posts))] = zip(t.groups, t.outer, strict=True)
     assert (len(gearbox), len(posts)) == (4, 3)
     assert plate == "DMC-015 roller drive outer plate"
-    [loop] = use.loops
-    assert (loop.name, loop.belt) == ("roller drive chain", False)
+    [loop] = [x for x in use.loops if not x.belt]
+    assert loop.name == "roller drive chain"
     assert gearbox in loop.shafts  # one end of the chain is the gearbox's shaft
     everything = tags_of(part, rows, [*gearbox, *posts, *(i for s in loop.shafts for i in s)])
     assert drilled_together(guides, everything)
@@ -1632,7 +1652,7 @@ def axles(apart: float, loop: Loop, *, both: bool = True) -> tuple[list[DrillGui
     )
 
 
-CHAIN = Loop("long chain", False, 1.524, 0.457, "4 in to 5 in", ())
+CHAIN = Loop("long chain", False, 1.524, 0.457, "4 in to 5 in")
 
 
 @pytest.mark.parametrize(
@@ -1643,12 +1663,10 @@ def test_a_chain_that_nothing_can_adjust_is_named_before_anything_is_cut(apart: 
     guides, plan = axles(apart, CHAIN)
     assert drilled_together(guides, ["A1", "A2"]) == (apart == 100)
     [said] = plan.stop
-    assert said.startswith(
-        "Nothing can adjust this chain: long chain. Its two shafts may be 0.018 in (0.46 mm)"
-    )
-    assert f"These holes can put them {off} off" in said
-    assert "The designer has to give the chain something that takes up its slack" in said
-    assert "docs/guides/mechanisms.md" in said
+    assert said.startswith("The chain 'long chain' may not fit. Its two shafts must be 4 in to 5 in apart.")
+    assert f"Nothing can adjust it, and these holes can put them {off} off" in said
+    assert "bring its two shafts nearer together, so that one printed guide drills the holes for both" in said
+    assert "something that takes up its slack, such as a printed cam: see docs/guides/mechanisms.md" in said
     assert any(what == "Shafts of the long chain, middle to middle" for what, _ in plan.checks)
 
 
@@ -1659,20 +1677,121 @@ def test_a_chain_that_these_holes_surely_fit_stops_nobody() -> None:
     assert axles(400, loose)[1].stop
 
 
+def test_an_adjuster_that_does_not_reach_far_enough_stops_a_plate_as_well() -> None:
+    little = replace(CHAIN, low=1.4, high=1.4, by="C-3 Printed cam")
+    [said] = axles(400, little)[1].stop
+    assert "Its C-3 Printed cam takes up no more, and these holes can put them 0.063 in (1.60 mm) off" in said
+    guides, plan = axles(100, little)
+    assert drilled_together(guides, ["A1", "A2"])
+    assert plan.stop == []
+    [(_, words)] = [c for c in plan.checks if c[0] == "Shafts of the long chain, middle to middle"]
+    assert words.startswith("4 in to 5 in, measured when both are in: the C-3 Printed cam takes that up")
+    assert axles(400, replace(little, low=1.7, high=1.7))[1].stop == []
+
+
+def test_nobody_reads_a_negative_distance_when_the_drawing_itself_is_wrong() -> None:
+    [said] = axles(100, replace(CHAIN, low=2.12, high=-0.14))[1].stop
+    assert "Its two shafts are drawn 0.006 in (0.14 mm) too far apart. Show this" in said
+    assert "The designer has to move one of them" in said
+    [said] = axles(100, replace(CHAIN, low=-0.14, high=2.12))[1].stop
+    assert "drawn 0.006 in (0.14 mm) too close together" in said
+
+
+def test_a_card_says_that_nobody_knows_how_far_an_adjuster_moves() -> None:
+    _, plan = axles(400, Loop("long chain", False))
+    assert plan.stop == []
+    [(_, words)] = [c for c in plan.checks if c[0] == "Shafts of the long chain"]
+    assert "Nobody said how far" in words
+    assert "not checked" in words
+
+
+def test_the_room_of_a_gearbox_in_its_holes_is_named_where_the_chain_needs_it() -> None:
+    """It can use up what the chain allows, and it is also a way to get the distance right."""
+    for reach, told in ((1.0, True), (1.1, False)):
+        _, plan = axles(100, replace(CHAIN, low=reach, high=reach, play=0.365))
+        assert plan.stop == []
+        said = dict(plan.checks)["Shafts of the long chain, middle to middle"]
+        assert ("has 0.014 in (0.36 mm) of room in its holes: push it until the" in said) == told
+
+
+def test_a_long_row_of_rollers_gets_a_guide_that_starts_from_the_hole_of_the_one_before() -> None:
+    """Two guides that each start from a mark are 1.6 mm apart. On one hole, the next shaft is 0.70 mm off."""
+    p = Plate(thickness=inch(0.25), size=(1100, 480), material="polycarbonate", part_id="F-13", name="Row")
+    spots = [-150, -50, 50, 150]
+    for x in spots:
+        p.drill("top", x, 0, Hole(inch(1.125)))
+    chain = replace(CHAIN, low=0.99, high=0.99)
+    loops = tuple(replace(chain, name=f"chain {i}", shafts=((i,), (i + 1,))) for i in range(3))
+    guides, plan = guides_and_plan(p, PartUse(("p",), (HoleUse("bearing", None),) * 4, loops=loops))
+    assert not drilled_together(guides, ["A1", "A4"])
+    assert plan.stop == []
+    [step] = [s for s in plan.steps if "is there already, from another guide" in s.words]
+    assert "It must still have the size of" in step.words
+    assert "through the bushing marked PIN into hole" in step.words
+    assert "at its center mark" not in step.words
+    marked = next(s for s in plan.steps if s.title == "Mark the centers")
+    pin = re.search(r"Hole (A\d) is there already", step.words)
+    assert pin
+    assert pin[1] not in marked.words
+    drills = [tag for g in guides for s in g.setups for tag, _ in drilled_by(p.as_cut(), g, s)]
+    assert len(drills) == len(set(drills))  # and no hole is drilled twice
+    team = load_profile()
+    for a, b in (("A1", "A2"), ("A2", "A3"), ("A3", "A4")):
+        assert shafts_error(p, guides, [a], [b], team) < 0.71
+    assert shafts_error(p, guides, ["A1"], ["A4"], team) > 1.6
+
+
 def test_nobody_promises_the_length_of_a_belt_whose_other_shaft_sits_in_another_part() -> None:
-    [said] = axles(100, Loop("belt one", True, 5, 5, "4 in to 5 in", ()), both=False)[1].stop
-    assert "Nothing can adjust this belt: belt one" in said
-    assert "One of them sits in another part" in said
-    assert "an idler on a screw that can move, like the one in designs/demo_intake.py" in said
+    belt = Loop("belt one", True, 5, 5, "4 in to 5 in")
+    [said] = axles(100, belt, both=False)[1].stop
+    assert said.startswith("The belt 'belt one' may not fit")
+    assert "Nothing can adjust it, and one of its shafts sits in another part" in said
+    assert "The designer has to give it an idler on a screw that can move" in said
+    assert axles(100, replace(belt, by="Idler"), both=False)[1].stop == []
 
 
-def test_a_belt_or_a_chain_with_something_that_adjusts_it_is_no_loop_of_this_kind() -> None:
+def test_what_tightens_a_belt_or_a_chain_is_compared_with_the_holes() -> None:
     """The arm of this design has a cam, and its rollers have belts with idlers."""
-    robot = load_design("demo_intake").assembly
-    uses = find_uses(Context(robot))
-    assert {x.name for u in uses.values() for x in u.loops} == {"roller drive chain"}
-    belts = {p.path.rpartition("/")[2] for p in robot.parts() if isinstance(p.part, Belt)}
-    assert belts == {"belt1", "belt2", "belt3"}
+    uses = find_uses(Context(load_design("demo_intake").assembly))
+    by = {x.name: (x.by, x.low, x.high) for u in uses.values() for x in u.loops}
+    assert by.keys() == {"roller drive chain", "deploy drive chain", "belt1", "belt2", "belt3"}
+    assert by["roller drive chain"] == ("", pytest.approx(0.991), pytest.approx(0.991))
+    cam, low, high = by["deploy drive chain"]
+    assert "cam" in cam
+    assert (low, high) == (pytest.approx(2.0, abs=0.05), pytest.approx(1.42, abs=0.05))
+    for name in ("belt1", "belt2", "belt3"):
+        assert "Belt idler" in by[name][0]
+        assert min(by[name][1:]) > 1.7
+
+
+def test_a_chain_to_a_hood_is_measured_from_the_screws_of_its_journal() -> None:
+    """The bearing on the same line holds the shooter's wheels. The hood turns on a journal round it."""
+    part, use = used_in("demo_shooter", "DMJ-002")
+    rows = hole_table(part)
+    at = {r.tag: (r.hole.x, r.hole.y) for r in rows}  # the axis of the hood and of the wheels is the origin
+    belt, chain = sorted(use.loops, key=lambda x: x.name, reverse=True)
+    assert (belt.name, chain.name) == ("wheel drive belt", "hood drive chain")
+    gearbox, journal = (tags_of(part, rows, s) for s in chain.shafts)
+    assert [len(gearbox), len(journal)] == [4, 4]
+    assert [math.hypot(*at[t]) for t in journal] == [pytest.approx(HoodJournal.SCREWS)] * 4
+    assert [at[t] for t in tags_of(part, rows, belt.shafts[1])] == [(0, 0)]
+    guides, plan = guides_and_plan(part, use)
+    assert drilled_together(guides, [*gearbox, *journal])
+    assert plan.stop == []
+    [step] = [s for s in plan.steps if s.title == "Try Printed hood journal"]
+    assert (
+        "The shaft through its middle runs in a bearing of this plate. When both are in, turn" in step.words
+    )
+
+
+def test_a_printed_journal_and_the_bearing_in_its_middle_come_from_one_guide() -> None:
+    """The shaft has 1 mm of room in the journal, and two marks can be 1.6 mm off."""
+    part, use = used_in("demo_shooter", "DMJ-001")
+    guides, _ = guides_and_plan(part, use)
+    rows = hole_table(part)
+    near = [r.tag for r in rows if math.hypot(r.hole.x, r.hole.y) < HoodJournal.SCREWS + 0.01]
+    assert len(near) == 5
+    assert drilled_together(guides, near)
 
 
 @pytest.mark.slow
@@ -1698,9 +1817,8 @@ def test_no_card_asks_for_holes_that_its_own_numbers_forbid(name: str) -> None:
         guided = [tag for g in guides for s in g.setups for tag, _ in drilled_by(part, g, s)]
         if part.stock().get("form") == "sheet":
             assert len(guided) == len(set(guided)), part  # no hole is drilled twice, in two guides
-        for said in plan.stop:  # what can stop a part here is a belt or a chain without an adjuster
-            assert said.startswith("Nothing can adjust")
-            assert use.loops
+        assert plan.stop == [], part
+        assert all(x.needs for x in use.loops), part
 
 
 def test_a_roller_tube_says_that_its_hub_screws_need_holes(tmp_path: Path) -> None:

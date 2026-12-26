@@ -51,7 +51,7 @@ PER_LANE = 3  # wheels for each ball's width, evenly spread, so a ball between t
 HEADINGS = (0.0, 0.0, 90.0)
 # From a driven roller to its gearbox, in mm forward and up: the channel's second, and the floor's last.
 MOTOR_AT = (0.0, 104.0)
-FLOOR_MOTOR_AT = (-60.0, -75.0)
+FLOOR_MOTOR_AT = (-58.0, -88.0)
 
 
 def design(
@@ -86,10 +86,10 @@ def indexer(
     drive, under = (
         plan_drive(
             speed_rpm=turns, torque_nm=grip_n * across / 2000, motor_at=at, kinds=["belt"],
-            motors=["rev.neo-vortex"], current_limit_a=40, availability=availability,
+            motors=["rev.neo-vortex"], current_limit_a=40, idler=side, availability=availability,
         )
-        for turns, across, at in (
-            (rpm, wheel.diameter, MOTOR_AT), (floor_rpm, floor_roller, FLOOR_MOTOR_AT),
+        for turns, across, at, side in (  # they turn opposite ways, and each idler is on the loose run
+            (rpm, wheel.diameter, MOTOR_AT, -1), (floor_rpm, floor_roller, FLOOR_MOTOR_AT, 1),
         )
     )  # fmt: skip
     sizes = {"piece": piece, "squeeze": SQUEEZE, "wheel": wheel.diameter}
@@ -139,7 +139,7 @@ def indexer(
         "wrong way",
         "two lanes, in simulation: all 40 heaps of 16 balls emptied. The hopper holds about 16, or about 26 "
         "when it is 28 in high. Higher heaps stood between walls that only the simulation has, as a harder "
-        "test: all 120 of 24 balls emptied, and 118 of 120 of 32. In the hopper 28 in high, 77 of 80 heaps "
+        "test: 119 of 120 of 24 balls emptied, and all 120 of 32. In the hopper 28 in high, 79 of 80 heaps "
         "of 32 or 40 did. The grip and squash were made up, and nobody has built it: see "
         "docs/guides/simulation.md",
     ]

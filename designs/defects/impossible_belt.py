@@ -1,4 +1,4 @@
-"""A belt that cannot reach round its pulleys: 125 teeth between shafts that were placed for 130."""
+"""A belt that cannot reach round its wheels: 140 teeth where an idler and two pulleys were placed for 150."""
 
 from designs import demo_roller
 from designs.defects._plant import change
@@ -9,5 +9,5 @@ def design(fault: bool = True) -> Design:
     """The powered roller of demonstration B."""
     good = demo_roller.design()
     if fault:
-        change(good.assembly, "drive_belt", teeth=125)
+        change(good.assembly, "drive_belt", teeth=140)
     return good

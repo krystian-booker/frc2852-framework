@@ -22,6 +22,7 @@ import numpy as np
 
 from frccad.checks.context import Context
 from frccad.checks.fastening import LOOSE, _Fastener, _study
+from frccad.checks.power import power_model
 from frccad.core.assembly import Assembly, Placed
 from frccad.core.frames import Vec3
 from frccad.core.part import Origin, Part
@@ -52,6 +53,7 @@ from frccad.parts.electrical import Wire
 from frccad.parts.fasteners import HARDWARE, Nut, Screw
 from frccad.parts.gussets import TubePlug
 from frccad.parts.rollers import RollerHub
+from frccad.parts.stock import Plate
 
 MOST = 14  # pieces in one step
 LABEL = 27.0  # mm of paper for a label beside a picture
@@ -74,6 +76,7 @@ class Book:
     def __init__(self, ctx: Context) -> None:
         self.root, self.study = ctx.assembly, _study(ctx)
         self.notes = ctx.assembly.all_notes()
+        self.posts = _posts(ctx)
         self.letters = self._letters()
         self.first_page: dict[str, int] = {}
         self.orders: list[tuple[Order, list[str]]] = []  # each with the paths of all that are built like it
@@ -130,6 +133,22 @@ class Book:
         if is_block(piece):
             return f"the {name}"
         return f"{label} {name}" if shop_number(whole(piece.parts[0].part)) and name != label else label
+
+
+def _posts(ctx: Context) -> dict[str, tuple[str, str]]:
+    """By the path of a screw from a gearbox's plate to its outer plate: the outer one, and the shaft."""
+    model, out = power_model(ctx), dict[str, tuple[str, str]]()
+    fasteners = [(f.path, {n.placed.path for n in gripped(f)}) for f in _study(ctx).fasteners]
+    for line in model.lines:
+        boxes = {r.path for r in line.riders if model.is_gearbox(r)}
+        carry = set[str]().union(*(held for _, held in fasteners if held & boxes))
+        bearings = [r.path for r in line.riders if isinstance(r.part, Bearing)] if carry else []
+        near = [link.other(b) for b in bearings for link in model.by_part[b]]
+        for plate in {end.path for end in near if isinstance(whole(end.part), Plate)}:
+            out |= {
+                f: (plate, line.path) for f, held in fasteners if plate in held and (held - {plate}) & carry
+            }
+    return out
 
 
 def is_block(m: Move) -> bool:
@@ -216,6 +235,7 @@ class Chapter:
         for where, row in rows:
             words = self._put(where, row) if row else where
             out.append(words if words not in out else words.replace("Put", "Also put", 1))
+        out += self._turn_it(step)
         out += self._screws(f for m in step.moves for f in m.fasteners)
         by_hubs = {p.path for tube, _, others in self.hubs() for p in (tube, *others)}
         held = [
@@ -402,6 +422,17 @@ class Chapter:
         out += f" through {', '.join(names)}" if names else ""
         out += f" into {into}" if into else ""
         return out + (", with threadlocker" if isinstance(f.item, Screw) and f.item.threadlocker else "")
+
+    def _turn_it(self, step: Step) -> Iterator[str]:
+        """What shows that a gearbox's shaft is in line with its outer bearing, while that can still move."""
+        here = [self.book.posts[f.path] for m in step.moves for f in m.fasteners if f.path in self.book.posts]
+        there = {m.name for m in self.moves if self.when[m.name] <= step.number}
+        for plate, shaft in dict.fromkeys(here):
+            if self._is_there(shaft, there):
+                yield (
+                    f"Before you tighten the screws through {self._part_label(self.placed[plate])}, turn the "
+                    "shaft in its bearing by hand. It must turn freely."
+                )
 
     def _part_label(self, p: Placed) -> str:
         """A part inside a subassembly has its own number. A bought unit goes by the name of the whole."""

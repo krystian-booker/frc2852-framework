@@ -23,8 +23,9 @@ def design(
     drive = plan_drive(
         speed_rpm=rpm_for_surface_speed(diameter=wheel.diameter, speed_m_s=surface_speed_m_s),
         torque_nm=grip_n * wheel.diameter / 2000,
-        motor_at=(-110, 0),
+        motor_at=(-120, 0),
         kinds=["belt"],
+        idler=-1,
         availability=availability,
     )
 

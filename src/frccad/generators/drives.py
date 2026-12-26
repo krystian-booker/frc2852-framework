@@ -210,7 +210,7 @@ def no_link(choice: DriveChoice, wanted: Sequence[DriveOption], what: str) -> Lo
 
 @dataclass(frozen=True, kw_only=True)
 class GearedDrive:
-    """A gearbox and a belt or chain that fit together. ``motor_at`` is the exact place for the gearbox."""
+    """A gearbox and a belt or chain that fit together. ``motor_at`` is where to put the gearbox."""
 
     gearbox: GearboxOption
     link: DriveOption

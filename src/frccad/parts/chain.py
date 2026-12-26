@@ -225,6 +225,13 @@ class ChainCam(MadePart):
     def height(self) -> float:
         return self.middle + self.PAST
 
+    def turned(self, way: tuple[float, float, float]) -> tuple[float, float, float]:
+        """Where the middle of the disc is when it is turned as far as it goes in a direction.
+
+        Both are in its own coordinates as it is drawn. It turns round its screw.
+        """
+        return self.OFF + self.OFF * way[0], self.OFF * way[1], 0.0
+
     @property
     def description(self) -> str:
         return self.name or f"Printed chain cam, {self.height:.1f} mm high"
