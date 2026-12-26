@@ -266,8 +266,7 @@ export class Stage {
       const chosen = visible.filter((p) => this.selected.has(p));
       this.layers.extras.add(this.lines((chosen.length ? chosen : visible).flatMap((p) => boxLines(p.corners())), this.theme.select, 0.7, this.materials.line));
     }
-    if (!this.show.overlays) return;
-    for (const overlay of this.model.overlays) {
+    for (const overlay of this.shownOverlays()) {
       const { size, middle, matrix } = this.overlayBox(overlay);
       const color = OVERLAY[overlay.kind] ?? OVERLAY.envelope;
       const box = new Mesh(new BoxGeometry(...size.toArray()), this.overlayFaces[overlay.kind] ?? this.overlayFaces.envelope);
@@ -278,6 +277,12 @@ export class Stage {
       this.layers.extras.add(box);
       this.layers.extras.add(this.lines(boxLines(overlayCorners(size, middle, matrix)), color, 0.9, this.materials.free));
     }
+  }
+
+  /** The boxes to draw. One that belongs to a part goes with that part when it is hidden. */
+  shownOverlays() {
+    if (!this.show.overlays) return [];
+    return this.model.overlays.filter(({ part }) => !part || !this.model.byPath.has(part) || this.isVisible(this.model.byPath.get(part)));
   }
 
   overlayBox(overlay) {
@@ -342,8 +347,8 @@ export class Stage {
   }
 
   overlayReach() {
-    if (!this.show.overlays || !this.model || !this.sphere) return []; // nothing is drawn yet
-    return this.model.overlays.flatMap((o) => this.overlayBox(o).corners.map((c) => c.distanceTo(this.sphere.center)));
+    if (!this.model || !this.sphere) return []; // nothing is drawn yet
+    return this.shownOverlays().flatMap((o) => this.overlayBox(o).corners.map((c) => c.distanceTo(this.sphere.center)));
   }
 
   /**
@@ -381,7 +386,7 @@ export class Stage {
 
   /** Points to fit to see everything that is shown. */
   everything() {
-    const boxes = this.show.overlays ? this.model.overlays.flatMap((o) => this.overlayBox(o).corners) : [];
+    const boxes = this.shownOverlays().flatMap((o) => this.overlayBox(o).corners);
     return [...this.visibleParts().flatMap((p) => p.corners()), ...boxes];
   }
 

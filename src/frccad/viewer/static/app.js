@@ -80,7 +80,7 @@ function draw(sharpness = 2) {
   }
   ink.overlayNames();
   if (extra.mass) ink.centerOfMass();
-  if (finding) ink.marker(stage.closeUp(finding.at, finding.found).getCenter(new Vector3()), SEVERITY[finding.severity], finding.severity);
+  if (finding && !stage.explode) ink.marker(stage.closeUp(finding.at, finding.found).getCenter(new Vector3()), SEVERITY[finding.severity], finding.severity);
   if (measuring.picks.length === 2) ink.measurement(measure(...measuring.picks));
   else if (measuring.picks.length) ink.measurement({ ends: measuring.picks.map(worldPoint) });
   if (measuring.on && measuring.hover) {
@@ -97,6 +97,7 @@ function refresh() {
   tree.draw();
   showDetails();
   showMeasurement();
+  showCut();
   const any = stage.selected.size > 0;
   for (const id of ["hide", "isolate", "ghost"]) $(id).disabled = !any;
   $("showall").disabled = !stage.hidden.size && !stage.only && !stage.ghosted.size;
@@ -320,34 +321,62 @@ function setPose(values) {
 }
 
 function setCut(axis, at, flip) {
-  const box = stage.bounds(stage.visibleParts());
   if (!axis) stage.cut = null;
   else {
     const facing = stage.pointOfView().direction[axis] >= 0;
     const turned = stage.cut?.axis !== axis;
     stage.cut = {
       axis,
-      at: at ?? (turned ? box.getCenter(new Vector3())[axis] : stage.cut.at),
+      at: at ?? (turned ? stage.bounds(stage.visibleParts()).getCenter(new Vector3())[axis] : stage.cut.at),
       flip: flip ?? (turned ? !facing : stage.cut.flip), // start by removing the near half
     };
   }
   for (const b of $("cutaxis").querySelectorAll("[data-axis]")) b.setAttribute("aria-pressed", String(b.dataset.axis === (axis ?? "")));
   $("flip").disabled = $("cutat").disabled = !axis;
-  if (axis) Object.assign($("cutat"), { min: Math.floor(box.min[axis]), max: Math.ceil(box.max[axis]), value: stage.cut.at });
-  $("cutvalue").textContent = axis ? `${axis.toUpperCase()} = ${length(stage.cut.at)}` : "off";
   refresh();
+}
+
+/** Keep the slider as long as the visible parts, which grow and shrink as joints move. */
+function showCut() {
+  const { cut } = stage;
+  $("cutvalue").textContent = cut ? `${cut.axis.toUpperCase()} = ${length(cut.at)}${stage.explode ? " exploded" : ""}` : "off";
+  if (!cut) return;
+  const { min, max } = stage.bounds(stage.visibleParts());
+  const [low, high] = [Math.floor(min[cut.axis]), Math.ceil(max[cut.axis])];
+  Object.assign($("cutat"), { min: Math.min(low, cut.at), max: Math.max(high, cut.at), value: cut.at });
+}
+
+function setExplode(amount) {
+  stage.explode = amount;
+  $("explode").value = amount;
+  $("explodevalue").textContent = amount ? `× ${(1 + amount).toFixed(2)}` : "off";
+  refresh();
+}
+
+/** Which checks are behind the findings, because no finding means nothing when no check looked. */
+function coverage({ checks }) {
+  if (!checks) return el("p", { class: "note" }, "The file does not say which checks ran.");
+  const ran = Object.keys(checks.ran);
+  const total = ran.length + checks.not_run.length;
+  if (checks.not_run.length) {
+    const names = ran.slice(0, 6).join(", ") + (ran.length > 6 ? ` and ${ran.length - 6} more` : "");
+    return el("p", { class: "note" }, `Only ${ran.length} of ${total} checks ran: ${names}. Nothing else was checked.`);
+  }
+  const looked = ran.filter((id) => checks.ran[id]).length;
+  return el("p", { class: "quiet" }, `All ${total} checks ran. ${looked} of them had something to look at.`);
 }
 
 function showFindings() {
   const all = model.findings;
-  if (!all?.length) {
-    $("findings").replaceChildren(el("p", { class: "quiet" }, all ? "The checks reported nothing." : "This file has no check results in it."));
+  if (!all) {
+    $("findings").replaceChildren(el("p", { class: "note" }, "Not checked. No checks were run on this version."));
     return;
   }
   const sorted = [...all].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
   const counts = ORDER.map((s) => [s, all.filter((f) => f.severity === s).length]).filter(([, n]) => n);
   $("findings").replaceChildren(
-    el("p", { class: "quiet" }, counts.map(([s, n]) => `${n} ${s}${n > 1 && ["error", "warning"].includes(s) ? "s" : ""}`).join(", ")),
+    el("p", {}, counts.map(([s, n]) => `${n} ${s}${n > 1 && ["error", "warning"].includes(s) ? "s" : ""}`).join(", ") || "No problem was found. That does not show that the design works."),
+    coverage(model),
     ...sorted.map((f) => el("button", { class: "finding", "data-severity": f.severity, "aria-pressed": "false", onclick: (e) => look(f, e.currentTarget) },
       el("b", {}, f.severity), ` ${f.message}`,
       f.fix ? el("small", {}, `Fix: ${f.fix}`) : null,
@@ -361,6 +390,7 @@ function look(f, button) {
   leaveFinding();
   if (again) return refresh();
   const found = (f.parts ?? []).map((path) => model.byPath.get(path)).filter(Boolean);
+  if (stage.explode) setExplode(0); // the place of a finding is on the assembled robot
   if (f.pose) setPose(model.freeOnly(f.pose));
   found.forEach((p, i) => {
     stage.marked.set(p, markColor(i));
@@ -411,6 +441,7 @@ function showMeasurement() {
         ["Along Y", length(m.delta.y)],
         ["Along Z", length(m.delta.z)],
       ]),
+      stage.explode ? el("p", { class: "note" }, "The parts are drawn pulled apart. These are the distances when assembled.") : "",
     );
   }
   $("measured").replaceChildren(...lines);
@@ -516,11 +547,7 @@ $("style").onchange = (e) => {
   stage.style = e.target.value;
   refresh();
 };
-$("explode").oninput = (e) => {
-  stage.explode = Number(e.target.value);
-  $("explodevalue").textContent = stage.explode ? `× ${(1 + stage.explode).toFixed(2)}` : "off";
-  refresh();
-};
+$("explode").oninput = (e) => setExplode(Number(e.target.value));
 $("cutaxis").onclick = (e) => {
   if (e.target.dataset.axis !== undefined) setCut(e.target.dataset.axis || null);
 };
@@ -560,7 +587,7 @@ $("theme").onclick = () => {
 async function load() {
   const fresh = await loadModel("/model.glb");
   const keep = (parts) => new Set([...parts].map((p) => fresh.byPath.get(p.path)).filter(Boolean));
-  const pose = model ? Object.fromEntries(Object.entries(model.freeOnly(model.pose)).filter(([k]) => fresh.joints[k] && !fresh.joints[k].follows)) : {};
+  const pose = fresh.freeOnly(model ? model.pose : fresh.start);
   const first = !model;
   const picks = measuring.picks.map((p) => ({ ...p, part: fresh.byPath.get(p.part.path) }));
   leaveFinding();
@@ -574,7 +601,11 @@ async function load() {
   model = fresh;
   stage.setModel(model);
   model.setPose(pose);
-  $("name").textContent = document.title = model.name;
+  const settings = model.settings && Object.entries(model.settings).map(([k, v]) => `${k}=${v}`).join(", ");
+  $("name").textContent = $("name").title = model.name;
+  $("settings").textContent = settings || "normal values";
+  $("settings").hidden = settings === null;
+  document.title = settings ? `${model.name}, ${settings}` : model.name;
   tree.setModel(model);
   showJoints();
   showFindings();
@@ -583,23 +614,49 @@ async function load() {
     stage.fit(stage.everything(), INSET);
     redraw();
   }
-  $("message").hidden = true;
 }
 
-let version = null;
+// What the server says about the model: its `version`, when it was `built`, and the `phase`, which is "building",
+// "failed" or "ready". `shown` is the version on the page. When that is not the newest, the page says so.
+let state = { phase: "waiting", version: "", message: "" };
+let asked = "";
+let shown = "";
 let loading = Promise.resolve();
+
+function showState() {
+  const { phase, version, message, built } = state;
+  const current = phase === "ready" && shown === version;
+  const [mark, text] = phase === "building" ? [phase, "Building…"]
+    : phase === "failed" ? [phase, "Build failed"]
+    : phase === "stopped" ? [phase, "Viewer stopped"]
+    : !version ? ["", "Waiting for the model"]
+    : current ? [phase, `Built ${new Date(built * 1000).toLocaleTimeString()}`]
+    : ["", "Loading…"];
+  Object.assign($("live"), { textContent: text, className: `live ${mark}` });
+  const old = shown && phase !== "stopped" ? "\nWhat you see is the version before." : "";
+  $("message").textContent = `${message}${old}`;
+  $("message").className = phase;
+  $("message").hidden = !message;
+  $("findingshead").textContent = !shown || current || phase === "stopped" ? "Findings" : "Findings of the version before";
+}
+
 const events = new EventSource("/events");
-events.addEventListener("model", (e) => {
-  if (e.data === version) return;
-  version = e.data;
-  loading = loading.then(load).catch((problem) => {
-    $("message").textContent = `The new model could not be shown. ${problem.message}`;
-    $("message").hidden = false;
-  });
+events.addEventListener("state", (e) => {
+  state = JSON.parse(e.data);
+  const { version } = state;
+  if (version && version !== asked) {
+    asked = version;
+    loading = loading.then(load).then(() => { shown = version; }).catch((problem) => {
+      state = { ...state, phase: "failed", message: `The new model could not be shown. ${problem.message}` };
+      asked = shown; // so that it is tried again
+    }).then(showState);
+  }
+  showState();
 });
-const live = (text, state) => Object.assign($("live"), { textContent: text, className: `live ${state}` });
-events.onopen = () => live("Live", "on");
-events.onerror = () => live("Viewer stopped", "off");
+events.onerror = () => {
+  state = { ...state, phase: "stopped", message: "The viewer was stopped, so this page no longer follows your changes." };
+  showState();
+};
 
 // For scripts and tests: the same objects the page uses.
-window.viewer = { stage, measuring, get model() { return model; }, get version() { return version; }, get loading() { return loading; }, draw };
+window.viewer = { stage, measuring, get model() { return model; }, get version() { return shown; }, get loading() { return loading; }, draw };

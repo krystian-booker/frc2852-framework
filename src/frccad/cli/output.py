@@ -11,16 +11,19 @@ import json
 import os
 import sys
 import traceback
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import typer
+from typer.core import TyperGroup
 
 from frccad.core.assembly import Assembly
 
 BAD_REQUEST = 2
+
+Json = Annotated[bool, typer.Option("--json", help="print one JSON object")]
 
 
 @dataclass(slots=True)
@@ -29,6 +32,24 @@ class Answer:
     text: str
     code: int = 0
     files: list[Path] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)  # why the answer may not mean what was asked
+
+
+class Commands(TyperGroup):
+    """The commands. A mistyped one is answered in JSON too, when ``--json`` is among its words."""
+
+    def main(
+        self, args: Sequence[str] | None = None, *more: Any, standalone_mode: bool = True, **options: Any
+    ) -> Any:
+        words = sys.argv[1:] if args is None else args
+        if "--json" not in words or not standalone_mode:
+            return super().main(args, *more, standalone_mode=standalone_mode, **options)
+        try:
+            code = super().main(args, *more, standalone_mode=False, **options)
+        except typer.TyperException as problem:
+            _write_error(type(problem).__name__, getattr(problem, "format_message", problem.__str__)())
+            code = getattr(problem, "exit_code", BAD_REQUEST)
+        sys.exit(code)
 
 
 def respond(as_json: bool, work: Callable[[], Answer]) -> None:
@@ -40,25 +61,39 @@ def respond(as_json: bool, work: Callable[[], Answer]) -> None:
     try:
         with _only_the_answer_on_stdout():
             answer = work()
+        said = _json(answer) if as_json else _text(answer)
     except typer.Exit:
         raise
     except Exception as problem:
         message, where = explain(problem)
         if as_json:
-            error = {"type": type(problem).__name__, "message": message, "where": where}
-            sys.stdout.write(json.dumps({"error": error}, indent=2) + "\n")
+            _write_error(type(problem).__name__, message, where)
         else:
             sys.stderr.write(f"{message}\n" + (f"  at {where}\n" if where else ""))
         raise typer.Exit(BAD_REQUEST) from None
-    if as_json:
-        data = {**answer.data, "exit_code": answer.code}
-        if answer.files:
-            data["files"] = [str(f) for f in answer.files]
-        sys.stdout.write(json.dumps(data, indent=2, default=plain, allow_nan=False) + "\n")
-    else:
-        lines = [answer.text.rstrip(), *(f"  {f}" for f in answer.files)]
-        sys.stdout.write("\n".join(line for line in lines if line) + "\n")
+    sys.stdout.write(said + "\n")
     raise typer.Exit(answer.code)
+
+
+def _json(answer: Answer) -> str:
+    data = {**answer.data, "exit_code": answer.code}
+    if answer.warnings:
+        data["warnings"] = answer.warnings
+    if answer.files:
+        data["files"] = [str(f) for f in answer.files]
+    return json.dumps(data, indent=2, default=plain, allow_nan=False)
+
+
+def _text(answer: Answer) -> str:
+    settings = ", ".join(f"{k}={v}" for k, v in answer.data.get("settings", {}).items())
+    lines = [f"With {settings}"] if settings else []
+    lines += [*(f"WARNING: {w}" for w in answer.warnings), answer.text.rstrip()]
+    return "\n".join(line for line in [*lines, *(f"  {f}" for f in answer.files)] if line)
+
+
+def _write_error(kind: str, message: str, where: str = "") -> None:
+    error = {"type": kind, "message": message, "where": where}
+    sys.stdout.write(json.dumps({"error": error}, indent=2) + "\n")
 
 
 def explain(problem: Exception) -> tuple[str, str]:

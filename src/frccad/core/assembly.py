@@ -23,6 +23,7 @@ from frccad.core.part import Part
 
 JointKind = Literal["revolute", "prismatic"]
 Contact = Literal["touch", "press", "thread", "mesh", "compress", "clear"]
+HOME = "home"  # the pose with every joint at its own home
 
 
 class AssemblyError(ValueError):
@@ -48,10 +49,19 @@ class Joint:
     offset: float = 0.0
 
     def __post_init__(self) -> None:
+        if not all(math.isfinite(v) for v in (self.lower, self.upper, self.home)):
+            raise AssemblyError(
+                f"joint {self.name}: give finite limits and home, not {self.lower:g} to {self.upper:g} and "
+                f"{self.home:g}. For a shaft that keeps turning, write 0, 360"
+            )
         if self.lower > self.upper:
             raise AssemblyError(
                 f"joint {self.name}: lower limit {self.lower} is above upper limit {self.upper}"
             )
+
+    @property
+    def unit(self) -> str:
+        return "deg" if self.kind == "revolute" else "mm"
 
     def motion(self, value: float) -> Frame:
         return Frame.rotation("+Z", value) if self.kind == "revolute" else Frame.at(z=value)
@@ -292,7 +302,7 @@ class Assembly:
 
     def configure(self, name: str, **joints: float) -> None:
         """Name a pose, such as ``configure("deployed", pivot=95)``. Use a dict for nested joint paths."""
-        if name == "home":
+        if name == HOME:
             raise AssemblyError(
                 '"home" is every joint at its own home; set Joint(home=...), or use another name'
             )
@@ -320,12 +330,13 @@ class Assembly:
         return out
 
     def pose(self, values: str | Mapping[str, float] | None = None) -> dict[str, float]:
-        """The value of every joint for a named configuration, or for a partial set of values."""
+        """The value of every joint for ``"home"``, a named configuration, or a partial set of values."""
+        if values == HOME:
+            values = None
         if isinstance(values, str):
             if values not in self.configurations:
-                raise KeyError(
-                    f"no configuration {values!r}; known: {', '.join(self.configurations) or 'none'}"
-                )
+                known = ", ".join([HOME, *self.configurations])
+                raise KeyError(f"no configuration {values!r}; known: {known}")
             values = self.configurations[values]
         given = dict(values or {})
         joints = self.joints()
@@ -358,6 +369,15 @@ class Assembly:
         for path in joints:
             resolve(path)
         return out
+
+    def beyond_limits(self, values: str | Mapping[str, float] | None = None) -> list[str]:
+        """What to say about each joint that this pose puts outside its limits."""
+        joints, pose = self.joints(), self.pose(values)
+        return [
+            f"{name} is at {pose[name]:g} {j.unit}, but its limits are {j.lower:g} to {j.upper:g} {j.unit}"
+            for name, j in joints.items()
+            if not j.lower - 1e-6 <= pose[name] <= j.upper + 1e-6
+        ]
 
     def locate(self, node: Node, pose: Mapping[str, float] | None = None, prefix: str = "") -> Frame:
         """Where a direct child sits in this assembly's coordinates."""

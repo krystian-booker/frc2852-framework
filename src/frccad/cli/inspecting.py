@@ -11,12 +11,13 @@ from typing import Any
 from frccad.checks.context import Context
 from frccad.checks.geometry import counted, model_of
 from frccad.cli.output import Answer, note_data, note_lines, table
-from frccad.core.assembly import Assembly, Placed
-from frccad.core.features import MadePart
+from frccad.core.assembly import HOME, Assembly, Placed
+from frccad.core.features import DrilledHole, MadePart, made
 from frccad.core.interfaces import Interface
-from frccad.core.part import LOD, Mirrored, Part
+from frccad.core.part import LOD, Mirrored, Origin, Part
 from frccad.design import Design, DesignError
 from frccad.units import format_length
+from frccad.values import MissingDataError
 
 At = str | Mapping[str, float] | None  # a configuration, joint values, or home
 
@@ -67,7 +68,7 @@ def whole(design: Design, pose: At = None) -> Answer:
             for name, j in joints.items()
         ]
     if a.configurations:
-        lines.append(f"\nConfigurations: {', '.join(a.configurations)}")
+        lines.append(f"\nPoses: {', '.join([HOME, *a.configurations])}")
     if a.exposed:
         lines.append(f"\nInterfaces to join from outside: {', '.join(sorted(a.exposed))}")
     lines += [f"\n{path or a.name}: how to build on it\n{text}" for path, text in about.items()]
@@ -114,9 +115,9 @@ def _find(design: Design, path: str, pose: At) -> Placed:
 
 
 def one_part(design: Design, path: str, pose: At = None) -> Answer:
-    """Everything about one part: parameters, interfaces and holes in robot coordinates, and its joins."""
+    """Everything about one part: parameters, interfaces in robot coordinates, holes, and its joins."""
     p = _find(design, path, pose)
-    part = p.part.base if isinstance(p.part, Mirrored) else p.part
+    part, whose = _as_made(p.part)
     low, high = p.part.bounds()
     interfaces = {n: _interface(p, i) for n, i in p.part.interfaces().items()}
     joins = []
@@ -126,27 +127,42 @@ def one_part(design: Design, path: str, pose: At = None) -> Answer:
             fit = join.fit()
             joins.append({"join": str(join.moving) + " -> " + str(join.fixed), "contact": join.contact,
                           "fits": fit.ok, "reason": fit.reason, "note": join.note})  # fmt: skip
+    holes, holes_text = _holes(part, whose)
     data = {
-        **part_summary(p), "parameters": _parameters(part), "mirrored": isinstance(p.part, Mirrored),
+        **part_summary(p), "parameters": _parameters(part), "parameters_note": whose,
+        "mirrored": isinstance(p.part, Mirrored),
         "size_mm": _round(b - a for a, b in zip(low, high, strict=True)), "interfaces": interfaces,
-        "holes": _holes(part), "joins": joins, "guesses": list(getattr(part, "guesses", list)()),
+        "holes": holes, "holes_note": holes_text if holes is None else "", "joins": joins,
+        "guesses": list(getattr(part, "guesses", list)()),
     }  # fmt: skip
     lines = [
         f"{p.path}: {p.part.description} ({data['origin']}, {data['shape']})",
         f"  at {data['position_mm']} mm, size {data['size_mm']} mm"
         + (f", {data['mass_kg']:g} kg" if data["mass_kg"] is not None else ", mass unknown"),
-        "\nParameters", *(f"  {k} = {v}" for k, v in data["parameters"].items()),
+        "\nParameters" + (f" ({whose})" if whose else ""),
+        *(f"  {k} = {v}" for k, v in data["parameters"].items()),
         "\nInterfaces (robot coordinates)",
         table([(f"  {n}", i["kind"], i["at"], "runs" if i["axial"] else "faces", i["direction"], i["detail"])
                for n, i in interfaces.items()]),
     ]  # fmt: skip
-    if data["holes"]:
-        lines += ["\nHoles (measured from the start end, across from the centreline)"]
-        lines += [table([tuple(h.values()) for h in data["holes"]], tuple(data["holes"][0]))]
+    lines += ["\n" + holes_text] if holes_text else []
     if joins:
         lines += ["\nJoins", *(f"  {j['join']} ({j['contact']}): {j['reason']}" for j in joins)]
     lines += [f"Estimated: {g}" for g in data["guesses"]]
     return Answer(data, "\n".join(lines))
+
+
+def _as_made(part: Part) -> tuple[Part, str]:
+    """The part that has the numbers to print, and what to say when they are those of the other hand."""
+    try:
+        if (own := made(part)) is not None:
+            return own, ""
+    except MissingDataError as missing:
+        assert isinstance(part, Mirrored)
+        return part.base, f"of the other hand, because this is unknown: {missing}"
+    if isinstance(part, Mirrored):
+        return part.base, "of the other hand; this is its mirror image"
+    return part, ""
 
 
 def _parameters(part: Part) -> dict[str, Any]:
@@ -167,17 +183,51 @@ def _interface(p: Placed, i: Interface) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def _holes(part: Part) -> list[dict[str, Any]]:
-    if not isinstance(part, MadePart):
-        return []
-    return [
+def _holes(part: Part, whose: str) -> tuple[list[dict[str, Any]] | None, str]:
+    """The holes as data and as text, measured as on the job card. None when their places are not known."""
+    if not isinstance(part, MadePart) or not part.holes:
+        return [], ""
+    if whose:
+        return None, f"Holes: NOT KNOWN. What is recorded is {whose}"
+    if part.origin is Origin.PRINTED:  # nobody marks these out, so there is no job card to agree with
+        printed = [_hole(h) for h in part.holes]
+        rows = [tuple(h.values()) for h in printed]
+        return printed, "Holes, printed. X and Y are the place on the face\n" + table(rows, tuple(printed[0]))
+    from frccad.fab.drawings import hole_cells
+    from frccad.fab.shop import datum, hole_table
+
+    try:
+        flat = part.as_cut()
+        found = hole_table(flat)
+    except MissingDataError as problem:
+        return None, f"Holes: NOT KNOWN. {problem}"
+    ends = {r.face: datum(flat, r.face).end for r in found}
+    data = [
         {
-            "face": h.face, "x_mm": round(h.x, 3), "y_mm": round(h.y, 3),
-            "diameter_mm": round(h.hole.diameter, 3), "for": h.hole.thread or h.hole.for_fastener or "",
-            "through": h.through, "reason": h.reason,
+            "hole": r.tag, "from_end_mm": _mm(r.from_end), "end": ends[r.face],
+            "from_side_mm": _mm(r.from_edge), "side": r.edge, **_hole(r.hole),
         }
-        for h in part.holes
+        for r in found
     ]  # fmt: skip
+    about = "" if flat is part else ", on the flat sheet before it is bent"
+    lines = [f"Holes, measured as on the job card{about}. X and Y are the place on the face, in mm"]
+    for end in dict.fromkeys(ends.values()):
+        some = [r for r in found if ends[r.face] == end]
+        heads, body, _ = hole_cells(some, end)
+        places = [f"{_mm(r.hole.x):g}, {_mm(r.hole.y):g}" for r in some]
+        lines.append(table([(*b, at) for b, at in zip(body, places, strict=True)], (*heads, "X, Y")))
+    return data, "\n".join(lines)
+
+
+def _hole(h: DrilledHole) -> dict[str, Any]:
+    return {
+        "face": h.face, "x_mm": _mm(h.x), "y_mm": _mm(h.y), "diameter_mm": _mm(h.hole.diameter),
+        "for": h.hole.thread or h.hole.for_fastener or "", "through": h.through, "reason": h.reason,
+    }  # fmt: skip
+
+
+def _mm(value: float) -> float:
+    return round(value, 3) + 0.0
 
 
 def between(design: Design, first: str, second: str, pose: At = None) -> Answer:

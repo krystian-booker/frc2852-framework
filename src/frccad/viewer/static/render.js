@@ -101,7 +101,8 @@ function drawTile(context, tile, left, top, width, height) {
 
 /** The heading, as a title and a list of facts: which way this looks, then everything that makes the picture differ from the plain robot. */
 function titles(tile, view) {
-  const name = tile.title ?? (typeof tile.view === "string" ? tile.view : tile.view.name).replace("_", " ").toUpperCase();
+  const side = (typeof tile.view === "string" ? tile.view : tile.view.name).replaceAll("_", " ");
+  const name = tile.title ?? side.toUpperCase();
   const pose = Object.entries(model.joints).map(([path, joint]) => {
     const q = model.pose[path];
     return `${path} ${jointValue(joint, q)}${outsideLimits(joint, q) ? " OUTSIDE LIMITS" : ""}`;
@@ -109,7 +110,7 @@ function titles(tile, view) {
   const how = [];
   if (stage.cut) {
     const { axis, at, flip } = stage.cut;
-    how.push(`cut at ${axis.toUpperCase()} = ${inches(at)}, ${flip ? "-" : "+"}${axis.toUpperCase()} side removed`);
+    how.push(`cut at ${axis.toUpperCase()} = ${inches(at)}${tile.explode ? " of the exploded view" : ""}, ${flip ? "-" : "+"}${axis.toUpperCase()} side removed`);
   }
   if (tile.explode) how.push(`exploded x${tile.explode}`);
   if (tile.style !== "shaded") how.push(tile.style);
@@ -121,7 +122,8 @@ function titles(tile, view) {
   if (tile.show.includes("mass") && model.massOf().missing) how.push(massCaption(model.massOf()));
   const poseName = tile.pose_name ? `pose "${tile.pose_name}": ` : "";
   if (pose.length) how.push(poseName + pose.slice(0, 5).join(", ") + (pose.length > 5 ? ", ..." : ""));
-  return [[name, model.name], [view.note, ...how, tile.note].filter(Boolean)];
+  const from = [tile.title && `${side} view`, view.note].filter(Boolean).join(": ");
+  return [[name, model.name, tile.about].filter(Boolean), [from, ...how, tile.note].filter(Boolean)];
 }
 
 /** Draw tiles in a grid and return the PNG as base64. */

@@ -1,49 +1,100 @@
-"""Rebuild a design's model whenever one of its files is saved."""
+"""Build a design for the viewer, and build it again whenever one of its files is saved."""
 
 from __future__ import annotations
 
+import contextlib
+import json
 import subprocess
+import sys
 import threading
-import time
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from frccad.design import project_root, source_folder
+from frccad.viewer.server import ViewerServer
 
 EVERY = 0.7  # seconds between looks
 
 
 def _stamp(folders: list[Path]) -> dict[Path, int]:
-    files = (f for folder in folders for kind in ("*.py", "*.yaml", "*.csv") for f in folder.rglob(kind))
-    return {f: f.stat().st_mtime_ns for f in files if f.exists()}
+    out = {}
+    for f in (f for folder in folders for kind in ("*.py", "*.yaml", "*.csv") for f in folder.rglob(kind)):
+        with contextlib.suppress(FileNotFoundError):  # an editor may replace it at this moment
+            out[f] = f.stat().st_mtime_ns
+    return out
 
 
-def watch(target: str, command: list[str]) -> threading.Thread:
-    """Run ``command`` now, and again after each change to the design, the team files or the seasons.
+def watch(server: ViewerServer, target: str, settings: Sequence[str], *, check: bool) -> threading.Thread:
+    """Build ``server.model`` now, and again after each change to the design, the team files or the seasons.
 
-    It runs as a separate process, so changed code is really loaded again, and an error in a half-written
-    file is printed without stopping the viewer.
+    The server knows how that goes at every moment, so the page never takes an older model for the newest. The
+    model's file belongs to this viewer alone, so what other commands write is never shown. The thread ends
+    with the server.
     """
-    root = project_root()
-    own = source_folder(target)
+    own, root = source_folder(target), project_root()
     folders = [f for f in {own, root / "designs", root / "team", root / "seasons"} if f and f.is_dir()]
+    what = " with ".join([target, *([", ".join(settings)] if settings else [])])
 
     def loop() -> None:
         seen: dict[Path, int] = {}
+        why = ""
         while True:
             now = _stamp(folders)
             if now != seen:
-                changed = [f.name for f in now if seen.get(f) != now[f]] if seen else []
-                if changed:
-                    print(f"\n{', '.join(changed[:3])} changed", flush=True)
+                if seen:
+                    changed = sorted(f.name for f in now.keys() | seen.keys() if now.get(f) != seen.get(f))
+                    why = f"{', '.join(changed[:3])} changed. "
+                    print(f"\n{why}", flush=True)
                 seen = now
-                done = subprocess.run(command, capture_output=True, text=True, check=False)
-                lines = (done.stdout or done.stderr).strip().splitlines()
-                print("\n".join(lines[:2]) if done.returncode != 2 else done.stderr, flush=True)
-            time.sleep(EVERY)
+                server.status = "building", f"{why}Building {what}."
+                try:
+                    said = _build(server, target, settings, check)
+                    server.status = "ready", ""
+                except Exception as problem:  # whatever it is, the page has to say that there is no new model
+                    said = f"This version does not build: {problem}"
+                    server.status = "failed", said
+                if not server.stopping.is_set():
+                    print(said, flush=True)
+            if server.stopping.wait(EVERY):
+                return
 
     thread = threading.Thread(target=loop, daemon=True)
     thread.start()
     return thread
+
+
+def _build(server: ViewerServer, target: str, settings: Sequence[str], check: bool) -> str:
+    """Replace the server's model, and say in one line what came out.
+
+    It runs as a separate process, so changed code is really loaded again. The new file takes its place only
+    when it is finished and checked.
+    """
+    assert server.model is not None
+    command = [sys.executable, "-m", "frccad.cli.main", "validate" if check else "build", target, "--json"]
+    command += [f"--out={server.model.parent / 'new'}", *(f"--set={s}" for s in settings)]
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace"
+    ) as child:
+        while True:
+            try:
+                out, noise = child.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                if server.stopping.is_set():
+                    child.terminate()
+    try:
+        answer: dict[str, Any] = json.loads(out)
+    except ValueError:  # it was stopped, or Python itself broke down
+        last = noise.strip().splitlines()[-1:] or [f"exit code {child.returncode}"]
+        raise RuntimeError(f"it stopped without an answer. {last[0]}") from None
+    if error := answer.get("error"):
+        raise RuntimeError(error["message"] + (f"\n  at {error['where']}" if error["where"] else ""))
+    Path(next(f for f in answer["files"] if f.endswith(".glb"))).replace(server.model)
+    if not check:
+        return f"{answer['design']}: {answer['parts']} parts. No checks were run"
+    counts = ", ".join(f"{answer['counts'][s]} {s}" for s in ("error", "unresolved", "warning"))
+    return f"{answer['subject']}: {counts}"
 
 
 __all__ = ["watch"]

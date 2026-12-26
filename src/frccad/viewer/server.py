@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -9,6 +10,7 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
 STATIC = Path(__file__).parent / "static"
@@ -24,7 +26,11 @@ DEFAULT_PORT = 2852
 
 
 class ViewerServer(ThreadingHTTPServer):
-    """Serves in a background thread from the moment it is made. ``model`` may be changed at any time."""
+    """Serves in a background thread from the moment it is made. ``model`` may be changed at any time.
+
+    ``status`` is a phase and a message from whoever makes the model. The page shows both, so nobody takes
+    an older model for the newest one.
+    """
 
     daemon_threads = True
     allow_reuse_address = os.name != "nt"  # on Windows this would let two servers share one port
@@ -32,6 +38,7 @@ class ViewerServer(ThreadingHTTPServer):
     def __init__(self, model: Path | None = None, port: int = 0) -> None:
         super().__init__(("127.0.0.1", port), _Handler)
         self.model = model
+        self.status: tuple[Literal["building", "failed", "ready"], str] = ("ready", "")
         self.stopping = threading.Event()
         self._thread = threading.Thread(target=self.serve_forever, args=(0.05,), daemon=True)
         self._thread.start()
@@ -47,6 +54,14 @@ class ViewerServer(ThreadingHTTPServer):
         except OSError:
             return ""
         return f"{info.st_mtime_ns}-{info.st_size}"
+
+    def state(self) -> dict[str, Any]:
+        """What the page has to know: is the model the newest, which one is it, and when was it made."""
+        (phase, message), version = self.status, self.version()
+        return {
+            "phase": phase, "message": message, "version": version,
+            "built": int(version.partition("-")[0] or 0) / 1e9,
+        }  # fmt: skip
 
     def close(self) -> None:
         self.stopping.set()
@@ -90,20 +105,20 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.OK, data, "model/gltf-binary")
 
     def _send_events(self) -> None:
-        """Tell the page which version of the model exists, now and after every change."""
+        """Tell the page the state, now and after every change."""
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
-        sent, last = None, 0.0
+        sent, last = {}, 0.0
         try:
             while not self.server.stopping.is_set():
-                version, now = self.server.version(), time.monotonic()
-                if version and version != sent:
-                    self.wfile.write(f"event: model\ndata: {version}\n\n".encode())
-                    sent, last = version, now
+                state, now = self.server.state(), time.monotonic()
+                if state != sent:
+                    self.wfile.write(f"event: state\ndata: {json.dumps(state)}\n\n".encode())
+                    sent, last = state, now
                 elif now - last > 10:  # a comment line, so that a closed tab is noticed
                     self.wfile.write(b": still here\n\n")
                     last = now
@@ -123,16 +138,17 @@ class _Handler(BaseHTTPRequestHandler):
         """Requests are not interesting."""
 
 
-def serve(glb: Path, *, port: int = DEFAULT_PORT, open_browser: bool = True) -> None:
-    """Show a GLB file and reload the page whenever the file is replaced. Runs until Ctrl+C.
-
-    The file does not have to exist yet. If the port is taken, a free one is used and printed.
-    """
+def start(model: Path, port: int = DEFAULT_PORT) -> ViewerServer:
+    """A server for one model, on a free port when somebody else has this one."""
     try:
-        server = ViewerServer(Path(glb).resolve(), port)
+        return ViewerServer(model, port)
     except OSError:
-        server = ViewerServer(Path(glb).resolve())
-    print(f"Viewer: {server.url}  (showing {glb}; press Ctrl+C to stop)")
+        return ViewerServer(model)
+
+
+def keep_open(server: ViewerServer, showing: str, *, open_browser: bool = True) -> None:
+    """Say where the page is, open it, and serve it until Ctrl+C."""
+    print(f"Viewer: {server.url}  (showing {showing}; press Ctrl+C to stop)", flush=True)
     if open_browser:
         webbrowser.open(server.url)
     try:
@@ -141,3 +157,11 @@ def serve(glb: Path, *, port: int = DEFAULT_PORT, open_browser: bool = True) -> 
         pass
     finally:
         server.close()
+
+
+def serve(glb: Path, *, port: int = DEFAULT_PORT, open_browser: bool = True) -> None:
+    """Show a GLB file and reload the page whenever the file is replaced. Runs until Ctrl+C.
+
+    The file does not have to exist yet. If the port is taken, a free one is used and printed.
+    """
+    keep_open(start(Path(glb).resolve(), port), str(glb), open_browser=open_browser)

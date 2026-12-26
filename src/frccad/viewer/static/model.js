@@ -48,7 +48,10 @@ export class Model {
     this.name = extras.name;
     this.joints = extras.joints ?? {};
     this.configurations = extras.configurations ?? {};
+    this.start = extras.pose ?? {}; // the pose that the file was written at
+    this.settings = extras.settings ?? null; // parameters that somebody changed; null: the file does not say
     this.findings = extras.findings ?? null; // null: the checks were not run
+    this.checks = extras.checks ?? null; // {ran: {id: things looked at}, not_run: [id]}; null: the file does not say
     this.overlays = extras.overlays ?? [];
 
     this.shapes = new Map(); // part key -> Shape

@@ -14,8 +14,8 @@
 * { box-sizing: border-box; }
 body {
   margin: 0; height: 100vh; display: grid; overflow: hidden;
-  grid-template: auto minmax(0, 1fr) auto / 270px minmax(0, 1fr) 310px;
-  grid-template-areas: "head head head" "parts stage panel" "foot foot foot";
+  grid-template: auto auto minmax(0, 1fr) auto / 270px minmax(0, 1fr) 310px;
+  grid-template-areas: "head head head" "note note note" "parts stage panel" "foot foot foot";
   background: var(--panel); color: var(--text);
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
@@ -43,11 +43,14 @@ header {
   border-bottom: 1px solid var(--line);
 }
 h1 { font-size: 15px; font-weight: 650; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.live { color: var(--soft); font-size: 12px; margin-right: auto; }
+#settings { font-weight: 600; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live { color: var(--soft); font-size: 12px; margin-right: auto; font-variant-numeric: tabular-nums; }
 .live::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--soft); margin-right: 5px; }
-.live.on::before { background: var(--good); }
-.live.off { color: var(--error); }
-.live.off::before { background: var(--error); }
+.live.ready::before { background: var(--good); }
+.live.building { color: var(--warning); }
+.live.building::before { background: var(--warning); }
+.live.failed, .live.stopped { color: var(--error); }
+.live.failed::before, .live.stopped::before { background: var(--error); }
 .field { display: flex; align-items: center; gap: 6px; color: var(--soft); }
 .field select { color: var(--text); }
 .menu { position: relative; }
@@ -91,9 +94,10 @@ h1 { font-size: 15px; font-weight: 650; max-width: 240px; overflow: hidden; text
 #ink { pointer-events: none; }
 #stage.measuring #gl { cursor: crosshair; }
 #message {
-  position: absolute; left: 50%; top: 16px; transform: translateX(-50%); max-width: 80%; padding: 8px 14px;
-  background: var(--panel); border: 1px solid var(--error); color: var(--error); border-radius: 8px;
+  grid-area: note; padding: 8px 14px; max-height: 30vh; overflow: auto; white-space: pre-wrap; font-weight: 600;
+  background: var(--panel); border: 2px solid var(--error); color: var(--error);
 }
+#message.building { border-color: var(--warning); color: var(--warning); }
 
 #panel { grid-area: panel; overflow: auto; border-left: 1px solid var(--line); }
 #panel section { padding: 12px 14px; border-bottom: 1px solid var(--line); }
@@ -135,7 +139,7 @@ footer span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 footer .bad { color: var(--warning); font-weight: 600; }
 
 @media (max-width: 900px) {
-  body { grid-template: auto minmax(0, 1fr) 40vh auto / 1fr 1fr; grid-template-areas: "head head" "stage stage" "parts panel" "foot foot"; }
+  body { grid-template: auto auto minmax(0, 1fr) 40vh auto / 1fr 1fr; grid-template-areas: "head head" "note note" "stage stage" "parts panel" "foot foot"; }
   #parts { border-top: 1px solid var(--line); }
   #panel { border-top: 1px solid var(--line); }
 }

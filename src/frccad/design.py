@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import hashlib
 import importlib
 import importlib.util
 import inspect
@@ -26,8 +27,8 @@ import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import ModuleType
-from typing import TYPE_CHECKING, Any, Literal, get_args, get_origin, get_type_hints
+from types import ModuleType, NoneType, UnionType
+from typing import TYPE_CHECKING, Any, Literal, Union, get_args, get_origin, get_type_hints
 
 from frccad.core.assembly import Assembly
 from frccad.units import inch
@@ -53,6 +54,7 @@ class Design:
     ``season`` picks the rules to judge it by. ``circuits`` is the wiring. ``contract`` is a subsystem
     contract file, and ``subsystem`` names this design in it when it is not the whole robot. ``confirmed``
     maps a rule number to who checked it by hand and when. ``poses`` adds named joint values to look at.
+    ``settings`` are the parameters that somebody typed; :func:`load_design` fills them in.
     """
 
     assembly: Assembly
@@ -63,10 +65,16 @@ class Design:
     confirmed: Mapping[str, str] | None = None
     motor_limit: int | None = None
     poses: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
+    settings: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def name(self) -> str:
         return self.assembly.name
+
+    @property
+    def changed(self) -> str:
+        """The settings in words: ``length=12in, wheels=6``. Empty when nothing was changed."""
+        return ", ".join(f"{name}={text}" for name, text in self.settings.items())
 
     def validate(
         self, *, only: Iterable[str] = (), season: int | None = None, team: TeamProfile | None = None
@@ -105,6 +113,7 @@ def load_design(target: str, settings: Mapping[str, str] | None = None) -> Desig
         raise DesignError(f"{target} returned {type(made).__name__}; return an Assembly or a Design")
     if not made.assembly.nodes:
         raise DesignError(f"{target} returned an assembly with nothing in it")
+    made.settings = dict(settings)
     if (folder := source_folder(target)) and folder.name == "defects":
         note = "DO NOT MAKE: this design has a mistake in it on purpose, to test the checks"
         made.assembly.notes.insert(0, f"{note}. See docs/guides/defective-designs.md")
@@ -132,17 +141,24 @@ def project_root(start: Path | None = None) -> Path:
 
 
 def output_folder(target: str) -> Path:
-    """``out/<design>`` in the project. Named after the target, so that two designs never share a folder."""
+    """``out/<design>`` in the project. Named after the target, so that two designs never share a folder.
+
+    A design outside ``designs``, or one whose plain name is taken there, gets six more characters.
+    """
     where, _, function = target.partition(":")
-    path = _path_of(where)
-    name = where
+    path, root = _path_of(where), project_root()
+    home, name = root / "designs", where
     if path is not None:
-        home = project_root() / "designs"
-        name = str(path.relative_to(home) if path.is_relative_to(home) else path.name).removesuffix(".py")
-        name = name.removesuffix(f"/{DEFAULT_FUNCTION}")
+        inside = next((f for f in (home, root) if path.is_relative_to(f)), path.anchor)
+        name = path.relative_to(inside).with_suffix("").as_posix().removesuffix(f"/{DEFAULT_FUNCTION}")
     if function and function != DEFAULT_FUNCTION:
-        name += f"-{function}"
-    return project_root() / "out" / re.sub(r"[^\w.-]+", "-", name)
+        name += f":{function}"
+    near = path is None or path.is_relative_to(root)
+    folder = re.sub(r"[^\w.-]+", "-", name if near else name.rpartition("/")[2])
+    taken = folder != name and any((home / f).is_file() for f in (f"{folder}.py", f"{folder}/design.py"))
+    if taken or (path is not None and not path.is_relative_to(home)):
+        folder += f"-{hashlib.sha256(name.encode()).hexdigest()[:6]}"
+    return root / "out" / folder
 
 
 def source_folder(target: str) -> Path | None:
@@ -272,33 +288,43 @@ def arguments(function: Callable[..., Any], settings: Mapping[str, str]) -> dict
     out = {}
     for name, text in settings.items():
         default = accepted[name].default
-        kind = hints.get(name, type(default) if default not in (inspect.Parameter.empty, None) else None)
-        if get_origin(kind) is Literal:
-            choices = [str(c) for c in get_args(kind)]
-            if text not in choices:
-                raise DesignError(f"{name} is one of {', '.join(choices)}, not {text!r}")
-            kind = type(get_args(kind)[0])
-        out[name] = _value(name, text, kind)
+        kind = hints.get(name, type(default) if isinstance(default, (bool, float, str)) else None)
+        kinds = get_args(kind) if get_origin(kind) in (Union, UnionType) else (kind,)
+        may_be_none = default is None or kind is None or NoneType in kinds
+        if may_be_none and text.strip().lower() in ("none", "null"):
+            out[name] = None
+            continue
+        kinds = [k for k in kinds if k is not NoneType]
+        out[name] = _value(name, text, kinds[0] if len(kinds) == 1 and kinds[0] is not Any else None)
     return out
 
 
 def _value(name: str, text: str, kind: Any) -> Any:
+    """``text`` as ``kind``, or as what it looks like when ``kind`` is None. Never only something near it."""
     known = text.strip().lower()
-    if kind is bool:
-        if known in ("true", "yes", "1", "false", "no", "0"):
-            return known in ("true", "yes", "1")
-        raise DesignError(f"{name} is true or false, not {text!r}")
+    if get_origin(kind) is Literal:
+        choices = {str(c): c for c in get_args(kind)}
+        if text not in choices:
+            raise DesignError(f"{name} is one of {', '.join(choices)}, not {text!r}")
+        return choices[text]
     if kind is str:
         return text
-    if known in ("none", "null"):
-        return None
-    if kind is None and known in ("true", "false"):
+    if kind in (bool, None) and known in ("true", "false"):
         return known == "true"
-    if m := re.fullmatch(r"([-+]?[\d.]+(?:e-?\d+)?)\s*(mm|in|\")?", known):
-        number = float(m[1])
-        if m[2] in ("in", '"'):
-            number = inch(number)
-        return int(number) if kind is int or (kind is None and re.fullmatch(r"[-+]?\d+", known)) else number
-    if kind in (int, float):
+    if kind is bool:
+        if known in ("yes", "1", "no", "0"):
+            return known in ("yes", "1")
+        raise DesignError(f"{name} is true or false, not {text!r}")
+    if kind not in (int, float, None):
+        wanted = kind.__name__ if isinstance(kind, type) else kind
+        raise DesignError(f"{name} cannot be given with --set, because the design wants {wanted} there")
+    m = re.fullmatch(r"([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mm|in|\")?", known)
+    if m is None:
+        if kind is None:
+            return text
         raise DesignError(f"{name} is a number: 400 is mm, and 16in is inches. {text!r} is neither")
-    return text
+    number = inch(float(m[1])) if m[2] in ("in", '"') else float(m[1])
+    if kind is int and (m[2] or not number.is_integer()):
+        more = f". For a length, write {name}: float in the design" if m[2] else ""
+        raise DesignError(f"{name} is a whole number, not {text!r}{more}")
+    return int(number) if kind is int or (kind is None and re.fullmatch(r"[-+]?\d+", known)) else number

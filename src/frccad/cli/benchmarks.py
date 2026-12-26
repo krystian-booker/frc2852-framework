@@ -108,7 +108,10 @@ def measure() -> dict[str, float]:
 
 
 def run(*, save: bool = False) -> Answer:
-    """Measure, compare with the saved times, and save when asked. Times differ between computers."""
+    """Measure, compare with the saved times, and save when asked. Times differ between computers.
+
+    A run that has nothing to compare with ends with exit code 3, because it cannot say "not slower".
+    """
     kept = geometry.cache_dir() / "benchmark.json"
     before = json.loads(kept.read_text()) if kept.exists() else {}
     now = measure()
@@ -117,11 +120,15 @@ def run(*, save: bool = False) -> Answer:
         for n, s in now.items()
         if n in before and s > before[n] * SLOWER and s - before[n] > 0.2
     }
+    new = [] if save else [n for n in now if n not in before]
     if save:
         kept.parent.mkdir(parents=True, exist_ok=True)
         kept.write_text(json.dumps(now, indent=2) + "\n")
     rows = [(f"  {n}", f"{s:.2f} s", f"was {before[n]:.2f} s" if n in before else "") for n, s in now.items()]
     lines = [f"{platform.system()} {platform.machine()}, Python {platform.python_version()}", table(rows)]
     lines += [f"SLOWER: {n} took {b:.2f} s, was {a:.2f} s" for n, (a, b) in slower.items()]
-    data = {"seconds": now, "before": before, "slower": sorted(slower)}
-    return Answer(data, "\n".join(lines), 1 if slower else 0)
+    if new:
+        what = f"no time is saved for {', '.join(new)}" if before else "no times are saved on this computer"
+        lines.append(f"NOT COMPARED: {what}. Run it once with --save, and later runs compare with that")
+    data = {"seconds": now, "before": before, "slower": sorted(slower), "not_compared": new}
+    return Answer(data, "\n".join(lines), 1 if slower else 3 if new else 0)

@@ -198,8 +198,7 @@ export class Ink {
   }
 
   overlayNames() {
-    if (!this.stage.show.overlays) return;
-    for (const overlay of this.stage.model.overlays) {
+    for (const overlay of this.stage.shownOverlays()) {
       const { corners } = this.stage.overlayBox(overlay);
       const top = corners.map((p) => this.stage.project(p)).sort((a, b) => a.y - b.y)[0];
       if (top.x < 0 || top.y < 0 || top.x > this.stage.width || top.y > this.stage.height) continue;
@@ -217,7 +216,7 @@ export class Ink {
     }
     for (const p of ends) this.dot(p, 4.5, color);
     if (m.distance !== undefined) {
-      this.tag(length(m.distance), (ends[0].x + ends[1].x) / 2 + 10 * this.size, (ends[0].y + ends[1].y) / 2 - 14 * this.size, color);
+      this.tag(length(m.distance) + (this.stage.explode ? " when assembled" : ""), (ends[0].x + ends[1].x) / 2 + 10 * this.size, (ends[0].y + ends[1].y) / 2 - 14 * this.size, color);
     }
   }
 
