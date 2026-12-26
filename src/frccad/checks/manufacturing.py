@@ -518,7 +518,7 @@ def _is_rod(part: MadePart) -> bool:
     return "across_flats" in part.stock() or part.stock().get("form") == "round tube"
 
 
-def _width_at(part: MadePart, x: float) -> float:
+def width_at(part: MadePart, x: float) -> float:
     """How thick a shaft or a round tube is at a distance from its start, with its turned ends and grooves."""
     stock = part.stock()
     sizes = [float(stock.get("across_flats") or stock["outside_diameter"])]
@@ -532,7 +532,7 @@ def _width_at(part: MadePart, x: float) -> float:
 
 def _rod_room(path: str, part: MadePart, hole: DrilledHole) -> Iterator[Finding]:
     """The metal runs on round a shaft past the edge of a flat, so the ends and the two sides count."""
-    width, length, r = _width_at(part, hole.x), float(part.stock()["length"]), hole.hole.diameter / 2
+    width, length, r = width_at(part, hole.x), float(part.stock()["length"]), hole.hole.diameter / 2
     outside = not has_metal(part, hole)
     seen = face_outline(part, hole.face)
     circles = [c for c in seen if isinstance(c, Circle)]
@@ -646,7 +646,7 @@ def has_metal(part: MadePart, hole: DrilledHole) -> bool:
     False when the hole is past an edge or an angled end, or inside another hole.
     """
     if _is_rod(part):
-        return 0 < hole.x < float(part.stock()["length"]) and abs(hole.y) < _width_at(part, hole.x) / 2
+        return 0 < hole.x < float(part.stock()["length"]) and abs(hole.y) < width_at(part, hole.x) / 2
     outline = face_outline(part, hole.face)
     larger = [c for c in outline if isinstance(c, Circle) and c.radius > hole.hole.diameter / 2 + 0.01]
     if any(math.hypot(c.center[0] - hole.x, c.center[1] - hole.y) < c.radius for c in larger):
@@ -1022,5 +1022,5 @@ def check_hole_accuracy(ctx: Context) -> Iterator[Finding]:
 __all__ = [
     "Circle", "DrillSize", "Line", "Thread", "drill_for", "drill_lengths",
     "drill_reach", "face_outline", "family", "fits_printer", "hole_depth", "is_outside", "point_length",
-    "position_needed", "printed_size", "thinnest_wall", "thread", "threads", "wall_at",
+    "position_needed", "printed_size", "thinnest_wall", "thread", "threads", "wall_at", "width_at",
 ]  # fmt: skip

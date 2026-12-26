@@ -11,7 +11,7 @@ mirrored pattern or a guide for an old version of the part shows up here::
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -33,9 +33,9 @@ from frccad.checks.manufacturing import (
     drill_for,
     drill_reach,
     fits_printer,
-    point_length,
     position_needed,
     printed_size,
+    width_at,
 )
 from frccad.core.assembly import Assembly, Placed
 from frccad.core.features import MadePart
@@ -49,6 +49,7 @@ from frccad.fab.guides import (
     MIN_WEB,
     PAD,
     SCREW_DOWN,
+    SCREW_TIP,
     WEAK_WAY,
     DrillGuide,
     ShaftGuide,
@@ -56,7 +57,7 @@ from frccad.fab.guides import (
     TubeGuide,
     print_strength,
 )
-from frccad.fab.planning import tube_variation
+from frccad.fab.planning import OPPOSITE, drill_needed, shots, tube_variation, work_depth
 from frccad.fab.printed import PrintedTool
 from frccad.fab.shop import hole_table, stamp
 from frccad.parts.stock import RectTube
@@ -192,6 +193,22 @@ class _Job:
     placed: Placed
     setup: int
 
+    def tag(self, station: Station) -> str:
+        return self.guide.setups[self.setup].tags[self.guide.stations.index(station)]
+
+    def face_of(self, station: Station) -> str:
+        """The part's face under a bushing, from where the guide really is."""
+        way = (self.work.frame.inverse() @ self.at).direction(self.guide.wall_frame(station.wall).z_axis)
+        faces = self.part.faces()
+        return max(faces, key=lambda f: sum(a * b for a, b in zip(faces[f].z_axis, way, strict=True)))
+
+    def depth(self, station: Station) -> float:
+        """How far the drill goes into the work."""
+        hole = next((r.hole for r in hole_table(self.part) if r.tag == self.tag(station)), None)
+        if hole is None:  # a guide for another version of the part, which fixture.revision reports
+            return _first_wall(self.part)
+        return work_depth(self.part, hole, both=station.both)
+
 
 def _jobs(ctx: Context) -> Iterator[_Job]:
     by_path = {p.path: p for p in ctx.parts}
@@ -290,7 +307,7 @@ def check_revision(ctx: Context) -> Iterator[Finding]:
     limits=["Compares the CAD solids. A warped or badly scaled print is not seen."],
 )  # fmt: skip
 def check_holes(ctx: Context) -> Iterator[Finding]:
-    drilled: dict[str, set[str]] = {}
+    drilled: dict[str, set[tuple[str, str]]] = {}  # by part: (hole, the face of the wall it is drilled in)
     parts: dict[str, tuple[MadePart, str]] = {}
     for j in _jobs(ctx):
         parts[j.part.key] = (j.part, j.path)
@@ -313,11 +330,51 @@ def check_holes(ctx: Context) -> Iterator[Finding]:
                     f"{name} is {offset:.2f} mm and {tilt:.2f} degrees from its hole", j.path,
                     measured=offset, limit=POSITION_TOLERANCE, unit="mm", fix="make the guides again",
                 )  # fmt: skip
-        tags = j.guide.setups[j.setup].tags
-        drilled.setdefault(j.part.key, set()).update(tags)
+        done = drilled.setdefault(j.part.key, set())
+        for s in j.guide.stations:
+            if s.use != "pin":
+                face = j.face_of(s)
+                done |= {(j.tag(s), f) for f in ((face, OPPOSITE[face]) if s.both else (face,))}
     for key, (part, path) in parts.items():
-        if missing := [r.tag for r in hole_table(part) if r.tag not in drilled[key]]:
+        if missing := not_drilled(part, drilled[key]):
             yield warning(f"no guide here drills {', '.join(missing)}", path)
+
+
+def not_drilled(part: MadePart, done: Collection[tuple[str, str]]) -> list[str]:
+    """Holes that a set of (hole, face) leaves out, with the wall when only one of two is missing."""
+    walls: dict[str, list[str]] = {}
+    for s in shots(part):
+        walls.setdefault(s.tag, []).append(s.face)
+    left = {t: [f for f in faces if (t, f) not in done] for t, faces in walls.items()}
+    whole = [t for t, faces in left.items() if faces == walls[t]]
+    return whole + [f"{t} in the {f} wall" for t, faces in left.items() for f in faces if t not in whole]
+
+
+@check(
+    "fixture.pins", "The pin of a moved guide fits the hole it goes through", Method.EXACT,
+    limits=["A pilot opened to its full size too early leaves the pin loose. The job card says when."],
+)  # fmt: skip
+def check_pins(ctx: Context) -> Iterator[Finding]:
+    jobs = list(_jobs(ctx))
+    made: dict[tuple[str, str, str], float] = {
+        (j.part.key, j.tag(s), j.face_of(s)): s.part.bore
+        for j in jobs
+        for s in j.guide.stations
+        if s.use != "pin"
+    }
+    pins = [(j, s) for j in jobs for s in j.guide.stations if s.use == "pin"]
+    for j, s in ctx.examine(pins):
+        tag, bore = j.tag(s), made.get((j.part.key, j.tag(s), j.face_of(s)))
+        if bore is None:
+            yield unresolved(
+                f"no guide here drills {tag}, so the size of the hole for the pin is not known", j.path,
+                fix="check all the guides of a part together: check_guides(part, guides)",
+            )  # fmt: skip
+        elif abs(bore - s.part.bore) > 0.01:
+            yield error(
+                f"the pin is {drill_for(s.part.bore)}, but {tag} was drilled {drill_for(bore)}", j.path,
+                measured=s.part.bore, limit=bore, unit="mm", fix="make the guides again",
+            )  # fmt: skip
 
 
 @check(
@@ -385,12 +442,18 @@ def _hole_under(j: _Job, s: Station, axis: Frame) -> tuple[float, float] | None:
     into = j.work.frame.inverse() @ j.at
     surface = into @ j.guide.wall_frame(s.wall)
     entry = surface.shifted(s.x, s.y)
+    # On a turned end the metal starts lower than the flat that the guide sits on.
+    low = 0.5
+    if isinstance(j.guide, ShaftGuide):
+        x, _, _ = j.part.faces()[j.face_of(s)].inverse().point(entry.origin)
+        round_, r = width_at(j.part, x) / 2, s.finished / 2
+        low += j.guide.across_flats / 2 - math.sqrt(max(round_**2 - r**2, 0.0))
     found = []
     for h in hollows(j.part):
         if abs(h.diameter - s.finished) > 0.01:
             continue
-        ends = [h.axis.point((0, 0, z)) for z in (h.low, h.high)]
-        if min(abs(surface.inverse().point(p)[2]) for p in ends) > 0.5:
+        top = max(surface.inverse().point(h.axis.point((0, 0, z)))[2] for z in (h.low, h.high))
+        if not -low <= top <= 0.5:
             continue  # this hole does not come out of the face under the bushing
         offset, _ = h.axis.axis_offset(entry)
         found.append((offset, axis.axis_offset(h.axis)[1], axis.axis_offset(h.axis)[0]))
@@ -485,8 +548,8 @@ def check_drill_path(ctx: Context) -> Iterator[Finding]:
     for j in _jobs(ctx):
         here = [j.placed]
         for i, s in enumerate(ctx.examine(j.guide.stations), 1):
-            through = _first_wall(j.part) + point_length(s.part.bore) + 2  # breaks out behind the wall
-            path = DrillPath(diameter=s.part.bore + 0.4, length=round(30 + j.guide.top + through, 3))
+            long = 30 + drill_needed(j.guide, s, j.depth(s))  # breaks out behind the last wall
+            path = DrillPath(diameter=s.part.bore + 0.4, length=round(long, 3))
             start = (j.at @ j.guide.pocket(s)).shifted(z=-30)
             here.append(Placed(f"bushing {i}", path, start, j.placed.node, (), frozenset()))
         for hit in find_overlaps(here, pairs=[(0, i) for i in range(1, len(here))]):
@@ -507,10 +570,8 @@ def check_reach(ctx: Context) -> Iterator[Finding]:
         for s in ctx.examine(j.guide.stations):
             if s.use == "pin":
                 continue
-            d, head = s.part.bore, (s.part.head or (0, 0))[1]
-            wall = _first_wall(j.part)
-            depth = j.guide.top + head + wall + point_length(d) + 2
-            need[d] = max(need.get(d, 0.0), depth)
+            d = s.part.bore
+            need[d] = max(need.get(d, 0.0), drill_needed(j.guide, s, j.depth(s)))
         for d, depth in need.items():
             try:
                 reach = drill_reach(d)
@@ -577,8 +638,24 @@ def check_clamps(ctx: Context) -> Iterator[Finding]:
         if not pads and not isinstance(guide, ShaftGuide):
             yield warning(
                 "there is no clear place on this guide for a clamp foot", j.path,
-                fix="hold the plate and the guide together in a vise with soft jaws",
+                fix="hold the work and the guide together in a vise with soft jaws",
             )  # fmt: skip
+        part, into = as_drilled(j.part), j.work.frame.inverse() @ j.at
+        whole, drilled = replace(part, holes=[]).shape(), part.shape()
+        for what, at in guide.presses():
+            ring = [(0, 0), (SCREW_TIP, 0), (-SCREW_TIP, 0), (0, SCREW_TIP), (0, -SCREW_TIP)]
+            spots = [(into @ at).point((x, y, -0.5)) for x, y in ring]
+            if all(whole.is_inside(p) for p in spots):
+                if "screw" in what and not all(drilled.is_inside(p) for p in spots):
+                    yield warning(
+                        f"the {what} at x={at.origin[0]:.0f} mm pushes where the part has a hole", j.path,
+                        fix="drill that hole after this guide is done",
+                    )  # fmt: skip
+            else:
+                yield error(
+                    f"the {what} at x={at.origin[0]:.0f} mm is not over the work and holds nothing", j.path,
+                    fix="make the guides again, or drill the part before it is cut to length",
+                )  # fmt: skip
         if isinstance(guide, TubeGuide) and guide.style == "clip_on":
             root = EAR * guide.ear**2 / 6
             stress = FINGER_FORCE * (SCREW_DOWN + guide.chip_gap) / root
@@ -629,6 +706,10 @@ def check_accuracy(ctx: Context) -> Iterator[Finding]:
         raise MissingDataError("the team profile")
     for j in ctx.examine(_jobs(ctx)):
         stack = error_stack(j.guide, j.setup, team)
+        if lean := max(
+            (far_wall_error(j.guide, s, j.depth(s)) for s in j.guide.stations if s.both), default=0
+        ):
+            stack.append(("lean to the far wall", lean))
         total = sum(v for _, v in stack)
         names = {r.tag: r.hole for r in hole_table(j.part)}
         needs = [
@@ -659,7 +740,7 @@ def error_stack(guide: DrillGuide, setup: int, team: TeamProfile) -> list[tuple[
         oversize = inch(shop.option(process="drill press, hole size")["tolerance_in"])
         pin = DRILL_CLEARANCE + oversize / 2  # a drill shank in the bushing and in the hole it follows
         out.append((f"{s.chain} step{'s' * (s.chain > 1)} along by pin", s.chain * (one + pin)))
-    elif s.locate == "line":
+    if s.from_line:
         out.append(("setting to a scribed line", team.accuracy[Accuracy.HAND].value))
     if s.end == "end":
         out.append(("cut length", team.accuracy[Accuracy.SAW].value))

@@ -31,7 +31,7 @@ from frccad.core.frames import AXES, Frame
 from frccad.core.interfaces import Bore, Face, Interface, Profile
 from frccad.core.part import LOD
 from frccad.fab.printed import PrintedTool, box, cone, engrave, hexagon, join, rod
-from frccad.fab.shop import DrillBushing
+from frccad.fab.shop import DrillBushing, tag_words
 from frccad.units import inch, to_inch
 from frccad.values import MissingDataError
 
@@ -56,6 +56,7 @@ RELIEF = inch(1 / 16)  # clear of the tube's outside corner radius and saw burrs
 LAND = 4.0  # width of the two rails that sit on the work
 PAD = 24.0  # length of clear roof for a clamp foot
 EAR = 26.0  # length of a clamp ear
+SCREW_TIP = 2.5  # half the width of a 10-32 clamp screw
 SCREW_DOWN = 6.0  # clamp screws press this far below the drilled face, opposite the datum wall
 FINGER_FORCE = 300.0  # N: a clamp screw turned hard by hand, estimated; ears are sized for it
 WEAK_WAY = 0.25  # strength across print layers as a share of datasheet strength, docs/research/09 2.1
@@ -71,6 +72,7 @@ class Station:
     finished: float  # diameter of the finished hole
     bushing: str  # catalog part number
     use: Use = "drill"
+    both: bool = False  # the drill goes on through the far wall of the tube
 
     @property
     def part(self) -> DrillBushing:
@@ -85,6 +87,7 @@ class Station:
             round(self.finished, 3),
             self.bushing,
             self.use,
+            self.both,
         )
 
 
@@ -97,6 +100,7 @@ class Setup:
     shift: float = 0.0  # from that end of the part to the guide's own X=0
     locate: Locate = "stop"
     chain: int = 0  # how many times the guide has been moved along by a pin to get here
+    from_line: bool = False  # whether the first of those guides was set to a scribed line
     tags: tuple[str, ...] = ()  # the hole label under each bushing, in station order
 
 
@@ -160,6 +164,10 @@ class DrillGuide(PrintedTool):
         """Flat places on the roof for a clamp foot."""
         return ()
 
+    def presses(self) -> list[tuple[str, Frame]]:
+        """Where a clamp foot or a clamp screw pushes on the work: on its surface, with Z pointing out."""
+        return [("CLAMP mark", Frame.at(x, y)) for x, y in self.clamp_pads()]
+
     def rests_on(self) -> dict[str, tuple[float, float, float]]:
         """What locates the guide, and which way it is pushed to get there."""
         return {"the drilled face": (0, 0, -1)}
@@ -193,13 +201,26 @@ class DrillGuide(PrintedTool):
         return self._labels() if self.engraved else []
 
     def _legend(self) -> str:
-        """Which drill goes in which bushing."""
+        """Which drill goes in which bushing: by letter, or by hole where one letter has two drills."""
         if len(self.setups) != 1:
             return "+".join(sorted({drill_for(s.part.bore).name for s in self.stations}))
-        sizes: dict[str, str] = {}
+        sizes: dict[str, dict[str, list[str]]] = {}
         for s, tag in zip(self.stations, self.setups[0].tags, strict=True):
-            sizes.setdefault(tag.rstrip("0123456789"), drill_for(s.part.bore).name)
-        return " ".join(f"{letter}={name}" for letter, name in sorted(sizes.items()))
+            name = drill_for(s.part.bore).name
+            sizes.setdefault(tag.rstrip("0123456789"), {}).setdefault(name, []).append(tag)
+        out = []
+        for letter, drills in sorted(sizes.items()):
+            for name, tags in drills.items():
+                out.append(f"{letter if len(drills) == 1 else '+'.join(tags)}={name}")
+        return " ".join(out)
+
+    def _names(self) -> list[str]:
+        """What to engrave beside each bushing: its hole, or its drill when the guide has several places."""
+        if len(self.setups) == 1:
+            named = list(self.setups[0].tags)
+        else:
+            named = [drill_for(s.part.bore).name for s in self.stations]
+        return ["PIN" if s.use == "pin" else t for s, t in zip(self.stations, named, strict=True)]
 
     def hardware(self) -> list[str]:
         """What to put into the print before it is used."""
@@ -231,6 +252,7 @@ class TubeGuide(DrillGuide):
     has_stop: bool
     slack: float  # room between the biggest tube and the clamp side
     screws: tuple[float, ...] = ()  # X of each clamp screw
+    pads: tuple[tuple[float, float], ...] = ()  # places on the roof for a clamp foot
     clamp_thread: str = "10-32"
 
     @property
@@ -263,13 +285,10 @@ class TubeGuide(DrillGuide):
         return Frame.looking(out[wall], AXES[wall], "+X")
 
     def clamp_pads(self) -> tuple[tuple[float, float], ...]:
-        """At the far end always, and near the stop when no bushing is there."""
-        far = (self.span - PAD / 2, 0.0)
-        used = [s.x for s in self.stations if s.wall == "+Z"]
-        near = [far]
-        if used and min(used) > PAD + EDGE + 6:
-            near.insert(0, (PAD / 2, 0.0))
-        return tuple(near)
+        return self.pads
+
+    def presses(self) -> list[tuple[str, Frame]]:
+        return super().presses() + [("clamp screw", at) for at in self._screw_seats()]
 
     def interfaces(self) -> Mapping[str, Interface]:
         out = dict(super().interfaces())
@@ -458,24 +477,24 @@ class TubeGuide(DrillGuide):
         return out + self._station_labels()
 
     def _station_labels(self) -> list[Any]:
-        """The hole label beside each bushing. On the roof and the floor it is over the datum wall."""
-        if len(self.setups) == 1:
-            named = list(self.setups[0].tags)
-        else:  # the labels differ from one setup to the next, so name the drill instead
-            named = [drill_for(s.part.bore).name for s in self.stations]
-        named = ["PIN" if s.use == "pin" else t for s, t in zip(self.stations, named, strict=True)]
+        """The hole label beside each bushing. On the roof and the floor it is over the datum wall.
+
+        Where several bushings share a place along the tube, the one nearest to the datum wall comes first.
+        """
+        named = self._names()
         out: list[Any] = []
         width = SIDE if self.datum_wall not in self._walls() else 7.0
         for wall, way in (("+Z", self._side), ("-Z", -self._side)):
             columns: dict[float, list[str]] = {}
-            for station, tag in zip(self.stations, named, strict=True):
-                if station.wall == wall:
-                    columns.setdefault(round(station.x, 1), []).append(tag)
+            over = [(s, t) for s, t in zip(self.stations, named, strict=True) if s.wall == wall]
+            for station, tag in sorted(over, key=lambda i: -way * i[0].y):
+                columns.setdefault(round(station.x, 1), []).append(tag)
             at = self.wall_frame(wall).shifted(y=way * (self.across / 2 + SIDE / 2 - 0.5), z=self.top)
             for x, tags in columns.items():
                 room = min([abs(x - o) for o in columns if o != x] or [30.0])
-                text = tags[0] if len(tags) == 1 else f"{tags[0]}-{tags[-1].lstrip('ABCDEFGH')}"
-                out += engrave([text], at.shifted(x=x), (max(room - 1.5, 6), width - 1.5), 5.0, 2.5)
+                out += engrave(
+                    [tag_words(tags, "-")], at.shifted(x=x), (max(room - 1.5, 6), width - 1.5), 5.0, 2.5
+                )
         for station, tag in zip(self.stations, named, strict=True):
             if station.wall in {"+Y", "-Y"}:
                 beside = station.y + (station.part.head or (station.part.body, 0))[0] / 2 + 3.5
@@ -509,6 +528,7 @@ class PlateGuide(DrillGuide):
     thickness: float  # of the plate
     corner: tuple[float, float]  # where the datum edges meet, in the face's coordinates
     toward: tuple[int, int]  # which way the plate lies from that corner, such as (1, 1)
+    edges: tuple[str, str]  # the names of the plate's edges at that corner, such as "left edge"
     size: tuple[float, float]  # how far the roof reaches from the corner
     pads: tuple[tuple[float, float], ...] = ()
 
@@ -576,7 +596,10 @@ class PlateGuide(DrillGuide):
         x, y = cx + i * (dx - SIDE) / 2, cy + j * (dy - SIDE) / 2
         out = engrave([line], Frame.at(x, cy - j * SIDE / 2, self.top), (dx, SIDE - 2), 5.0)
         side = Frame.at(cx - i * SIDE / 2, y, self.top).turned(90)
-        out += engrave(["DATUM EDGE"], side, (dy, SIDE - 2), 5.0)
+        out += engrave([self.edges[0].upper()], side, (dy, SIDE - 2), 5.0)
+        # The other edge's name goes on the outside of its fence, because the drills fill the top.
+        fence = Frame.looking((x, cy - j * SIDE, (self.top - self.fence) / 2), (0, -j, 0), (j, 0, 0))
+        out += engrave([self.edges[1].upper()], fence, (dx, self.top + self.fence - 3), 6.0)
         for px, py in self.pads:
             out += engrave(["CLAMP"], Frame.at(px, py, self.top), (PAD - 6, PAD - 6), 5.0)
         for s, tag in zip(self.stations, self.setups[0].tags, strict=True):
@@ -618,6 +641,9 @@ class ShaftGuide(DrillGuide):
     @property
     def _half_width(self) -> float:
         return self.across_flats / math.sqrt(3) + self.slip + 11.0
+
+    def presses(self) -> list[tuple[str, Frame]]:
+        return [("clamp screw", Frame.at(x)) for x in self.screws]
 
     def rests_on(self) -> dict[str, tuple[float, float, float]]:
         """The V stops the shaft going down or to either side."""
@@ -677,16 +703,15 @@ class ShaftGuide(DrillGuide):
         return block - [*cuts, *self._pocket_cuts(), *self._text()]
 
     def _labels(self) -> list[Any]:
-        first, half = self.setups[0], self._half_width
-        faces = "+".join(dict.fromkeys(s.face.upper() for s in self.setups))
-        end = f"{first.end.upper()} END" if self.has_stop else f"TO {first.end.upper()}"
+        half = self._half_width
+        places = list(dict.fromkeys(f"{s.end.upper()} {s.face.upper()}" for s in self.setups))
+        where = " / ".join(places) if self.has_stop else f"TO {' / '.join(places)}"
         middle, length = (self.span + self._back) / 2, self.span - self._back - 4
         out = engrave(
-            [f"{self.part_id} {self.revision}".strip(), f"{end} {faces}", self._legend()],
+            [f"{self.part_id} {self.revision}".strip(), where, self._legend()],
             Frame.looking((middle, -half, -self.across_flats / 2 + self.top / 2), "-Y", "+X"),
             (length, self.top + self.across_flats - 4), 7.0,
         )  # fmt: skip
-        if len(self.setups) == 1:
-            for s, tag in zip(self.stations, first.tags, strict=True):
-                out += engrave([tag], Frame.at(s.x, -half + 4, self.top), (12, 6), 5.0, 2.5)
+        for s, tag in zip(self.stations, self._names(), strict=True):
+            out += engrave([tag], Frame.at(s.x, -half + 4, self.top), (12, 6), 5.0, 2.5)
         return out

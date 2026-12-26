@@ -27,7 +27,7 @@ from frccad.fab.sheets import (
     look,
     spread,
 )
-from frccad.fab.shop import HoleRow, datum, hole_table, stamp
+from frccad.fab.shop import HoleRow, datum, hole_table, stamp, tag_words
 from frccad.parts.stock import HexShaft, RectTube
 from frccad.team.profile import Accuracy, TeamProfile, load_profile
 from frccad.units import to_inch
@@ -148,7 +148,7 @@ def _along(
         marks.setdefault(round(r.from_end, 3), []).append(r.tag)
     items = [
         (0.0, "0"),
-        *((v, f"{inches(v)}  {_tags(t)}") for v, t in marks.items()),
+        *((v, f"{inches(v)}  {tag_words(t)}") for v, t in marks.items()),
         (length, inches(length)),
     ]
     items += [(v, words) for v, words in _shaft_steps(part) if all(abs(v - i[0]) > 0.01 for i in items)]
@@ -163,16 +163,6 @@ def _along(
     # The datum end is a heavy line, on the paper as on the metal.
     top = to_page(0, 0)[1] * 2 - y0
     sheet.line([(x0 - 0.3, y0), (x0 - 0.3, max(top, y0 + 1))], width=0.7)
-
-
-def _tags(tags: Sequence[str]) -> str:
-    return " ".join(tags) if len(tags) <= 2 else f"{tags[0]} to {tags[-1]}" if _run(tags) else " ".join(tags)
-
-
-def _run(tags: Sequence[str]) -> bool:
-    letters = {t.rstrip("0123456789") for t in tags}
-    numbers = [int(t[len(t.rstrip("0123456789")) :]) for t in tags]
-    return len(letters) == 1 and numbers == list(range(numbers[0], numbers[0] + len(numbers)))
 
 
 def _shaft_steps(part: MadePart) -> list[tuple[float, str]]:
