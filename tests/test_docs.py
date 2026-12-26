@@ -61,11 +61,17 @@ def test_files_named_in_the_documents_exist(page):
 
 def test_every_command_in_the_documents_exists():
     from frccad.cli.main import app
+    from frccad.rules.__main__ import app as rules
 
     top = typer.main.get_command(app)
+    top.commands["rules"] = typer.main.get_command(rules)  # type: ignore[attr-defined]  # main() adds it late
     wrong = []
     for page in PAGES:
-        for line in re.findall(r"frc-cad ([^`\n#|]+)", page.read_text("utf-8")):
+        text = page.read_text("utf-8")
+        lines = re.findall(r"frc-cad ([^`\n#|]+)", text)
+        if page.name == "command-line.md":
+            lines += re.findall(r"^\| `([a-z]+(?: [^`]+)?)` \|", text, re.M)
+        for line in lines:
             command, words = top, [w for w in line.replace("<", "").replace(">", "").split() if w]
             while words and hasattr(command, "commands"):
                 inner = command.commands.get(words[0].strip(".,:;)"))  # type: ignore[attr-defined]
