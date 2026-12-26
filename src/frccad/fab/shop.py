@@ -9,13 +9,16 @@ here, so hole "A3" is the same hole on every sheet and on the printed guide::
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from functools import cache
+from functools import cache, cached_property
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import frccad
 from frccad.catalog.registry import component
 from frccad.checks.manufacturing import (
     LARGE_HOLE,
@@ -29,6 +32,7 @@ from frccad.core.assembly import Assembly
 from frccad.core.features import DrilledHole, MadePart, Process
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Interface, Profile, Shaft
+from frccad.core.part import Part
 from frccad.fab.sheets import both
 from frccad.parts.bought import BoughtPart
 from frccad.parts.stock import Plate, RectTube
@@ -86,6 +90,24 @@ def refuse_to_make(assembly: Assembly) -> None:
     for node in assembly.nodes.values():
         if isinstance(node.item, Assembly):
             refuse_to_make(node.item)
+
+
+@cache
+def code_version() -> str:
+    """Changes when the code that writes papers, the shapes or the catalog change."""
+    root = Path(frccad.__file__).parent
+    digest = hashlib.sha256()
+    files = [*root.glob("fab/*.py"), *root.glob("core/*.py"), *root.glob("catalog/data/*.yaml")]
+    files += [*root.glob("parts/*.py"), root / "units.py"]
+    files += [root / "checks/manufacturing.py", root / "checks/fastening.py", root / "export/step.py"]
+    for path in sorted(files):
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def is_estimate(part: Part) -> bool:
+    """Whether the design says that nobody may cut this part yet, because its size is only an estimate."""
+    return "DO NOT CUT" in part.name.upper()
 
 
 def stamp(part: MadePart) -> str:
@@ -333,21 +355,24 @@ def _oversize() -> dict[float, float]:
 
 @dataclass(eq=False, kw_only=True)
 class DrillBushing(BoughtPart):
-    """A hardened steel sleeve that guides the drill. Z runs down its axis from the top face."""
+    """A hardened steel sleeve that guides the drill. Z runs down its axis from the top face.
+
+    Planning the guides asks for these sizes very often, so each is read from the catalog only once.
+    """
 
     component_id: str = BUSHINGS
     material: ClassVar[str] = "steel"
 
-    @property
+    @cached_property
     def bore(self) -> float:
         return inch(self.option["bore_in"])
 
-    @property
+    @cached_property
     def length(self) -> float:
         """Length of the body that sits in the pocket, below the head if there is one."""
         return inch(self.option["length_in"])
 
-    @property
+    @cached_property
     def body(self) -> float:
         """Largest body diameter. Bushings are ground oversize for a press fit."""
         nominal = float(self.option["od_nominal_in"])
@@ -356,7 +381,7 @@ class DrillBushing(BoughtPart):
             raise MissingDataError(f"the ground size of a {nominal:g} in bushing", self.component_id)
         return inch(nominal) + extra
 
-    @property
+    @cached_property
     def head(self) -> tuple[float, float] | None:
         """(diameter, height) of the head, or None for a headless bushing."""
         o = self.option

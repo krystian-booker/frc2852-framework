@@ -62,7 +62,10 @@ def _flat(edge: Any) -> Path2:
 class Sheet:
     """A PDF being written. Every page gets the same heading and a page number."""
 
-    def __init__(self, path: Path, title: str, *, landscape: bool = False, foot: str = "") -> None:
+    def __init__(
+        self, path: Path, title: str, *, landscape: bool = False, foot: str = "", mark: str = ""
+    ) -> None:
+        """``mark`` is written into the file where :func:`has_mark` finds it."""
         from reportlab.pdfgen.canvas import Canvas
 
         self.width, self.height = (LETTER[1], LETTER[0]) if landscape else LETTER
@@ -72,6 +75,7 @@ class Sheet:
         self.pdf: Any = Canvas(str(path), pagesize=size, invariant=1, pageCompression=1)
         self.pdf.setTitle(title)
         self.pdf.setAuthor("frccad")
+        self.pdf.setSubject(mark)
         # Ask the print dialog not to shrink the page. Not every program obeys, so templates measure it.
         self.pdf.setViewerPreference("PrintScaling", "None")
 
@@ -268,6 +272,11 @@ class Sheet:
         )
 
 
+def has_mark(path: Path, mark: str) -> bool:
+    """Whether a file is there that was written with this mark."""
+    return path.exists() and mark.encode() in path.read_bytes()
+
+
 def text_width(words: str, size: float, *, bold: bool = False) -> float:
     from reportlab.pdfbase.pdfmetrics import stringWidth
 
@@ -337,5 +346,6 @@ def spread(wanted: Sequence[float], gap: float, low: float, high: float) -> list
 
 
 __all__ = [
-    "LETTER", "MARGIN", "Drawing2", "Sheet", "both", "inches", "look", "spread", "text_width", "wrap",
+    "LETTER", "MARGIN", "Drawing2", "Sheet", "both", "has_mark", "inches", "look", "spread", "text_width",
+    "wrap",
 ]  # fmt: skip

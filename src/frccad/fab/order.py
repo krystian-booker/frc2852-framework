@@ -84,6 +84,7 @@ class _Piece:
     carries: set[str] = field(default_factory=set)  # what sits on it, when it is a shaft
     held_by: set[str] = field(default_factory=set)
     stops: set[str] = field(default_factory=set)  # what stopped it when it was last tried
+    stopped: dict[Vec3, set[str]] = field(default_factory=dict)  # the same, for each way
     stops_slanting: set[str] = field(default_factory=set)  # and in the directions between its own
 
 
@@ -354,11 +355,16 @@ def _way_off(piece: _Piece, left: Sequence[_Piece], slant: bool) -> tuple[Vec3 |
     def last(w: tuple[list[int], Any]) -> tuple[bool, int]:
         return away is None or float(w[1] @ away) < 0.99, len(w[0])
 
+    names = {p.name for p in others}
     for ahead, way in sorted(ways, key=last):  # straight off what it is on, and then the emptiest way
-        hit = _in_the_path(piece, others, ahead, way, size, inside)
+        straight = (float(way[0]), float(way[1]), float(way[2]))
+        hit = piece.stopped.get(straight, set())
+        if not hit or not hit <= names:  # else what stopped it the last time is still there
+            hit = {others[i].name for i in _in_the_path(piece, others, ahead, way, size, inside)}
         if not hit:
-            return (float(way[0]), float(way[1]), float(way[2])), set()
-        stops |= {others[i].name for i in hit}
+            return straight, set()
+        piece.stopped[straight] = hit
+        stops |= hit
     return None, stops
 
 

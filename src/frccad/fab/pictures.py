@@ -104,13 +104,21 @@ def look_at(items: Sequence[Item], view: View) -> NDArray[np.int32]:
 def draw(items: Sequence[Item], view: View, *, through: Sequence[int] = ()) -> Picture:
     """A picture of the items as they stand. One sees those in ``through`` also where others hide them."""
     picture = _draw(items, view)
-    if not through:
-        return picture
-    alone = _draw([items[i] for i in through], view)
-    behind = (alone.shown >= 0) & ~np.isin(picture.shown, through)
+    return show(picture, [items[i] for i in through], view, through) if through else picture
+
+
+def show(picture: Picture, items: Sequence[Item], view: View, which: Sequence[int]) -> Picture:
+    """The same picture with these items on top, paler where something hides them.
+
+    ``which`` are the numbers that the items have in the picture.
+    """
+    alone = _draw(items, view)
+    there = alone.shown >= 0
+    behind = there & ~np.isin(picture.shown, which)
     pixels, shown = picture.pixels.copy(), picture.shown.copy()
-    pixels[behind] = (0.4 * pixels[behind] + 0.6 * alone.pixels[behind]).astype(np.uint8)
-    shown[behind] = np.asarray(through)[alone.shown[behind]]
+    pixels[there] = alone.pixels[there]
+    pixels[behind] = (0.4 * picture.pixels[behind] + 0.6 * alone.pixels[behind]).astype(np.uint8)
+    shown[there] = np.asarray(which)[alone.shown[there]]
     return Picture(pixels, shown)
 
 
@@ -217,4 +225,4 @@ def _runs(start: NDArray[Any], stop: NDArray[Any]) -> tuple[Any, Any]:
     return which, start[which] + np.arange(len(which)) - before[which]
 
 
-__all__ = ["NEW", "OLD", "SCREW", "Item", "Picture", "View", "draw", "fit", "look_at"]
+__all__ = ["NEW", "OLD", "SCREW", "Item", "Picture", "View", "draw", "fit", "look_at", "show"]

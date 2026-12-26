@@ -16,6 +16,7 @@ paper, for rigid parts that move in straight lines. Nobody has tried it with the
 
 from __future__ import annotations
 
+import hashlib
 import string
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -28,14 +29,16 @@ from numpy.typing import NDArray
 
 from frccad.checks.context import Context
 from frccad.checks.fastening import _Fastener, _study
+from frccad.core import geometry
 from frccad.core.assembly import Assembly, Placed
-from frccad.core.features import made
 from frccad.core.frames import Vec3
-from frccad.core.part import Origin, Part
+from frccad.core.part import LOD, Origin, Part
 from frccad.export.step import shop_number
+from frccad.fab.fits import whole
 from frccad.fab.order import Move, Order, build_orders, on_shaft
 from frccad.fab.pictures import NEW, OLD, SCREW, Item, Picture, View, draw, fit, look_at
-from frccad.fab.sheets import GREY, MARGIN, Sheet, line_step, spread, text_width, wrap
+from frccad.fab.sheets import GREY, MARGIN, Sheet, has_mark, line_step, spread, text_width, wrap
+from frccad.fab.shop import code_version
 from frccad.parts.bearings import Bearing
 from frccad.parts.belts import Belt
 from frccad.parts.chain import Chain
@@ -58,14 +61,29 @@ class _Step:
     lines: list[str] = field(default_factory=list)
 
 
-def assembly_sheets(ctx: Context, folder: Path) -> Path | None:
-    """Write the sheets of a design. None when there is nothing to put together."""
-    path, book = folder / ASSEMBLY, _Book(ctx)
+def assembly_sheets(ctx: Context, folder: Path, *, settings: str = "") -> Path | None:
+    """Write the sheets of a design, or keep them when nothing has changed.
+
+    None when there is nothing to put together. ``settings`` are those that somebody changed.
+    """
+    path, mark = folder / ASSEMBLY, _mark(ctx, settings)
+    if has_mark(path, mark):
+        return path
+    book = _Book(ctx)
     if not book.chapters:
         path.unlink(missing_ok=True)
         return None
-    book.write(path)
+    book.write(path, settings, mark)
     return path
+
+
+def _mark(ctx: Context, settings: str) -> str:
+    """Changes when a part, its place, a note or this code changes."""
+    words = [code_version(), settings, ctx.assembly.name, *map(str, ctx.assembly.all_notes())]
+    for p in ctx.parts:
+        words += [p.path, geometry.cache_name(p.part, LOD.MECHANICAL), p.part.name, repr(sorted(p.tags))]
+        words += [repr(p.frame.rounded(4)), on_shaft(p) or ""]
+    return hashlib.sha256("\n".join(words).encode()).hexdigest()
 
 
 class _Book:
@@ -96,8 +114,9 @@ class _Book:
         assert isinstance(item, Assembly)
         return item.name or path.rpartition("/")[2]
 
-    def write(self, path: Path) -> None:
-        s = Sheet(path, f"{self.root.name}: how it goes together", landscape=True)
+    def write(self, path: Path, settings: str, mark: str) -> None:
+        foot = f"Built with {settings}" if settings else ""
+        s = Sheet(path, f"{self.root.name}: how it goes together", landscape=True, foot=foot, mark=mark)
         for i, (order, alike) in enumerate(self.chapters):
             if i:
                 s.next_page("")
@@ -111,7 +130,7 @@ class _Book:
         """By part, a letter that tells it from other parts whose short names are the same."""
         named: dict[str, dict[str, str]] = {}
         for p in self.study.parts:
-            if not isinstance(p.part, HARDWARE) and not shop_number(_whole(p.part)):
+            if not isinstance(p.part, HARDWARE) and not shop_number(whole(p.part)):
                 named.setdefault(_short_part(p.part), {})[p.part.description] = p.part.key
         several = (sorted(kinds) for kinds in named.values() if len(kinds) > 1)
         return {
@@ -123,7 +142,7 @@ class _Book:
         if isinstance(piece, Move) and self.is_block(piece):
             return _short(self._node_name(piece.name))
         part = piece.parts[0].part if isinstance(piece, Move) else piece.part
-        return shop_number(_whole(part)) or _short_part(part) + self.letters.get(part.description, "")
+        return shop_number(whole(part)) or _short_part(part) + self.letters.get(part.description, "")
 
     def name(self, piece: Move | Placed) -> str:
         """The whole name, without the number."""
@@ -139,7 +158,7 @@ class _Book:
         if isinstance(piece, Move) and self.is_block(piece):
             return f"the {name}"
         part = piece.parts[0].part if isinstance(piece, Move) else piece.part
-        return f"{label} {name}" if shop_number(_whole(part)) and name != label else label
+        return f"{label} {name}" if shop_number(whole(part)) and name != label else label
 
     @staticmethod
     def is_block(m: Move) -> bool:
@@ -149,11 +168,6 @@ class _Book:
     def corners(self, p: Placed) -> NDArray[Any]:
         mesh = self.study.scene.mesh(p)
         return p.frame.points(mesh.vertices)[mesh.faces]
-
-
-def _whole(part: Part) -> Part:
-    """The part that the shop makes. A mirrored one has a number of its own."""
-    return made(part) or part
 
 
 def _short(words: str) -> str:
@@ -425,7 +439,7 @@ class _Chapter:
         """What to have on the bench: pieces by number, and the hardware."""
         s, book = self.sheet, self.book
         pieces = Counter((book.label(m), book.name(m)) for m in self._moves())
-        numbers = {shop_number(_whole(p.part)) for m in self._moves() for p in m.parts}
+        numbers = {shop_number(whole(p.part)) for m in self._moves() for p in m.parts}
         rows = sorted(pieces.items(), key=lambda r: (r[0][0] not in numbers, r[0]))
         body = [["" if name.startswith(label) else label, name, str(n)] for (label, name), n in rows]
         heads = ["Label", "Collect these", "How many"]

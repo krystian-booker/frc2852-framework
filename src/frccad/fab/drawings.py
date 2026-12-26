@@ -12,13 +12,14 @@ tolerances are what the team profile says this shop can hold, not a drafting def
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from frccad.checks.manufacturing import drill_for, position_needed
 from frccad.core.features import MadePart
 from frccad.core.frames import Frame
+from frccad.fab.fits import PartUse
 from frccad.fab.sheets import (
     GREY,
     MARGIN,
@@ -28,6 +29,7 @@ from frccad.fab.sheets import (
     inches,
     look,
     spread,
+    wrap,
 )
 from frccad.fab.shop import (
     Datum,
@@ -64,8 +66,12 @@ def drawing(
     revision: str = "",
     quantity: int = 1,
     team: TeamProfile | None = None,
+    use: PartUse | None = None,
 ) -> Path:
-    """Write the drawing. ``revision`` is the letter from the part package, when there is one."""
+    """Write the drawing. ``revision`` is the letter from the part package, when there is one.
+
+    ``use`` is what :func:`~frccad.fab.fits.find_uses` knows about the part: what goes in each hole.
+    """
     team, part = team or load_profile(), part.as_cut()
     rows = hole_table(part)
     label = part.part_id or part.description
@@ -88,11 +94,11 @@ def drawing(
         at = (x - scale * left, y - tall - scale * low)
         _face(sheet, part, face, view, at, scale, [r for r in rows if r.face == face])
         y -= tall + BELOW + 9
-    y = _notes(sheet, part, team, rows, y + 5)
+    y = _notes(sheet, part, team, rows, y + 5, use)
     if isinstance(part, Plate) and is_shaped(part):
         y = _corner_table(sheet, part, y)
     if rows:
-        _table(sheet, part, rows, y)
+        _table(sheet, part, rows, y, use.by_label(part, rows) if use else {})
     return sheet.save()
 
 
@@ -285,12 +291,15 @@ def _corner_table(sheet: Sheet, part: Plate, y: float) -> float:
     return sheet.table(MARGIN, y - 6.5, heads, rows, [20, 48, 48], size=8) - 4
 
 
-def _notes(sheet: Sheet, part: MadePart, team: TeamProfile, rows: Sequence[HoleRow], y: float) -> float:
+def _notes(
+    sheet: Sheet, part: MadePart, team: TeamProfile, rows: Sequence[HoleRow], y: float, use: PartUse | None
+) -> float:
     """Stock, end cuts, lathe work and tolerances."""
     lines = stock_lines(part) + tolerance_lines(part, team, rows)
+    lines += [("Not drawn here", m.words) for m in (use.marked if use else ())]
     key = part.stock().get("form") != "sheet" and not _seen_from_the_side(part)
     wide = sheet.right - MARGIN - 36 - (KEY if key else 0)
-    need = max(5 * len(lines) + 10, KEY if key else 0)
+    need = max(5 * sum(len(wrap(t, wide, 8.5)) for _, t in lines) + 10, KEY if key else 0)
     if y - need < MARGIN + 4:
         sheet.next_page()
         y = sheet.top - 14
@@ -430,18 +439,23 @@ def _small(length: float) -> str:
     return f"{to_inch(length):.3f} in ({length:.2f} mm)"
 
 
-def _table(sheet: Sheet, part: MadePart, rows: Sequence[HoleRow], y: float) -> float:
+def _table(sheet: Sheet, part: MadePart, rows: Sequence[HoleRow], y: float, uses: Mapping[str, str]) -> float:
     if y - 12 - 6 * min(len(rows), 4) < MARGIN + 6:
         sheet.next_page()
         y = sheet.top - 14
     sheet.text(MARGIN, y - 4, "Holes", size=10, bold=True)
     end = datum(part, rows[0].face).end
-    heads, body, widths = hole_cells(rows, end)
+    heads, body, widths = hole_cells(rows, end, uses)
     return sheet.table(MARGIN, y - 6.5, heads, body, widths, size=8)
 
 
-def hole_cells(rows: Sequence[HoleRow], end: str) -> tuple[list[str], list[list[str]], list[float]]:
-    """Headings, cells and column widths of the hole table, for drawings and job cards."""
+def hole_cells(
+    rows: Sequence[HoleRow], end: str, uses: Mapping[str, str] | None = None
+) -> tuple[list[str], list[list[str]], list[float]]:
+    """Headings, cells and column widths of the hole table, for drawings and job cards.
+
+    ``uses`` says by label what goes in each hole. Without it the table says why the hole was drilled.
+    """
     heads = ["Hole", "Face", f"From {end}", "From side", "Do this", "For"]
     body = []
     for r in rows:
@@ -449,7 +463,7 @@ def hole_cells(rows: Sequence[HoleRow], end: str) -> tuple[list[str], list[list[
         edge = f"{both(r.from_edge)}, {r.edge}"
         body.append([
             r.tag, r.face, both(r.from_end), "on the centre" if middle and abs(r.from_edge) < 1e-3 else edge,
-            r.action, r.hole.reason or "-",
+            r.action, (uses or {}).get(r.tag) or r.hole.reason or "-",
         ])  # fmt: skip
     return heads, body, [13.0, 16.0, 39.0, 54.0, 72.0, 63.0]
 

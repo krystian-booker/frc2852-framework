@@ -13,12 +13,16 @@ always the one that is easier to drill well: a bought part that has its holes, t
 
 from __future__ import annotations
 
+import math
+import re
 from collections import defaultdict
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any, Literal
 
 from frccad.checks.context import Context
-from frccad.checks.fastening import _Fastener, _made, _study
+from frccad.checks.fastening import _Fastener, _Layer, _made, _study
 from frccad.checks.manufacturing import position_needed
 from frccad.core.assembly import Placed
 from frccad.core.features import MadePart, made
@@ -26,8 +30,12 @@ from frccad.core.frames import Frame
 from frccad.core.part import Mirrored, Origin, Part
 from frccad.export.step import shop_number
 from frccad.fab.order import PRESSED_IN, on_shaft, put_on
+from frccad.fab.shop import HoleRow
+from frccad.generators.winch import DrumHub
 from frccad.parts.bearings import Bearing
 from frccad.parts.fasteners import HARDWARE, BlindRivet
+from frccad.parts.rollers import RollerHub, RollerTube
+from frccad.units import to_inch
 from frccad.values import MissingDataError
 
 FIRST = {"sheet": 1, "rectangular tube": 2, "round tube": 3}  # bought parts are before all of these
@@ -52,10 +60,26 @@ class Through:
 
 
 @dataclass(frozen=True, slots=True)
+class Marked:
+    """Holes that the drawing does not have, because only the part that goes in there shows where they are."""
+
+    words: str  # how to find and drill them
+    hole: float  # mm
+
+
+@dataclass(frozen=True, slots=True)
 class PartUse:
     places: tuple[str, ...]  # paths in the assembly
     holes: tuple[HoleUse, ...]
     plan: tuple[Through, ...] = ()
+    marked: tuple[Marked, ...] = ()
+
+    def by_label(self, part: MadePart, rows: Sequence[HoleRow]) -> dict[str, str]:
+        """What goes in each hole, by its label in the hole table of ``part``."""
+        return {
+            r.tag: use.words
+            for h, use in zip(part.holes, self.holes, strict=True) for r in rows if r.is_for(part, h)
+        }  # fmt: skip
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,15 +90,21 @@ class _Mate:
     diameter: float
 
 
+def tags_of(part: MadePart, rows: Sequence[HoleRow], holes: Iterable[int]) -> list[str]:
+    """The labels in the hole table of ``part``, for indexes into its holes, in the order of the table."""
+    wanted = [part.holes[i] for i in holes]
+    return [r.tag for r in rows if any(r.is_for(part, h) for h in wanted)]
+
+
 def part_key(part: MadePart) -> tuple[str, str]:
     """Equal for parts that are one package."""
     return part.part_id, part.as_cut().key
 
 
 def called(part: Part) -> str:
-    """The number and name of a made part, or what a bought part is called."""
-    whole = _whole(part)
-    number, name = shop_number(whole), part.name or part.description
+    """The number and name of a made part, or what a bought part is called, with its part number."""
+    number, name = shop_number(whole(part)), (part.name or part.description).replace("_", " ")
+    name = re.sub(r" \([^()0-9]*\)$", "", name)  # an explanation for the designer, not a number
     return f"{number} {name}" if number and number != name else name
 
 
@@ -87,24 +117,49 @@ def find_uses(ctx: Context) -> dict[tuple[str, str], PartUse]:
             base = _made(n.placed.part)
             if n.hole is not None and base is not None:
                 for i, h in enumerate(base.holes):
-                    if h.hole == n.hole and _on(n.placed, base, i, f.placed.frame):
+                    if h.hole == n.hole and _on(n.placed, base, i, f.placed.frame) and _starts(n, base, i, f):
                         at_hole[n.placed.path, i].append(f)
     groups: dict[tuple[str, str], list[Placed]] = {}
     for p in study.parts:
-        part = _whole(p.part)
+        part = whole(p.part)
         if isinstance(part, MadePart) and part.origin is not Origin.PRINTED:
             groups.setdefault(part_key(part), []).append(p)
     inside = [p for p in study.parts if isinstance(p.part, (Bearing, *PRESSED_IN))]
+    first: dict[str, str] = {}  # by number: copies of one part may each have a name, and one is enough
+    names = {
+        p.path: first.setdefault(shop_number(whole(p.part)) or called(p.part), called(p.part))
+        for p in study.parts
+    }
     out = {}
     for key, placed in groups.items():
         base = _made(placed[0].part)
         assert base is not None
-        holes = [_hole_use(placed, i, at_hole, inside) for i in range(len(base.holes))]
-        out[key] = PartUse(tuple(p.path for p in placed), tuple(holes), _plan(placed, at_hole))
+        holes = [_hole_use(placed, i, at_hole, inside, names) for i in range(len(base.holes))]
+        marked = dict.fromkeys(m for p in placed for m in _marked(p, study.parts))
+        out[key] = PartUse(
+            tuple(p.path for p in placed), tuple(holes), _plan(placed, at_hole, names), tuple(marked)
+        )
     return out
 
 
-def _whole(part: Part) -> Part:
+def _marked(tube: Placed, parts: Sequence[Placed]) -> Iterator[Marked]:
+    """The screw holes for the hubs in the ends of a roller or a winch drum."""
+    if not isinstance(whole(tube.part), RollerTube):
+        return
+    for p in parts:
+        hub = p.part
+        if isinstance(hub, RollerHub) and (put_on(p) == tube.path or put_on(tube) == p.path):
+            words = f"{hub.fitting}."
+            if isinstance(hub, DrumHub):
+                size = Fraction(math.floor(to_inch(hub.longest_screw) * 16), 16)
+                words += (
+                    f" On this drum the screws must be no longer than {size} in, or they reach the shaft."
+                )
+            yield Marked(words[:1].upper() + words[1:], hub.dim("tube_hole"))
+
+
+def whole(part: Part) -> Part:
+    """The part that the shop makes: a mirrored one has a number of its own. Else the part itself."""
     try:
         return made(part) or part
     except MissingDataError:
@@ -115,6 +170,14 @@ def _on(p: Placed, base: MadePart, index: int, axis: Frame) -> bool:
     """Whether a fastener is in this hole, and not in another one of the same size."""
     offset, tilt = axis.axis_offset(p.frame @ _axis(p, base, index))
     return offset < 0.3 and min(tilt, 180 - tilt) < 1
+
+
+def _starts(n: _Layer, base: MadePart, index: int, f: _Fastener) -> bool:
+    """Whether the hole is in a wall that this fastener goes through, and not in the far side of the part."""
+    outside = n.placed.frame.point(_axis(n.placed, base, index).origin)
+    at = f.placed.frame.inverse().point(outside)[2]
+    walls = [w for w in n.walls if w[0] < f.tip]
+    return not walls or any(abs(at - edge) < 1.0 for wall in walls for edge in wall)
 
 
 def _axis(p: Placed, base: MadePart, index: int) -> Frame:
@@ -128,7 +191,11 @@ def _axis(p: Placed, base: MadePart, index: int) -> Frame:
 
 
 def _hole_use(
-    placed: list[Placed], i: int, at_hole: dict[tuple[str, int], list[_Fastener]], inside: list[Placed]
+    placed: list[Placed],
+    i: int,
+    at_hole: dict[tuple[str, int], list[_Fastener]],
+    inside: list[Placed],
+    names: dict[str, str],
 ) -> HoleUse:
     """The same hole in all copies of a part. They do not all have to hold the same thing."""
     base = _made(placed[0].part)
@@ -138,14 +205,14 @@ def _hole_use(
     for p in placed:
         pressed = next((q for q in inside if _is_in(p, base, i, q)), None)
         fasteners = at_hole.get((p.path, i), [])
-        first = f"{called(pressed.part)}, for " if pressed and fasteners else ""
+        first = f"{names[pressed.path]}, for " if pressed and fasteners else ""
         for f in fasteners:
-            others = [called(m.placed.part) for m in _mates(f) if m.placed.path != p.path]
+            others = [names[m.placed.path] for m in _mates(f) if m.placed.path != p.path]
             size = "rivet" if isinstance(f.item, BlindRivet) else f.item.description
             words.append(f"{first}{size}, holds {' and '.join(others)}" if others else f"{first}{size}")
             within += _needs(f)
         if not fasteners:
-            words.append(called(pressed.part) if pressed else "")
+            words.append(names[pressed.path] if pressed else "")
     said = list(dict.fromkeys(w for w in words if w))
     if not said:
         return HoleUse(hole.reason or ("empty here" if hole.hole.for_fastener or hole.hole.thread else "-"))
@@ -175,11 +242,11 @@ def _mates(f: _Fastener) -> list[_Mate]:
         p = n.placed
         if isinstance(p.part, HARDWARE) or on_shaft(p) == f.path or not (n.walls or n.hole):
             continue
-        whole = _whole(p.part)
-        rank: tuple[Any, ...] = (0, 0, shop_number(whole), p.path)  # it comes with its holes
-        if isinstance(whole, MadePart) and whole.origin is not Origin.PRINTED:
-            form = str(whole.stock().get("form", ""))
-            rank = (FIRST.get(form, 4), -len(whole.holes), shop_number(whole), whole.key)
+        real = whole(p.part)
+        rank: tuple[Any, ...] = (0, 0, shop_number(real), p.path)  # it comes with its holes
+        if isinstance(real, MadePart) and real.origin is not Origin.PRINTED:
+            form = str(real.stock().get("form", ""))
+            rank = (FIRST.get(form, 4), -len(real.holes), shop_number(real), real.key)
         thread = p.path in tapped or bool(n.hole and n.hole.thread)
         if n.hole is not None or thread:
             out.append(_Mate(p, rank, thread, n.hole.diameter if n.hole else 0.0))
@@ -196,7 +263,9 @@ def _needs(f: _Fastener) -> list[float]:
     return out
 
 
-def _plan(placed: list[Placed], at_hole: dict[tuple[str, int], list[_Fastener]]) -> tuple[Through, ...]:
+def _plan(
+    placed: list[Placed], at_hole: dict[tuple[str, int], list[_Fastener]], names: dict[str, str]
+) -> tuple[Through, ...]:
     """Which holes are drilled through which part. One screw alone always finds its hole and needs no plan."""
     base = _made(placed[0].part)
     assert base is not None
@@ -204,16 +273,13 @@ def _plan(placed: list[Placed], at_hole: dict[tuple[str, int], list[_Fastener]])
     sizes: dict[tuple[str, str], float] = {}  # how much larger the holes of the other part are
     for p in placed:
         groups: dict[tuple[str, str], set[int]] = defaultdict(set)
-        parts: dict[str, Part] = {}
         for i in range(len(base.holes)):
             for f in at_hole.get((p.path, i), []):
-                mates = _mates(f)
-                parts |= {m.placed.path: m.placed.part for m in mates}
-                for how, m in _who_leads(p.path, mates):
+                for how, m in _who_leads(p.path, _mates(f)):
                     groups[how, m.placed.path].add(i)
-                    sizes[how, called(m.placed.part)] = m.diameter - base.holes[i].hole.diameter
+                    sizes[how, names[m.placed.path]] = m.diameter - base.holes[i].hole.diameter
         for (how, path), holes in groups.items():
-            known = found.setdefault((how, called(parts[path])), [])
+            known = found.setdefault((how, names[path]), [])
             if len(holes) > 1 and tuple(sorted(holes)) not in known:
                 known.append(tuple(sorted(holes)))
     return tuple(
@@ -240,4 +306,4 @@ def _who_leads(path: str, mates: list[_Mate]) -> list[tuple[str, _Mate]]:
     return [("try", ready[0])] if ready else [("first", m) for m in others]
 
 
-__all__ = ["HoleUse", "PartUse", "Through", "called", "find_uses", "part_key"]
+__all__ = ["HoleUse", "Marked", "PartUse", "Through", "called", "find_uses", "part_key", "tags_of", "whole"]

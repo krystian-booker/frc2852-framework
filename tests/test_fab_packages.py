@@ -16,7 +16,9 @@ from typing import Any
 
 import numpy as np
 import pytest
+from test_winch import between_plates
 
+from frccad.checks.context import Context
 from frccad.checks.findings import Severity
 from frccad.core.assembly import Assembly
 from frccad.core.features import Process
@@ -35,14 +37,17 @@ from frccad.fab import (
     part_packages,
 )
 from frccad.fab import packages as packages_module
+from frccad.fab.fits import HoleUse, PartUse, Through, find_uses
 from frccad.fab.guides import PlateGuide
 from frccad.fab.packages import PackagesError, next_letter, on_short_stock
 from frccad.fab.sheets import Sheet, spread, wrap
 from frccad.fab.shop import bushing_choices, datum, is_shaped, place_list, tag_list
 from frccad.fab.steps import plan_work
 from frccad.fab.templates import pieces
+from frccad.generators.fastening import fasten
+from frccad.generators.winch import plan_winch
 from frccad.parts.elevator import StopPuck
-from frccad.parts.rollers import RollerTube, SiliconeSleeve, find_tubes
+from frccad.parts.rollers import RollerHub, RollerTube, SiliconeSleeve, find_tubes
 from frccad.parts.spacers import CrushBlock, TurnedSpacer
 from frccad.parts.stock import Groove, HexShaft, Plate, RectTube, TappedEnd, TurnedEnd, cut_ends
 from frccad.team.profile import Accuracy, load_profile
@@ -857,7 +862,11 @@ def test_one_bad_part_does_not_stop_the_others(tmp_path: Path, monkeypatch: pyte
     assert text.startswith("packages written: 2, but these parts have none:")
     assert "the pen is empty" in text
     assert "other_hand" in text
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["SP-1", "T-1"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["ASSEMBLY.pdf", "READ-FIRST.pdf", "SP-1", "T-1"]
+    first = words(tmp_path / "READ-FIRST.pdf")
+    assert "Do not make these yet" in first
+    assert first.count("S-1") == 1  # not in the list of parts, which each have a folder
+    assert "S-1: the pen is empty" in first
 
 
 def test_parts_without_flat_faces_and_odd_tubes_get_a_card(tmp_path: Path) -> None:
@@ -919,7 +928,10 @@ def test_the_shop_folder_says_how_long_to_cut_chain_and_rope(tmp_path: Path) -> 
     assert "note 39" in text
     bench.notes.clear()
     part_packages(bench, tmp_path, pictures=False)
-    assert not (tmp_path / "READ-FIRST.pdf").exists()
+    text = words(tmp_path / "READ-FIRST.pdf")
+    assert "P-9" in text  # the list of parts stays
+    assert "note" not in text
+    assert "225 links" not in text
 
 
 def test_holes_beside_the_middle_of_a_round_bar_get_a_template(tmp_path: Path) -> None:
@@ -996,3 +1008,151 @@ def test_pictures_of_the_part_and_of_each_guide(tmp_path: Path) -> None:
     for name in ("T-1.png", "T-1-top-start-1.png"):
         assert (package.folder / name).stat().st_size > 5000
     assert len(hole_table(small_tube())) == 2
+
+
+# What the card says because the whole design is known ---------------------------------------------------
+
+
+def bolted() -> Assembly:
+    """A plate on a tube, with a bought bracket beside it."""
+    robot = Assembly("bolted")
+    rail = robot.add(RectTube(length=inch(20), name="Rail", part_id="F-1"), "left_rail", at=Frame.identity())
+    plate = Plate(
+        thickness=inch(0.25), size=(inch(6), inch(3)), material="6061-T6", part_id="F-2", name="Top"
+    )
+    top = robot.add(plate, "top_plate")
+    robot.mount(top["bottom"], rail["top"].shifted(x=inch(10)))
+    fasten(robot, top["top"], [rail], points=[(-inch(2), 0), (inch(2), 0)], crush="sleeve")
+    return robot
+
+
+def test_the_card_says_where_the_part_goes_and_what_goes_in_each_hole(tmp_path: Path) -> None:
+    rail, plate, *_ = part_packages(bolted(), tmp_path, pictures=False, settings="length=20in")
+    card = words(rail.index)
+    assert "Place left rail" in card
+    assert "in orange: where it goes, seen from the front left" in card
+    assert card.count("socket head screw, holds") == 2
+    assert "F-2 Top" in card
+    assert "Built with length=20in" in card
+    assert "screw, holds" in words(rail.folder / "F-1-drawing.pdf")
+    assert "screw, holds F-1" in words(plate.index)
+    first = words(tmp_path / "READ-FIRST.pdf")
+    assert "was made with: length=20in" in first
+    assert "Built with length=20in" in words(tmp_path / "ASSEMBLY.pdf")
+    # A part by itself still gets a card, which says less.
+    assert "Place" not in words(part_package(small_tube(), tmp_path / "alone", pictures=False).index)
+
+
+def test_the_plate_is_drilled_first_and_the_tube_through_it(tmp_path: Path) -> None:
+    rail, plate, *_ = part_packages(bolted(), tmp_path, pictures=False)
+    card = words(rail.index)
+    assert "Drill through F-2 Top" in card
+    assert "Pin it at A1. Turn it until its hole for A2 is 12.000 in (304.80 mm) from START" in card
+    assert "Is the part that bolts on already drilled?" not in card
+    assert card.count("Drill A1 with #9") == 2  # from the top and from the bottom, and never A2
+    other = words(plate.index)
+    assert "Drill through" not in other
+    assert "Then give it to whoever makes F-1 Rail" in other
+    first = words(tmp_path / "READ-FIRST.pdf")
+    assert "Needs first" in first
+    assert first.index("F-1") < first.index("F-2 Top") < first.index("nothing")
+
+
+def test_a_tapped_hole_is_marked_through_the_plate_and_not_drilled_through_it() -> None:
+    block = RectTube(length=inch(4), part_id="F-3")
+    tap = Hole(inch(0.159), thread="10-32")
+    for x in (inch(1), inch(3)):
+        block.drill("top", x, 0, tap, through="wall", reason="cover")
+    use = PartUse(
+        ("block",), (HoleUse("screw", 0.15),) * 2, (Through("through", "F-4 Lid", ((0, 1),), "mark"),)
+    )
+    plan = plan_work(block, [], load_profile(), use)
+    step = next(s for s in plan.steps if s.title == "Drill through F-4 Lid")
+    assert "Mark the centers through them" in step.words
+    assert "tap the hole that is here already, and put a screw through it" in step.words
+    assert "and mark A2" in step.words
+
+
+def test_a_bought_plug_is_tried_and_never_marked_through(tmp_path: Path) -> None:
+    brace = Assembly("brace")
+    tube = brace.add(RectTube(length=inch(14), part_id="F-5"), "brace", at=Frame.identity())
+    holes = tuple(HoleUse("screw", 0.15) for _ in range(2))
+    for x in (inch(1), inch(3)):
+        tube.item.drill("top", x, 0, NINE, through="wall", reason="plug")
+    use = PartUse(("brace",), holes, (Through("try", "Endcap (REV-21-3613)", ((0, 1),)),))
+    plan = plan_work(tube.item, [], load_profile(), use)
+    titles = [s.title for s in plan.steps]
+    assert "Is the part that bolts on already drilled?" not in titles
+    [step] = [s for s in plan.steps if s.title == "Try Endcap"]
+    assert titles.index("Take off the sharp edges") < titles.index("Try Endcap") < titles.index("Check it")
+    assert "through each of A1, A2 into it" in step.words
+    assert "nothing can be marked or drilled through it" in step.words
+
+
+def test_a_roller_tube_says_that_its_hub_screws_need_holes(tmp_path: Path) -> None:
+    unit = Assembly("one roller")
+    tube = RollerTube(
+        length=300, stock_id="wcp.aluminium-roller-tube", part_id="F-6",
+        outside_diameter=inch(1.25), inside_diameter=inch(1.125),
+    )  # fmt: skip
+    near = unit.add(RollerHub(), "hub", at=Frame.identity())
+    body = unit.add(tube, "tube", tags={"load"})
+    unit.on_shaft(body["bore"], near["plug"])
+    package = part_packages(unit, tmp_path, pictures=False)[0]
+    card = words(package.index)
+    assert "Mark and drill the holes for the hub screws" in card
+    assert "two 10-32 x 3/8 in button head screws from its kit, through 13/64 in holes in the tube" in card
+    assert "the finished part, without the holes for the hub screws" in card
+    assert "No gloves at the drill press" in card
+    assert "Not drawn here" in words(package.folder / "F-6-drawing.pdf")
+    assert "chop saw, drill press" in words(tmp_path / "READ-FIRST.pdf")
+
+
+def test_a_winch_drum_says_so_too_and_how_long_its_screws_may_be() -> None:
+    plan = plan_winch(mass_kg=55, travel=500, seconds=3)
+    [use] = [u for u in find_uses(Context(between_plates(plan)[0])).values() if u.marked]
+    [marked] = use.marked
+    assert "no longer than 5/16 in, or they reach the shaft" in marked.words
+
+
+def test_a_part_that_is_only_an_estimate_gets_no_card(tmp_path: Path) -> None:
+    bench = bolted()
+    bench.add(StopPuck(part_id="P-9"), "puck", at=Frame.at(z=300))
+    part_packages(bench, tmp_path, pictures=False)
+    assert (tmp_path / "P-9" / "P-9.pdf").exists()
+    puck = bench.find("puck").item
+    puck.name = "Bumper board (ESTIMATE, DO NOT CUT)"
+    assert {p.folder.name for p in part_packages(bench, tmp_path, pictures=False)} == {"F-1", "F-2"}
+    assert not (tmp_path / "P-9").exists()  # the old card would still say how to cut it
+    first = words(tmp_path / "READ-FIRST.pdf")
+    assert (
+        "Do not make these yet - P-9: Bumper board (ESTIMATE, DO NOT CUT). Its size is an estimate" in first
+    )
+    with pytest.raises(FabError, match="Settle the size in the design first"):
+        part_package(puck, tmp_path, pictures=False)
+
+
+def test_several_processes_write_the_same_files_as_one(tmp_path: Path) -> None:
+    said: list[str] = []
+
+    def files(folder: Path, workers: int) -> dict[str, bytes]:
+        part_packages(bolted(), folder, pictures=False, workers=workers, told=said.append)
+        return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+    assert files(tmp_path / "one", 1) == files(tmp_path / "two", 2)
+    assert said[:3] == ["ASSEMBLY.pdf", "1 of 2: F-1", "2 of 2: F-2"]
+    assert sorted(said[3:]) == sorted(["ASSEMBLY.pdf", said[4], said[5]])
+
+
+@dataclass(eq=False, kw_only=True)
+class OnlyHere(RectTube):
+    def __reduce__(self) -> Any:
+        raise TypeError("cannot be sent to another process")
+
+
+def test_a_part_that_no_other_process_can_read_is_made_here(tmp_path: Path) -> None:
+    bench = Assembly("bench")
+    bench.add(OnlyHere(length=100, part_id="Q-1"), "one", at=Frame.identity())
+    bench.add(RectTube(length=120, part_id="Q-2"), "two", at=Frame.at(y=200))
+    made = part_packages(bench, tmp_path, pictures=False, workers=2)
+    assert [p.folder.name for p in made] == ["Q-1", "Q-2"]
