@@ -246,7 +246,7 @@ def test_hole_patterns_must_line_up_face_to_face() -> None:
     assert not check_fit(pattern((10, 5)), pattern((10, -5), (0, 0))).ok
 
 
-def test_equal_parameters_share_geometry_and_disk_cache(tmp_path, monkeypatch) -> None:
+def test_equal_parameters_share_geometry_and_disk_cache(tmp_path, monkeypatch, saved_long_ago) -> None:
     monkeypatch.setenv("FRCCAD_CACHE", str(tmp_path))
     geometry.forget()
     first, twin, other = Block(name="a"), Block(name="b"), Block(size=(100, 50, 11))
@@ -263,16 +263,36 @@ def test_equal_parameters_share_geometry_and_disk_cache(tmp_path, monkeypatch) -
     assert (geometry.mesh(twin).vertices == mesh.vertices).all()
 
 
-def test_damaged_cache_file_is_rebuilt(tmp_path, monkeypatch) -> None:
+def test_a_damaged_cache_file_is_rebuilt(tmp_path, monkeypatch, saved_long_ago) -> None:
+    """The kernel can read a file with one wrong bit as a wrong shape, or stop the whole program."""
     monkeypatch.setenv("FRCCAD_CACHE", str(tmp_path))
+
+    def look() -> tuple[float, int, int]:
+        geometry.forget()
+        mesh = geometry.mesh(Block())
+        volume, built = Block().shape().volume, geometry.stats["built"]
+        geometry.forget()
+        return round(volume, 3), len(mesh.faces), built
+
+    assert look() == (50_000, 12, 1)
+    assert look() == (50_000, 12, 0)
+    for kind, rebuilt in (("brep/*.bin", 1), ("mesh/*.npz", 0)):
+        [file] = tmp_path.glob(kind)
+        good = file.read_bytes()
+        damaged = [b"", b"garbage", good[:20], good[: len(good) // 2], good + b"0"]
+        for at in range(0, len(good), len(good) // 40):
+            damaged.append(good[:at] + bytes([good[at] ^ 4]) + good[at + 1 :])
+        for data in damaged:
+            file.write_bytes(data)
+            assert look() == (50_000, 12, rebuilt)
+            assert file.read_bytes()[:32] == good[:32], "the damaged file is still there"
+
+
+def test_a_cache_that_cannot_be_written_only_costs_time(tmp_path, monkeypatch, saved_long_ago) -> None:
+    (tmp_path / "file").write_text("")
+    monkeypatch.setenv("FRCCAD_CACHE", str(tmp_path / "file"))
     geometry.forget()
-    Block().shape()
-    found = list(tmp_path.rglob("brep/*.bin"))
-    assert found, "the cache wrote no shape to damage"
-    for f in found:
-        f.write_bytes(b"garbage")
-    geometry.forget()
-    assert Block().shape().volume == pytest.approx(50_000)
+    assert geometry.mesh(Block()).faces.shape == (12, 3)
     geometry.forget()
 
 

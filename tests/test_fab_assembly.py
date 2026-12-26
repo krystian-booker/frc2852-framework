@@ -11,7 +11,7 @@ import pytest
 from test_fab_packages import words
 
 from frccad.checks.context import Context
-from frccad.core.assembly import Assembly
+from frccad.core.assembly import Assembly, Joint
 from frccad.core.frames import Frame
 from frccad.core.part import Mirrored
 from frccad.design import load_design
@@ -334,3 +334,28 @@ def test_a_bought_plug_has_threads_so_it_is_tried_and_not_drilled_through(roller
     assert plug.how == "try"
     assert "REV-21-3613" in plug.other
     assert [t.how for t in uses["DMB-002"].plan] == ["first", "try", "try"]
+
+
+def test_the_sheets_are_written_again_when_only_a_number_a_name_or_a_joint_changed(
+    tmp_path: Path, saved_long_ago: None
+) -> None:
+    """The parts and their places stay the same, but the sheets show these words."""
+
+    def write(number: str = "S-2", block: str = "bracket", joint: Joint | None = None) -> float:
+        inner = Assembly(block)
+        base = inner.add(Plate(thickness=6, size=(80, 60), part_id="S-1"), "base", at=Frame.identity())
+        top = inner.add(Plate(thickness=6, size=(40, 30), part_id=number), "top")
+        inner.mount(top["bottom"], base["top"], joint=joint)
+        whole = Assembly("whole")
+        whole.add(inner, "inner", at=Frame.identity())
+        path = assembly_sheets(Context(whole), tmp_path)
+        assert path
+        return path.stat().st_mtime_ns
+
+    first = write()
+    assert write() == first
+    assert write(number="S-3") > first
+    first = write()
+    assert write(block="shelf") > first
+    first = write()
+    assert write(joint=Joint("slide", "prismatic", 0, 50)) > first
