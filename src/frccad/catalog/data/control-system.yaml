@@ -312,32 +312,33 @@
             which gives no number; measure a real one'}}, interfaces: [{name: mount, kind: diagonal_hole_pair, values: {spacing_x: {
               value: 56.64, unit: mm, status: provisional, source: ds}, spacing_y: {value: 26.67, unit: mm, status: provisional, source: ds},
             hole_diameter: {value: 6.6, unit: mm, status: provisional, source: s1}, diagonal: {value: +x+y, unit: text, status: provisional,
-              source: s1, note: from the Ionnic drawing}}, count: 2, hole: two holes on the diagonal}, {name: terminals, kind: stud,
-          values: {stud_positions: {value: [[-28.32, 13.335], [28.32, -13.335]], unit: mm, status: provisional, source: rs, note: 'from
-                the box centre, seen from above: on the two corners without mounting holes. Assumes the pattern is centred'}}, count: 2,
-          hole: 1/4-28 stud}], unknown: [mass, lever_swing_envelope], notes: '2027 legality PROVISIONAL until the game manual is published
-        at Kickoff (2027-01-09). Eaton''s site refused automated access, so dimensions are third-party. Legal in 2026: CB185-120, CB185F-120,
-        CB285-120, CB285F-120, CB285120F, Optifuse 153120 and 253120 (R609). Littelfuse 185120 is announced as an addition (s3). 2026
-        rule R612: quickly reachable from outside the robot.'}, {id: anderson.sb50, category: electrical, name: SB50 two-pole battery
-        connector housing, manufacturer: Anderson Power Products, part_number: '992', datasheet_url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf',
-      sources: {s1: {url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf', kind: datasheet, retrieved: 2026-12-25},
-        pw: {url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf', kind: datasheet, retrieved: 2026-12-25}}, values: {
-        length: {value: 1.89, unit: in, status: calculated, source: s1, note: 0.89 + 0.75 + 0.25 from the bottom view}, width: {value: 1.38,
-          unit: in, status: manufacturer_verified, source: s1}, height: {value: 0.63, unit: in, status: manufacturer_verified, source: s1},
-        mated_length: {value: 3.2, unit: in, status: manufacturer_verified, source: s1}, current_rating_ul: {value: 120, unit: A, status: manufacturer_verified,
-          source: s1, note: 'wire to wire, 6 AWG; CSA 50 A; hot plugging 50 A'}, wire_max: {value: 6, unit: AWG, status: manufacturer_verified,
-          source: s1}, insulation_od_max: {value: 0.44, unit: in, status: manufacturer_verified, source: s1}, mating_force: {value: 10,
-          unit: lbf, status: manufacturer_verified, source: s1, note: low-force contacts; 15 lbf high-force}, mating_cycles: {value: 10000,
-          unit: cycles, status: manufacturer_verified, source: s1, note: 'silver contacts, no load'}, contact_retention: {value: 50,
-          unit: lbf, status: manufacturer_verified, source: s1}}, interfaces: [{name: housing_mount, kind: hole_row, values: {spacing: {
-              value: 0.75, unit: in, status: manufacturer_verified, source: s1, note: first hole 0.89 in behind the mating face}, hole_diameter: {
-              value: 0.14, unit: in, status: manufacturer_verified, source: s1}, first_hole_from_face: {value: 0.89, unit: in, status: manufacturer_verified,
-              source: pw}}, count: 2, hole: 'through hole on the centreline; 0.14 in is a close fit for a #6 screw (0.138 in)'}], options: [
-        {name: 992 gray}, {name: 992G1 red}, {name: 992G2 black}, {name: 992G4 blue}, {name: 992G5 yellow}, {name: 992G6 green}, {name: 992G7
-            orange}, {name: 'contacts 1307 (6 AWG, low force)'}, {name: 'contacts 5900 (6 AWG, high force)'}, {name: cable clamp 990
-            (8 to 6 AWG)}], unknown: [mass], notes: 'Genderless: it mates with itself. Leave at least the mated length plus finger room
-        and cable bend space.'}, {id: enersys.np18-12, category: battery, name: NP18-12B 12 V sealed lead-acid battery, manufacturer: EnerSys,
-      part_number: NP18-12B, datasheet_url: 'https://www.enersys.com/4a1436/globalassets/documents/product-documentation/genesis/np/amer/amer-en-rs-np_0625.pdf',
+              source: s1, note: from the Ionnic drawing}, screw_seat_height: {value: 10.16, unit: mm, status: provisional, source: ds,
+              note: 'top of the ledge that has the mounting hole, in the end view of the drawing. Measure a real one before buying screws'}},
+          count: 2, hole: two holes on the diagonal}, {name: terminals, kind: stud, values: {stud_positions: {value: [[-28.32, 13.335],
+                [28.32, -13.335]], unit: mm, status: provisional, source: rs, note: 'from the box centre, seen from above: on the two
+                corners without mounting holes. Assumes the pattern is centred'}}, count: 2, hole: 1/4-28 stud}], unknown: [mass, lever_swing_envelope],
+      notes: '2027 legality PROVISIONAL until the game manual is published at Kickoff (2027-01-09). Eaton''s site refused automated
+        access, so dimensions are third-party. Legal in 2026: CB185-120, CB185F-120, CB285-120, CB285F-120, CB285120F, Optifuse 153120
+        and 253120 (R609). Littelfuse 185120 is announced as an addition (s3). 2026 rule R612: quickly reachable from outside the robot.'},
+    {id: anderson.sb50, category: electrical, name: SB50 two-pole battery connector housing, manufacturer: Anderson Power Products,
+      part_number: '992', datasheet_url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf', sources: {s1: {url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf',
+          kind: datasheet, retrieved: 2026-12-25}, pw: {url: 'https://powerwerx.azureedge.net/productattachments/ds-sb50.pdf', kind: datasheet,
+          retrieved: 2026-12-25}}, values: {length: {value: 1.89, unit: in, status: calculated, source: s1, note: 0.89 + 0.75 + 0.25
+            from the bottom view}, width: {value: 1.38, unit: in, status: manufacturer_verified, source: s1}, height: {value: 0.63,
+          unit: in, status: manufacturer_verified, source: s1}, mated_length: {value: 3.2, unit: in, status: manufacturer_verified,
+          source: s1}, current_rating_ul: {value: 120, unit: A, status: manufacturer_verified, source: s1, note: 'wire to wire, 6 AWG;
+            CSA 50 A; hot plugging 50 A'}, wire_max: {value: 6, unit: AWG, status: manufacturer_verified, source: s1}, insulation_od_max: {
+          value: 0.44, unit: in, status: manufacturer_verified, source: s1}, mating_force: {value: 10, unit: lbf, status: manufacturer_verified,
+          source: s1, note: low-force contacts; 15 lbf high-force}, mating_cycles: {value: 10000, unit: cycles, status: manufacturer_verified,
+          source: s1, note: 'silver contacts, no load'}, contact_retention: {value: 50, unit: lbf, status: manufacturer_verified, source: s1}},
+      interfaces: [{name: housing_mount, kind: hole_row, values: {spacing: {value: 0.75, unit: in, status: manufacturer_verified, source: s1,
+              note: first hole 0.89 in behind the mating face}, hole_diameter: {value: 0.14, unit: in, status: manufacturer_verified,
+              source: s1}, first_hole_from_face: {value: 0.89, unit: in, status: manufacturer_verified, source: pw}}, count: 2, hole: 'through
+            hole on the centreline; 0.14 in is a close fit for a #6 screw (0.138 in)'}], options: [{name: 992 gray}, {name: 992G1 red},
+        {name: 992G2 black}, {name: 992G4 blue}, {name: 992G5 yellow}, {name: 992G6 green}, {name: 992G7 orange}, {name: 'contacts 1307
+            (6 AWG, low force)'}, {name: 'contacts 5900 (6 AWG, high force)'}, {name: cable clamp 990 (8 to 6 AWG)}], unknown: [mass],
+      notes: 'Genderless: it mates with itself. Leave at least the mated length plus finger room and cable bend space.'}, {id: enersys.np18-12,
+      category: battery, name: NP18-12B 12 V sealed lead-acid battery, manufacturer: EnerSys, part_number: NP18-12B, datasheet_url: 'https://www.enersys.com/4a1436/globalassets/documents/product-documentation/genesis/np/amer/amer-en-rs-np_0625.pdf',
       sources: {s1: {url: 'https://www.enersys.com/4a1436/globalassets/documents/product-documentation/genesis/np/amer/amer-en-rs-np_0625.pdf',
           kind: datasheet, retrieved: 2026-12-25}, s2: {url: 'https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf',
           kind: manual, retrieved: 2026-12-25}, s3: {url: 'https://github.com/wpilibsuite/wpilib-docs', kind: manual, retrieved: 2026-12-25},
@@ -920,4 +921,16 @@
               value: 101.6, unit: mm, status: manufacturer_verified, source: dr}, spacing_y: {value: 127.0, unit: mm, status: manufacturer_verified,
               source: dr}}, count: 4, hole: 4-40 threaded inserts in the underside}], prices: [{value: 399.0, currency: USD, source: am,
           retrieved: 2026-12-25}], unknown: [center_of_mass, cad], notes: For robots built to the 2025 and 2026 rules. The seller states
-        that it will not be used in competition for the 2027 season; Systemcore replaces it.}]}
+        that it will not be used in competition for the 2027 season; Systemcore replaces it.}, {id: c2g.cat6-slim-patch-cable, category: electrical,
+      name: 'Slim Cat6 patch cable, 28 AWG, RJ45', manufacturer: C2G (Legrand), datasheet_url: 'https://res.cloudinary.com/legrandav/image/upload/v1736534608/220631-C2G-Data_Sheet-Cat6-Slim.pdf',
+      sources: {s1: {url: 'https://res.cloudinary.com/legrandav/image/upload/v1736534608/220631-C2G-Data_Sheet-Cat6-Slim.pdf', kind: datasheet,
+          retrieved: '2026-12-26'}}, values: {od: {value: 3.8, unit: mm, status: manufacturer_verified, source: s1, note: plus or minus
+            0.15 mm}, bend_radius_min: {value: 15.2, unit: mm, status: manufacturer_verified, source: s1}}, options: [{part_number: CG01098,
+          name: '1 ft, black', length: {value: 300, unit: mm, status: manufacturer_verified, source: s1}}, {part_number: CG01099, name: '1.5
+            ft, black', length: {value: 500, unit: mm, status: manufacturer_verified, source: s1}}, {part_number: CG01100, name: '2
+            ft, black', length: {value: 600, unit: mm, status: manufacturer_verified, source: s1}}, {part_number: CG01102, name: '3
+            ft, black', length: {value: 900, unit: mm, status: manufacturer_verified, source: s1}}, {part_number: CG01103, name: '4
+            ft, black', length: {value: 1200, unit: mm, status: manufacturer_verified, source: s1}}, {part_number: CG01104, name: '5
+            ft, black', length: {value: 1500, unit: mm, status: manufacturer_verified, source: s1}}], unknown: [mass, price, length
+          of the plug and its boot], notes: One example of a thin network cable with a published size and bend. Any Cat5e or Cat6 cable
+        will do; a normal one is thicker and needs wider bends.}]}

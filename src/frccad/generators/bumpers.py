@@ -11,7 +11,13 @@
 
 ``generators.drivetrain`` calls this and drills the frame rails to match. Nothing here is a rule: every limit
 comes from :class:`BumperRules`, which a season fills in. The origin is on the floor in the middle of the
-frame. Not modelled: the cloth, the team numbers, the screws, and the wood screws that join the boards.
+frame. Not modelled: the cloth, the team numbers, and the wood screws that join the boards.
+
+**Taking them off.** A tee nut in the outer side of each board takes a screw that comes from **inside** the
+frame. Take the screws out and each half slides straight away from the robot. Screws from the outside would
+not allow that: the ones in the side boards would hold the half, and the foam would cover their heads. The
+threads are exposed as ``front_front_bolt_1``, ``front_left_bolt_1``, ``back_front_bolt_1`` and so on: first
+the half, then its board. Each faces the frame, at the mouth of the thread.
 """
 
 from __future__ import annotations
@@ -21,13 +27,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING
 
+from frccad.catalog.registry import component
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Face, Hole, HolePattern, Interface
 from frccad.core.part import LOD
 from frccad.parts.battery import PrintedPart
 from frccad.parts.bought import BoughtPart
-from frccad.parts.fasteners import thread
+from frccad.parts.fasteners import _rod, _steel_mass, row_value, thread
+from frccad.parts.spacers import printed_slip
 from frccad.parts.stock import Plate
 from frccad.units import inch, to_inch, to_internal
 from frccad.values import MissingDataError, Sourced, Status
@@ -189,6 +197,67 @@ class GapPad(PrintedPart):
         return Pos(0, 0, t / 2) * (Box(self.size, self.size, t) - Cylinder(self.hole / 2, t + 2))
 
 
+@dataclass(eq=False, kw_only=True)
+class TeeNut(BoughtPart):
+    """A tee nut pressed into wood. Its flange lies on z=0, outside the wood, and its barrel goes in along +Z.
+
+    The screw comes from the far side of the wood and pulls the flange against it.
+    """
+
+    component_id: str = "generic.tee-nut-1-4-20"
+    part_number: str | None = "1409NT4"
+
+    @classmethod
+    def for_board(cls, thickness: float) -> TeeNut:
+        """The longest one that leaves 1/8 in of wood in front of its barrel."""
+        rows = component(cls.component_id).record.options
+        fits = [
+            (row_value(r, cls.component_id, "barrel_height"), r["part_number"])
+            for r in rows
+            if row_value(r, cls.component_id, "barrel_height") <= thickness - inch(0.125) + 1e-6
+        ]
+        if not fits:
+            raise ValueError(f"no listed tee nut is short enough for a {to_inch(thickness):.2f} in board")
+        return cls(part_number=max(fits)[1])
+
+    @property
+    def material(self) -> str:
+        return "steel"
+
+    @property
+    def barrel(self) -> float:
+        """Length of thread, from the wood's surface inwards."""
+        return row_value(self.option, self.component_id, "barrel_height")
+
+    @property
+    def hole(self) -> Hole:
+        """What to drill through the wood."""
+        return Hole(self.dim("drill"), for_fastener=self.description)
+
+    @property
+    def description(self) -> str:
+        return self.name or f"{self.component.name}, {self.part_number}"
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        flange = Face(self.dim("flange_diameter"), self.dim("flange_diameter"))
+        size = thread("1/4-20")
+        mouth = Hole(size.tap_drill or size.pitch_diameter, depth=self.barrel, thread=size.name)
+        return {
+            "mount": Interface("mount", Frame.identity(), flange),
+            "top": Interface("top", Frame.looking((0, 0, -self.dim("flange_thickness")), "-Z"), flange),
+            "thread": Interface("thread", Frame.at(z=self.barrel), HolePattern(((0.0, 0.0),), mouth)),
+        }
+
+    def model(self) -> Body:
+        size, t = thread("1/4-20"), self.dim("flange_thickness")
+        body = _rod(self.dim("flange_diameter"), -t, 0) + _rod(self.dim("barrel_diameter"), 0, self.barrel)
+        return body - _rod(size.tap_drill or size.pitch_diameter, -t - 1, self.barrel + 1)
+
+    def mass(self) -> Sourced:
+        """From its drawn shape, without the four small prongs."""
+        return _steel_mass(self.shape().volume)
+
+
 def bumpers(
     *,
     length: float,
@@ -201,14 +270,14 @@ def bumpers(
     backing: float = inch(0.75),
     gap: float = inch(0.25),
     split: float = 6.0,
-    screw: str = "1/4-20",
     backing_material: str = "plywood",
 ) -> Assembly:
     """Two equal halves, front and back, round a ``length`` x ``width`` frame (outside sizes, X and Y).
 
     ``front_bolts`` are Y positions on the front board. ``side_bolts`` are X positions on the front half's
     side boards, so they are above zero. The back half is the front half turned round. ``gap`` is the space
-    between frame and board, filled by a pad at each bolt. ``split`` is the opening between the halves.
+    between frame and board, filled by a pad at each bolt. ``split`` is the opening between the halves. The
+    bolts are 1/4-20, into tee nuts.
 
     Raises ``ValueError`` when these sizes break a limit in ``rules``.
     """
@@ -226,14 +295,14 @@ def bumpers(
     if not bottom < bolt_height < bottom + strip.height:
         raise ValueError("bolt_height is above or below the boards; it is measured from the floor")
 
-    hole = thread(screw).hole("close").diameter
+    nut = TeeNut.for_board(backing)
     plan = _Plan(length / 2, width / 2, gap, backing, strip.depth, split / 2, middle, strip.height)
 
     mark = " (ESTIMATE, DO NOT CUT)" if rules.estimates else ""
 
     def half(name: str) -> Assembly:
         unit = Assembly(name)
-        _half(unit, plan, foam, front_bolts, side_bolts, bolt_height, hole, screw, backing_material, mark)
+        _half(unit, plan, foam, front_bolts, side_bolts, bolt_height, nut, backing_material, mark)
         return unit
 
     both = Assembly("bumpers")
@@ -242,11 +311,14 @@ def bumpers(
             "Bumpers: PLANNING ESTIMATE, NOT A RULE. Do not cut boards or order foam from this design. These "
             f"numbers are not from a game manual: {', '.join(rules.estimates)}."
         )
-    both.add(half("front bumper"), "front", at=Frame.identity())
-    both.add(half("back bumper"), "back", at=Frame.identity().turned(180))
+    for name, turn in (("front", 0), ("back", 180)):
+        node = both.add(half(f"{name} bumper"), name, at=Frame.identity().turned(turn))
+        assert isinstance(node.item, Assembly)
+        for bolt in node.item.exposed:
+            both.expose(f"{name}_{bolt}", node[bolt])
     both.notes.append(
-        f"Bumpers: {screw} screws go from the outside of each board, before the foam is fixed, through the "
-        "pad and the frame rail, with a washer and nut inside the frame. Sink the heads into the wood."
+        "Bumpers: press a tee nut into the outer side of each board, over its hole, before the foam goes on. "
+        "The screws go in from inside the frame. Take them out and each half slides straight off."
     )
     both.notes.append(
         "Bumpers: glue and screw the boards together at the corners, and cover both halves with cloth."
@@ -290,7 +362,7 @@ def _refuse(rules: BumperRules, foam: BumperFoam, backing: float, gap: float, sp
 
 def _half(
     unit: Assembly, p: _Plan, foam: str, front: Sequence[float], side: Sequence[float], height: float,
-    hole: float, screw: str, material: str, mark: str,
+    nut: TeeNut, material: str, mark: str,
 ) -> None:  # fmt: skip
     """The front half. Boards butt against the front board; foam overlaps at the corners."""
     wall_x, wall_y = p.x + p.gap, p.y + p.gap
@@ -302,7 +374,8 @@ def _half(
         "left": (deep, Frame.looking((centre, wall_y, p.z), "+Y", "-X"), deep + p.board, -p.board / 2),
         "right": (deep, Frame.looking((centre, -wall_y, p.z), "-Y", "+X"), deep + p.board, p.board / 2),
     }
-    spec = Hole(hole, for_fastener=screw)
+    hole = thread("1/4-20").hole("free").diameter + printed_slip()
+    pad = GapPad(thickness=p.gap, hole=hole, name="bumper gap pad")
     for name, (run, seat, soft, shift) in seats.items():
         board = Plate(thickness=p.board, size=(run, p.height), material=material, color="#c49a6c")
         # Left and right have their holes at opposite ends, so they need names that tell them apart.
@@ -315,12 +388,14 @@ def _half(
             "right": [x - centre for x in side],
         }[name]
         for i, x in enumerate(along):
-            board.drill("top", x, height - p.z, spec, reason="bumper bolt")
-            unit.add(
-                GapPad(thickness=p.gap, hole=hole), f"{name}_pad_{i + 1}",
-                at=seat.shifted(x, height - p.z, -p.gap), tags={"bumper"},
-            )  # fmt: skip
+            board.drill("top", x, height - p.z, nut.hole, reason="tee nut for a bumper bolt")
+            unit.add(pad, f"{name}_pad_{i + 1}", at=seat.shifted(x, height - p.z, -p.gap), tags={"bumper"})
         node = unit.add(board, f"{name}_board", at=seat, tags={"bumper_backing"})
+        nuts = []
+        for i, x in enumerate(along):
+            nuts.append(unit.add(nut, f"{name}_tee_nut_{i + 1}", tags={"bumper"}))
+            unit.mount(nuts[-1]["mount"], node["top"].shifted(x, height - p.z), contact="press")
+            unit.expose(f"{name}_bolt_{i + 1}", nuts[-1]["thread"])
         pieces = math.ceil(soft / BumperFoam(component_id=foam, length=1).sold_length - 1e-9)
         for i in range(pieces):
             length = soft / pieces
@@ -328,4 +403,11 @@ def _half(
                 BumperFoam(component_id=foam, length=length),
                 f"{name}_foam" + (f"_{i + 1}" if pieces > 1 else ""), tags={"bumper_padding"},
             )  # fmt: skip
-            unit.mount(strip["back"], node["top"].shifted(shift + (i + 0.5) * length - soft / 2))
+            middle = shift + (i + 0.5) * length - soft / 2
+            unit.mount(strip["back"], node["top"].shifted(middle))
+            for x, held in zip(along, nuts, strict=True):
+                if abs(x - middle) < length / 2 + nut.dim("flange_diameter") / 2:  # the foam gives way
+                    unit.mount(
+                        held["top"], strip["back"].shifted(x - middle, p.z - height),
+                        gap=-nut.dim("flange_thickness"), contact="compress",
+                    )  # fmt: skip

@@ -14,12 +14,20 @@
 **What it draws.** Four 2 x 1 in rails on edge between the modules, two crossmembers, a gusset on top of each
 crossmember joint, a flat pan under the frame that is also the lower gusset, and a printed battery tray with a
 strap. The battery lies along X, or across the robot when the frame is too short for that. The modules are
-screwed on with SDS's own screws, the gussets and pan are riveted, and the tray is bolted to the pan. Bumper
-bolt holes are drilled, but how the bumpers come off quickly is left to you.
+screwed on with SDS's own screws, with a stock spacer round each one inside the rail, so that it is not
+crushed. The gussets and pan are riveted, and the tray is bolted to the pan.
+
+**Bumpers** are held by eight 1/4-20 screws that go in from inside the frame, through a turned sleeve in the
+rail, into tee nuts in the boards. Take the screws out and each half slides straight off. Keep the inside of
+the rails free at ``bumper_screws``, and 2 in behind it for the screw and a hex key.
 
 **Adding to it.** The pan covers the underside of the rails and crossmembers, so a nut does not go there. Use
 ``rivet(...)`` on a rail's top, or bolt through its sides. A rivet nut (``near_wall=True, into="rivet_nut"``)
 also works, if the part is mounted with the small gap that ``fasten`` asks for.
+
+**Wiring it.** ``drive.circuits("drive")`` gives the eight motor circuits for ``Design(circuits=...)``, where
+"drive" is the name of the node you added it as. ``fl_drive_leads`` and so on are where the leads leave each
+controller that sits on its motor.
 
 **Exposed interfaces.** ``front_top``, ``front_outside`` and ``front_inside`` for the front rail, and the same
 for ``back``, ``left`` and ``right``; ``crossmember_front_top`` and ``crossmember_back_top``; ``pan_top``;
@@ -33,7 +41,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import product
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from frccad.catalog.registry import component
 from frccad.core.assembly import Assembly, Node
@@ -44,11 +52,16 @@ from frccad.core.part import Origin
 from frccad.generators.bumpers import BumperRules, bumpers
 from frccad.generators.fastening import fasten, rivet
 from frccad.parts.battery import Battery, BatteryBox, BatteryStrap
-from frccad.parts.fasteners import thread
+from frccad.parts.fasteners import Screw, Washer, thread
 from frccad.parts.gussets import Gusset
+from frccad.parts.spacers import spacer
 from frccad.parts.stock import Plate, RectTube
 from frccad.parts.swerve import MODULE, MK4iWheel, frame_hole, frame_screw, mk4i
+from frccad.select.fasteners import screw_for_thread
 from frccad.units import inch, to_inch
+
+if TYPE_CHECKING:
+    from frccad.rules.robot import Circuit
 
 CORNERS: dict[str, tuple[int, int, float]] = {  # name: side along X, side along Y, turn of the module
     "fl": (1, 1, 0.0),
@@ -58,12 +71,17 @@ CORNERS: dict[str, tuple[int, int, float]] = {  # name: side along X, side along
 }
 TUBE = (inch(1), inch(2))  # width and height: the only tube an MK4i clamps
 BESIDE_BOLT = inch(0.6)  # our choice: from a bumper bolt to the next part, for a washer and a socket
-BEHIND_BOLT = inch(2)  # our choice: free depth inside the rail for a nut and a socket wrench
+BEHIND_BOLT = inch(2)  # our choice: free depth inside the rail for the screw and a hex key
+BOLT = "1/4-20"  # holds the bumpers
+PAN_INSET = 1.5  # mm that keeps a slightly large pan from sticking out of the frame
 
 
 @dataclass(frozen=True, slots=True)
 class Area:
-    """A free rectangle on top of the belly pan, in drivetrain coordinates."""
+    """A free rectangle on top of the belly pan, in drivetrain coordinates.
+
+    It stops at the heads of the bumper screws. Those also need 2 in of free depth to come out.
+    """
 
     centre: tuple[float, float]
     size: tuple[float, float]  # along X and Y
@@ -77,6 +95,32 @@ class SwerveDrivetrain(Assembly):
     wheelbase: float  # between wheel centres along X
     track: float  # between wheel centres along Y
     areas: dict[str, Area]
+    bumper_screws: tuple[Vec3, ...] = ()  # where their heads are, inside the frame
+
+    def circuits(self, prefix: str = "", *, breaker_a: float = 40, wire_awg: float = 12) -> list[Circuit]:
+        """One circuit for each motor that carries its own controller. ``prefix`` is this node's path.
+
+        A NEO is run from a SPARK MAX that you place yourself, so its circuit cannot be made here.
+        """
+        from frccad.rules.robot import Circuit
+
+        start = f"{prefix}/" if prefix else ""
+        made = [
+            Circuit(
+                feeds={f"{start}{corner}/{job}/controller": [f"{start}{corner}/{job}/motor"]},
+                breaker_a=breaker_a,
+                wire_awg=wire_awg,
+            )
+            for corner in CORNERS
+            for job in ("drive", "steer")
+            if f"{corner}_{job}_leads" in self.exposed
+        ]
+        if len(made) < 8:
+            raise ValueError(
+                "some of these motors have no controller of their own. Place a SPARK MAX for each, and write "
+                "Circuit(feeds={its path: [the motor's path]}, breaker_a=40, wire_awg=12) for it"
+            )
+        return made
 
     @property
     def wheel_contacts(self) -> list[tuple[float, float]]:
@@ -151,17 +195,26 @@ def swerve_drivetrain(
         at = Frame.at(sx * unit.wheelbase / 2, sy * unit.track / 2).turned(turn)
         modules[corner] = unit.add(item, corner, at=at)
         unit.expose(f"{corner}_axis", modules[corner]["axis"])
+        for job in ("drive", "steer"):
+            motor_node = item.nodes[job]
+            if isinstance(motor_node.item, Assembly) and "leads" in motor_node.item.exposed:
+                item.expose(f"{job}_leads", motor_node["leads"])
+                unit.expose(f"{corner}_{job}_leads", modules[corner][f"{job}_leads"])
     unit.notes.extend(dict.fromkeys(note for m in modules.values() for note in _notes(m)))
 
     rails = _rails(unit, modules, layout, wall)
     cross = _crossmembers(unit, rails, layout, wall)
     pan = _pan(unit, rails, cross, layout, pan_thickness, pan_material)
     held = _battery(unit, pan, layout, battery or Battery(), battery_at)
-    unit.areas = layout.areas(held)
-    for area, a in unit.areas.items():
-        unit.expose(f"area_{area}", pan["top"].shifted(*a.centre))
+    heads = 0.0
     if bumper_rules is not None:
         _bumpers(unit, rails, layout, bumper_rules, held)
+        bolt = next(n.item for n in unit.nodes.values() if n.name.startswith("front_bumper_screw"))
+        assert isinstance(bolt, Screw)
+        heads = Washer(thread=BOLT).thickness + bolt.head_height
+    unit.areas = layout.areas(held, heads)
+    for area, a in unit.areas.items():
+        unit.expose(f"area_{area}", pan["top"].shifted(*a.centre))
     return unit
 
 
@@ -210,10 +263,13 @@ class _Layout:
         """X limits of the space between the crossmembers."""
         return self.cross[0] + TUBE[0] / 2, self.cross[1] - TUBE[0] / 2
 
-    def areas(self, held: Area) -> dict[str, Area]:
-        """What is free. ``held`` is the place of the battery with its tray and strap."""
+    def areas(self, held: Area, heads: float) -> dict[str, Area]:
+        """What is free. ``held`` is the place of the battery with its tray and strap.
+
+        ``heads`` is how far the heads of the bumper screws stand out from the rails.
+        """
         x0, x1 = self.bay()
-        inner = self.width / 2 - TUBE[0]
+        inner = self.width / 2 - TUBE[0] - heads
         y, half = held.centre[1], held.size[1] / 2
         out = {}
         for name, low, high in (("left", y + half, inner), ("right", -inner, y - half)):
@@ -221,8 +277,8 @@ class _Layout:
                 out[name] = Area(((x0 + x1) / 2, (low + high) / 2), (x1 - x0, high - low))
         across = self.width - 2 * self.module
         for name, low, high in (
-            ("front", self.cross[1] + TUBE[0] / 2, self.length / 2 - TUBE[0]),
-            ("back", -self.length / 2 + TUBE[0], self.cross[0] - TUBE[0] / 2),
+            ("front", self.cross[1] + TUBE[0] / 2, self.length / 2 - TUBE[0] - heads),
+            ("back", -self.length / 2 + TUBE[0] + heads, self.cross[0] - TUBE[0] / 2),
         ):
             out[name] = Area(((low + high) / 2, 0.0), (high - low, across))
         return out
@@ -278,10 +334,16 @@ def _rails(unit: Assembly, modules: dict[str, Node], layout: _Layout, wall: floa
 
 
 def _module_screws(unit: Assembly, module: Node, side: str, rail: Node, end: float) -> None:
-    """The three screws of one side: up through the bottom plate and the tube, into the main plate."""
+    """The three screws of one side: up through the bottom plate and the tube, into the main plate.
+
+    A stock #10 spacer round each screw fills the tube. All three are within reach of the tube's open end, so
+    they go in just before the module does.
+    """
+    tube = rail.item
+    assert isinstance(tube, RectTube)
     seat = module.item.interface(f"screw_{side}").spec
     assert isinstance(seat, HolePattern)
-    screw = frame_screw()
+    screw, sleeve = frame_screw(), spacer(tube.height - 2 * tube.wall)
     grip = module.item.interface(f"rail_{side}").frame.origin[2]
     grip -= module.item.interface(f"screw_{side}").frame.origin[2]
     for i, (x, y) in enumerate(seat.points, 1):
@@ -292,6 +354,8 @@ def _module_screws(unit: Assembly, module: Node, side: str, rail: Node, end: flo
         below = module.item.interface(f"clamp_{side}").frame.origin[2]
         below -= module.item.interface(f"screw_{side}").frame.origin[2]
         unit.mount(node["mount"], rail["bottom"].shifted(along, 0), gap=below)
+        filler = unit.add(sleeve, f"{module.name}_sleeve_{side}{i}")
+        unit.on_shaft(filler["bore"], node["axis"], at=below + tube.wall)
 
 
 def _crossmembers(unit: Assembly, rails: dict[str, Node], layout: _Layout, wall: float) -> dict[str, Node]:
@@ -353,9 +417,8 @@ def _pan(
     material: str,
 ) -> Node:  # fmt: skip
     """A plus-shaped sheet under the frame, with each corner cut away for a module."""
-    inset = 1.5  # keeps a slightly large pan from sticking out of the frame
     x, y = layout.length / 2, layout.width / 2
-    a, b, u, v = x - inset, y - inset, x - layout.module, y - layout.module
+    a, b, u, v = x - PAN_INSET, y - PAN_INSET, x - layout.module, y - layout.module
     outline = (
         (-u, -b), (u, -b), (u, -v), (a, -v), (a, v), (u, v),
         (u, b), (-u, b), (-u, v), (-a, v), (-a, -v), (-u, -v),
@@ -368,11 +431,17 @@ def _pan(
         rivet(unit, pan["top"], [node], points=places, head_on=pan)
 
     edge = inch(0.75)
-    rail_x, rail_y = x - TUBE[0] / 2, y - TUBE[0] / 2
+    # Polycarbonate cracks from a hole close to its edge, so the rivets are 1.5 mm inside the rail's middle.
+    rail_x, rail_y = x - TUBE[0] / 2 - PAN_INSET, y - TUBE[0] / 2 - PAN_INSET
     for name, sign in (("front", 1), ("back", -1)):
         join(rails[name], [(sign * rail_x, t) for t in _spread(-(v - edge), v - edge)])
     for name, sign in (("left", 1), ("right", -1)):
-        join(rails[name], [(t, sign * rail_y) for t in _spread(-(u - edge), u - edge)])
+        rail = rails[name].item
+        assert isinstance(rail, RectTube)
+        across = unit.locate(rails[name]) @ rail.faces()["top"]
+        gussets = [across.point((h.x, h.y, 0))[0] for h in rail.holes if h.through == "wall"]
+        places = [_beside(t, gussets, inch(0.5)) for t in _spread(-(u - edge), u - edge)]
+        join(rails[name], [(t, sign * rail_y) for t in places])
     for name, at in zip(("back", "front"), layout.cross, strict=True):
         join(cross[name], [(at, t) for t in _spread(-(y - inch(1.75)), y - inch(1.75))])
     return pan
@@ -384,12 +453,20 @@ def _spread(low: float, high: float, most: float = inch(5)) -> list[float]:
     return [low + (high - low) * i / n for i in range(n + 1)]
 
 
+def _beside(place: float, taken: Sequence[float], apart: float) -> float:
+    """The place, or the nearest one towards the middle that keeps ``apart`` from everything taken."""
+    step = -math.copysign(apart, place)
+    while near := [t for t in taken if abs(t - place) < apart - 1e-6]:
+        place = (min(near) if step < 0 else max(near)) + step
+    return place
+
+
 # Battery and bumpers --------------------------------------------------------------------------------------
 
 
 def _battery(unit: Assembly, pan: Node, layout: _Layout, battery: Battery, at: tuple[float, float]) -> Area:
     """Adds the tray, battery and strap. Returns the place they take up."""
-    box = BatteryBox(battery=battery)
+    box = BatteryBox(battery=battery, name="battery tray")
     side = (box.outside[1] - battery.size()[1]) / 2
     strap = BatteryStrap(battery=battery, below=box.floor - 0.5, side=side, width=box.strap_width)
     long, wide = box.outside[0], box.outside[1] + 2 * strap.thickness
@@ -443,16 +520,54 @@ def _bumpers(
         length=layout.length, width=layout.width, rules=rules, front_bolts=front, side_bolts=[side],
         bolt_height=height,
     )  # fmt: skip
-    unit.add(pair, "bumpers", at=Frame.identity())
+    node = unit.add(pair, "bumpers", at=Frame.identity())
     unit.notes.extend(pair.notes)
-    hole = thread("1/4-20").hole("close")
-    x, y = layout.length / 2, layout.width / 2
-    for sign, name in ((1, "front"), (-1, "back")):
-        for t in front:
-            drill_at(unit, rails[name], "left", (sign * x, t, height), hole, "bumper bolt", "all")
-    for sign, name in ((1, "left"), (-1, "right")):
-        for t in (-side, side):
-            drill_at(unit, rails[name], "left", (t, sign * y, height), hole, "bumper bolt", "all")
+    unit.bumper_screws = tuple(_bumper_screw(unit, rails, node, name) for name in pair.exposed)
+
+
+def _bumper_screw(unit: Assembly, rails: dict[str, Node], bumper: Node, name: str) -> Vec3:
+    """One screw from inside the frame into a tee nut, through a sleeve. Returns where its head is.
+
+    The sleeve goes in through its own hole in the rail's inner wall and stops against the outer wall. The
+    washer covers it, so the clamp force does not go through the hollow of the rail, and the sleeve cannot get
+    lost in the tube while the bumpers are off.
+    """
+    mouth = unit.locate(bumper) @ bumper.item.interface(name).frame
+    ways = {"front": (-1, 0, 0), "back": (1, 0, 0), "left": (0, -1, 0), "right": (0, 1, 0)}
+    side = max(ways, key=lambda n: math.sumprod(ways[n], mouth.z_axis))
+    rail, tube = rails[side], rails[side].item
+    assert isinstance(tube, RectTube)
+    x, y, off = (unit.locate(rail) @ tube.interface("right").frame).inverse().point(mouth.origin)
+    sleeve = spacer(tube.width - tube.wall, BOLT)
+    sleeve.name = f"Bumper screw sleeve, {to_inch(tube.width - tube.wall):.4g} in long"
+    washer = Washer(thread=BOLT)
+    held = bumper.item.interface(name).spec
+    assert isinstance(held, HolePattern)
+    assert held.hole.depth is not None
+    grip = -off + washer.thickness
+    screw = screw_for_thread(grip, held.hole.depth, thread=BOLT, bottom=held.hole.depth, reason="bumpers")
+    screw.threadlocker = True
+
+    middle = unit.locate(rail).point((x, 0, 0))
+    why = "bumper bolt"
+    tube.drill("right", x, y, Hole(sleeve.outside_diameter), through="wall", reason=f"sleeve for a {why}")
+    # On the rail's outer face: the bolt's place along the rail, and half the rail's width from its middle.
+    out = [m if abs(w) < 0.5 else c - w * tube.width / 2
+           for m, c, w in zip(mouth.origin, middle, ways[side], strict=True)]  # fmt: skip
+    outside = (out[0], out[1], mouth.origin[2])
+    drill_at(unit, rail, "left", outside, thread(BOLT).hole("free"), why, "wall")
+
+    label = f"{name.partition('_')[0]}_bumper_screw_{side}_{name.rpartition('_')[2]}"
+    bolt = unit.add(screw, label, tags={"bumper"})
+    seat = rail["right"].shifted(x, y)
+    unit.mount(bolt["mount"], seat, gap=washer.thickness, contact="clear")
+    unit.mount(bolt["mount"], bumper[name], gap=grip, contact="thread")
+    under = unit.add(washer, f"{label}_washer", tags={"bumper"})
+    unit.on_shaft(under["bore"], bolt["axis"], contact="clear")
+    inner = unit.add(sleeve, f"{label}_sleeve")
+    unit.on_shaft(inner["bore"], bolt["axis"], at=washer.thickness)
+    unit.mount(inner["end"], rail["right"].shifted(x, y, tube.wall - tube.width))
+    return unit.locate(bolt).origin
 
 
 def _side_bolt(layout: _Layout, battery: Area) -> float:
