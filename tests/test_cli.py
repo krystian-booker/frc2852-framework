@@ -13,6 +13,7 @@ import typer
 from typer.testing import CliRunner
 
 from frccad.checks.findings import Finding
+from frccad.cli import benchmarks
 from frccad.cli.main import app
 from frccad.cli.output import Answer, respond
 from frccad.design import DesignError, arguments, available, load_design, output_folder
@@ -500,20 +501,81 @@ def test_an_answer_that_json_cannot_hold_is_an_error_and_not_a_crash(capsys) -> 
     assert "error" in json.loads(capsys.readouterr().out)
 
 
-def test_a_benchmark_without_saved_times_says_that_it_compared_nothing(tmp_path, monkeypatch) -> None:
-    now = {"a": 1.0, "b": 2.0}
-    monkeypatch.setattr("frccad.cli.benchmarks.measure", lambda: now)
-    monkeypatch.setattr("frccad.cli.benchmarks.geometry.cache_dir", lambda: tmp_path)
+@pytest.fixture
+def bench(tmp_path, monkeypatch) -> dict[str, float]:
+    """The times that the benchmark will measure, and how busy the computer is."""
+    now = {"a": 1.0, "b": 2.0, "load": 0.1}
+    monkeypatch.setattr(benchmarks, "measure", lambda: {n: s for n, s in now.items() if n != "load"})
+    monkeypatch.setattr(benchmarks, "_load", lambda: now["load"])
+    monkeypatch.setenv("FRCCAD_CACHE", str(tmp_path))
+    return now
+
+
+def test_a_benchmark_without_saved_times_says_that_it_compared_nothing(bench) -> None:
     first = run("benchmark")
     assert first.exit_code == 3
     assert "NOT COMPARED: no times are saved on this computer. Run it once with --save" in first.stdout
     assert run("benchmark", "--save").exit_code == 0
     assert run("benchmark").exit_code == 0
-    now["b"], now["c"] = 9.0, 1.0
+    bench["b"], bench["c"] = 9.0, 1.0
     slower = run("benchmark")
     assert slower.exit_code == 1
     assert "SLOWER: b" in slower.stdout
     assert "NOT COMPARED: no time is saved for c" in slower.stdout
+
+
+def test_a_benchmark_sees_that_short_work_takes_twice_as_long(bench) -> None:
+    bench["a"] = 0.025
+    run("benchmark", "--save")
+    bench["a"] = 0.05
+    assert "SLOWER: a took 0.05 s, was 0.03 s" in run("benchmark").stdout
+
+
+def test_a_slower_time_is_not_saved_over_the_good_one(bench, tmp_path) -> None:
+    run("benchmark", "--save")
+    bench["b"] = 9.0
+    again = run("benchmark", "--save")
+    assert again.exit_code == 1
+    assert "NOT SAVED: the slower times" in again.stdout
+    assert str(tmp_path / "benchmark.json") in again.stdout.replace("\n", "")
+    assert run("benchmark").exit_code == 1
+    (tmp_path / "benchmark.json").unlink()
+    assert run("benchmark", "--save").exit_code == 0
+    assert run("benchmark").exit_code == 0
+
+
+def test_times_from_a_busy_computer_prove_nothing(bench, tmp_path) -> None:
+    bench["load"] = 3.3
+    assert "busy now, with 3.3 programs for each core" in run("benchmark", "--save").stdout
+    about = json.loads((tmp_path / "benchmark.json").read_text())
+    assert about["load"] == 3.3
+    assert set(about) == {"seconds", "load", "day", "commit"}
+    bench["load"] = 0.1
+    unsure = run("benchmark")
+    assert unsure.exit_code == 3
+    assert "NOT SURE: the computer was busy when those times were saved" in unsure.stdout
+    assert about["commit"] in unsure.stdout
+    run("benchmark", "--save")
+    assert run("benchmark").exit_code == 0
+
+
+@pytest.mark.parametrize("text", ['{"start', "", "[]", '{"a": 1.0}', '{"seconds": 3, "load": 0}'])
+def test_a_damaged_file_of_saved_times_is_named_and_replaced(bench, tmp_path, text) -> None:
+    file = tmp_path / "benchmark.json"
+    file.write_text(text)
+    damaged = run("benchmark")
+    assert damaged.exit_code == 3
+    assert f"NOT COMPARED: {file} is damaged" in damaged.stdout
+    assert run("benchmark", "--save").exit_code == 0
+    assert run("benchmark").exit_code == 0
+
+
+def test_the_best_of_several_tries_counts_and_each_starts_afresh(monkeypatch) -> None:
+    clock, said = iter([0, 0.3, 1, 1.1, 2, 2.4, 3, 3.3]), []
+    monkeypatch.setattr(benchmarks.time, "perf_counter", lambda: next(clock))
+    best = benchmarks._seconds(lambda: said.append("work"), before=lambda: said.append("before"))
+    assert best == pytest.approx(0.1)
+    assert said == ["before", "work"] * 4  # until it took a second in all
 
 
 def test_maker_cad_that_is_not_here_is_said(project, monkeypatch) -> None:
