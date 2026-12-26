@@ -1,0 +1,797 @@
+"""Checks on how parts are held together: joins, fits, holes and floating parts.
+
+These measure the model. A join says "this bearing is on that shaft"; the check asks whether it really is,
+at every named pose. A hole that nothing passes through, or a part that touches nothing, shows up here::
+
+    from frccad.checks.suite import summary, validate
+
+    print(summary(validate(robot, only=["structure"])))
+"""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from functools import cache
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+from frccad.catalog.registry import catalog
+from frccad.checks.context import Context
+from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
+from frccad.checks.geometry import TOUCH, End, Model, counted, end_of, listed, model_of, parts_at
+from frccad.checks.interference import near_pairs
+from frccad.core.assembly import Assembly, Join, Placed
+from frccad.core.features import MadePart
+from frccad.core.frames import Frame, Vec3
+from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Profile, Shaft
+from frccad.core.part import LOD, Origin, Representation
+from frccad.units import inch
+
+SAME_PLACE = 0.05  # mm: joins in CAD are exact, so anything above rounding error is a mistake
+SAME_ANGLE = 0.1  # degrees
+LOOSE = 0.5  # mm of diametral play before a shaft is not located. Estimated: printed slip fits use 0.3 mm
+PRESS_RANGE = (-0.15, 0.1)  # mm of diametral clearance that still counts as a press fit. Estimated.
+UNKNOWN_SCREW_PLAY = 0.25  # mm: used only when neither hole says which screw it is for
+HIDDEN_BEARING = 1.5  # mm: a bought part drawn without its inner bearing may be this far from its shaft
+OPEN = "open"  # a drilled hole whose reason starts with this word is meant to stay empty
+
+
+@cache
+def screw_diameter(thread: str) -> float | None:
+    """The outside diameter of a thread such as ``"10-32"`` or ``"M4"``, from the catalog's thread tables."""
+    for c in catalog().values():
+        for row in c.record.options:
+            if row.get("thread") == thread and "major_dia_in" in row:
+                return inch(row["major_dia_in"])
+            if row.get("thread") == thread and "major_dia_mm" in row:
+                return float(row["major_dia_mm"])
+    return None
+
+
+def joins_of(assembly: Assembly) -> list[tuple[str, Join, End, End]]:
+    """Every join in the tree with the real part at each side: (name for reports, join, moving, fixed)."""
+    out = []
+    for prefix, join in assembly.all_joins():
+        moving, fixed = end_of(prefix, join.moving), end_of(prefix, join.fixed)
+        out.append((f"{prefix}{join.moving} to {prefix}{join.fixed}", join, moving, fixed))
+    return out
+
+
+# Joins that are only claims ---------------------------------------------------------------------------------
+
+
+def _axis_error(shaft: Frame, bore: Frame, length: float) -> float:
+    """How far a shaft's centreline strays from the bore's, at the worse end of the bore, in mm."""
+    line = bore.inverse() @ shaft
+    p, d = np.array(line.origin), np.array(line.z_axis)
+    if abs(d[2]) < 0.1:
+        return math.inf  # the shaft crosses the bore instead of following it
+    return max(float(np.hypot(*(p + d * (z - p[2]) / d[2])[:2])) for z in (0.0, length))
+
+
+def _claim_problem(join: Join, moving: End, fixed: End, at: Frame, to: Frame) -> dict[str, Any] | None:
+    """What is wrong with one claim at one pose, or None. ``size`` orders the problems by how bad they are."""
+    if join.style == "axis":
+        specs = {type(e.interface.spec): (e, f) for e, f in ((moving, at), (fixed, to))}
+        if set(specs) == {Shaft, Bore}:
+            spec = specs[Bore][0].interface.spec
+            assert isinstance(spec, Bore)
+            miss = _axis_error(specs[Shaft][1], specs[Bore][1], spec.length)
+            allowed = max(join.fit().clearance or 0.0, 0.0) / 2
+            words = f"their centrelines are {miss:.2f} mm apart, and this fit allows {allowed:.2f} mm"
+            if math.isinf(miss):
+                words = "the shaft crosses the bore at a large angle"
+        else:
+            offset, tilt = to.axis_offset(at)
+            miss, allowed = max(offset, at.axis_offset(to)[0]), 0.0
+            words = f"their centrelines are {miss:.2f} mm apart and {tilt:.2f} degrees out of line"
+            if tilt > SAME_ANGLE:
+                miss = max(miss, 1.0)
+        if miss <= allowed + SAME_PLACE:
+            return None
+        fix = "move one part so both bores share one line, or change the hole position the join depends on"
+        return {"size": miss, "words": words, "limit": allowed + SAME_PLACE, "fix": fix, "severe": True}
+    seat = to @ join.link
+    local = seat.inverse() @ at
+    x, y, z = local.origin
+    tilt = math.degrees(math.acos(max(-1.0, min(1.0, local.z_axis[2]))))
+    patterns = isinstance(moving.interface.spec, HolePattern) and isinstance(
+        fixed.interface.spec, HolePattern
+    )
+    if tilt > 90:
+        words, size, severe = "the face points the wrong way", 1000.0, True
+    elif tilt > SAME_ANGLE:
+        words, size, severe = f"the faces are {tilt:.2f} degrees out of parallel", 100 + tilt, True
+    elif abs(z) > SAME_PLACE:
+        way = "too deep, into the other part" if z > 0 else "away, leaving a gap"
+        words, size, severe = f"the face is {abs(z):.2f} mm {way}", abs(z), True
+    elif math.hypot(x, y) > SAME_PLACE and not patterns:  # patterns are judged hole by hole, below
+        words = f"the faces meet, but {math.hypot(x, y):.2f} mm from the stated point"
+        size, severe = math.hypot(x, y), False
+    else:
+        return None
+    fix = "move the part, or correct the distance or shifted() values in the join"
+    return {"size": size, "words": words, "limit": SAME_PLACE, "fix": fix, "severe": severe}
+
+
+@check(
+    "structure.claims",
+    "Second joins are true: bearings share a line and faces meet",
+    Method.EXACT,
+    assumes=["the first join on a part places it, so only later joins can be false"],
+    limits=[
+        "compares the interfaces the parts declare, so an interface in the wrong place is missed",
+        "does not check rotation about the join's own axis, except where hole patterns meet",
+        "a part held by one join only has no claim to check",
+    ],
+)
+def claims(ctx: Context) -> Iterator[Finding]:
+    joins = [j for j in joins_of(ctx.assembly) if not j[1].places]
+    where = {
+        name: {p.path: p.frame for p in parts_at(ctx.assembly, pose)} for name, pose in ctx.poses.items()
+    }
+    for label, join, moving, fixed in ctx.examine(joins):
+        found = []
+        for pose, frames in where.items():
+            at, to = frames[moving.path] @ moving.frame, frames[fixed.path] @ fixed.frame
+            if problem := _claim_problem(join, moving, fixed, at, to):
+                found.append((problem["size"], pose, problem, at.origin))
+        if not found:
+            continue
+        _, pose, problem, at_point = max(found, key=lambda f: f[0])
+        names = "" if len(found) == len(where) else f" at pose {', '.join(f[1] for f in found)}"
+        report = error if problem["severe"] else warning
+        yield report(
+            f"the join {label} is not true{names}: {problem['words']}",
+            moving.path,
+            fixed.path,
+            fix=problem["fix"],
+            measured=None if math.isinf(problem["size"]) else problem["size"],
+            limit=problem["limit"],
+            unit="mm",
+            at=at_point,
+            pose=ctx.poses[pose],
+        )
+
+
+FLAT = 0.02  # mm: flat faces are exact in a mesh, so this only absorbs rounding
+
+
+def _off_surface(model: Model, end: End) -> float | None:
+    """How far an interface is above the nearest flat face that looks the same way; None without one."""
+    m = model.mesh(end.part)
+    local = end.frame.inverse().points(m.vertices)[m.faces]
+    normal = np.cross(local[:, 1] - local[:, 0], local[:, 2] - local[:, 0])
+    area = np.linalg.norm(normal, axis=1)
+    level = local[(area > 1e-6) & (normal[:, 2] > 0.9999 * area)][:, 0, 2]
+    return None if not len(level) else -float(level[np.argmin(np.abs(level))])
+
+
+@check(
+    "structure.contact",
+    "Faces that are joined really touch",
+    Method.MESH,
+    assumes=['a join with contact="touch" and no gap means that two flat surfaces meet'],
+    limits=[
+        "one point of contact is enough; it does not measure how much of the faces meet",
+        "joins with a gap, joins that slide, and joins marked clear are not looked at",
+    ],
+)
+def contact(ctx: Context) -> Iterator[Finding]:
+    model = model_of(ctx)
+    placed = {p.path: p for p in model.at("home")}
+    joins = [
+        (label, a, b)
+        for label, join, a, b in joins_of(ctx.assembly)
+        if join.style == "face" and join.contact == "touch" and abs(join.link.origin[2]) < SAME_PLACE
+        if join.joint is None or join.joint.kind == "revolute"
+        if all(isinstance(e.interface.spec, (Face, HolePattern)) and e.path in placed for e in (a, b))
+    ]
+    wrong: set[tuple[str, str]] = set()
+    for label, first, second in ctx.examine(joins):
+        off = False
+        for end in (first, second):
+            key = (model.key(end.part), end.interface.name)
+            above = _off_surface(model, end)
+            if above is None or abs(above) > SAME_PLACE:
+                off = True
+                if key not in wrong:
+                    where = "above" if (above or 0) > 0 else "below"
+                    how = (
+                        f"{abs(above):.2f} mm {where} it" if above is not None else "nowhere near a flat face"
+                    )
+                    yield warning(
+                        f"{label}: interface {end.interface.name!r} of {end.path} should lie on the part's "
+                        f"surface, but it is {how}",
+                        end.path,
+                        fix="correct the interface in the part's code, because everything joined to it is "
+                        'misplaced. If the surface is curved, write contact="clear" on the join',
+                        measured=above,
+                        limit=0.0,
+                        unit="mm",
+                        at=(placed[end.path].frame @ end.frame).origin,
+                    )
+                wrong.add(key)
+        a, b = placed[first.path], placed[second.path]
+        if not off and not model.touching(a, b, FLAT):
+            gap = model.distance(a, b)
+            yield warning(
+                f"{label}: the join says these faces touch, but the parts are {gap:.2f} mm apart",
+                a.path,
+                b.path,
+                fix="check that shifted() has not moved one off the edge of the other. If the join only sets "
+                'a position, write contact="clear"',
+                measured=gap,
+                limit=FLAT,
+                unit="mm",
+                at=a.frame.origin,
+            )
+
+
+# Shaft and bore fits ----------------------------------------------------------------------------------------
+
+
+@check(
+    "structure.fits",
+    "Every shaft suits the bore it is joined to",
+    Method.EXACT,
+    assumes=[
+        f"more than {LOOSE:g} mm of play means the bore does not locate the shaft (estimated)",
+        "a join marked clear is meant to be loose",
+    ],
+    limits=[
+        "uses the sizes the parts declare, not machining tolerances",
+        "does not check that a shaft is held along its length",
+    ],
+)
+def fits(ctx: Context) -> Iterator[Finding]:
+    axial = [j for j in joins_of(ctx.assembly) if j[1].style == "axis"]
+    axial = [j for j in axial if {type(e.interface.spec) for e in j[2:]} == {Shaft, Bore}]
+    for label, join, moving, fixed in ctx.examine(axial):
+        paths, fit = (moving.path, fixed.path), join.fit()
+        specs = [e.interface.spec for e in (moving, fixed)]
+        shaft = next(s for s in specs if isinstance(s, Shaft))
+        bore = next(s for s in specs if isinstance(s, Bore))
+        gap = fit.clearance
+        pressed = join.contact == "press" and gap is not None and shaft.profile is bore.profile
+        if pressed and gap is not None and not PRESS_RANGE[0] <= gap <= PRESS_RANGE[1]:
+            kind = "is loose" if gap > 0 else "is too tight to press"
+            yield error(
+                f"{label}: declared a press fit, but it {kind}: {fit.reason}",
+                *paths,
+                fix="choose a bore or bearing of the right size",
+                measured=gap,
+                limit=PRESS_RANGE[gap > 0],
+                unit="mm",
+            )
+        elif not fit.ok and not pressed:
+            yield error(
+                f"{label}: {fit.reason}",
+                *paths,
+                fix="choose a bearing, hub or shaft with a matching profile and size",
+                measured=gap,
+                limit=0.0,
+                unit="mm",
+            )
+        elif gap is not None and gap > LOOSE and join.contact == "touch" and shaft.profile != Profile.SPLINE:
+            yield warning(
+                f"{label}: {gap:.2f} mm of play, so this bore does not locate the shaft ({fit.reason})",
+                *paths,
+                fix='use a closer bore, or write contact="clear" if the shaft only passes through',
+                measured=gap,
+                limit=LOOSE,
+                unit="mm",
+            )
+        engaged = moving.interface.is_axial and _engagement(ctx, moving, fixed)
+        if isinstance(engaged, float) and engaged < min(bore.length, shaft.length) - SAME_PLACE:
+            report = error if engaged <= SAME_PLACE else warning
+            yield report(
+                f"{label}: only {engaged:.2f} mm of the {bore.length:.2f} mm bore is on the shaft",
+                *paths,
+                fix="lengthen the shaft, or change at= so the bore sits fully on it",
+                measured=engaged,
+                limit=min(bore.length, shaft.length),
+                unit="mm",
+            )
+
+
+def _engagement(ctx: Context, first: End, second: End) -> float:
+    """Length of shaft inside the bore, at home."""
+    model_frames = _home_frames(ctx)
+    ends = {type(e.interface.spec): (e, model_frames[e.path] @ e.frame) for e in (first, second)}
+    (shaft_end, shaft_at), (bore_end, bore_at) = ends[Shaft], ends[Bore]
+    shaft, bore = shaft_end.interface.spec, bore_end.interface.spec
+    assert isinstance(shaft, Shaft)
+    assert isinstance(bore, Bore)
+    local = shaft_at.inverse() @ bore_at
+    start = local.origin[2]
+    low, high = sorted((start, start + math.copysign(bore.length, local.z_axis[2])))
+    return max(0.0, min(shaft.length, high) - max(0.0, low))
+
+
+def _home_frames(ctx: Context) -> dict[str, Frame]:
+    return {p.path: p.frame for p in ctx.parts}
+
+
+# Holes ------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class WorldHole:
+    """One hole as drilled, in world coordinates. ``into`` is the direction the drill travels."""
+
+    owner: str
+    label: str  # "top x=50.0 y=0.0", or "mount hole 3"
+    mouth: Vec3
+    into: Vec3
+    length: float  # from the mouth to where the hole ends; 0 when it could not be measured
+    hole: Hole
+    reason: str = ""
+    drilled: bool = True  # False for a hole in a bought part's pattern
+
+    @property
+    def pattern(self) -> str:
+        """The pattern that a hole of a bought part belongs to."""
+        return "" if self.drilled else self.label.rpartition(" hole ")[0]
+
+    @property
+    def exit(self) -> Vec3:
+        x, y, z = (m + d * self.length for m, d in zip(self.mouth, self.into, strict=True))
+        return x, y, z
+
+    @property
+    def screw(self) -> str | None:
+        return self.hole.thread or self.hole.for_fastener
+
+
+def _depth(model: Model, placed: Placed, face: Frame, hole: Hole, through_all: bool) -> float:
+    """How deep a hole goes, measured by a ray through the solid just beside it."""
+    if hole.depth is not None:
+        return hole.depth
+    solid = model.solid(placed.part)
+    if solid is None:
+        return 0.0
+    reach = float(np.ptp(model.outline(placed.part), axis=0).sum()) + 10
+    depths = []
+    for k in range(8):
+        a = math.radians(45 * k + 20)
+        r = hole.diameter / 2 + 0.4
+        start = face.point((r * math.cos(a), r * math.sin(a), 0.5))
+        end = face.point((r * math.cos(a), r * math.sin(a), -reach))
+        hits = solid.ray_cast(start, end)
+        if len(hits) >= 2 and hits[0].distance * (reach + 0.5) < 1.0:
+            chosen = hits[-1] if through_all else hits[1]
+            depths.append(chosen.distance * (reach + 0.5) - 0.5)
+    return float(np.median(depths)) if depths else 0.0
+
+
+def _holes_of(model: Model, placed: Placed, patterns: set[str]) -> list[WorldHole]:
+    """Drilled holes of a made part, and the holes of the named patterns."""
+    out: list[WorldHole] = []
+
+    def add(face: Frame, hole: Hole, label: str, through_all: bool, reason: str, drilled: bool) -> None:
+        world = placed.frame @ face
+        length = _depth(model, placed, face, hole, through_all)
+        x, y, z = world.z_axis
+        out.append(WorldHole(placed.path, label, world.origin, (-x, -y, -z), length, hole, reason, drilled))
+
+    if isinstance(placed.part, MadePart):
+        faces = placed.part.faces()
+        for h in placed.part.holes:
+            label = f"{h.face} x={h.x:.1f} y={h.y:.1f}"
+            add(faces[h.face].shifted(h.x, h.y), h.hole, label, h.through == "all", h.reason, True)
+    for name, interface in placed.part.interfaces().items():
+        spec = interface.spec
+        if isinstance(spec, HolePattern) and name in patterns:
+            for n, (x, y) in enumerate(spec.points, 1):
+                at = interface.frame.shifted(x, y)
+                new = (placed.frame @ at).origin
+                if all(math.dist(new, old.mouth) > 0.1 for old in out):  # the same hole, also drilled above
+                    add(at, spec.hole, f"{name} hole {n}", False, "", False)
+    return out
+
+
+def _joined_patterns(assembly: Assembly) -> dict[str, set[str]]:
+    """Hole patterns that some join uses, by part. The unused holes of a bought part are not a fault."""
+    out: dict[str, set[str]] = defaultdict(set)
+    for _, join, *ends in joins_of(assembly):
+        if join.style == "face" and join.contact != "clear":
+            for e in ends:
+                if isinstance(e.interface.spec, HolePattern):
+                    out[e.path].add(e.interface.name)
+    return out
+
+
+def _all_holes(ctx: Context) -> list[tuple[Placed, list[WorldHole]]]:
+    model, used = model_of(ctx), _joined_patterns(ctx.assembly)
+    out = []
+    for p in model.at("home"):
+        if p.part.origin is not Origin.REFERENCE and (holes := _holes_of(model, p, used.get(p.path, set()))):
+            out.append((p, holes))
+    return out
+
+
+def _play(a: Hole, b: Hole) -> tuple[float, str]:
+    """How far apart two hole centres may be with the screw still going through, and why."""
+    name = a.thread or b.thread or a.for_fastener or b.for_fastener
+    screw = screw_diameter(name) if name else None
+    if screw is None:
+        return UNKNOWN_SCREW_PLAY, "neither hole says which screw it is for"
+    play = sum(0.0 if h.thread else max(h.diameter - screw, 0.0) / 2 for h in (a, b))
+    return play, f"a {name} screw has {play:.2f} mm of play here"
+
+
+def _match(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
+    """The worst distance between paired points, each point of ``a`` taking its best free point of ``b``."""
+    from scipy.optimize import linear_sum_assignment
+
+    gaps = np.linalg.norm(a[:, None, :] - b[None, :, :], axis=2)
+    rows, columns = linear_sum_assignment(gaps**2)
+    return float(gaps[rows, columns].max())
+
+
+@check(
+    "structure.hole-alignment",
+    "Holes that meet line up closely enough for the screw",
+    Method.EXACT,
+    assumes=[
+        f"holes with no named screw may be {UNKNOWN_SCREW_PLAY:g} mm apart",
+        "a pattern with fewer holes may bolt to part of a larger pattern",
+    ],
+    limits=[
+        "uses nominal positions; the shop's drilling error comes on top of any miss found here",
+        "slots are treated as round holes",
+    ],
+)
+def hole_alignment(ctx: Context) -> Iterator[Finding]:
+    reported: set[frozenset[str]] = set()
+    frames = _home_frames(ctx)
+    for label, join, moving, fixed in joins_of(ctx.assembly):
+        a, b = moving.interface.spec, fixed.interface.spec
+        if not (isinstance(a, HolePattern) and isinstance(b, HolePattern)) or join.contact == "clear":
+            continue
+        for _ in ctx.examine([join]):
+            pass
+        reported.add(frozenset((moving.path, fixed.path)))
+        at, to = frames[moving.path] @ moving.frame, frames[fixed.path] @ fixed.frame
+        yield from _pattern_problems(label, (moving, a, at), (fixed, b, to))
+    yield from _neighbour_problems(ctx, reported)
+
+
+def _pattern_problems(
+    label: str, first: tuple[End, HolePattern, Frame], second: tuple[End, HolePattern, Frame]
+) -> Iterator[Finding]:
+    small, large = (first, second) if len(first[1].points) <= len(second[1].points) else (second, first)
+    (end, a, at), (other, b, to) = small, large
+    paths = (end.path, other.path)
+    names = {n for n in (a.hole.thread, b.hole.thread, a.hole.for_fastener, b.hole.for_fastener) if n}
+    if len(names) > 1:
+        yield error(
+            f"{label}: the holes are for different screws, {' and '.join(sorted(names))}",
+            *paths,
+            fix="use one screw size for both patterns",
+        )
+        return
+    local = to.inverse() @ at
+    mine = np.array([local.point((x, y, 0))[:2] for x, y in a.points])
+    theirs = np.array(b.points, dtype=float)
+    miss, (play, why) = _match(mine, theirs), _play(a.hole, b.hole)
+    if miss <= SAME_PLACE:
+        return
+    message = f"{label}: the hole patterns miss each other by {miss:.2f} mm; {why}"
+    common = {"measured": miss, "limit": play, "unit": "mm", "at": at.origin}
+    if miss <= play:
+        yield warning(
+            f"{message}, so the drilling error allowed is only {play - miss:.2f} mm",
+            *paths,
+            fix="use the same hole positions on both parts",
+            **common,
+        )
+        return
+    fix = "move the join onto the pattern, or use a plate with the matching pattern"
+    centre = np.array(local.point((0, 0, 0))[:2])
+    for turn in (90, 180, 270, 45, 135, 225, 315, 60, 120, 240, 300, 30, 330):
+        c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        turned = (mine - centre) @ np.array([[c, s], [-s, c]]) + centre
+        if _match(turned, theirs) <= max(play, SAME_PLACE):
+            fix = f"add turn={turn} or turn={turn - 360} to the join; the patterns then line up"
+            break
+    else:
+        mirrored = (mine - centre) * (1, -1) + centre
+        if _match(mirrored, theirs) <= max(play, SAME_PLACE):
+            fix = "one pattern is the mirror image of the other; use the part for the other side"
+    yield error(message, *paths, fix=fix, **common)
+
+
+def _neighbour_problems(ctx: Context, done: set[frozenset[str]]) -> Iterator[Finding]:
+    """Holes in two touching parts that overlap without lining up, whether or not a join mentions them."""
+    from scipy.spatial import KDTree
+
+    holes = [h for _, found in _all_holes(ctx) for h in found if h.length > 0]
+    for _ in ctx.examine(holes):
+        pass
+    if len(holes) < 2:
+        return
+    ends = np.array([p for h in holes for p in (h.mouth, h.exit)])
+    reach = max(h.hole.diameter for h in holes)
+    problems: dict[frozenset[str], list[tuple[float, float, str, WorldHole, WorldHole]]] = defaultdict(list)
+    seen: set[tuple[int, int]] = set()
+    for i, j in KDTree(ends).query_pairs(reach):
+        a, b = holes[i // 2], holes[j // 2]
+        if a.owner == b.owner or (i // 2, j // 2) in seen or frozenset((a.owner, b.owner)) in done:
+            continue
+        d, axis = np.array(ends[j]) - ends[i], np.array(a.into)
+        along = float(d @ axis)
+        miss = float(np.linalg.norm(d - along * axis))
+        alike = max(a.hole.diameter, b.hole.diameter) < 1.4 * min(a.hole.diameter, b.hole.diameter)
+        parallel = abs(float(axis @ np.array(b.into))) > 0.9999
+        if not (parallel and alike and abs(along) <= 0.3 and miss < (a.hole.diameter + b.hole.diameter) / 2):
+            continue
+        seen.add((i // 2, j // 2))
+        play, why = _play(a.hole, b.hole)
+        if miss > SAME_PLACE and (miss > play or play - miss < play / 2):
+            problems[frozenset((a.owner, b.owner))].append((miss, play, why, a, b))
+    for found in problems.values():
+        miss, play, why, a, b = max(found, key=lambda f: f[0] - f[1])
+        report = error if miss > play else warning
+        more = f" ({len(found)} hole pairs in these two parts miss)" if len(found) > 1 else ""
+        yield report(
+            f"a hole in {a.owner} ({a.label}) and one in {b.owner} ({b.label}) meet but are "
+            f"{miss:.2f} mm out of line; {why}{more}",
+            a.owner,
+            b.owner,
+            fix="drill both holes from the same reference, or shift one part",
+            measured=miss,
+            limit=play,
+            unit="mm",
+            at=a.mouth,
+        )
+
+
+def _filled(model: Model, holes: list[WorldHole], other: Placed) -> NDArray[np.bool_]:
+    """Which holes contain some of another part's material."""
+    solid = model.solid(other.part)
+    out = np.zeros(len(holes), dtype=bool)
+    if solid is None:
+        return out
+    back = other.frame.inverse()
+    low, high = np.array(solid.bounding_box()[:3]), np.array(solid.bounding_box()[3:])
+    for n, h in enumerate(holes):
+        inset = min(0.2, h.length / 4)
+        seat = Frame.looking(h.mouth, h.into)
+        start, end = back.point(seat.point((0, 0, inset))), back.point(seat.point((0, 0, h.length - inset)))
+        r = h.hole.diameter / 2
+        if (np.minimum(start, end) - r > high).any() or (np.maximum(start, end) + r < low).any():
+            continue
+        across = [(0.0, 0.0)] + [
+            (0.85 * r * math.cos(math.radians(a)), 0.85 * r * math.sin(math.radians(a)))
+            for a in (45, 135, 225, 315)
+        ]
+        lines = [
+            (back.point(seat.point((x, y, inset))), back.point(seat.point((x, y, h.length - inset))))
+            for x, y in across
+        ]
+        out[n] = any(solid.ray_cast(p, q) for p, q in lines) or bool(
+            np.any(solid.winding_number(np.array([p for p, _ in lines])))
+        )
+    return out
+
+
+@check(
+    "structure.empty-holes",
+    "Every hole has something in it",
+    Method.MESH,
+    assumes=[
+        f"a hole whose reason starts with {OPEN!r} is meant to stay empty",
+        "a bought part's holes matter only when a join uses that hole pattern",
+    ],
+    limits=[
+        "any material in the hole counts, so a screw that is too short or the wrong size is not noticed",
+        "screws that nobody has modelled are reported as empty holes",
+        "the holes of a part that comes fitted to a bought assembly are not looked at",
+    ],
+)
+def empty_holes(ctx: Context) -> Iterator[Finding]:
+    model = model_of(ctx)
+    near = _neighbours(model, model.at("home"))
+    left_open: dict[str, int] = defaultdict(int)
+    unmeasured: list[str] = []
+    empty: list[WorldHole] = []
+    in_use: set[tuple[str, str]] = set()  # patterns of bought parts that hold at least one screw
+    for placed, found in _all_holes(ctx):
+        holes = []
+        if getattr(placed.part, "included_in", ""):
+            continue  # it comes ready fitted to a bought assembly, screws and all
+        for h in ctx.examine(found):
+            if h.reason.lower().startswith(OPEN):
+                left_open[h.reason] += 1
+            elif h.length <= 0:
+                unmeasured.append(f"{placed.path} {h.label}")
+            else:
+                holes.append(h)
+        full = np.zeros(len(holes), dtype=bool)
+        for other in near[placed.path]:
+            if not full.all() and other.part.origin is not Origin.REFERENCE:
+                full |= _filled(model, holes, other)
+        empty += [h for h, is_full in zip(holes, full, strict=True) if not is_full]
+        in_use |= {(h.owner, h.pattern) for h, is_full in zip(holes, full, strict=True) if is_full}
+    yield from _empty_findings(empty, in_use)
+    if unmeasured:
+        yield unresolved(
+            f"{len(unmeasured)} holes could not be measured, so nothing is known about what is in them: "
+            f"{listed(unmeasured)}",
+            fix="give the hole a depth, or check that it really is in the part's solid",
+        )
+    if left_open:
+        total = sum(left_open.values())
+        yield info(f"{total} holes are declared open: {listed([f'{k} ({n})' for k, n in left_open.items()])}")
+
+
+def _empty_findings(empty: list[WorldHole], in_use: set[tuple[str, str]]) -> Iterator[Finding]:
+    """One finding for each purpose. Holes in one line count once, because they miss the same screw."""
+    from scipy.spatial import KDTree
+
+    if not empty:
+        return
+    ends = np.array([p for h in empty for p in (h.mouth, h.exit)])
+    lined_up = clusters(len(empty), ((i // 2, j // 2) for i, j in KDTree(ends).query_pairs(1.0)))
+    stacks = [[empty[i] for i in stack] for stack in lined_up]
+    in_use |= {(h.owner, h.pattern) for stack in stacks if len({h.owner for h in stack}) > 1 for h in stack}
+    spare: dict[str, int] = defaultdict(int)
+    kinds: dict[tuple[str, ...], list[list[WorldHole]]] = defaultdict(list)
+    for stack in stacks:
+        owners = {h.owner for h in stack}
+        if (
+            len(owners) == 1
+            and not any(h.drilled for h in stack)
+            and (stack[0].owner, stack[0].pattern) in in_use
+        ):
+            spare[stack[0].owner] += 1
+        else:
+            reasons = sorted({h.reason for h in stack if h.reason})
+            kinds[tuple(reasons) or tuple(sorted(owners))].append(stack)
+    for same in kinds.values():
+        n, why = len(same), sorted({h.reason for stack in same for h in stack if h.reason})
+        owners = sorted({h.owner for stack in same for h in stack})
+        meant = f" (drilled for: {listed(why)})" if why else ""
+        fix = "add the screw, rivet or bearing that belongs there"
+        if any(h.drilled for stack in same for h in stack):
+            fix += f', delete the hole, or give it a reason such as "{OPEN}: zip tie"'
+        yield warning(
+            f"{counted(n, 'hole')} through {' and '.join(owners) if len(owners) < 3 else listed(owners)} "
+            f"{'have' if n > 1 else 'has'} nothing in {'them' if n > 1 else 'it'}{meant}: "
+            f"{listed([f'{stack[0].owner} {stack[0].label}' for stack in same])}",
+            *owners,
+            fix=fix,
+            measured=n,
+            limit=0,
+            at=same[0][0].mouth,
+            data={"holes": [[h.owner, h.label] for stack in same for h in stack]},
+        )
+    if spare:
+        yield info(
+            f"{counted(sum(spare.values()), 'hole')} in bought parts are not used: "
+            f"{listed([f'{path} ({n})' for path, n in spare.items()], 8)}. Other holes in them are in use"
+        )
+
+
+# Floating parts ---------------------------------------------------------------------------------------------
+
+
+def _neighbours(model: Model, parts: list[Placed]) -> dict[str, list[Placed]]:
+    """For each part, the parts whose boxes meet its own."""
+    near: dict[str, list[Placed]] = defaultdict(list)
+    for i, j in near_pairs(model.boxes(parts)):
+        near[parts[i].path].append(parts[j])
+        near[parts[j].path].append(parts[i])
+    return near
+
+
+def clusters(count: int, links: Iterable[tuple[int, int]]) -> list[list[int]]:
+    """Items 0 to ``count`` sorted into connected sets, largest first."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    pairs = np.array(list(links), dtype=np.int64).reshape(-1, 2)
+    graph = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(count, count))
+    _, label = connected_components(graph, directed=False)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i, k in enumerate(label.tolist()):
+        groups[k].append(i)
+    return sorted(groups.values(), key=lambda g: (-len(g), g[0]))
+
+
+def _groups(model: Model, parts: list[Placed], slack: dict[frozenset[str], float]) -> list[list[int]]:
+    """Parts sorted into sets that touch each other, largest first.
+
+    ``slack`` is the gap allowed between two parts because of how they are joined.
+    """
+    widest = max(slack.values(), default=0.0)
+    links = [
+        (i, j)
+        for i, j in near_pairs(model.boxes(parts), margin=TOUCH + widest)
+        if model.touching(
+            parts[i], parts[j], TOUCH + slack.get(frozenset((parts[i].path, parts[j].path)), 0.0)
+        )
+    ]
+    return clusters(len(parts), links)
+
+
+def _nearest(model: Model, parts: list[Placed], group: list[int]) -> tuple[float, str, str]:
+    """The smallest gap from a loose group to anything else: (gap, part in the group, other part)."""
+    boxes, inside = model.boxes(parts), set(group)
+    others = np.array([i for i in range(len(parts)) if i not in inside])
+    best = (math.inf, "", "")
+    for i in group[:20]:
+        apart = np.maximum(boxes[others, :3] - boxes[i, 3:], boxes[i, :3] - boxes[others, 3:]).clip(0)
+        gaps = np.linalg.norm(apart, axis=1)
+        for k in np.argsort(gaps)[:6]:
+            if gaps[k] < best[0]:
+                real = model.distance(parts[i], parts[others[k]])
+                best = min(best, (real, parts[i].path, parts[others[k]].path))
+    return best
+
+
+@check(
+    "structure.connected",
+    "Every part touches something, and everything is one assembly",
+    Method.MESH,
+    assumes=[
+        f"surfaces within {TOUCH:g} mm touch",
+        "a shaft joined to a bore that fits is held by it, across the clearance of the fit",
+        f"a simplified shape may leave out its bearing, so up to {HIDDEN_BEARING:g} mm to its shaft is ok",
+    ],
+    limits=[
+        "touching is not the same as being fastened: a part resting on another counts as held",
+        "looks only at home and the named poses",
+    ],
+)
+def connected(ctx: Context) -> Iterator[Finding]:
+    model = model_of(ctx)
+    real = [p for p in model.at("home") if p.part.origin is not Origin.REFERENCE]
+    if len(real) < 2:
+        return
+    for _ in ctx.examine(real):
+        pass
+    slack: dict[frozenset[str], float] = {}
+    for _, join, moving, fixed in joins_of(ctx.assembly):
+        if join.style == "axis" and join.contact != "clear" and (fit := join.fit()).ok:
+            simple = any(
+                e.part.representation(LOD.MECHANICAL) is not Representation.EXACT
+                and e.part.origin is Origin.BOUGHT
+                for e in (moving, fixed)
+            )
+            play = min(max(fit.clearance or 0.0, 0.0) / 2, LOOSE)
+            slack[frozenset((moving.path, fixed.path))] = HIDDEN_BEARING if simple else play
+    loose: dict[tuple[str, ...], list[str]] = defaultdict(list)
+    where: dict[tuple[str, ...], tuple[str, tuple[float, str, str]]] = {}
+    for pose in model.poses:
+        parts = [p for p in model.at(pose) if p.part.origin is not Origin.REFERENCE]
+        for group in _groups(model, parts, slack)[1:]:
+            names = tuple(parts[i].path for i in group)
+            loose[names].append(pose)
+            if names not in where:
+                where[names] = (pose, _nearest(model, parts, group))
+    for names, poses in loose.items():
+        pose, (gap, mine, other) = where[names]
+        when = "" if len(poses) == len(model.poses) else f" at pose {', '.join(poses)}"
+        what = (
+            f"{names[0]} touches nothing{when}"
+            if len(names) == 1
+            else f"{len(names)} parts touch each other but nothing else{when}: {listed(list(names))}"
+        )
+        yield error(
+            f"{what}. The nearest part is {other}, {gap:.2f} mm from {mine}",
+            *names,
+            fix="add the bracket, spacer or screw that holds it, or move it into contact",
+            measured=gap,
+            limit=TOUCH,
+            unit="mm",
+            at=next(p.frame.origin for p in model.at(pose) if p.path == mine),
+            pose=model.poses[pose],
+        )
