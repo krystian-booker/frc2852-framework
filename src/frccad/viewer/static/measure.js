@@ -53,9 +53,10 @@ function pickOf({ hit, face: clicked, plane }, { part, point, kind, face = click
   return { part, local: point.clone().applyMatrix4(back), kind, face, flat, diameter, onCut, rough: Boolean(rough) };
 }
 
+/** How far a place is from the pointer on the page. One behind the eye is nowhere on it. */
 const awayFrom = ({ stage, x, y }, point) => {
   const p = stage.project(point);
-  return Math.hypot(p.x - x, p.y - y);
+  return Math.abs(p.z) > 1 ? Infinity : Math.hypot(p.x - x, p.y - y);
 };
 const isKept = ({ plane }, point) => !plane || plane.distanceToPoint(point) < TOUCH;
 
@@ -136,10 +137,8 @@ function roundEdge(view, part, circle) {
   const rim = circle.rim.map((p) => p.clone().applyMatrix4(matrix));
   let [away, nearest] = [Infinity, null];
   rim.forEach((p, i) => {
-    const next = rim[(i + 1) % rim.length];
-    if (!isKept(view, p) || !isKept(view, next)) return;
-    const place = onSegment(view, p, next);
-    if (awayFrom(view, place) < away) [away, nearest] = [awayFrom(view, place), place];
+    const place = onSegment(view, p, rim[(i + 1) % rim.length]);
+    if (place && awayFrom(view, place) < away) [away, nearest] = [awayFrom(view, place), place];
   });
   return {
     part, point, kind: circle.hole ? "hole centre" : "centre of a round edge", face: circle.face, diameter: 2 * circle.radius,
@@ -147,12 +146,21 @@ function roundEdge(view, part, circle) {
   };
 }
 
-/** The place on a segment that is nearest to the pointer on the page. */
-function onSegment({ stage, x, y }, a, b) {
+/** The place on a segment that is nearest to the pointer on the page, or null when the segment is not in the picture. */
+function onSegment({ stage, x, y, plane }, a, b) {
+  const near = stage.camera.near * (1 + 1e-9);
+  for (const inside of [(p) => stage.ahead(p) - near, ...(plane ? [(p) => -plane.distanceToPoint(p)] : [])]) {
+    const [h, k] = [inside(a), inside(b)];
+    if (h < 0 && k < 0) return null;
+    if (h < 0) a = a.clone().lerp(b, h / (h - k));
+    else if (k < 0) b = a.clone().lerp(b, h / (h - k));
+  }
   const [p, q] = [stage.project(a), stage.project(b)];
   const [dx, dy] = [q.x - p.x, q.y - p.y];
-  const t = ((x - p.x) * dx + (y - p.y) * dy) / (dx * dx + dy * dy || 1);
-  return a.clone().lerp(b, Math.min(Math.max(t, 0), 1));
+  const t = Math.min(Math.max(((x - p.x) * dx + (y - p.y) * dy) / (dx * dx + dy * dy || 1), 0), 1);
+  // In perspective the middle on the page is not the middle of the segment.
+  const [u, v] = stage.perspective ? [t * stage.ahead(a), (1 - t) * stage.ahead(b)] : [t, 1 - t];
+  return a.clone().lerp(b, u / (u + v));
 }
 
 /** Corners and other ends of edges: those of the clicked face, or of the whole part when no face was clicked. */
@@ -177,7 +185,8 @@ function edgePoints(view, part) {
 
 /** Whether nothing stands in front of a place. */
 function isDrawn(stage, point) {
-  const { x, y } = stage.project(point);
+  const { x, y, z } = stage.project(point);
+  if (Math.abs(z) > 1) return false;
   const front = stage.pick(x, y);
   return !front || front.distance > point.distanceTo(stage.rayAt(x, y).origin) - 0.1;
 }

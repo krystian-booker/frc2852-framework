@@ -210,7 +210,10 @@ def write_glb(
         if (key, look) not in mesh_index:
             mesh_index[key, look] = len(meshes)
             meshes.append(
-                {"name": mesh_name[key], "primitives": [{**geometry_index[key], "material": material_index[look]}]}
+                {
+                    "name": mesh_name[key],
+                    "primitives": [{**geometry_index[key], "material": material_index[look]}],
+                }
             )
         matrix = p.frame.matrix.T.ravel().tolist()
         nodes.append({"name": p.path, "mesh": mesh_index[key, look], "matrix": matrix})
@@ -228,8 +231,8 @@ def write_glb(
 
 
 def _digest(m: geometry.Mesh) -> str:
-    """Tells the viewer whether a part still has the shape that somebody measured. A part's key does not change
-    when only the code that builds it does."""
+    """Tells the viewer whether a part still has the shape that somebody measured. The key of a part stays the
+    same when only the code that builds it changes."""
     return hashlib.sha256(m.vertices.tobytes() + m.faces.tobytes()).hexdigest()[:16]
 
 

@@ -1,16 +1,18 @@
 """The GLB is read back with an independent library and compared with the assembly."""
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Barrier
 
 import numpy as np
 import pytest
 import trimesh
+from build123d import Box
 
 from frccad.core.assembly import Assembly, Joint
 from frccad.core.frames import Frame
-from frccad.core.part import Mirrored
+from frccad.core.part import Mirrored, Part
 from frccad.export.glb import appearance, scene_data, write_glb
 from frccad.parts.stock import HexShaft, Plate, RectTube
 
@@ -78,6 +80,29 @@ def test_identical_parts_are_stored_once(tmp_path) -> None:
     many_bytes = write_glb(a, tmp_path / "many.glb").stat().st_size
     one_bytes = write_glb(one, tmp_path / "one.glb").stat().st_size
     assert many_bytes < one_bytes + 200 * 2200  # details only, no repeated triangles
+
+
+def test_a_mesh_has_another_name_when_only_the_code_of_its_part_changes(tmp_path) -> None:
+    """The viewer keeps a measurement as long as the name of the mesh stays."""
+
+    def name(height: float) -> str:
+        @dataclass(eq=False, kw_only=True)
+        class Block(Part):
+            def interfaces(self):
+                return {}
+
+            def build(self, lod):
+                return Box(10, 10, height)
+
+        a = Assembly("a")
+        a.add(Block(), "block", at=Frame.identity())
+        keys.add(a.parts()[0].part.key)
+        scene = trimesh.load(write_glb(a, tmp_path / "a.glb"))
+        return next(iter(scene.geometry))
+
+    keys: set[str] = set()
+    assert name(20) == name(20) != name(21)
+    assert len(keys) == 1
 
 
 def test_joint_data_reproduces_the_named_pose() -> None:

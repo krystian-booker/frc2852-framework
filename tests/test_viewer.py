@@ -10,12 +10,14 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+from build123d import Box, Cone, Cylinder, GeomType, Pos
 from PIL import Image
 from typer.testing import CliRunner
 
@@ -26,6 +28,7 @@ from frccad.core.assembly import Assembly, Joint
 from frccad.core.features import MadePart
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Interface, Zone
+from frccad.core.part import Part
 from frccad.design import Design, load_design
 from frccad.export.glb import write_glb
 from frccad.parts.stock import HexShaft, Plate, RectTube
@@ -85,7 +88,7 @@ def arm() -> Assembly:
 
 def test_vendored_files_are_the_ones_listed() -> None:
     folder = STATIC / "vendor" / "three"
-    table = (folder / "VENDORED.md").read_text()
+    table = (folder / "VENDORED.md").read_text("utf-8")
     listed = re.findall(r"^\| `([^`]+)` \|.*\| `([0-9a-f]{64})` \|$", table, re.M)
     assert len(listed) == 4
     for name, digest in listed:
@@ -630,10 +633,8 @@ function worstContrast() {
 class Page:
     """The viewer in a hidden browser, used with real mouse and keyboard events."""
 
-    def __init__(self, folder: Path, assembly: Assembly | None = None) -> None:
-        self.assembly = assembly or arm()
+    def __init__(self, folder: Path) -> None:
         self.glb = folder / "arm.glb"
-        self.write()
         self.server = ViewerServer(self.glb)
         self.browser = Browser()
         self.run = self.browser.evaluate
@@ -642,22 +643,19 @@ class Page:
         )
         reduced = {"name": "prefers-reduced-motion", "value": "reduce"}
         self.browser.send("Emulation.setEmulatedMedia", features=[reduced])
-        self.open()
 
-    def open(self) -> None:
+    def start(self, assembly: Assembly, findings=None, overlays=()) -> None:
+        """Load the page anew with this assembly. A new server has a new address, so nothing is remembered."""
+        assert not self.browser.page_errors
+        self.assembly = assembly
+        self.write(findings, overlays)
+        self.server.close()
+        self.server = ViewerServer(self.glb)
         self.browser.open(self.server.url, ready="window.viewer && viewer.model")
         self.run(HELPERS)
 
-    def start(self, assembly: Assembly, findings=None, overlays=()) -> None:
-        """Open the page anew with another assembly."""
-        self.assembly = assembly
-        write_glb(assembly, self.glb, extras=viewer_extras(findings, overlays))
-        self.open()
-
-    def write(self) -> None:
-        place = (0.0, 0.0, 25.4)
-        extras = viewer_extras([error("too thin", "base", at=place, fix="use thicker tube")])
-        write_glb(self.assembly, self.glb, extras=extras)
+    def write(self, findings=None, overlays=()) -> None:
+        write_glb(self.assembly, self.glb, extras=viewer_extras(findings, overlays))
 
     def show(self, findings, overlays=(), settings=None) -> None:
         """Give the page a new version of the file, and wait until it is drawn."""
@@ -702,22 +700,29 @@ class Page:
 
 
 @pytest.fixture(scope="module")
-def page(can_render, tmp_path_factory):
-    page = Page(tmp_path_factory.mktemp("page"))
-    yield page
-    page.browser.close()
-    page.server.close()
-    assert not page.browser.page_errors
+def tab(can_render, tmp_path_factory):
+    """One hidden browser for all tests of the page. To start one takes longer than to load the page."""
+    tab = Page(tmp_path_factory.mktemp("page"))
+    yield tab
+    tab.browser.close()
+    tab.server.close()
 
 
-@pytest.fixture(scope="module")
-def bench(can_render, tmp_path_factory):
-    """Another page, for tests that bring their own assembly."""
-    bench = Page(tmp_path_factory.mktemp("bench"))
-    yield bench
-    bench.browser.close()
-    bench.server.close()
-    assert not bench.browser.page_errors
+@pytest.fixture
+def bench(tab):
+    """The page, for tests that bring their own assembly to ``bench.start``."""
+    yield tab
+    assert not tab.browser.page_errors
+
+
+THIN = error("too thin", "base", at=(0.0, 0.0, 25.4), fix="use thicker tube")
+
+
+@pytest.fixture
+def page(bench):
+    """The page as it opens with an arm and one finding. No test sees what another one did to it."""
+    bench.start(arm(), [THIN])
+    return bench
 
 
 @pytest.mark.browser
@@ -784,44 +789,93 @@ def test_measure_takes_the_hole_in_the_face_that_was_clicked(bench, key, up, per
             assert measured(bench).count(f"hole centre, Ø 0.197 in (5.00 mm), {face}") == 2
 
 
-HOLES = """(async () => {
-  const [{ snap }, { stage, model }, parts, views] = [await import("/measure.js"), viewer, PARTS, VIEWS];
+PROBE = """
+async function prober() {
+  const [{ snap }, { stage, model }] = [await import("/measure.js"), viewer];
   const vector = (v) => stage.target.clone().set(...v);
+  const page = (x, y, p) => { const s = stage.project(p); return Math.hypot(s.x - x, s.y - y); };
+  /** A place at a distance and an angle from the middle of a round edge, in its plane. */
+  const beside = ([place, way], reach, angle) => {
+    const axis = vector(way);
+    const u = vector(Math.abs(axis.x) < 0.9 ? [1, 0, 0] : [0, 1, 0]).cross(axis).normalize();
+    const w = axis.clone().cross(u);
+    const [a, b] = [reach * Math.cos(angle), reach * Math.sin(angle)];
+    return vector(place).addScaledVector(u, a).addScaledVector(w, b);
+  };
+  return {
+    beside,
+    /** Show one part alone. */
+    alone(path) {
+      stage.only = new Set([model.byPath.get(path)]);
+      stage.update();
+    },
+    /** Look at a place from a direction, so that `mm` there are `pixels` on the page. */
+    aim(place, from, mm, pixels, perspective) {
+      const d = vector(from).normalize();
+      stage.setPerspective(perspective);
+      stage.target.set(...place);
+      stage.aim(d, vector(Math.abs(d.z) < 0.9 ? [0, 0, 1] : [1, 0, 0]), (stage.height * mm) / pixels);
+    },
+    /** Click at a place: where on the page, the first surface there, and what Measure takes. */
+    click(place) {
+      const { x, y } = stage.project(place);
+      const [hit, pick] = [stage.pick(x, y), snap(stage, x, y)];
+      const at = pick && pick.local.clone().applyMatrix4(pick.part.matrix).toArray();
+      return { x, y, hit: hit?.point.toArray(), kind: pick?.kind, at, wide: pick?.diameter };
+    },
+    /** Pixels from a page position to a round edge or its middle, or to a corner, which has no radius. */
+    distance(x, y, [place, way, radius]) {
+      const rim = Array.from({ length: radius ? 90 : 0 }, (_, i) => beside([place, way], radius, i / 14.3));
+      return Math.min(...[vector(place), ...rim].map((p) => page(x, y, p)));
+    },
+  };
+}
+"""
+
+HOLES = """(async () => {
+  const [probe, { stage }] = [await prober(), viewer];
   const out = [];
-  for (const [path, mouths] of parts) {
-    const part = model.byPath.get(path);
-    stage.only = new Set([part]);
-    stage.selected = new Set([part]);
-    for (const view of views) {
+  for (const [path, mouths, rivals] of PARTS) {
+    probe.alone(path);
+    const visit = (view, i, reaches) => {
+      const mouth = mouths[i];
+      for (const reach of reaches) for (const angle of [0.4, 2.5, 4.6]) {
+        const click = probe.click(probe.beside(mouth, reach, angle));
+        const pixels = (edge) => probe.distance(click.x, click.y, edge);
+        const outside = reach > mouth[2];
+        const nearer = rivals[i].filter((r) => outside && pixels(r) < pixels(mouth) + 0.5).map((r) => r[0]);
+        out.push([path, view, i, outside, click.hit, click.kind, click.at, nearer]);
+      }
+    };
+    const reaches = (r, pixel) => [r + 3 * pixel, Math.max(r - 2 * pixel, 0.6 * r), 0.4 * r];
+    stage.setPerspective(false);
+    for (const view of ["front", "back", "left", "right", "top", "bottom", "iso"]) {
       document.querySelector(`[data-view=${view}]`).click();
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      const eye = stage.pointOfView().direction;
-      mouths.forEach(([place, way, radius], i) => {
-        const [middle, out_of] = [vector(place), vector(way)];
-        if (out_of.dot(eye) < 0.3) return;
-        const u = vector(Math.abs(way[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]).cross(out_of).normalize();
-        const w = out_of.clone().cross(u);
-        const pixel = stage.pixelSize;
-        for (const reach of [radius + 3 * pixel, Math.max(radius - 2 * pixel, 0.6 * radius)]) {
-          for (const angle of [0.4, 2.5, 4.6]) {
-            const [a, b] = [reach * Math.cos(angle), reach * Math.sin(angle)];
-            const { x, y } = stage.project(middle.clone().addScaledVector(u, a).addScaledVector(w, b));
-            const [hit, pick] = [stage.pick(x, y), snap(stage, x, y)];
-            const onFace = Boolean(hit && Math.abs(hit.point.clone().sub(middle).dot(out_of)) < 0.02);
-            const at = pick?.local.clone().applyMatrix4(part.matrix).toArray();
-            out.push([path, view, i, reach > radius, onFace, pick?.kind, at]);
-          }
-        }
+      const [{ x, y, z }, pixel] = [stage.pointOfView().direction, stage.pixelSize];
+      mouths.forEach(([, way, radius], i) => {
+        if (way[0] * x + way[1] * y + way[2] * z > 0.3) visit(view, i, reaches(radius, pixel));
       });
     }
+    mouths.forEach(([place, way, radius], i) => [8, 30, 80].forEach((pixels, k) => {
+      const turn = (i + k) % 4; // square on or leaning, each with and without perspective
+      const from = turn < 2 ? way : way.map((v, axis) => v + 0.6 * way[(axis + 1) % 3]);
+      probe.aim(place, from, radius, pixels, turn % 2 === 1);
+      visit(`${pixels} pixels, way ${turn}`, i, reaches(radius, radius / pixels));
+    }));
   }
   return out;
 })()"""
 
 
-def mouths(placed) -> list[tuple[list[float], list[float], float]]:
-    """Where each hole of a part comes out of it, as the design says: middle, way out and radius."""
-    faces, found = placed.part.faces(), []
+Mouth = tuple[list[float], list[float], float]
+
+
+def mouths(placed) -> tuple[list[Mouth], list[list[float] | None]]:
+    """Where each hole of a part comes out of it, as the design says: middle, way out and radius. Then the
+    middle of its flat floor, if it has one."""
+    faces, found, floors = placed.part.faces(), [], []
+    turn, move = placed.frame.matrix[:3, :3], placed.frame.matrix[:3, 3]
     for drilled in placed.part.holes:
         near = faces[drilled.face].shifted(drilled.x, drilled.y)
         ends = [(near.origin, near.z_axis)]
@@ -829,39 +883,162 @@ def mouths(placed) -> list[tuple[list[float], list[float], float]]:
             if np.dot(far.z_axis, near.z_axis) < -0.9999:
                 depth = np.dot(np.subtract(far.origin, near.origin), far.z_axis)
                 ends.append((tuple(near.origin + depth * np.array(far.z_axis)), far.z_axis))
-        turn, move = placed.frame.matrix[:3, :3], placed.frame.matrix[:3, 3]
-        radius = drilled.hole.diameter / 2
+        radius, depth = drilled.hole.diameter / 2, drilled.hole.depth
         found += [((turn @ place + move).tolist(), (turn @ way).tolist(), radius) for place, way in ends]
+        floors += [
+            None if depth is None else (turn @ (np.array(p) - depth * np.array(w)) + move).tolist()
+            for p, w in ends
+        ]
 
     def swallowed(a) -> bool:
         """Whether a hole comes out inside a wider one, and so has no edge of its own there."""
         near = [b for b in found if b[2] > a[2] and np.dot(a[1], b[1]) > 0.9999]
         return any(np.linalg.norm(np.subtract(a[0], b[0])) < a[2] + b[2] for b in near)
 
-    return [a for a in found if not swallowed(a)]
+    kept = [i for i, a in enumerate(found) if not swallowed(a)]
+    return [found[i] for i in kept], [floors[i] for i in kept]
+
+
+def rivals(placed, mouth: Mouth) -> list[tuple[list[float], list[float], float]]:
+    """The corners and round edges that the exact solid has in the face of a hole, close to the hole. They
+    look like a mouth, and a corner has no radius."""
+    turn, move = placed.frame.matrix[:3, :3], placed.frame.matrix[:3, 3]
+    middle, way, radius = mouth
+    rounds = [e for e in placed.part.shape().edges() if e.geom_type == GeomType.CIRCLE and e.is_closed]
+    seams = {tuple(np.round(tuple(e @ 0), 3)) for e in rounds}
+    corners = [tuple(v) for v in placed.part.shape().vertices()]
+    out = [(turn @ p + move, 0) for p in corners if tuple(np.round(p, 3)) not in seams]
+    out += [(turn @ tuple(e.arc_center) + move, e.radius) for e in rounds]
+    return [
+        (p.tolist(), way, r)
+        for p, r in out
+        if abs(np.dot(p - middle, way)) < 0.02 and np.linalg.norm(p - middle) < radius + r + 10
+    ]
 
 
 @pytest.mark.browser
 @pytest.mark.parametrize("design", ["demo_elevator", "defects/mid_travel_collision"])
 def test_measure_agrees_with_the_design_at_every_hole_of_its_made_parts(bench, design) -> None:
+    """Beside each hole and in it, from far away and from close by. Something else may be taken only when the
+    exact solid has it in the same face, and nearer to the pointer."""
     assembly = load_design(design, {}).assembly
     bench.start(assembly)
     made = {p.part.key: p for p in assembly.parts() if isinstance(p.part, MadePart) and p.part.holes}
     known = {p.path: mouths(p) for p in made.values()}
-    views = ["front", "back", "left", "right", "top", "bottom", "iso"]
-    clicks = bench.run(
-        HOLES.replace("PARTS", json.dumps(list(known.items()))).replace("VIEWS", json.dumps(views))
-    )
+    parts = [
+        (p.path, ends, [rivals(p, m) for m in ends]) for p in made.values() for ends, _ in [known[p.path]]
+    ]
+    bench.run(PROBE)
+    clicks = bench.run(HOLES.replace("PARTS", json.dumps(parts)))
     wrong = []
-    for path, view, i, beside, on_face, kind, place in clicks:
-        middle, way, _ = known[path][i]
-        off = np.subtract(place or [1e9, 1e9, 1e9], middle)
-        right = kind == "hole centre" and np.linalg.norm(off) < 0.03
-        # Beside a hole, something else of that face may be nearer, and a part of the tube may stand in front.
-        if not (right or (beside and (not on_face or abs(np.dot(off, way)) < 0.03))):
-            wrong.append((path, view, i, beside, kind, place, middle))
+    for path, view, i, beside, hit, kind, place, nearer in clicks:
+        (middle, way, _), floor = (known[path][k][i] for k in (0, 1))
+        on_floor = floor and not beside and abs(np.dot(np.subtract(hit, floor), way)) < 0.02
+        right = [floor] if on_floor else [middle, *nearer]
+        if not any(np.linalg.norm(np.subtract(place or [1e9] * 3, p)) < 0.03 for p in right):
+            wrong.append((path, view, i, beside, kind, place, right))
     assert not wrong
-    assert len(clicks) > 3000
+    assert len(clicks) > 10_000
+
+
+@dataclass(eq=False, kw_only=True)
+class Opening(Part):
+    """A thin plate with a round opening, 120 mm wide."""
+
+    def interfaces(self):
+        return {}
+
+    def build(self, lod):
+        return Box(200, 200, 5) - Cylinder(60, 5)
+
+
+@dataclass(eq=False, kw_only=True)
+class Stepped(Part):
+    """A plate 200 x 80 x 20 mm, with its top at z=0 and a hole of each kind in it."""
+
+    def interfaces(self):
+        return {}
+
+    def build(self, lod):
+        plate = Pos(0, 0, -10) * Box(200, 80, 20)
+        plate -= Pos(-70, 0, -4) * Cylinder(8, 8) + Pos(-70, 0, 0) * Cylinder(4, 60)  # a counterbore
+        plate -= Pos(-30, 0, -5) * Cylinder(5, 10)  # a hole with a flat floor
+        plate -= Pos(10, 0, -2) * Cone(3, 7, 4) + Pos(10, 0, 0) * Cylinder(3, 60)  # a countersink
+        return plate - Pos(60, 0, -3) * Cylinder(25, 6) - Pos(60, 0, 0) * Cylinder(20, 60)  # a bearing seat
+
+
+STEPS = """(async () => {
+  const probe = await prober();
+  const out = [];
+  probe.alone("part");
+  for (const [x, z, reach, radius] of CLICKS) for (let i = 0; i < 12; i++) {
+    const [pixels, way] = [[8, 30, 80][i % 3], i % 4];
+    const lean = way < 2 ? 0 : 0.1;
+    probe.aim([x, 0, z], [lean, lean, 1], radius, pixels, way % 2 === 1);
+    for (const angle of [0.4, 2.5, 4.6]) {
+      const { kind, at, wide } = probe.click(probe.beside([[x, 0, z], [0, 0, 1]], reach, angle));
+      out.push([x, z, reach, pixels, way, kind, at, wide]);
+    }
+  }
+  return out;
+})()"""
+
+
+@pytest.mark.browser
+def test_measure_takes_the_step_of_a_hole_that_was_clicked(bench) -> None:
+    """The depth of a counterbore or a bearing seat is what somebody drills or prints to."""
+    a = Assembly("a")
+    a.add(Stepped(), "part", at=Frame.identity())
+    bench.start(a)
+    bench.run(PROBE)
+    clicks = {  # hole, height of the edge, distance from the axis, radius: the right height and diameter
+        (-70, 0, 8.5, 8): (0, 16), (-70, -8, 6, 8): (-8, None), (-70, -8, 2, 4): (-8, 8),
+        (-30, 0, 5.5, 5): (0, 10), (-30, -10, 2, 5): (-10, 10),
+        (10, 0, 7.4, 7): (0, 14), (10, 0, 5, 7): (0, 14), (10, 0, 1, 7): (0, 14),
+        (60, 0, 25.8, 25): (0, 50), (60, -6, 22.5, 25): (-6, None), (60, -6, 12, 20): (-6, 40),
+    }  # fmt: skip
+    done = bench.run(STEPS.replace("CLICKS", json.dumps(list(clicks))))
+    wrong = []
+    for x, z, reach, *how, kind, place, wide in done:
+        height, diameter = next(v for k, v in clicks.items() if k[:3] == (x, z, reach))
+        right = kind == "hole centre" and place == pytest.approx([x, 0, height], abs=0.03)
+        if not right or (diameter and wide != pytest.approx(diameter, abs=0.03)):
+            wrong.append((x, z, reach, *how, kind, place, wide))
+    assert not wrong
+    assert len(done) == 11 * 36
+
+
+@pytest.mark.browser
+def test_measure_gives_the_depth_of_a_counterbore(bench) -> None:
+    a = Assembly("a")
+    a.add(Stepped(), "part", at=Frame.identity())
+    bench.start(a)
+    bench.key("5")
+    bench.key("m")
+    bench.click(*bench.where("part", -70, 8.6, 0))
+    bench.click(*bench.where("part", -70, 6, -8))
+    assert "Between faces\n0.315 in (8.00 mm)" in measured(bench)
+
+
+@pytest.mark.browser
+def test_measure_looks_through_an_opening_whose_middle_is_out_of_the_picture(bench) -> None:
+    a = Assembly("a")
+    tube = RectTube(length=200)
+    tube.drill("top", 20, 0, 5, reason="open: for the test")
+    a.add(tube, "tube", at=Frame.at(z=-100))
+    a.add(Opening(), "opening", at=Frame.at(60, 0, 0))
+    bench.start(a)
+    bench.run(PROBE)
+    look = """(async () => {
+      const probe = await prober();
+      const hole = [[20, 0, -74.6], [0, 0, 1]];
+      probe.aim(...hole, 2.5, PIXELS, false);
+      const { at, wide } = probe.click(probe.beside(hole, 2.7, 1));
+      return [wide, ...at];
+    })()"""
+    # As long as the middle of the opening is in sight, a click in it means the opening.
+    assert bench.run(look.replace("PIXELS", "10")) == pytest.approx([120, 60, 0, 2.5], abs=0.01)
+    assert bench.run(look.replace("PIXELS", "80")) == pytest.approx([5, 20, 0, -74.6], abs=0.01)
 
 
 @pytest.mark.browser
@@ -909,6 +1086,112 @@ def test_a_measurement_ends_with_the_part_that_it_was_taken_on(bench) -> None:
     bench.key("h")
     assert bench.run("viewer.measuring.picks.length") == 0
     bench.key("a")
+
+
+def printed(length: float) -> Assembly:
+    """A part whose length is in its code and not in a parameter, as when somebody edits the design."""
+
+    @dataclass(eq=False, kw_only=True)
+    class Bracket(Part):
+        def interfaces(self):
+            return {}
+
+        def build(self, lod):
+            return Box(length, 30, 10)
+
+    a = Assembly("a")
+    a.add(Bracket(), "bracket", at=Frame.identity())
+    return a
+
+
+@pytest.mark.browser
+def test_a_measurement_ends_when_only_the_code_of_a_part_changes(bench) -> None:
+    long, same, short = printed(100), printed(100), printed(80)
+    assert len({a.parts()[0].part.key for a in (long, same, short)}) == 1
+    bench.start(long)
+    bench.key("5")
+    bench.key("m")
+    for x in (-49.7, 49.7):
+        bench.click(*bench.where("bracket", x, 14.7, 5))
+    assert bench.text("#distance") == "3.937 in (100.00 mm)"
+    bench.assembly = same
+    bench.show(None)
+    assert bench.text("#distance") == "3.937 in (100.00 mm)"
+    bench.assembly = short
+    bench.show(None)
+    assert "The measurement was cleared: bracket has changed." in measured(bench)
+    assert "3.937" not in bench.run("document.body.innerText")
+
+
+@pytest.mark.browser
+def test_a_measurement_says_where_a_corner_is_that_was_clicked_from_outside(bench) -> None:
+    """Three of the four sides of an outer corner are beside the part, so such clicks are common."""
+
+    def outside(part: str, x: float, y: float, z: float) -> None:
+        across, down = bench.where(part, x, y, z)
+        bench.click(across + np.sign(x) * 3, down - np.sign(y) * 3)
+
+    slanted, unknown = (
+        "so this is the slanted distance",
+        "does not know whether the two places are in one face",
+    )
+    bench.start(lifted())
+    bench.key("5")
+    bench.key("m")
+    bench.click(*bench.where("load", 19.5, 19.5, 40))
+    outside("base", 40, 40, 80)
+    said = measured(bench)
+    assert bench.text("#distance") == "1.929 in (48.99 mm)"  # 20, 20 and 40 mm
+    assert slanted in said
+    assert (
+        "corner of base (at X = 1.575 in (40.00 mm), Y = 1.575 in (40.00 mm), Z = 3.150 in (80.00 mm))"
+        in said
+    )
+    for y, says_unknown in ((40, False), (-40, True)):  # along the edge, then across the face
+        outside("base", 40, 40, 80)
+        outside("base", -40, y, 80)
+        assert (unknown in measured(bench)) == says_unknown
+        assert slanted not in measured(bench)
+    bench.click(*bench.where("base", 39.5, 39.5, 80))
+    outside("base", -40, -40, 80)  # it is in the face of the first place
+    assert "slanted" not in measured(bench)
+
+
+@pytest.mark.browser
+def test_measure_says_when_nothing_is_there(bench) -> None:
+    bench.start(lifted())
+    bench.key("5")
+    bench.key("m")
+    bench.click(*bench.where("base", 39.5, 39.5, 80))
+    bench.click(*bench.where("base", 55, 0, 80))
+    assert "There is nothing to measure at that place." in measured(bench)
+    assert bench.run("viewer.measuring.picks.length") == 1
+    bench.click(*bench.where("base", -39.5, 39.5, 80))
+    assert bench.text("#distance") == "3.150 in (80.00 mm)"
+
+
+@pytest.mark.browser
+def test_measure_finds_a_round_edge_that_is_partly_out_of_the_picture(bench) -> None:
+    """Close to an edge of 50 mm, the ends of its pieces are far away, cut off or behind the eye."""
+    a = Assembly("a")
+    a.add(Stepped(), "part", at=Frame.identity())
+    bench.start(a)
+    bench.run(PROBE)
+    clicks = bench.run("""(async () => {
+      const [probe, { stage }] = [await prober(), viewer];
+      const [hole, out] = [[[60, 0, 0], [0, 0, 1]], []];
+      for (const cut of [null, { axis: "x", at: 60.5, flip: false }]) for (const pixels of [300, 1500]) {
+        stage.cut = cut;
+        probe.alone("part");
+        for (const perspective of [false, true]) for (let angle = 3.15; angle < 6.3; angle += 0.07) {
+          const place = probe.beside(hole, 25 + 50 / pixels, angle); // in the half that the section leaves
+          probe.aim(place.toArray(), [0.3, -0.2, 0.4], 25, pixels, perspective);
+          out.push([Boolean(cut), pixels, perspective, angle, probe.click(place).at]);
+        }
+      }
+      return out;
+    })()""")
+    assert not [c for c in clicks if c[-1] != pytest.approx([60, 0, 0], abs=0.03)]
 
 
 @pytest.mark.browser
@@ -977,7 +1260,6 @@ def test_page_measures_between_parallel_faces(page) -> None:
     page.key("3")  # left
     page.click(*page.where("base", 20, 12.7, 0))
     assert "Between faces\n1.000 in (25.40 mm)" in page.text("#measured").replace("\n\n", "\n")
-    page.key("Escape")
 
 
 @pytest.mark.browser
@@ -1019,7 +1301,7 @@ def test_page_reloads_and_keeps_the_view(page) -> None:
     before = page.run(state)
     assert '["two"]' in before
     page.assembly.add(block(CYAN), "new", at=Frame.at(y=200))
-    page.write()
+    page.write([THIN])
     deadline = time.monotonic() + 5
     while page.run("viewer.model.parts.length") != 6:
         assert time.monotonic() < deadline, "the page did not reload"
@@ -1037,8 +1319,6 @@ def test_page_measures_the_robot_and_not_the_exploded_view(page) -> None:
     page.slide("#explode", 1)
     assert page.text("#distance") == assembled
     assert "distances when assembled" in page.text("#measured")
-    page.key("Escape")
-    page.slide("#explode", 0)
 
 
 @pytest.mark.browser
@@ -1047,7 +1327,6 @@ def test_page_shows_a_finding_on_the_assembled_robot(page) -> None:
     page.press(".finding")
     assert page.run("viewer.stage.explode") == 0
     assert page.text("#explodevalue") == "off"
-    page.key("Escape")
 
 
 def lifted() -> Assembly:
@@ -1146,13 +1425,11 @@ def test_page_can_cut_a_part_that_a_joint_has_raised(page) -> None:
     page.slide("[data-joint=lift] input", 100)
     top = page.run("viewer.stage.bounds(viewer.stage.visibleParts()).max.z")
     assert page.run("Number(document.getElementById('cutat').max)") == pytest.approx(top, abs=1) != low
-    page.press("[data-axis='']")
 
 
 @pytest.mark.browser
 def test_page_hides_the_zone_of_a_hidden_part(page) -> None:
     zone = Overlay("removal", (0, 0, 0), (50, 50, 50), kind="keep_out", part="two")
-    page.key("a")
     page.show([], [zone, Overlay("height", (-300, -300, 0), (300, 300, 500))])
     drawn = "viewer.stage.shownOverlays().map(o => o.name)"
     page.run("document.getElementById('limits').click()")
@@ -1162,8 +1439,6 @@ def test_page_hides_the_zone_of_a_hidden_part(page) -> None:
     page.key("h")
     assert page.run(drawn) == ["height"]
     assert page.run("viewer.stage.layers.extras.children.length") == boxes / 2
-    page.key("a")
-    page.run("document.getElementById('limits').click()")
 
 
 @pytest.mark.browser
@@ -1310,8 +1585,6 @@ def test_page_names_the_design_and_shows_what_it_says(page) -> None:
     assert page.text("#notes summary") == "What the design says to its builder: 1 note"
     assert page.run("document.getElementById('said').textContent") == "Grease the slide"
     assert page.run("document.title") == "arm, defects/arm"
-    page.assembly.notes.clear()
-    page.show([])
 
 
 @pytest.mark.browser
@@ -1319,14 +1592,11 @@ def test_page_names_the_design_and_shows_what_it_says(page) -> None:
 def test_page_text_is_readable_in_both_themes(page, theme) -> None:
     if page.run("document.documentElement.dataset.theme") != theme:
         page.press("#theme")
-    page.write()
     page.server.status = "building", "arm.py changed. Building arm."
     page.until("#live", "Building…")
     page.until("#findings", "too thin")
     page.press(".finding")
     worst = page.run("worstContrast()")
-    page.key("Escape")
-    page.server.status = "ready", ""
     assert worst[0] >= 4.5, worst
 
 

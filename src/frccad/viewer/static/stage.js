@@ -444,11 +444,14 @@ export class Stage {
     return this.pointOfView().height / this.height;
   }
 
+  /** How far a place is in front of the eye. */
+  ahead(point) {
+    return point.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new Vector3()));
+  }
+
   /** Millimetres covered by one page pixel at any place. */
   pixelAt(point) {
-    if (!this.perspective) return this.pixelSize;
-    const ahead = (p) => p.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new Vector3()));
-    return (this.pixelSize * ahead(point)) / ahead(this.target);
+    return this.perspective ? (this.pixelSize * this.ahead(point)) / this.ahead(this.target) : this.pixelSize;
   }
 
   draw() {
