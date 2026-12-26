@@ -1,0 +1,50 @@
+# Decisions
+
+Each entry says what was decided, why, and what would change our mind. Newest at the bottom.
+
+## 1. build123d with its default `nanocct` kernel binding
+
+build123d 0.15.0 (December 2026) depends on `nanocct`, not `cadquery-ocp`. Measured here on an Apple
+Silicon Mac: warm import 0.6 s, a 24-hole tube built in 0.11 s, STEP round trip with a relative volume
+error of 2e-15, 1,000 instances written to STEP in 0.03 s. Older examples that import `OCP` will not run
+as they are.
+
+*Revisit if* a library we need requires `cadquery-ocp`.
+
+## 2. Our own assembly tree, not build123d joints
+
+build123d joints move shapes, so they need geometry in memory. We need to place, pose and check thousands
+of parts without building any of it, keep unverified claims, and carry joint limits and contact types. The
+tree is about 400 lines of matrix maths and converts to build123d when exporting.
+
+*Revisit if* build123d gains lazy, geometry-free assemblies.
+
+## 3. The first join places a part and later joins are checked
+
+A constraint solver would hide mistakes by moving parts until everything fits. Real errors, such as a
+bearing drilled 0.5 mm off, are what we want to see. Closed linkages are solved by the generator that makes
+them.
+
+## 4. Content-addressed cache with no manual version numbers
+
+Cache names include a hash of the framework's part code and catalog data. This rebuilds more than strictly
+needed after a framework edit, and in exchange can never serve wrong geometry.
+
+## 5. No units library
+
+`pint` and similar libraries add cost to every operation and make NumPy and kernel calls awkward. Fixed
+internal units, explicit conversion and unit suffixes on parameter names give most of the safety.
+
+## 6. Catalog in YAML, checked by pydantic
+
+Students can read and edit it, comments are allowed, and diffs are clear. Values stay in the datasheet's
+unit so they can be compared by eye. A value without a source fails to load.
+
+## 7. Overlap judged by thickness, not volume
+
+A long shaft in a long bore has a large sliver volume but no real overlap. Mean thickness separates the two
+cases at any size.
+
+## 8. Python 3.12 to 3.14, developed on 3.13
+
+build123d needs 3.12 or later.
