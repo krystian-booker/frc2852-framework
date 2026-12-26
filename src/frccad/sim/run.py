@@ -23,6 +23,7 @@ from numpy.typing import NDArray
 from frccad.calc.motors import NOMINAL_VOLTAGE
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame, Vec3
+from frccad.core.part import Origin
 from frccad.sim.mechanism import Actuator, as_placed
 from frccad.sim.mjcf import PARKED, drive_ratio, to_mjcf
 from frccad.sim.scene import RECORD, Scene
@@ -71,8 +72,9 @@ class Run:
     ) -> Assembly:
         """The design with the pieces drawn where they were, as in a photograph with a flashing light.
 
-        ``at`` draws one moment instead. The joints stand where they were at the end, or at ``at``. Without an
-        assembly it draws the simple shapes that the simulator used: look at those once for each design.
+        ``at`` draws one moment instead. The joints stand where they were at the end, or at ``at``. A game
+        piece that the design itself holds, to show where one goes, is left out. Without an assembly it draws
+        the simple shapes that the simulator used: look at those once for each design.
         """
         last = len(self.times) - 1 if at is None else int(np.argmin(np.abs(self.times - at)))
         step = max(1, round(every / RECORD))
@@ -88,7 +90,10 @@ class Run:
                     out.add(shape, f"{c.part}#{i}".replace("/", "."), at=place[link.name] @ c.shape.frame)
         else:
             free = {n for n, j in assembly.joints().items() if j.follows is None}
-            out = as_placed(assembly.name, assembly.parts({n: pose[n] for n in free}))
+            real = [
+                p for p in assembly.parts({n: pose[n] for n in free}) if p.part.origin is not Origin.REFERENCE
+            ]
+            out = as_placed(assembly.name, real)
         for name, shape in self.scene.obstacles.items():
             out.add(ShapePart.of(shape, OBSTACLE), name, at=shape.frame)
         for i, piece in enumerate(self.scene.pieces):

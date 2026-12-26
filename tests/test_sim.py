@@ -491,6 +491,9 @@ def test_a_picture_shows_the_balls_where_they_were(intake) -> None:
     assert {"roller1#3", "wall#0"} & set(parts)
     at = parts["piece0_at_0.10s"].frame.origin
     assert at == pytest.approx(tuple(passed.where[10, 0]))
+    # The ball that the design holds to show where one goes is not one that was simulated.
+    still = run(Scene(mechanism=mechanism(intake), speeds={"arm/roller/shaft": 0}), 0.02).picture(intake)
+    assert not [p.path for p in still.parts() if "fuel" in p.path]
 
 
 # AdvantageScope ---------------------------------------------------------------------------------------------

@@ -130,15 +130,17 @@ scene = Scene(
     speeds={"arm/roller/shaft": -1300},
     pieces=feed(game_piece(2026, "FUEL"), at=(320, 0, 76), speed_m_s=(-1, 0, 0), count=3, every_s=0.5),
     obstacles={"floor": Box(Frame.at(0, 0, -50), (900, 700, 100))},
-    exit=Frame.looking((190, 0, 76), "-X"),
+    exit=Frame.looking((90, 0, 76), "-X"),
 )
 run = simulate(scene, seconds=2)
 print(count(run))
-contact_sheet(run.picture(robot), Path("out/intake_run.png"))
+contact_sheet(run.picture(robot, every=0.03), Path("out/intake_run.png"))
 contact_sheet(run.picture(), Path("out/intake_shapes.png"))
 ```
 
-**Always look at both pictures.** The first shows the ball every 0.1 s. The second shows the plain shapes that
+This leaves the bumper out. Add it to `obstacles` to see whether a ball gets over it.
+
+**Always look at both pictures.** The first shows the ball every 0.03 s. The second shows the plain shapes that
 the engine used in place of your parts. If a shape there fills a space that a ball should enter, the result is wrong.
 
 - **Which way does a roller turn?** Plus is right-handed about the joint's Z axis:
@@ -155,7 +157,9 @@ and higher. Trust the winner only if it wins every time.
 
 ## Other programs
 
-**MuJoCo's own viewer** shows the forces. Write the file, then open it:
+**MuJoCo's own viewer** shows the forces. Balls that `feed` sends later never appear in it, and a contact with a
+part that moves under load is a little too soft, because only `simulate` handles those. Write the file, then
+open it and load the key frame `start`:
 
 ```python
 from frccad.sim.mjcf import to_mjcf
