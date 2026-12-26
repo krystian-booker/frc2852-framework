@@ -219,13 +219,14 @@ def _cut(part: MadePart, guides: bool) -> list[Step]:
             Step("Fit it", f"Pull it over the roller. Trim it to {both(part.length)} on the roller."),
         ]
     if form == "round bar":
-        words = f"Take {lines['Stock']}. Saw off a piece a little longer than {lines['Length']}."
+        words = (
+            f"Take {lines['Stock']}. Saw off a piece {lines['Saw to']} long. The lathe takes the rest off."
+        )
         return [Step("Cut a piece of bar", words)]
     long = " The length is to the long point of the angled end." if _angled(part) else ""
-    size = f"{lines['Cut length']} long"
-    if isinstance(part, HexShaft) and any((part.start_turn, part.end_turn, part.start_tap, part.end_tap)):
-        size = f"1/16 in longer than {lines['Cut length']}"
-        long = " The lathe takes the rest off when it faces the ends."
+    size = f"{lines.get('Saw to') or lines['Cut length']} long"
+    if "Saw to" in lines:
+        long = f" The lathe takes it down to {both(float(part.stock()['length']))} when it faces the ends."
     return [
         Step(
             "Cut it square to length",

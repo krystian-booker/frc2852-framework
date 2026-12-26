@@ -38,6 +38,7 @@ import pickle
 import re
 import shutil
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
@@ -55,6 +56,8 @@ from frccad.core.assembly import Assembly, Placed
 from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame
 from frccad.core.part import LOD, Origin, Part
+from frccad.export.bom import is_estimate
+from frccad.export.reports import ToolPart
 from frccad.fab.assembly_sheets import ASSEMBLY, assembly_sheets
 from frccad.fab.drawings import drawing, hole_cells, stock_lines, view_frame
 from frccad.fab.fits import PartUse, find_uses, part_key
@@ -72,7 +75,6 @@ from frccad.fab.shop import (
     hole_table,
     is_drilled_on_lathe,
     is_drilled_with_guide,
-    is_estimate,
     place_list,
     refuse_to_make,
     stamp,
@@ -81,6 +83,7 @@ from frccad.fab.shop import (
 from frccad.fab.steps import Step, WorkPlan, drilled_through, plan_work
 from frccad.fab.templates import has_template, paper_template
 from frccad.fab.validate import NOT_DRILLED, check_guides
+from frccad.parts.bought import BoughtPart
 from frccad.parts.stock import HexShaft, RectTube
 from frccad.team.profile import TeamProfile, load_profile
 from frccad.values import MissingDataError
@@ -347,6 +350,67 @@ def _try(card: Card) -> PartPackage | str:
         return f"{problem or type(problem).__name__}"
 
 
+def _later(part: MadePart, use: PartUse | None, team: TeamProfile) -> list[str]:
+    """The holes that are drilled through another part."""
+    later = {t for x in drilled_through(part, use, team) for t in x.later}
+    return [r.tag for r in hole_table(part) if r.tag in later]
+
+
+def _plan_guides(
+    part: MadePart, use: PartUse | None, team: TeamProfile, style: Style = "clip_on"
+) -> tuple[list[DrillGuide], list[str]]:
+    """Guides for as many holes as possible, and notes. A hole that no bushing suits is marked from paper."""
+    notes: list[str] = []
+    if not any(is_drilled_with_guide(h) and not is_drilled_on_lathe(part, h) for h in part.holes):
+        return [], notes
+    skip = _later(part, use, team)
+    while True:
+        try:
+            return drill_guides(part, skip=skip, style=style, team=team), notes
+        except MissingDataError as missing:
+            if style == "corner" or part.stock().get("form") != "rectangular tube":
+                return [], [*notes, f"No drill guide: {missing}"]
+            style = "corner"  # it has no clamp side, so it fits a tube of any size
+            notes.append(f"The guides have no clamp screws, because one number is missing: {missing}")
+        except HoleWithoutBushingError as problem:
+            notes.append(f"Not in a guide: {str(problem).partition(';')[0]}")
+            skip.append(problem.tag)
+        except FabError as problem:
+            return [], [*notes, f"No drill guide: {problem}"]
+
+
+def guide_tools(assembly: Assembly, *, team: TeamProfile | None = None) -> list[ToolPart]:
+    """What to buy for the printed drill guides of a design: bushings, clamp screws and nuts.
+
+    The number of each is the most that one guide holds, because they can move on to the next guide.
+    """
+    team, parts, seen = team or load_profile(), dict[str, BoughtPart](), set[str]()
+    most, total = Counter[str](), Counter[str]()
+    try:
+        uses = find_uses(Context(assembly, team=team))
+    except Exception:  # then the guides get every hole, also those that are drilled through another part
+        uses = {}
+    for p in assembly.parts():
+        try:
+            part = made(p.part)
+            part = part and part.as_cut()
+        except MissingDataError:
+            continue  # `package` says why it has no card
+        if part is None or part.key in seen or part.origin is Origin.PRINTED or is_estimate(part):
+            continue
+        seen.add(part.key)
+        for guide in _plan_guides(part, uses.get(part_key(part)), team)[0]:
+            fittings = guide.fittings()
+            parts |= {p.key: p for p in fittings}
+            held = Counter(p.key for p in fittings)
+            most, total = most | held, total + held
+    note = (
+        "for the printed drill guides, not for the robot. No guide holds more than {}, so use the same ones "
+    )
+    note += "in the next guide. All the guides together hold {}"
+    return [ToolPart(parts[key], n, note.format(n, total[key])) for key, n in most.items()]
+
+
 def _shop_part(part: Part) -> MadePart:
     """The part to make, as it lies on the bench. A mirrored part becomes the real part of the other hand."""
     try:
@@ -504,10 +568,9 @@ class _Writer:
 
     def _make_tools(self) -> None:
         """Guides that pass their own checks. A guide with an error never leaves this function."""
-        drills, saws = [], []
-        holes = [h for h in self.part.holes if not is_drilled_on_lathe(self.part, h)]
-        if any(is_drilled_with_guide(h) for h in holes):
-            drills = self._drill_guides()
+        saws: list[MiterGuide] = []
+        drills, notes = _plan_guides(self.part, self.use, self.team, self.style)
+        self.notes += notes
         if isinstance(self.part, RectTube):
             for end, cut in (("start", self.part.start_cut), ("end", self.part.end_cut)):
                 if cut and cut.angle:
@@ -544,31 +607,7 @@ class _Writer:
 
     @property
     def later(self) -> list[str]:
-        """The holes that are drilled through another part."""
-        later = {t for x in drilled_through(self.part, self.use, self.team) for t in x.later}
-        return [r.tag for r in hole_table(self.part) if r.tag in later]
-
-    def _drill_guides(self) -> list[DrillGuide]:
-        """Guides for as many holes as possible. A hole that no bushing suits is marked from paper."""
-        skip = self.later
-        style = self.style
-        while True:
-            try:
-                return drill_guides(self.part, skip=skip, style=style, team=self.team)
-            except MissingDataError as missing:
-                if style == "corner" or self.part.stock().get("form") != "rectangular tube":
-                    self.notes.append(f"No drill guide: {missing}")
-                    return []
-                style = "corner"  # it has no clamp side, so it fits a tube of any size
-                self.notes.append(
-                    f"The guides have no clamp screws, because one number is missing: {missing}"
-                )
-            except HoleWithoutBushingError as problem:
-                self.notes.append(f"Not in a guide: {str(problem).partition(';')[0]}")
-                skip.append(problem.tag)
-            except FabError as problem:
-                self.notes.append(f"No drill guide: {problem}")
-                return []
+        return _later(self.part, self.use, self.team)
 
     def _render(self) -> None:
         from frccad.viewer import render

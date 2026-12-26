@@ -20,6 +20,7 @@ surface of the work. That is the drilled face's own frame, so hole positions nee
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
@@ -31,7 +32,9 @@ from frccad.core.frames import AXES, Frame
 from frccad.core.interfaces import Bore, Face, Interface, Profile
 from frccad.core.part import LOD
 from frccad.fab.printed import PrintedTool, box, cone, engrave, hexagon, join, rod
-from frccad.fab.shop import DrillBushing, tag_words
+from frccad.fab.shop import DrillBushing, drill_bushing, tag_words
+from frccad.parts.bought import BoughtPart
+from frccad.parts.fasteners import Nut, Screw
 from frccad.units import inch, to_inch
 from frccad.values import MissingDataError
 
@@ -76,7 +79,7 @@ class Station:
 
     @property
     def part(self) -> DrillBushing:
-        return DrillBushing(part_number=self.bushing)
+        return drill_bushing(self.bushing)
 
     @property
     def signature(self) -> tuple[Any, ...]:
@@ -226,13 +229,27 @@ class DrillGuide(PrintedTool):
             named = [drill_for(s.part.bore).name for s in self.stations]
         return ["PIN" if s.use == "pin" else t for s, t in zip(self.stations, named, strict=True)]
 
+    def fittings(self) -> list[BoughtPart]:
+        """What to buy for this guide: its bushings, and its clamp screws with a nut for each."""
+        return [s.part for s in self.stations]
+
     def hardware(self) -> list[str]:
         """What to put into the print before it is used."""
-        counts: dict[str, int] = {}
-        for s in self.stations:
-            text = f"{s.part.description}, McMaster-Carr {s.bushing}"
-            counts[text] = counts.get(text, 0) + 1
+        counts = Counter(
+            f"{p.description}, McMaster-Carr {p.part_number}"
+            if isinstance(p, DrillBushing)
+            else p.description
+            for p in self.fittings()
+        )
         return [f"{n} x {text}" for text, n in counts.items()]
+
+
+def _clamps(name: str, count: int, reach: float) -> list[BoughtPart]:
+    """Screws of the first length a maker lists that reaches, each with a plain nut."""
+    long = min((v for v in Screw.lengths(name) if v >= reach), default=None)
+    if long is None:
+        raise MissingDataError(f"a {name} socket head screw at least {to_inch(reach):.2f} in long", "catalog")
+    return [*[Screw(thread=name, length=long)] * count, *[Nut(thread=name, style="plain")] * count]
 
 
 # Tube -------------------------------------------------------------------------------------------------
@@ -314,15 +331,10 @@ class TubeGuide(DrillGuide):
             return Frame.rotation("+Y", -90)
         return super().print_frame()
 
-    def hardware(self) -> list[str]:
-        out = super().hardware()
+    def fittings(self) -> list[BoughtPart]:
+        out = super().fittings()
         if self.screws:
-            n = len(self._screw_seats())
-            length = self.ear + self.slack + 12
-            out.append(
-                f"{n} x {self.clamp_thread} screw about {to_inch(length):.1f} in long, "
-                f"and {n} hex nut{'s' * (n > 1)}"
-            )
+            out += _clamps(self.clamp_thread, len(self._screw_seats()), self.ear + self.slack + 12)
         return out
 
     def _screw_seats(self) -> list[Frame]:
@@ -697,12 +709,8 @@ class ShaftGuide(DrillGuide):
             out["stop"] = Interface("stop", axis, Face())
         return out
 
-    def hardware(self) -> list[str]:
-        long = to_inch(self.top + 12)
-        return [
-            *super().hardware(),
-            f"{len(self.screws)} x {self.clamp_thread} screw about {long:.1f} in long, and as many hex nuts",
-        ]
+    def fittings(self) -> list[BoughtPart]:
+        return super().fittings() + _clamps(self.clamp_thread, len(self.screws), self.top + 12)
 
     def build(self, lod: LOD) -> Body:
         from build123d import Plane, Polygon, extrude

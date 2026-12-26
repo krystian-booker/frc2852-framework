@@ -19,6 +19,7 @@ from typing import Any
 from frccad.checks.manufacturing import drill_for, position_needed
 from frccad.core.features import MadePart
 from frccad.core.frames import Frame
+from frccad.export.bom import saw_length
 from frccad.fab.fits import PartUse
 from frccad.fab.sheets import (
     GREY,
@@ -339,7 +340,7 @@ def _end_view(sheet: Sheet, part: MadePart, x: float, y: float) -> None:
 def stock_lines(part: MadePart) -> list[tuple[str, str]]:
     """What to take from the rack, and how to cut and turn it."""
     s = part.stock()
-    form, length = str(s.get("form", "stock")), float(s["length"])
+    form, length, saw = str(s.get("form", "stock")), float(s["length"]), saw_length(part)
     out = []
     if form == "rectangular tube":
         size = " x ".join(f"{to_inch(float(s[k])):g}" for k in ("width", "height", "wall"))
@@ -356,7 +357,7 @@ def stock_lines(part: MadePart) -> list[tuple[str, str]]:
         d = float(s["diameter"])
         out.append(("Stock", f"round bar, {round(to_inch(d), 3):g} in or larger, {part.material}"))
         out.append(("Outside", f"{both(d)} diameter"))
-        out.append(("Length", both(length)))
+        out += [("Saw to", both(saw)), ("Length", both(length))]
         if isinstance(part, TurnedSpacer):
             out.append(("Hole", f"{drill_for(part.bore)}, right through"))
     elif isinstance(part, SiliconeSleeve):
@@ -364,18 +365,24 @@ def stock_lines(part: MadePart) -> list[tuple[str, str]]:
         out.append(("Cut length", both(length)))
         out.append(("On the roller", f"{both(part.length)} long. The tube gets shorter as it stretches"))
     else:
-        size = f"{to_inch(float(s['across_flats'])):g} in " if "across_flats" in s else ""
-        if form == "round tube":
-            sizes = (to_inch(float(s[k])) for k in ("outside_diameter", "inside_diameter"))
-            size = "{:g} in OD x {:g} in ID ".format(*sizes)
-        out.append(("Stock", f"{size}{form}, {part.material}"))
-        out.append(("Cut length", both(length)))
+        out.append(("Stock", f"{_round_size(s)}{form}, {part.material}"))
+        if saw > length:
+            out += [("Saw to", both(saw)), ("Finished", f"{both(length)} long, after the lathe")]
+        else:
+            out.append(("Cut length", both(length)))
     if isinstance(part, RectTube):
         ends = (("Start cut", part.start_cut), ("End cut", part.end_cut))
         out += [(name, miter_words(part, cut.angle, cut.face)) for name, cut in ends if cut and cut.angle]
     if isinstance(part, HexShaft):
         out += _lathe_lines(part)
     return out
+
+
+def _round_size(s: Mapping[str, str | float]) -> str:
+    if s.get("form") == "round tube":
+        sizes = (to_inch(float(s[k])) for k in ("outside_diameter", "inside_diameter"))
+        return "{:g} in OD x {:g} in ID ".format(*sizes)
+    return f"{to_inch(float(s['across_flats'])):g} in " if "across_flats" in s else ""
 
 
 def miter_words(part: RectTube, angle: float, face: str) -> str:

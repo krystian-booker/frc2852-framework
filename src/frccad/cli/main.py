@@ -470,11 +470,15 @@ def bom(
     def work() -> Answer:
         from frccad.export.bom import build_bom
         from frccad.export.reports import procurement_report, write_reports
+        from frccad.fab import guide_tools
 
         d = _design(target, settings)
-        report = procurement_report(d.assembly, robots=robots)
-        files = write_reports(d.assembly, _folder(out, target) / "lists", robots=robots)
-        data = {**_about(d), "bom": build_bom(d.assembly).to_dict(), "procurement": report.to_dict()}
+        tools = guide_tools(d.assembly)
+        report = procurement_report(d.assembly, robots=robots, settings=d.changed, tools=tools)
+        folder = _folder(out, target) / "lists"
+        files = write_reports(d.assembly, folder, robots=robots, settings=d.changed, tools=tools)
+        parts = build_bom(d.assembly, settings=d.changed)
+        data = {**_about(d), "bom": parts.to_dict(), "procurement": report.to_dict()}
         return Answer(data, report.to_text(), files=files)
 
     respond(as_json, work)

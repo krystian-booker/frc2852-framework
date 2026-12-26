@@ -17,6 +17,7 @@ from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
 from frccad.core.part import Mirrored
 from frccad.export.reports import Need, procurement_report, substitutes, write_reports
+from frccad.fab import drill_guides, guide_tools
 from frccad.inventory import Inventory, Item, Rank
 from frccad.parts.bought import BoughtPart
 from frccad.parts.elevator import ConnectingLink, Turnbuckle
@@ -461,3 +462,41 @@ def test_every_file_for_two_robots_is_for_two_robots(tmp_path):
     assert {row["quantity_is_for"] for row in (*cuts, screw)} == {"2 robots"}
     assert {row["quantity_is_for"] for row in rows("bom.csv")} == {"1 robot"}
     assert {row["mass_is_for"] for row in rows("mass-by-subsystem.csv")} == {"1 robot"}
+
+
+def test_the_report_starts_with_what_is_not_known():
+    """It used to end with "To buy: nothing with a known price". That reads as if nothing were to buy."""
+    unknown = procurement_report(robot(2, "test.other-belt", "X-9"), inventory=Inventory())
+    assert unknown.to_text().splitlines()[1] == (
+        "1 item is not confirmed in stock, and 1 of them has no price."
+    )
+    assert "nothing with a known price" not in unknown.to_text()
+    priced = procurement_report(robot(3), inventory=shelf("available_to_purchase"))
+    assert "1 item must be bought: " in priced.headline()
+    full = procurement_report(robot(3), inventory=shelf("in_stock_verified_quantity", 5))
+    assert full.headline() == "Everything is in stock."
+
+
+def test_the_lists_and_the_report_say_which_settings_were_changed(tmp_path):
+    for path in write_reports(robot(3), tmp_path, inventory=Inventory(), settings="length=12in"):
+        assert "length=12in" in path.read_text() or "nothing in this list" in path.read_text(), path.name
+
+
+def test_bushings_and_guide_screws_are_bought_once_and_used_again():
+    """Two tubes with three and two holes, and a guide for the top and one for the bottom of each."""
+    a = Assembly("a")
+    for n, holes in enumerate((3, 2)):
+        tube = RectTube(length=inch(12), part_id=f"T-{n}")
+        for i in range(holes):
+            tube.drill("top", inch(2 + 1.37 * i * (1 + 0.2 * i)), 0, inch(0.196))
+        a.add(tube, f"t{n}", at=Frame.at(y=100 * n))
+    tools = guide_tools(a)
+    report = procurement_report(a, inventory=Inventory(), robots=2, tools=tools)
+    [bushing] = [x for x in report.lines if "bushing" in x.name]
+    assert (bushing.needed, bushing.used_by) == (3, (("making the parts", 3),))
+    assert "All the guides together hold 10" in bushing.why
+    said = [text for p in a.parts() for g in drill_guides(p.part) for text in g.hardware()]
+    names = {line.name for line in report.lines}
+    assert all(any(name in text for name in names) for text in said), "the card and the list say the same"
+    assert {"10-32 hex nut"} < names
+    assert sum("10-32 x" in name for name in names) == 1

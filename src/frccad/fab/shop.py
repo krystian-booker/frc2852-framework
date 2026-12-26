@@ -32,7 +32,6 @@ from frccad.core.assembly import Assembly
 from frccad.core.features import DrilledHole, MadePart, Process
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Interface, Profile, Shaft
-from frccad.core.part import Part
 from frccad.fab.sheets import both
 from frccad.parts.bought import BoughtPart
 from frccad.parts.stock import Plate, RectTube
@@ -103,11 +102,6 @@ def code_version() -> str:
     for path in sorted(files):
         digest.update(path.read_bytes())
     return digest.hexdigest()
-
-
-def is_estimate(part: Part) -> bool:
-    """Whether the design says that nobody may cut this part yet, because its size is only an estimate."""
-    return "DO NOT CUT" in part.name.upper()
 
 
 def stamp(part: MadePart) -> str:
@@ -355,10 +349,7 @@ def _oversize() -> dict[float, float]:
 
 @dataclass(eq=False, kw_only=True)
 class DrillBushing(BoughtPart):
-    """A hardened steel sleeve that guides the drill. Z runs down its axis from the top face.
-
-    Planning the guides asks for these sizes very often, so each is read from the catalog only once.
-    """
+    """A hardened steel sleeve that guides the drill. Z runs down its axis from the top face."""
 
     component_id: str = BUSHINGS
     material: ClassVar[str] = "steel"
@@ -410,6 +401,12 @@ class DrillBushing(BoughtPart):
         return out - Pos(0, 0, self.length / 2) * Cylinder(self.bore / 2, 3 * (self.length + tall))
 
 
+@cache
+def drill_bushing(number: str) -> DrillBushing:
+    """The same bushing each time, because planning the guides asks for it very often."""
+    return DrillBushing(part_number=number)
+
+
 def bushing_choices(diameter: float) -> list[DrillBushing]:
     """Bushings whose bore is this drill size, best first.
 
@@ -429,7 +426,7 @@ def bushing_choices(diameter: float) -> list[DrillBushing]:
             "head_dia_in" not in r,  # a head stops the drill pushing the bushing through the print
         )
     )
-    return [DrillBushing(part_number=r["part_number"]) for r in rows]
+    return [drill_bushing(r["part_number"]) for r in rows]
 
 
 def pilot_choices(hole: DrilledHole) -> list[DrillBushing]:

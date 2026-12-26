@@ -13,6 +13,9 @@ The bill of materials is for one robot. The other lists take ``robots=`` and say
 Parts with the same key are one line. Made, printed, bought and reference parts are kept apart, and
 reference parts (game pieces, field elements) never count towards mass or cost. A mass, price or order
 number that nobody knows is listed as unknown. It is never counted as zero.
+
+A bar in the cut list is not used to its last millimetre: see ``BAR_RESERVE_MM``. A part for the lathe has two
+lengths there, the one to saw and the finished one, and the job card gives the same two.
 """
 
 from __future__ import annotations
@@ -52,6 +55,9 @@ SAID_BY_THE_ENTRY = {
 }  # fmt: skip
 UNKNOWN = "unknown"
 ASSUMED_KERF_MM = 3.2  # a common mitre saw blade; every cut list that uses it says so
+BAR_RESERVE_MM = 25.4  # kept on each bar that several pieces share, for one bad cut end. Our own choice
+FACING_MM = inch(1 / 16)  # sawn longer for the lathe, which takes it off again when it faces the ends
+DO_NOT_CUT = "DO NOT CUT"  # in the name of a part whose size is only an estimate
 
 
 # Prices ---------------------------------------------------------------------------------------------
@@ -106,8 +112,8 @@ class Cost:
                 parts.append(f"at least {low:.2f} {unit}")
             else:
                 parts.append(f"{low:.2f} {unit}" if high == low else f"{low:.2f} to {high:.2f} {unit}")
-        known = " plus ".join(parts) or "nothing with a known price"
         n = len(self.unpriced)
+        known = " plus ".join(parts) or ("an unknown amount" if n else "nothing")
         return f"{known}; {n} item{'s have' if n != 1 else ' has'} no known price" if n else known
 
     def to_dict(self) -> dict[str, Any]:
@@ -309,6 +315,7 @@ class Bom:
 
     assembly: str
     lines: tuple[BomLine, ...]
+    settings: str = ""  # the settings of the design that somebody changed, for every list
 
     def section(self, *origins: Origin) -> tuple[BomLine, ...]:
         return tuple(line for line in self.lines if line.origin in origins)
@@ -363,6 +370,7 @@ class Bom:
         bought = self.bought
         return {
             "assembly": self.assembly,
+            "built_with": self.settings,
             "quantities_are_for": robots_text(1),
             "units": {"mass": "kg", "length": "mm"},
             "mass": self.mass().to_dict(),
@@ -382,23 +390,27 @@ class Bom:
 
     def save(self, path: Path) -> Path:
         """Write ``.csv`` (one row for each line) or ``.json`` (totals as well)."""
-        return save_table(path, [line.to_dict() for line in self.lines], self.to_dict)
+        rows = [line.to_dict() for line in self.lines]
+        return save_table(path, built_with(self.settings, rows), self.to_dict)
 
 
-def build_bom(assembly: Assembly, *, currency: str = "CAD") -> Bom:
-    """Count every part in the assembly. ``currency`` is preferred where the catalog has a choice."""
+def build_bom(assembly: Assembly, *, currency: str = "CAD", settings: str = "") -> Bom:
+    """Count every part in the assembly. ``currency`` is preferred where the catalog has a choice.
+
+    ``settings`` are those of the design that somebody changed, such as ``length=12in``.
+    """
     groups: dict[tuple[Origin, str], list[Placed]] = {}
     for placed in assembly.parts():
         groups.setdefault((placed.part.origin, placed.part.key), []).append(placed)
     lines = [_line(group, currency) for group in groups.values()]
     lines.sort(key=lambda b: (SECTIONS.index(b.origin), b.name, b.order_number or "", b.variant, b.key))
-    return Bom(assembly.name, tuple(lines))
+    return Bom(assembly.name, tuple(lines), settings)
 
 
 def _line(group: list[Placed], currency: str) -> BomLine:
     part = group[0].part
     base = part.base if isinstance(part, Mirrored) else part
-    names = sorted({p.part.description for p in group})
+    names = sorted({_name(p.part) for p in group})
     notes: list[str] = []
     order_number, variant, manufacturer, price = None, "", "", None
     if isinstance(base, BoughtPart):
@@ -450,6 +462,27 @@ def _line(group: list[Placed], currency: str) -> BomLine:
         notes=tuple(notes),
         part=part,
     )
+
+
+def _name(part: Part) -> str:
+    """The description, with the length of a bought shaft that does not say it."""
+    base = part.base if isinstance(part, Mirrored) else part
+    text, long = part.description, getattr(base, "option", {}).get("length_in")
+    if "shaft" in text.lower() and isinstance(long, (int, float)) and f"{long:g} in" not in text:
+        return f"{text}, {long:g} in long"
+    return text
+
+
+def is_estimate(part: Part) -> bool:
+    """Whether the design says that nobody may cut this part yet, because its size is only an estimate."""
+    return DO_NOT_CUT in part.name.upper()
+
+
+def saw_length(part: MadePart) -> float:
+    """How long to saw a part: longer than the finished one when the lathe faces its ends afterwards."""
+    turned = any(getattr(part, end, None) for end in ("start_turn", "end_turn", "start_tap", "end_tap"))
+    stock = part.stock()
+    return float(stock["length"]) + (FACING_MM if turned or stock["form"] == "round bar" else 0.0)
 
 
 def unit_mass(part: Part) -> Sourced:
@@ -582,16 +615,18 @@ class HardwareLine:
 class HardwareList:
     assembly: str
     lines: tuple[HardwareLine, ...]
+    settings: str = ""
 
     def save(self, path: Path) -> Path:
-        rows = [line.to_dict() for line in self.lines]
+        rows = built_with(self.settings, [line.to_dict() for line in self.lines])
         return save_table(path, rows, lambda: {"assembly": self.assembly, "hardware": rows})
 
 
 def hardware_list(design: Assembly | Bom, *, robots: int = 1) -> HardwareList:
     """Every fastener to buy, sorted by diameter, thread, length and type, for one order and one parts tray.
 
-    Screws that come fitted to a bought unit are left out.
+    Screws that come fitted to a bought unit are left out. The screws of a roller hub are in: they come loose
+    in its kit, and the drawing does not show them because the maker does not say where they go.
     """
     from frccad.catalog.registry import component
 
@@ -616,13 +651,43 @@ def hardware_list(design: Assembly | Bom, *, robots: int = 1) -> HardwareList:
                 where.total() * robots, places, robots,
             )
         )  # fmt: skip
+    lines += _hub_screws(_bom(design), robots)
     lines.sort(
         key=lambda h: (
             h.diameter_mm is None, h.diameter_mm or 0, h.thread, h.kind, h.style, h.length_mm or 0,
             h.order_number or "",
         )
     )  # fmt: skip
-    return HardwareList(_bom(design).assembly, tuple(lines))
+    return HardwareList(_bom(design).assembly, tuple(lines), _bom(design).settings)
+
+
+def _hub_screws(bom: Bom, robots: int) -> list[HardwareLine]:
+    """The two screws that hold each roller hub in its tube, from what its maker says about the kit."""
+    from frccad.generators.winch import DrumHub
+    from frccad.parts.rollers import RollerHub
+
+    out = []
+    for line in bom.bought:
+        hub = line.part.base if isinstance(line.part, Mirrored) else line.part
+        if not isinstance(hub, RollerHub):
+            continue
+        words = hub.component.text("tube_screws") or ""
+        said = re.match(r"two (\S+) x (\S+) in (.+? screws) from its kit", words)
+        thread, size, style = said.groups() if said else ("", "", words)
+        if isinstance(hub, DrumHub):
+            length = math.floor(to_inch(hub.longest_screw) * 16) / 16
+            style += " for the hub of the drum. Those in its kit are too long, so get these"
+        else:
+            length, style = float(Fraction(size)) if size else None, f"{style}, from the kit of the hub"
+        places = Counter(subsystem(path) for path in line.used_in)
+        out.append(
+            HardwareLine(
+                "fastener", thread, _major_diameter(thread), inch(length) if length else None, style, None,
+                2 * line.quantity * robots,
+                tuple((name, 2 * n * robots) for name, n in sorted(places.items())), robots,
+            )
+        )  # fmt: skip
+    return out
 
 
 def _thread_and_length(line: BomLine) -> tuple[str, float | None]:
@@ -666,7 +731,7 @@ def _major_diameter(thread: str) -> float | None:
 
 @dataclass(frozen=True, slots=True)
 class Piece:
-    """One part to cut. ``length`` is the overall length, long point to long point."""
+    """One part to cut. ``length`` is what to saw, over everything, long point to long point."""
 
     label: str
     length: float
@@ -674,6 +739,8 @@ class Piece:
     quantity: int
     ends: str  # "square", or the miter at each end and where its long point is
     used_in: tuple[str, ...]
+    finished: float  # after the lathe has faced the ends; else the same as ``length``
+    estimate: bool = False  # nobody may cut it yet, so it is on no bar
 
 
 @dataclass(frozen=True, slots=True)
@@ -709,6 +776,7 @@ class CutList:
     stock: tuple[StockCuts, ...]
     assumptions: tuple[str, ...]
     robots: int = 1
+    settings: str = ""
 
     def _rows(self) -> list[dict[str, Any]]:
         rows = []
@@ -719,17 +787,25 @@ class CutList:
                 label, length = bar.pieces[i]
                 last = i == len(bar.pieces) - 1
                 rows.append(_cut_row(s, f"{n}", i + 1, ends[label], length, 1, bar.offcut if last else None))
-            loose = s.pieces if not s.bars else [p for p in s.pieces if p.label in s.too_long]
+            loose = [p for p in s.pieces if not p.estimate and (not s.bars or p.label in s.too_long)]
             rows += [_cut_row(s, "not nested", "", p, p.length, p.quantity, None) for p in loose]
+        for s in self.stock:
+            for p in s.pieces:
+                if p.estimate:  # last, and without a size that somebody could cut
+                    row = _cut_row(s, "do not cut yet", "", p, p.length, p.quantity, None)
+                    sizes = dict.fromkeys(("length_in", "length_mm", "finished_in", "width_in", "ends"), "")
+                    rows.append(row | sizes | {"notes": ["its size is only an estimate; settle it first"]})
         for row in rows:
             row["quantity_is_for"] = robots_text(self.robots)
-        return rows
+        return built_with(self.settings, rows)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "assembly": self.assembly,
+            "built_with": self.settings,
             "quantities_are_for": robots_text(self.robots),
             "kerf_mm": self.kerf_mm,
+            "reserve_on_each_bar_mm": BAR_RESERVE_MM,
             "assumptions": list(self.assumptions),
             "stock": [
                 {
@@ -762,6 +838,7 @@ def _cut_row(
         "quantity": quantity,
         "length_in": round(to_inch(length), 3),
         "length_mm": round(length, 2),
+        "finished_in": round(to_inch(p.finished), 3),
         "width_in": "" if p.width is None else round(to_inch(p.width), 3),
         "ends": p.ends,
         "offcut_in": "" if offcut is None else round(to_inch(offcut), 3),
@@ -783,6 +860,9 @@ def cut_list(
     to square its end and one after each piece. ``kerf_mm`` is the width of the saw cut; without it the
     team profile's ``limits.saw_kerf_mm`` is used, then an assumed value that the result reports.
     ``robots`` cuts the pieces of several robots from shared bars.
+
+    Pieces that share a bar leave ``BAR_RESERVE_MM`` of it. A bar can be a little short, and a cut can go
+    wrong. A part whose name says ``DO NOT CUT`` is on no bar.
     """
     team = team or load_profile()
     bom, assumptions = _bom(design), []
@@ -803,7 +883,11 @@ def cut_list(
         bar, notes = _rack(lines[0][1], team)
         assumptions += [f"{label}: {n}" for n in notes if "not confirmed" in n]
         out.append(_nest(id, lines, bar, notes, kerf_mm, robots))
-    return CutList(bom.assembly, kerf_mm, tuple(out), tuple(assumptions), robots)
+    if any(len(b.pieces) > 1 for s in out for b in s.bars):
+        assumptions.append(
+            f"at least {to_inch(BAR_RESERVE_MM):g} in of every bar that is shared stays unused, as a reserve"
+        )
+    return CutList(bom.assembly, kerf_mm, tuple(out), tuple(assumptions), robots, bom.settings)
 
 
 _SHORT = {"rectangular tube": "tube", "hex shaft": "hex", "rounded hex shaft": "rounded-hex"}
@@ -918,20 +1002,28 @@ def _nest(
         if names[label] > 1:  # two parts with one name must not be mixed up on the bench
             label = f"{label} [{line.key[:6]}]"
         width = float(stock["width"]) if stock["form"] == "sheet" else None
-        length = float(stock["length"])
-        pieces.append(Piece(label, length, width, line.quantity * robots, _ends(line.part), line.used_in))
+        base = line.part.base if isinstance(line.part, Mirrored) else line.part
+        assert isinstance(base, MadePart)
+        pieces.append(
+            Piece(
+                label, saw_length(base), width, line.quantity * robots, _ends(line.part), line.used_in,
+                float(stock["length"]), is_estimate(line.part) or is_estimate(base),
+            )
+        )  # fmt: skip
     pieces.sort(key=lambda p: (-p.length, p.label))
     bars: list[list[tuple[str, float]]] = []
     ends_at: list[float] = []  # where the last cut on each bar finishes
     too_long = []
     for p in pieces if bar is not None else []:
         assert bar is not None
+        if p.estimate:
+            continue
         whole = abs(p.length - bar) < 0.01  # used as it comes, with no cuts
         if p.length + kerf > bar and not whole:
             too_long.append(p.label)
             continue
         for _ in range(p.quantity):
-            room = [i for i, end in enumerate(ends_at) if end + p.length <= bar + 1e-6]
+            room = [i for i, end in enumerate(ends_at) if end + p.length + BAR_RESERVE_MM <= bar + 1e-6]
             if room:
                 i = max(room, key=lambda i: (ends_at[i], -i))
             else:
@@ -943,6 +1035,13 @@ def _nest(
     finished = tuple(
         Bar(tuple(cut), max(0.0, (bar or 0) - end)) for cut, end in zip(bars, ends_at, strict=True)
     )
+    tight = [b for b in finished if b.offcut < BAR_RESERVE_MM and b.pieces[0][1] < (bar or 0) - 0.01]
+    if tight:
+        words = ", ".join(dict.fromkeys(b.pieces[0][0] for b in tight))
+        notes = [*notes, f"measure the bar first, because hardly anything is left over: {words}"]
+    if any(p.estimate for p in pieces):
+        n = sum(p.quantity for p in pieces if p.estimate)
+        notes = [*notes, f"{n} more of these are only an estimate, so they are not counted"]
     if too_long:
         notes = [*notes, f"longer than the bar: {', '.join(too_long)}"]
     return StockCuts(
@@ -1036,9 +1135,10 @@ class PrintLine:
 class PrintList:
     assembly: str
     lines: tuple[PrintLine, ...]
+    settings: str = ""
 
     def save(self, path: Path) -> Path:
-        rows = [line.to_dict() for line in self.lines]
+        rows = built_with(self.settings, [line.to_dict() for line in self.lines])
         return save_table(path, rows, lambda: {"assembly": self.assembly, "prints": rows})
 
 
@@ -1073,10 +1173,15 @@ def print_list(design: Assembly | Bom, *, team: TeamProfile | None = None, robot
                 size, fits, tuple(notes), line.key, robots,
             )
         )  # fmt: skip
-    return PrintList(bom.assembly, tuple(out))
+    return PrintList(bom.assembly, tuple(out), bom.settings)
 
 
 # Files ----------------------------------------------------------------------------------------------
+
+
+def built_with(settings: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows with a column that says which settings of the design were changed, when any were."""
+    return [{**row, "built_with": settings} for row in rows] if settings else rows
 
 
 def save_table(path: Path, rows: Sequence[Mapping[str, Any]], document: Callable[[], Any]) -> Path:

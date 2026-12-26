@@ -484,7 +484,7 @@ def test_card_of_a_shaft_speaks_only_of_what_the_shaft_has(tmp_path: Path) -> No
         grooves=(Groove(at=50, width=1.1, diameter=11),),
     )  # fmt: skip
     text = words(make(shaft, tmp_path).index)
-    assert "cut it square, 1/16 in longer than 3.937 in (100.00 mm)" in text
+    assert "cut it square, 4.000 in (101.59 mm) long. The lathe takes it down to 3.937 in" in text
     assert "10-32 threads A 10-32 screw turns in by hand" in text
     assert "Ring groove 0.433 in (11.00 mm) diameter" in text
     for absent in ("end stop of a guide", "Look at the marks", "Every hole"):  # it has no guide and no holes
@@ -905,7 +905,7 @@ def test_the_middle_of_a_round_bar_is_drilled_on_the_lathe(tmp_path: Path) -> No
     assert set(package.files) == {"P-1.pdf", "P-1-drawing.pdf"}
     text = words(package.index)
     assert "round bar, 1 in or larger" in text
-    assert "a little longer than 0.375 in" in text
+    assert "Saw off a piece 0.438 in" in text
     assert "Center drill, then drill #21 (0.159 in) for A1, through" in text
     assert "Tap A1 10-32" in text
     assert "No guide covers" not in text
