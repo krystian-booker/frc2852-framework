@@ -28,7 +28,7 @@ from frccad.core.frames import Frame
 from frccad.core.part import Mirrored, Origin, Part
 from frccad.export.bom import hub_screws
 from frccad.export.step import shop_number
-from frccad.fab.order import PRESSED_IN, on_shaft, put_on
+from frccad.fab.order import PRESSED_IN, gripped, on_shaft, put_on
 from frccad.fab.shop import HoleRow
 from frccad.parts.bearings import Bearing
 from frccad.parts.bought import BoughtPart
@@ -119,9 +119,9 @@ def find_uses(ctx: Context) -> dict[tuple[str, str], PartUse]:
     study = _study(ctx)
     at_hole: dict[tuple[str, int], list[_Fastener]] = defaultdict(list)
     for f in study.fasteners:
-        for n in f.layers:
+        for n in gripped(f):
             base = _made(n.placed.part)
-            if n.hole is not None and base is not None and not f.falls_through(n):
+            if n.hole is not None and base is not None:
                 for i, h in enumerate(base.holes):
                     if h.hole == n.hole and _on(n.placed, base, i, f.placed.frame) and _starts(n, base, i, f):
                         at_hole[n.placed.path, i].append(f)
@@ -244,11 +244,11 @@ def _mates(f: _Fastener) -> list[_Mate]:
     """The parts that a fastener holds together, without its own hardware and the spacers on it."""
     tapped = {h.path for h in f.holders}
     out = []
-    for n in f.layers:
+    for n in gripped(f):
         p = n.placed
-        if isinstance(p.part, HARDWARE) or on_shaft(p) == f.path or not (n.walls or n.hole):
+        if isinstance(p.part, HARDWARE) or on_shaft(p) == f.path:
             continue
-        if f.falls_through(n):  # such as a bearing's hole, with the shaft in it that the screw is in
+        if f.falls_through(n):  # a hole for the screw to slide in guides no drill
             continue
         real = whole(p.part)
         rank: tuple[Any, ...] = (0, 0, shop_number(real), p.path)  # it comes with its holes

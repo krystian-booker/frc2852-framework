@@ -43,7 +43,9 @@ def test_a_sleeve_goes_into_its_tube_before_the_tube_is_closed(structure: Contex
         assert before(order, "middle_cross", f"plate_top_sleeve_{i}")
         assert before(order, f"plate_top_sleeve_{i}", "left_rail")
     [sleeve] = [m for m in order.moves if m.name == "plate_top_sleeve_1"]
-    assert "right_rail" in sleeve.shut_in_by or "middle_cross" in sleeve.shut_in_by
+    assert sleeve.shut_in_by == "plate_top_sleeve_2"
+    [last] = [m for m in order.moves if m.name == "plate_top_sleeve_3"]
+    assert last.shut_in_by == "left_rail"
     gussets = [m for m in order.moves if m.name.startswith("front_cross_")]
     assert all(before(order, "front_cross", m.name) and m.fasteners for m in gussets)
 
@@ -90,8 +92,9 @@ def test_the_sheets_show_numbers_hardware_order_and_reasons(structure: Context, 
     assert path == tmp_path / ASSEMBLY
     text = words(tmp_path / ASSEMBLY)
     assert "Put 3 x #10 spacer inside DMA-003, in line with the holes." in text
-    assert "DMA-001 will shut it in" in text
-    assert "3 x 10-32 x 3 in socket head screw through washer, DMA-004, DMA-003" in text
+    assert "Check that 3 x #10 spacer are in before step 3: DMA-001 will shut them in." in text
+    screws = "3 x 10-32 x 3 in socket head screw through washer, DMA-004, DMA-003, #10 spacer, DMA-003, 10-32"
+    assert screws in text
     assert "10-32 nylon insert locknut" in text
     assert "DMA-004 Mounting plate 1" in text  # the list of what to collect
 
@@ -101,8 +104,10 @@ def test_the_sheets_put_the_notes_with_the_thing_they_are_about(roller: Context,
     text = words(tmp_path / ASSEMBLY)
     about = text.index("About the MAXPlanetary 3:1")
     assert about < text.index("Fit the output shaft and its screw before stacking anything")
-    assert "130T GT2 3M belt, 60T GT2 3M pulley and drive outer plate will cover them." in text
-    assert "Slide onto 0.5 in hex shaft, in this order: 1/2 in hex bore flanged bearing" in text
+    assert "Tighten these before step 3: 130T GT2 3M belt, 60T GT2 3M pulley and drive outer plate" in text
+    assert (
+        "Slide onto 0.5 in hex shaft from the right, in this order: 1/2 in hex bore flanged bearing" in text
+    )
 
 
 def test_the_same_design_gives_the_same_sheets(structure: Context, tmp_path: Path) -> None:

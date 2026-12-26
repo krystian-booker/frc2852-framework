@@ -19,24 +19,34 @@ there to touch it. ``Order.touching`` says what touches what, so that a sheet ca
 
 from __future__ import annotations
 
-from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
+import math
+from collections.abc import Container, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from frccad.checks.context import Context
-from frccad.checks.fastening import BLOCKED_VOLUME, _Fastener, _head, _in_the_way, _Layer, _no_tool, _study
+from frccad.checks.fastening import (
+    BLOCKED_VOLUME,
+    LOOSE,
+    _Fastener,
+    _head,
+    _in_the_way,
+    _Layer,
+    _no_tool,
+    _study,
+)
 from frccad.core.assembly import Assembly, Placed
 from frccad.core.frames import Vec3
 from frccad.core.part import Origin
 from frccad.parts.battery import BatteryStrap
-from frccad.parts.belts import Belt
+from frccad.parts.belts import Belt, LoopPart
 from frccad.parts.chain import Chain
+from frccad.parts.collars import ToothedWheel
 from frccad.parts.electrical import Wire
 from frccad.parts.fasteners import HARDWARE, HeatSetInsert, RivetNut, TeeNut
 from frccad.parts.gussets import TubePlug
-from frccad.parts.pulleys import Pulley
 
 PRESSED_IN = (HeatSetInsert, RivetNut, TeeNut)  # these are in their part before anything is bolted to it
 OPENS = (Chain, BatteryStrap, Wire)  # at a master link, a buckle or a connector, so nothing holds them in
@@ -62,6 +72,11 @@ class Move:
     shut_in_by: str = ""  # the piece that goes on later and closes the last straight way in for this one
     first: tuple[Move, ...] = ()  # what goes into the piece before anything else: the endcaps of a tube
 
+    @property
+    def screws(self) -> tuple[_Fastener, ...]:
+        """Its fasteners, with those of what went into it first."""
+        return (*(f for m in self.first for f in m.fasteners), *self.fasteners)
+
 
 @dataclass(frozen=True, slots=True)
 class Order:
@@ -78,7 +93,7 @@ class Order:
 
     @property
     def fasteners(self) -> list[_Fastener]:
-        return [f for m in (*self.together, *self.moves) for part in (*m.first, m) for f in part.fasteners]
+        return [f for m in (*self.together, *self.moves) for f in m.screws]
 
 
 @dataclass(eq=False, slots=True)
@@ -92,7 +107,7 @@ class _Piece:
     thin: float = 0.0  # the least size of its thinnest part, so that a step never jumps over it
     ways: list[Any] = field(default_factory=list)
     away: Any = None  # from the face or along the shaft that it was put on
-    on: set[str] = field(default_factory=set)  # the pulleys of a belt
+    on: set[str] = field(default_factory=set)  # the pulleys of a belt, or the sprockets of a chain
     carries: set[str] = field(default_factory=set)  # what sits on it, when it is a shaft
     held_by: set[str] = field(default_factory=set)
     stops: set[str] = field(default_factory=set)  # what stopped it when it was last tried
@@ -179,8 +194,8 @@ def _take_apart(
                 del fasteners[f.path]
         _measure(study, pieces[tube])
     for piece in pieces.values():
-        if isinstance(piece.parts[0].part, Belt):
-            piece.on = _pulleys(study, piece.parts[0], pieces.values())
+        if isinstance(piece.parts[0].part, LoopPart):
+            piece.on = {owner.get(p.path, "") for p in wheels_of(study, piece.parts[0])} & pieces.keys()
     _find_touching(pieces)
     for p in study.parts:
         under, name = owner.get(on_shaft(p) or ""), owner.get(p.path)
@@ -247,9 +262,12 @@ def _come_off(
         return p.rank == base, carries, _falls_apart(p, left), p.group != group, -p.rank
 
     while len(left) > 1:
+        chained = {n for p in left.values() if isinstance(p.parts[0].part, Chain) for n in p.on}
         ready = [
-            p for p in left.values() if not any(waits[f] & left.keys() for f in p.held_by & fasteners.keys())
-        ]
+            p for p in left.values()
+            if p.name not in chained  # the chain goes round it, so the chain comes off first
+            and not any(waits[f] & left.keys() for f in p.held_by & fasteners.keys())
+        ]  # fmt: skip
         ready.sort(key=turn)
         for piece, slant in [(p, False) for p in ready] + [(p, True) for p in ready]:
             stops = piece.stops_slanting if slant else piece.stops
@@ -342,12 +360,16 @@ def gripped(f: _Fastener) -> list[_Layer]:
     """The parts that a fastener really goes through or into, from its head to its tip.
 
     What lies over the head or past the tip is not one of them. A part whose hole lets the head, the washers
-    and the nut through is not either: nothing presses on it.
+    and the nut through is not either, unless it lies between two others that press on it.
     """
-    return [
-        n for n in f.layers
-        if not f.falls_through(n) and any(min(b, f.tip) - max(a, 0.0) > 0.05 for a, b in n.walls)
-    ]  # fmt: skip
+    on = [n for n in f.layers if any(min(b, f.tip) - max(a, 0.0) > 0.05 for a, b in n.walls)]
+    ends = [w for n in on if not f.falls_through(n) for w in n.walls]
+
+    def pressed(n: _Layer) -> bool:
+        top, bottom = n.walls[0][0], n.walls[-1][1]
+        return any(abs(b - top) < LOOSE for _, b in ends) and any(abs(a - bottom) < LOOSE for a, _ in ends)
+
+    return [n for n in on if not f.falls_through(n) or pressed(n)]
 
 
 def between(f: _Fastener) -> list[Placed]:
@@ -437,19 +459,25 @@ def _find_touching(pieces: Mapping[str, _Piece]) -> None:
                 q.touches.add(p.name)
 
 
-def _pulleys(study: Any, belt: Placed, pieces: Iterable[_Piece]) -> set[str]:
-    low, high = study.scene.boxes([belt])[0].reshape(2, 3)
-    near = {p.path for p in study.near(low, high) if isinstance(p.part, Pulley)}
-    return {q.name for q in pieces if any(p.path in near for p in q.parts)}
+def wheels_of(study: Any, loop: Placed) -> list[Placed]:
+    """The pulleys of a belt or the sprockets of a chain, from where its loop bends."""
+    assert isinstance(loop.part, LoopPart)
+    out, here = [], loop.frame.inverse()
+    for w in loop.part.wheels:
+        middle = np.array(loop.frame.point((w.x, w.y, loop.part.band_width / 2)))
+        for p in study.near(middle - 1, middle + 1):
+            low, high = study.scene.boxes([p])[0].reshape(2, 3)
+            x, y, _ = here.point(tuple((low + high) / 2))
+            if isinstance(p.part, ToothedWheel) and math.hypot(x - w.x, y - w.y) < 1:
+                out.append(p)
+    return out
 
 
 def _way_off(piece: _Piece, left: Sequence[_Piece], slant: bool) -> tuple[Vec3 | None, set[str]]:
     """The straight way that a piece comes off, and what stops it. Nothing stops it when a way is free."""
-    if piece.box is None:
-        on = (
-            piece.on if isinstance(piece.parts[0].part, Belt) else set()
-        )  # it comes off with one of its pulleys
-        return None, set(on) if on <= {p.name for p in left} else set()
+    if piece.box is None:  # a belt comes off with one of its pulleys, and the others open
+        tight = isinstance(piece.parts[0].part, Belt) and piece.on <= {p.name for p in left}
+        return None, set(piece.on) if tight else set()
     others = [p for p in left if p.box is not None]
     if not others:
         return None, set()
@@ -523,4 +551,4 @@ def _in_the_path(
     return set()
 
 
-__all__ = ["Move", "Order", "between", "build_orders", "gripped", "on_shaft", "put_on"]
+__all__ = ["Move", "Order", "between", "build_orders", "gripped", "on_shaft", "put_on", "wheels_of"]
