@@ -100,6 +100,12 @@ class Roller(Assembly):
         self.shaft_start = 0.0  # where the shaft's start end is, in the roller's own coordinates
         self.outboard_at = 0.0  # where the room for the drive starts, likewise
         self.outboard = 0.0
+        self.start_outboard = 0.0  # the same outside the start plate, for belts to other rollers
+
+    @property
+    def start_outboard_at(self) -> float:
+        """Where the room outside the start plate begins. It runs from here towards the start of the shaft."""
+        return -(self.plate + HEAD_ROOM)
 
     @property
     def touch_diameter(self) -> float:
@@ -130,6 +136,7 @@ def roller(
     at: Sequence[float] | None = None,
     plate: float = inch(0.25),
     outboard: float = 0.0,
+    start_outboard: float = 0.0,
     play: float = 0.5,
     spacer_material: str = "PETG",
     name: str = "roller",
@@ -139,8 +146,9 @@ def roller(
     ``gap`` is the distance between the inside faces of the side plates and ``plate`` their thickness; for a
     1x2 tube used as a side, give the tube's full depth. ``at`` places the middle of each thing carried, from
     the start plate; without it they are spread from plate to plate with equal gaps. ``outboard`` is the
-    length of shaft wanted outside the end plate for a pulley or sprocket. ``play`` is how far the stack may
-    slide between the bearings: with none, the bearings bind when the plates are bolted up.
+    length of shaft wanted outside the end plate for a pulley or sprocket, and ``start_outboard`` the same
+    outside the start plate; see :func:`frccad.generators.conveyor.link_rollers`. ``play`` is how far the
+    stack may slide between the bearings: with none, the bearings bind when the plates are bolted up.
     """
     bearing, collar = half_hex_bearing(), Collar(component_id="rev.half-hex-shaft-collar", part_number=COLLAR)
     seat = flange_thickness()
@@ -150,7 +158,9 @@ def roller(
     unit = Roller(name, gap=gap, plate=plate)
     sizes = [_length(c) for c in carries]
     middles = _middles(gap, seat, sizes, at)
-    unit.shaft_start = -(outside + SHIM + collar.length + TAIL)
+    unit.start_outboard = start_outboard
+    near = plate + HEAD_ROOM + start_outboard + THIN if start_outboard else outside + SHIM
+    unit.shaft_start = -(near + collar.length + TAIL)
     unit.outboard_at = gap + (plate + HEAD_ROOM if outboard else outside + SHIM)
     unit.outboard = outboard
     end = unit.outboard_at + outboard + (THIN if outboard else 0.0) + collar.length + TAIL
@@ -176,8 +186,8 @@ def roller(
         here = middle + size / 2
     fill(f"spacer{len(sizes) + 1}", here, gap - seat - play)
 
-    fill("start_shim", -(outside + SHIM), -body)
-    put(collar, "start_collar", -(outside + SHIM + collar.length))
+    fill("start_shim", unit.start_outboard_at if start_outboard else -near, -body)
+    put(collar, "start_collar", -(near + collar.length))
     fill("end_shim", gap + body, unit.outboard_at)
     put(collar, "end_collar", end - TAIL - collar.length)
     return unit
