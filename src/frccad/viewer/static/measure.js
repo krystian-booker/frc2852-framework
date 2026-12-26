@@ -101,7 +101,7 @@ function faceUnder({ hit, face }, part) {
  * Of the holes along the line of sight whose middle is in the picture, it is the nearest to the eye. A narrower one
  * behind it wins when it is a step in the floor of that one, or when its whole edge is in sight. But holes in line are
  * one hole, as for a screw through two plates, unless the front one is a wide opening. The page is unsure when a
- * wide opening hides part of the edge of the narrower hole.
+ * wide opening hides part of the edge of a narrower hole that is not in line with it.
  */
 function holeUnder(view) {
   const { stage, hit, ray } = view;
