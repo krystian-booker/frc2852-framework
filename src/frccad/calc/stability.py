@@ -137,7 +137,8 @@ class Stance:
 
     ``contacts`` are (x, y) in the robot's frame, whose floor is z = 0. ``grip`` is peak traction as a
     fraction of weight; docs/research/07 quotes 1.1 to 1.3 for good tread on carpet. ``poses`` limits the
-    check to the named configurations in which the robot drives; leave it empty to check them all.
+    check to the named configurations in which the robot drives; leave it empty to check them all, and the
+    worst place that the joints can reach.
     """
 
     contacts: tuple[tuple[float, float], ...]

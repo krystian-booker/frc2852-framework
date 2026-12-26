@@ -27,7 +27,7 @@ Rope stretch, bearing friction beyond ``efficiency`` and battery sag are ignored
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -60,6 +60,7 @@ class Phase:
     carriage_per_rope: float  # carriage speed divided by rope speed
     rope_force_n: float  # to hold still; negative means the springs lift it on their own
     rope_mass_kg: float  # inertia as felt by the rope
+    slack_braking_m_s2: float  # how hard the rope may slow down before a stage floats up off its own rope
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +68,8 @@ class Elevator:
     """``drum_diameter`` is where the rope, belt or chain pulls: barrel plus rope, or a pitch diameter.
 
     ``pulls_down`` is True for a closed belt or chain loop, or when a second rope pulls the carriage down. A
-    single lifting rope cannot push, so only gravity slows the carriage on the way up.
+    single lifting rope cannot push, so only gravity slows the carriage on the way up. In a cascade each stage
+    hangs on its own rope, and none of these ropes may go slack.
     """
 
     stages: tuple[Stage, ...]
@@ -106,12 +108,16 @@ class Elevator:
             steps = list(enumerate(self.stages, start=1))
             force = sum(k * s.mass_kg * g - s.spring_n for k, s in steps)
             mass = sum(k * k * s.mass_kg for k, s in steps)
-            return (Phase("all stages", self.travel, float(len(steps)), force, mass),)
+            # Stage k slows at k times the rope's rate, which takes load off its rope and those below it.
+            relief = [sum((k - i) * k * s.mass_kg for k, s in steps[i:]) for i in range(len(steps))]
+            braking = min(n / r for n, r in zip(self.cascade_rope_loads_n(), relief, strict=True))
+            return (Phase("all stages", self.travel, float(len(steps)), force, mass, braking),)
         out = []
         for i, stage in enumerate(self.stages):
             lifted = sum(s.mass_kg for s in self.stages[i:])
             name = "carriage" if i == len(self.stages) - 1 else f"stage {i + 1} and all above it"
-            out.append(Phase(name, stage.travel, 1.0, lifted * g - stage.spring_n, lifted))
+            force = lifted * g - stage.spring_n
+            out.append(Phase(name, stage.travel, 1.0, force, lifted, force / lifted))
         return tuple(sorted(out, key=lambda p: p.rope_force_n))
 
     def cascade_rope_loads_n(self) -> tuple[float, ...]:
@@ -134,33 +140,50 @@ class Lift:
     """How a drive copes with an elevator, at the heaviest phase of the travel."""
 
     hold_amps_each: float
-    drum_torque_nm: float  # to hold still. A brake on the motor shaft needs this divided by the ratio
+    drum_torque_nm: float  # to hold still, negative to hold down. A brake on the motor needs this / ratio
     stall_rope_force_n: float  # at the current limit
     force_margin: float  # stall force over holding force
     accel_m_s2: float  # of the carriage, from rest, at the current limit
     top_speed_m_s: float  # of the carriage, steady, going up
+    notes: tuple[str, ...] = ()  # what was left out, and what rises by itself. Read them first
 
 
 def lift(elevator: Elevator, drive: Drive) -> Lift:
     """Holding current, spare force and top speed. The drum turns with the drive's output."""
     r = elevator.drum_diameter / 2000
     phases = elevator.phases()
-    worst = max(phases, key=lambda p: p.rope_force_n)
+    worst = max(phases, key=lambda p: abs(p.rope_force_n))
     stall = drive.torque_nm() / r
-    hold = max(worst.rope_force_n, 0.0) * r
-    rotors = drive.rotor_at_output()[0] / r**2  # as a mass on the rope
+    rotor, notes = drive.rotor_at_output()
+    rotors = rotor / r**2  # as a mass on the rope
     return Lift(
-        hold_amps_each=drive.amps_each(hold),
-        drum_torque_nm=hold,
+        hold_amps_each=drive.amps_each(worst.rope_force_n * r),
+        drum_torque_nm=worst.rope_force_n * r,
         stall_rope_force_n=stall,
-        force_margin=stall / worst.rope_force_n if worst.rope_force_n > 0 else math.inf,
+        force_margin=stall / abs(worst.rope_force_n) if worst.rope_force_n else math.inf,
         accel_m_s2=min(
             (stall - p.rope_force_n) / (p.rope_mass_kg + rotors) * p.carriage_per_rope for p in phases
         ),
         top_speed_m_s=min(
             rpm_to_rad_s(drive.top_rpm(p.rope_force_n * r)) * r * p.carriage_per_rope for p in phases
         ),
+        notes=(*notes, *_rising(elevator)),
     )
+
+
+def _rising(elevator: Elevator) -> Iterator[str]:
+    """A warning for everything that the springs push up when the motors are off."""
+    down = [(p.moves, p.rope_force_n) for p in elevator.phases()]
+    if elevator.rigging == "cascade" and not elevator.pulls_down:
+        names = [f"stage {i}" for i in range(2, len(elevator.stages))] + ["carriage"]
+        down += zip(names, elevator.cascade_rope_loads_n()[1:], strict=False)
+    held = "the drive must hold it down" if elevator.pulls_down else "a lifting rope cannot hold it down"
+    for name, force in down:
+        if force < 0:
+            yield (
+                f"the springs beat the weight by {-force:.0f} N ({name}), so it rises when the motors are "
+                f"off, and {held}. Use weaker springs, or lock it"
+            )
 
 
 def travel_time(elevator: Elevator, drive: Drive, *, top_speed_m_s: float = math.inf) -> Motion:
@@ -188,7 +211,7 @@ def travel_time(elevator: Elevator, drive: Drive, *, top_speed_m_s: float = math
         p = at(s)
         if elevator.pulls_down:
             return (p.rope_force_n + drive.torque_nm() / r) / (p.rope_mass_kg + rotors)
-        return p.rope_force_n / p.rope_mass_kg  # the rope is slack, so the motors play no part
+        return p.slack_braking_m_s2  # the rope is slack, so the motors play no part
 
     seconds, peak = fastest(total, speed_up, slow_down, top_speed_m_s / phases[0].carriage_per_rope)
     return Motion(seconds, rad_s_to_rpm(peak / r), notes)
@@ -216,12 +239,22 @@ def fastest(
     ``speed_up(position, speed)`` and ``slow_down(position)`` give the acceleration available. The speed is
     found going forwards at full power, then cut back so that it can stop in time.
     """
+    if not distance >= 0:
+        raise ValueError(f"the distance must be zero or more, not {distance:g}")
+    if distance == 0:
+        return 0.0, 0.0
     s = np.linspace(0.0, distance, steps + 1)
     ds = distance / steps
     v2 = np.zeros(steps + 1)
     for i in range(steps):
-        a = speed_up(float(s[i]), math.sqrt(v2[i]))
-        v2[i + 1] = min(max(v2[i] + 2 * a * ds, 0.0), top_speed**2)
+        now = math.sqrt(v2[i])
+        a = speed_up(float(s[i]), now)
+        then = math.sqrt(max(v2[i] + 2 * a * ds, 0.0))
+        if a * speed_up(float(s[i]), then) < 0:  # the step jumps over the steady speed, so end it there
+            for _ in range(30):
+                middle = (now + then) / 2
+                now, then = (middle, then) if a * speed_up(float(s[i]), middle) > 0 else (now, middle)
+        v2[i + 1] = min(then, top_speed) ** 2
         if v2[i + 1] <= 0:
             raise ValueError(
                 f"the drive stalls {s[i] / distance:.0%} of the way; add ratio, motors, current or springs"
@@ -230,7 +263,10 @@ def fastest(
     for i in range(steps, 0, -1):
         b = slow_down(float(s[i]))
         if b <= 0:
-            raise ValueError("nothing can slow this down before the end; add a rope or loop that pulls back")
+            raise ValueError(
+                "nothing can slow this down before the end; add ratio, motors or current, or a rope or loop "
+                "that pulls back"
+            )
         v2[i - 1] = min(v2[i - 1], v2[i] + 2 * b * ds)
     v = np.sqrt(v2)
     return float((2 * ds / (v[:-1] + v[1:])).sum()), float(v.max())

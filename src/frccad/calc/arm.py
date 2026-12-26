@@ -15,7 +15,9 @@ Angles are in degrees: 0 is level and pointing forward (+X), and positive is up.
 arm's own X (out along the arm) and Z (up) at angle 0, measured from the pivot in mm.
 
 The arm is rigid here. Backlash and flexible chain make a real arm much less stiff than its plates suggest,
-and hitting a hard stop can load the shaft more than any holding torque: see :func:`stop_force_n`.
+and hitting a hard stop can load the shaft more than any holding torque. To see how much, give the ``Drive``
+its ``rotor_inertia_kg_m2`` and pass :meth:`Arm.energy_j` to :func:`stop_force_n`. Count on full
+speed, in case the code fails: ``6 * drive.top_rpm()`` degrees a second.
 """
 
 from __future__ import annotations
@@ -26,10 +28,12 @@ from typing import Protocol
 
 import numpy as np
 
+from frccad.calc.beams import Number, known
 from frccad.calc.elevator import fastest
 from frccad.calc.flywheel import Drive
 from frccad.calc.motors import Motion
 from frccad.units import STANDARD_GRAVITY, rad_s_to_rpm
+from frccad.values import Sourced
 
 
 class Spring(Protocol):
@@ -53,13 +57,24 @@ class Assist:
     """A spring from ``anchor``, fixed on the robot, to ``hook``, which moves with the arm.
 
     ``anchor`` does not turn: it is given in the robot's X and Z from the pivot. ``wrapped`` is the length of
-    spring or cord beyond the straight line between the two points.
+    spring or cord beyond the straight line between the two points. An angle that takes the spring past a
+    known limit is an error. Its ``problems()`` also says which limits are not known: give it the lengths from
+    :meth:`Arm.spring_lengths`.
     """
 
     spring: Spring
     anchor: tuple[float, float]
     hook: tuple[float, float]
     wrapped: float = 0.0
+
+    def line(self, angle: float) -> tuple[float, float]:
+        """(length of the spring, lever arm in mm) with the arm at ``angle``. A positive lever lifts."""
+        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+        x, z = self.hook[0] * c - self.hook[1] * s, self.hook[0] * s + self.hook[1] * c
+        dx, dz = self.anchor[0] - x, self.anchor[1] - z
+        straight = math.hypot(dx, dz)
+        lever = (x * dz - z * dx) / straight if straight > 1e-6 else 0.0  # hook on anchor: no direction
+        return straight + self.wrapped, lever
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,17 +89,14 @@ class Arm:
 
     def assist_torque_nm(self, angle: float) -> float:
         """Torque from the springs. Positive lifts the arm."""
-        c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
-        total = 0.0
-        for a in self.assists:
-            x, z = a.hook[0] * c - a.hook[1] * s, a.hook[0] * s + a.hook[1] * c
-            dx, dz = a.anchor[0] - x, a.anchor[1] - z
-            length = math.hypot(dx, dz)
-            if length < 1e-6:
-                continue  # hook on anchor: the pull has no direction
-            force = a.spring.force_at(length + a.wrapped)
-            total += force * (x * dz - z * dx) / length
-        return total / 1000
+        lines = [(a.spring, *a.line(angle)) for a in self.assists]
+        return sum(spring.force_at(length) * lever for spring, length, lever in lines) / 1000
+
+    def spring_lengths(self, lower: float, upper: float) -> tuple[tuple[float, float], ...]:
+        """(shortest, longest) length of each spring between two angles."""
+        angles = np.linspace(lower, upper, 721)
+        lengths = [[a.line(float(angle))[0] for angle in angles] for a in self.assists]
+        return tuple((min(row), max(row)) for row in lengths)
 
     def torque_nm(self, angle: float) -> float:
         """What the drive must supply to hold still. Negative means that the arm wants to rise."""
@@ -122,16 +134,24 @@ class Arm:
         seconds, peak = fastest(travel, speed_up, slow_down, math.radians(top_speed_deg_s))
         return Motion(seconds, rad_s_to_rpm(peak), notes)
 
-    def energy_j(self, speed_deg_s: float) -> float:
-        """Energy of motion while swinging. A hard stop has to absorb it."""
-        return self.inertia_kg_m2() * math.radians(speed_deg_s) ** 2 / 2
+    def energy_j(self, drive: Drive, speed_deg_s: float) -> Sourced:
+        """Energy of motion while swinging, of the arm and the motors' rotors. A hard stop has to absorb it.
+
+        At a high ratio the rotors can hold more than the arm, so this is unknown when their inertia is.
+        """
+        rotors, notes = drive.rotor_at_output()
+        if notes:
+            return Sourced.unknown(notes[0])
+        energy = (self.inertia_kg_m2() + rotors) * math.radians(speed_deg_s) ** 2 / 2
+        return Sourced.calculated(energy, "J w^2 / 2 of the arm and the rotors")
 
 
-def stop_force_n(energy_j: float, *, stop_distance: float) -> float:
+def stop_force_n(energy_j: Number, *, stop_distance: float) -> float:
     """Peak force on a springy stop that gives by ``stop_distance`` mm: twice the average, 2 E / d.
 
     A motor that pushes on into the stop adds more. A stop that hardly gives makes a very large force.
     """
     if stop_distance <= 0:
         raise ValueError("a stop that does not give at all sees an endless force; add rubber or a spring")
-    return 2 * energy_j / (stop_distance / 1000)
+    energy = known(energy_j, "the energy to stop (give the Drive its rotor_inertia_kg_m2)")
+    return 2 * energy / (stop_distance / 1000)

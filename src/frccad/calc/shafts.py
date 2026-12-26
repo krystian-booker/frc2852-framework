@@ -18,7 +18,8 @@ A 1/2 in hex shaft with a chain pulling it sideways at one end and a roller load
 To have validation do this for a real assembly, *declare* what loads the shaft. See :class:`ShaftDuty`.
 
 The method is static: von Mises stress from bending at the corners plus twist at mid-flat, which is slightly
-pessimistic for hex. It ignores shock, fatigue, keyways and the stress peak at grooves and shoulders, and it
+pessimistic for hex. A hole drilled across the shaft takes its strip out of the section, turned to where that
+hurts most. It ignores shock, fatigue, keyways and the stress peak at grooves, shoulders and holes, and it
 treats bearings as knife edges. Hitting a hard stop can load a shaft far beyond any steady torque.
 """
 
@@ -33,18 +34,22 @@ from typing import Any
 import numpy as np
 
 from frccad.calc.beams import (
+    Outline,
     PointLoad,
     Section,
     Strength,
     derived,
     hex_bar,
+    net_section,
     round_bar,
     safety_factor,
     solve_line,
 )
 from frccad.core.assembly import Assembly
+from frccad.core.features import DrilledHole, MadePart
 from frccad.core.frames import Vec3
 from frccad.core.part import Part
+from frccad.parts.fasteners import thread
 from frccad.parts.stock import HexShaft
 from frccad.values import MissingDataError, Sourced
 
@@ -113,21 +118,78 @@ def pull(
     return force * toward[0] / size, force * toward[1] / size
 
 
+@dataclass(frozen=True, slots=True)
+class _Piece:
+    """A length of shaft before holes are drilled. Without ``flats`` it is round, ``corner`` across."""
+
+    start: float
+    end: float
+    flats: float | None
+    corner: float | None
+    bore: float
+
+    def section(self, drills: list[Outline]) -> Section:
+        """The cross-section, less the strips that ``drills`` clear."""
+        if self.flats is None:
+            assert self.corner is not None
+            gross = round_bar(self.corner, bore=self.bore)
+        else:
+            gross = hex_bar(self.flats, corner_diameter=self.corner, bore=self.bore)
+        if not drills:
+            return gross
+        t = np.radians(np.arange(360))
+        ring = np.column_stack((np.cos(t), np.sin(t)))
+        outside = gross.c_height * ring
+        if self.flats is not None:  # one flat faces +X
+            to_flat = self.flats / 2 / np.cos((t + math.pi / 6) % (math.pi / 3) - math.pi / 6)
+            outside = np.minimum(gross.c_height, to_flat)[:, None] * ring
+        return net_section(gross, [outside, *([self.bore / 2 * ring[::-1]] if self.bore else [])], drills)
+
+
 def spans_of(part: Part) -> tuple[Span, ...]:
-    """The cross-sections along a shaft part, including turned ends, grooves and tapped holes."""
-    if isinstance(part, HexShaft):
-        return tuple(_hex_spans(part))
+    """The cross-sections along a shaft part, including turned ends, grooves, tapped ends and drilled holes.
+
+    A drilled hole takes its whole diameter out of the section for as long as it is wide.
+    """
     from frccad.parts.rollers import RollerTube
 
-    if isinstance(part, RollerTube):
-        section = round_bar(part.outside_diameter, bore=part.inside_diameter)
-        return (Span(0.0, part.length, section),)
-    raise MissingDataError(
-        "the cross-section of this shaft (give the duty a section, such as round_bar(12.7))", part.description
-    )
+    if isinstance(part, HexShaft):
+        pieces = list(_hex_pieces(part))
+    elif isinstance(part, RollerTube):
+        pieces = [_Piece(0.0, part.length, None, part.outside_diameter, part.inside_diameter)]
+    else:
+        raise MissingDataError(
+            "the cross-section of this shaft (give the duty a section, such as round_bar(12.7))",
+            part.description,
+        )
+    drills = []
+    for h in part.holes:
+        # A thread is cut out to its major diameter, which is wider than the tap drill.
+        size = thread(h.hole.thread).major if h.hole.thread else h.hole.diameter
+        drills.append((h.x - size / 2, h.x + size / 2, _strip(part, h, size)))
+    out = []
+    for piece in pieces:
+        edges = {e for d in drills for e in d[:2] if piece.start < e < piece.end}
+        for start, end in pairwise(sorted({piece.start, piece.end, *edges})):
+            middle = (start + end) / 2
+            out.append(Span(start, end, piece.section([s for a, b, s in drills if a < middle < b])))
+    return tuple(out)
 
 
-def _hex_spans(shaft: HexShaft) -> Iterator[Span]:
+def _strip(part: MadePart, hole: DrilledHole, size: float) -> Outline:
+    """What a hole clears of the cross-section, looking along the shaft: a strip from the face inwards."""
+    face = part.faces()[hole.face]
+    out, across, at = (np.array(v[:2]) for v in (face.z_axis, face.y_axis, face.origin))
+    radius = float(at @ out)
+    # The same depths as the parts' build(): "wall" goes right through solid shaft, and half through a tube.
+    half = hole.through == "wall" and not isinstance(part, HexShaft)
+    depth = hole.hole.depth if hole.hole.depth is not None else radius * (1 if half else 2) + 1
+    r = size / 2
+    corners = ((-depth, r), (-depth, -r), (1, -r), (1, r))
+    return np.array([at + u * out + (hole.y + v) * across for u, v in corners])
+
+
+def _hex_pieces(shaft: HexShaft) -> Iterator[_Piece]:
     a = shaft.start_turn.length if shaft.start_turn else 0.0
     b = shaft.length - (shaft.end_turn.length if shaft.end_turn else 0.0)
     bored_to = shaft.start_tap.depth if shaft.start_tap else 0.0
@@ -149,12 +211,10 @@ def _hex_spans(shaft: HexShaft) -> Iterator[Span]:
         )
         # A cut that is shallower than the flats only trims the corners.
         if round_to and min(round_to) <= shaft.across_flats:
-            section = round_bar(min(round_to), bore=bore)
+            yield _Piece(start, end, None, min(round_to), bore)
         else:
             corners = [*round_to, *([shaft.corner_diameter] if shaft.corner_diameter else [])]
-            corner = min(corners, default=None)
-            section = hex_bar(shaft.across_flats, corner_diameter=corner, bore=bore)
-        yield Span(start, end, section)
+            yield _Piece(start, end, shaft.across_flats, min(corners, default=None), bore)
 
 
 def analyse_shaft(
@@ -253,7 +313,7 @@ class ShaftDuty:
     """The worst steady load on one shaft, declared by the design so that validation can check it::
 
         declare(roller, ShaftDuty(
-            shaft="shaft", speed_rpm=1800,
+            shaft="shaft", speed_rpm=1800, max_deflection_mm=0.5,
             loads=(PartLoad("pulley", force=(0, 0, 210), torque_nm=4.0),
                    PartLoad("roller", force=(-60, 0, 0), torque_nm=-4.0)),
         ))
@@ -263,8 +323,10 @@ class ShaftDuty:
     ``supports`` when something else carries the shaft, such as the two plates that hold a dead axle.
 
     ``safety_factor`` is the least allowed yield / stress. 1.5 is rule SHF-02 in docs/research/07; use 3 where
-    a failure drops a mechanism. ``bearing_ratings_from`` names a catalog bearing of the same size whose
-    ratings stand in when the real one publishes none. ``section`` is needed only for unusual shafts.
+    a failure drops a mechanism. ``max_deflection_mm`` is how far the shaft may bend before something rubs or
+    loses its grip; there is no general rule for it, so without one the bending is reported as unresolved.
+    ``bearing_ratings_from`` names a catalog bearing of the same size whose ratings stand in when the real one
+    publishes none. ``section`` is needed only for unusual shafts: give the weakest one, less any holes.
     """
 
     shaft: str

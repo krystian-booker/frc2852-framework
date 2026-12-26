@@ -17,13 +17,13 @@ Declare the loads on the assembly that owns the shaft, once, where the mechanism
     declare(robot, Stance.rectangle(length=520, width=520, grip=1.1))
 
 Then ``validate(robot, only=["performance"])``. The declarations are found inside subassemblies too. Shafts
-without declared loads are named in the report, so nobody mistakes silence for a pass.
+and roller tubes without declared loads are named in the report, so nobody mistakes silence for a pass.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -45,13 +45,14 @@ from frccad.calc.stability import Stance, centre_of_mass, tipping
 from frccad.catalog.registry import catalog
 from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
-from frccad.checks.geometry import End, listed, parts_at
+from frccad.checks.geometry import End, listed
 from frccad.checks.structure import joins_of
-from frccad.core.assembly import Assembly
-from frccad.core.frames import Frame
+from frccad.core.assembly import Assembly, Joint, Placed
+from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Bore, Shaft
-from frccad.core.part import Part
+from frccad.core.part import Mirrored, Part
 from frccad.parts.bearings import Bearing
+from frccad.parts.rollers import RollerTube
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.parts.wheels import Wheel
 from frccad.values import MissingDataError, Sourced
@@ -193,15 +194,20 @@ class Mounted:
         return sorted(found, key=lambda f: f[0])
 
 
-def _owner(ctx: Context, prefix: str) -> Frame:
-    """Where the assembly at a path prefix sits, with every joint at home."""
-    pose, frame, here, done = ctx.poses["home"], Frame.identity(), ctx.assembly, ""
-    for name in prefix.split("/")[:-1]:
+def _frame_at(ctx: Context, path: str, pose: Mapping[str, float]) -> Frame:
+    """Where the node at a path sits in the whole assembly. An empty path is the assembly itself."""
+    frame, here, done = Frame.identity(), ctx.assembly, ""
+    for name in path.split("/") if path else ():
         node = here.nodes[name]
         frame = frame @ here.locate(node, pose, done)
-        assert isinstance(node.item, Assembly)
-        here, done = node.item, f"{done}{name}/"
+        if isinstance(node.item, Assembly):
+            here, done = node.item, f"{done}{name}/"
     return frame
+
+
+def _owner(ctx: Context, prefix: str) -> Frame:
+    """Where the assembly at a path prefix sits, with every joint at home."""
+    return _frame_at(ctx, prefix.rstrip("/"), ctx.poses["home"])
 
 
 def _category(part: Part) -> str:
@@ -228,15 +234,19 @@ def _solve(shaft: Mounted, duty: ShaftDuty) -> Solved:
     pairs = [shaft.load(p) for p in duty.loads]
     loads = [p for p, _ in pairs]
     shaft.on_it(supports, loads)
-    spans = spans_of(shaft.part) if duty.section is None else (Span(0.0, shaft.length, duty.section),)
     material = duty.material or getattr(shaft.part, "material", None)
     if not material:
         raise MissingDataError("the material (give the duty material=)", shaft.path)
     try:
+        spans = spans_of(shaft.part) if duty.section is None else (Span(0.0, shaft.length, duty.section),)
         result = analyse_shaft(spans, material=material, bearings=[s.at for s in supports], loads=loads)
     except ValueError as wrong:
         raise SetupError(f"{shaft.path}: {wrong}") from wrong
     return Solved(material, supports, result, sum(t for _, t in pairs))
+
+
+def _loaded(duty: ShaftDuty) -> bool:
+    return any(any(p.force) or p.torque_nm for p in duty.loads)
 
 
 def _duties(ctx: Context) -> Iterator[tuple[str, ShaftDuty]]:
@@ -260,7 +270,8 @@ def _about(text: Sourced) -> str:
         "the output socket of a gearbox holds a shaft as one bearing would",
     ],
     limits=[
-        "fatigue, shock, hard stops, keyways, set screw dents and stress peaks at grooves are not included",
+        "fatigue, shock, hard stops, keyways and set screw dents are not included",
+        "stress peaks at the edges of grooves and drilled holes are not included; the lost material is",
         "a shaft with no declared loads is named, not judged",
         "does not judge how far a shaft may lean in a bearing; the angle is in the finding's data",
     ],
@@ -278,14 +289,26 @@ def shaft_strength(ctx: Context) -> Iterator[Finding]:
         except MissingDataError as gap:
             yield unresolved(f"the strength of {prefix}{duty.shaft} is unknown: {gap}", prefix + duty.shaft)
             continue
-        yield from _judge(shaft, duty, solved)
-    silent = [p.path for p in ctx.parts if isinstance(p.part, HexShaft) and p.path not in judged]
+        if _loaded(duty):
+            yield from _judge(shaft, duty, solved)
+        else:
+            yield unresolved(
+                f"{shaft.path} has a ShaftDuty without any load, so its strength is unchecked",
+                shaft.path,
+                fix="add a PartLoad for each part that pushes or turns it",
+            )
+    silent = [p.path for p in ctx.parts if _is_shaft(p.part) and p.path not in judged]
     if silent:
         yield info(
-            f"{len(silent)} shafts have no declared loads, so their strength is unchecked: {listed(silent)}",
+            f"{len(silent)} shafts or tubes have no declared loads, so their strength is unchecked: "
+            f"{listed(silent)}",
             *silent,
             fix="declare a ShaftDuty for each one that carries load",
         )
+
+
+def _is_shaft(part: Part) -> bool:
+    return isinstance(part.base if isinstance(part, Mirrored) else part, (HexShaft, RollerTube))
 
 
 def _judge(shaft: Mounted, duty: ShaftDuty, solved: Solved) -> Iterator[Finding]:
@@ -301,6 +324,11 @@ def _judge(shaft: Mounted, duty: ShaftDuty, solved: Solved) -> Iterator[Finding]
     }
     where = shaft.frame.point((0.0, 0.0, r.stress_at))
     stress = f"{r.stress_mpa.require('stress'):.0f} MPa at {r.stress_at:.0f} mm from its start"
+    drilled = duty.section is None and any(
+        abs(h.x - r.stress_at) <= h.hole.diameter / 2 + 0.5 for h in getattr(shaft.part, "holes", ())
+    )
+    if drilled:
+        stress += ", where a hole is drilled across it,"
     alloy = f"in {solved.material}{_about(r.safety_factor)}"
     factor = r.safety_factor.value
     if factor is None:
@@ -316,19 +344,22 @@ def _judge(shaft: Mounted, duty: ShaftDuty, solved: Solved) -> Iterator[Finding]
         yield error(
             f"{shaft.path} {result}: {stress} is a safety factor of {factor:.2f} {alloy}",
             shaft.path,
-            fix="move the bearings closer to the load, use a stronger shaft, or lower the current limit",
+            fix=("move the hole away from the load, or make it smaller; or " if drilled else "")
+            + "move the bearings closer to the load, use a stronger shaft, or lower the current limit",
             measured=factor,
             limit=duty.safety_factor,
             at=where,
             data=data,
         )
     else:
+        bend = r.deflection_mm.value
         yield info(
-            f"{shaft.path} sees {stress}, a safety factor of {factor:.1f} {alloy}",
+            f"{shaft.path} sees {stress}, a safety factor of {factor:.1f} {alloy}"
+            + ("" if bend is None else f", and bends {bend:.2f} mm at {r.deflection_at:.0f} mm"),
             shaft.path,
             data=data,
         )
-    yield from _judge_bend(shaft, duty, r)
+    yield from _judge_bend(shaft, duty, r, data)
     if abs(solved.thrust_n) > THRUST:
         yield unresolved(
             f"the loads push {abs(solved.thrust_n):.0f} N along {shaft.path}, and nothing here checks that",
@@ -337,21 +368,33 @@ def _judge(shaft: Mounted, duty: ShaftDuty, solved: Solved) -> Iterator[Finding]
         )
 
 
-def _judge_bend(shaft: Mounted, duty: ShaftDuty, r: ShaftResult) -> Iterator[Finding]:
-    bend = r.deflection_mm.value
-    if duty.max_deflection_mm is None:
-        return
+def _judge_bend(shaft: Mounted, duty: ShaftDuty, r: ShaftResult, data: dict[str, Any]) -> Iterator[Finding]:
+    bend, most = r.deflection_mm.value, duty.max_deflection_mm
     if bend is None:
         yield unresolved(f"how far {shaft.path} bends is unknown: {r.deflection_mm.note}", shaft.path)
-    elif bend > duty.max_deflection_mm:
+        return
+    says = f"{shaft.path} bends {bend:.2f} mm at {r.deflection_at:.0f} mm from its start"
+    where = shaft.frame.point((0.0, 0.0, r.deflection_at))
+    if most is None:
+        yield unresolved(
+            f"{says}, and its ShaftDuty does not say how much is too much",
+            shaft.path,
+            fix="give max_deflection_mm: how far it may move before wheels lose their grip or a gap closes",
+            measured=bend,
+            unit="mm",
+            at=where,
+            data=data,
+        )
+    elif bend > most:
         yield error(
-            f"{shaft.path} bends {bend:.2f} mm at {r.deflection_at:.0f} mm from its start",
+            says,
             shaft.path,
             fix="shorten the span between bearings, add support near the load, or use a bigger shaft",
             measured=bend,
-            limit=duty.max_deflection_mm,
+            limit=most,
             unit="mm",
-            at=shaft.frame.point((0.0, 0.0, r.deflection_at)),
+            at=where,
+            data=data,
         )
 
 
@@ -443,7 +486,7 @@ def _rating(seat: Seat, stand_in: str | None) -> Rating:
     assumes=["ball bearings, clean and in line, under a steady radial load (ISO 281)"],
     limits=[
         "shock, side thrust, dirt and a bearing pressed crooked shorten life and are not included",
-        "life is judged only when the duty gives life_hours",
+        "life is judged only when the duty gives life_hours, and load only when it gives loads",
         "looks only at separate bearings, not at those inside a gearbox or the supports= of a dead axle",
     ],
 )
@@ -498,8 +541,8 @@ def _judge_bearing(seat: Seat, newtons: float, duty: ShaftDuty, rating: Rating) 
             limit=top,
             unit="rpm",
         )
-    if duty.life_hours is None:
-        return
+    if duty.life_hours is None or not _loaded(duty):
+        return  # performance.shaft-strength reports a duty without loads
     life = life_hours(radial_n=newtons, dynamic_rating_n=rating.dynamic_n, speed_rpm=duty.speed_rpm)
     if life.value is None:
         yield unresolved(
@@ -604,6 +647,8 @@ def _judge_wheels(paths: list[str], wheel: Wheel, rpm: float, duty: SpinDuty | N
     limits=[
         "runs only when a Stance is declared; robot.tipping judges every pose with a standard grip instead",
         "bounce, slopes, contact with other robots and a mechanism in motion are not included",
+        "unless the Stance lists poses, the joints are moved through their travel to find the worst place, "
+        "one joint at a time and in steps of 15 degrees; that can miss a place that is slightly worse",
     ],
 )
 def robot_tipping(ctx: Context) -> Iterator[Finding]:
@@ -614,49 +659,123 @@ def robot_tipping(ctx: Context) -> Iterator[Finding]:
                 f"the Stance names poses that do not exist: {', '.join(wrong)}",
                 fix=f"use names given to configure(): {', '.join(ctx.poses)}",
             )
-        home = _owner(ctx, prefix).inverse()
-        for name in ctx.examine([p for p in stance.poses or ctx.poses if p in ctx.poses]):
-            yield from _judge_stance(ctx, stance, name, home)
+        names = list(ctx.examine([p for p in stance.poses or ctx.poses if p in ctx.poses]))
+        whole = centre_of_mass(ctx.parts)
+        if whole.missing or whole.centre is None:
+            yield unresolved(
+                f"tipping is unknown: {len(whole.missing)} parts have no mass, such as "
+                f"{listed(list(whole.missing))}",
+                *whole.missing,
+                fix="weigh them, or find their mass, and add it to the catalog",
+            )
+            continue
+        balance = Balance(ctx, stance, _owner(ctx, prefix).inverse())
+        for name in names:
+            yield from _judge_stance(balance, name, ctx.poses[name])
+        if not stance.poses:
+            yield from _judge_travel(ctx, balance)
 
 
-def _judge_stance(ctx: Context, stance: Stance, pose: str, home: Frame) -> Iterator[Finding]:
-    whole = centre_of_mass(parts_at(ctx.assembly, ctx.poses[pose]))
-    values = ctx.poses[pose]
-    if whole.missing or whole.centre is None:
+class Balance:
+    """The centre of mass at any pose. Parts that move as one body are weighed once, so a pose is quick."""
+
+    def __init__(self, ctx: Context, stance: Stance, floor: Frame) -> None:
+        self.ctx, self.stance, self.floor = ctx, stance, floor
+        bodies: dict[tuple[str, ...], list[Placed]] = {}
+        for p in ctx.parts:
+            bodies.setdefault(p.moves_with, []).append(p)
+        self.bodies: list[tuple[str, float, Vec3]] = []  # one part's path, kg, centre in that part's frame
+        for parts in bodies.values():
+            c = centre_of_mass(parts)
+            if c.centre is not None:
+                self.bodies.append((parts[0].path, c.known_kg, parts[0].frame.inverse().point(c.centre)))
+
+    def centre(self, pose: Mapping[str, float]) -> Vec3:
+        """In the coordinates of the whole assembly."""
+        points = [_frame_at(self.ctx, path, pose).point(c) for path, _, c in self.bodies]
+        x, y, z = np.average(points, axis=0, weights=[kg for _, kg, _ in self.bodies])
+        return float(x), float(y), float(z)
+
+    def limit_g(self, pose: Mapping[str, float]) -> float:
+        centre = self.floor.point(self.centre(pose))
+        return tipping(centre, contacts=self.stance.contacts).limit_g if centre[2] > 0 else math.inf
+
+    def worst(self, joints: Mapping[str, Joint]) -> dict[str, float]:
+        """The pose that tips most easily. Starts at the worst named one and moves joint by joint."""
+        poses, pose_of = self.ctx.poses.values(), self.ctx.assembly.pose
+        now = min(poses, key=self.limit_g)
+        lowest, before = self.limit_g(now), math.inf
+        while lowest < before:
+            before = lowest
+            for name, joint in joints.items():
+                free = {k: v for k, v in now.items() if k in joints}
+                for value in _travel(joint):
+                    pose = pose_of({**free, name: value})
+                    if (limit := self.limit_g(pose)) < lowest - 0.01:
+                        now, lowest = pose, limit
+        return now
+
+
+def _travel(joint: Joint) -> list[float]:
+    """Both ends of a joint and steps between them, because an arm reaches furthest part of the way round."""
+    lower, upper = joint.lower, joint.upper
+    if joint.kind == "revolute" and upper - lower > 360:
+        lower, upper = -180.0, 180.0
+    if not math.isfinite(upper - lower):
+        return []
+    steps = max(4, math.ceil((upper - lower) / 15)) if joint.kind == "revolute" else 4
+    return [float(v) for v in np.linspace(lower, upper, steps + 1)]
+
+
+def _judge_travel(ctx: Context, balance: Balance) -> Iterator[Finding]:
+    """The worst place that the joints can reach, when it is worse than every named pose."""
+    joints = {name: j for name, j in ctx.assembly.joints().items() if j.follows is None}
+    endless = [name for name, j in joints.items() if not _travel(j)]
+    if endless:
         yield unresolved(
-            f"tipping at {pose} is unknown: {len(whole.missing)} parts have no mass, such as "
-            f"{listed(list(whole.missing))}",
-            *whole.missing,
-            fix="weigh them, or find their mass, and add it to the catalog",
-            pose=values,
+            f"tipping with these joints fully out is unknown, as their travel has no end: {listed(endless)}",
+            fix="give the Joint its real lower and upper limits",
         )
+    pose = balance.worst(joints)
+    if pose in ctx.poses.values():
+        if joints and not endless:
+            yield info("no other position of its joints makes the robot tip more easily")
         return
-    centre = home.point(whole.centre)
+    home = ctx.poses["home"]
+    name = ", ".join(f"{k}={pose[k]:g}" for k in joints if abs(pose[k] - home[k]) > 1e-6)
+    yield from _judge_stance(balance, name, pose)
+
+
+def _judge_stance(balance: Balance, name: str, values: Mapping[str, float]) -> Iterator[Finding]:
+    stance, middle = balance.stance, balance.centre(values)
+    named = values in balance.ctx.poses.values()
+    choose = "" if named else ". Or list the poses it drives in, with Stance(poses=...)"
+    centre = balance.floor.point(middle)
     if centre[2] <= 0:
         yield error(
             f"the centre of mass is {centre[2]:.0f} mm above the floor plane z = 0",
             fix="place the robot so that its wheels touch z = 0 and everything else is above",
-            at=whole.centre,
+            at=middle,
         )
         return
     r = tipping(centre, contacts=stance.contacts)
-    facts: dict[str, Any] = {"measured": r.limit_g, "at": whole.centre, "pose": values, "unit": "g"}
+    facts: dict[str, Any] = {"measured": r.limit_g, "at": middle, "pose": dict(values), "unit": "g"}
     place = f"centre of mass {centre[2]:.0f} mm up and {r.margin:.0f} mm inside the wheels"
     if r.limit_g <= 0:
         yield error(
-            f"the robot falls over at {pose}: its centre of mass is {-r.margin:.0f} mm outside its wheels",
-            fix="move weight inward, reach less far, or widen the wheel base",
+            f"the robot falls over at {name}: its centre of mass is {-r.margin:.0f} mm outside its wheels",
+            fix=f"move weight inward, reach less far, or widen the wheel base{choose}",
             limit=0.0,
             **facts,
         )
     elif r.limit_g < stance.grip:
         yield warning(
-            f"at {pose} the robot tips at {r.limit_g:.2f} g, before its wheels slip at {stance.grip:g} g; "
+            f"at {name} the robot tips at {r.limit_g:.2f} g, before its wheels slip at {stance.grip:g} g; "
             f"{place}",
             fix=f"bring the centre of mass below {r.margin / stance.grip:.0f} mm, widen the wheel base, or "
-            "limit acceleration in this pose",
+            f"limit acceleration in this pose{choose}",
             limit=stance.grip,
             **facts,
         )
     else:
-        yield info(f"at {pose} the wheels slip before the robot tips at {r.limit_g:.2f} g; {place}")
+        yield info(f"at {name} the wheels slip before the robot tips at {r.limit_g:.2f} g; {place}")
