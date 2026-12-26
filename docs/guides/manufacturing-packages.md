@@ -104,7 +104,7 @@ hole may be off by the gap round its screw, which is half of what the hole and t
 | #9, 0.196 in: our usual size | 0.08 mm |
 | #7, 0.201 in | 0.14 mm |
 | 0.2055 in: the close fit of ASME B18.3 | 0.20 mm |
-| 7/32 in: a hair under the normal fit of ASME B18.3, 0.221 in | 0.36 mm |
+| 7/32 in: a hair under the normal fit of ASME B18.3, 0.221 in | 0.37 mm |
 
 - `fasten` gives 7/32 in where several screws go into such threads. The standard means its normal fit for this
   (Unbrako Engineering Guide, page 82). The head of the screw still covers the hole. Holes with a nut, single

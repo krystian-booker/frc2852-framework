@@ -877,7 +877,7 @@ def roomy_hole(screw_thread: str) -> Hole:
     A close hole suits one screw, or parts that are drilled through each other. Nothing can be drilled through
     the threads of a gearbox or a tube plug, and then ASME B18.3 gives the larger "normal fit": Unbrako
     Engineering Guide page 82. For a #10 that is 0.221 in, and 7/32 in is the drill that everybody has beside
-    it. Each hole may be 0.36 mm off, against 0.08 mm in a #9 hole, and a printed guide is good to 0.30 mm.
+    it. Each hole may be 0.37 mm off, against 0.08 mm in a #9 hole, and a printed guide is good to 0.30 mm.
     The head of the screw still covers the hole all round. Metric threads get the medium fit of ISO 273.
     """
     size = thread(screw_thread)
