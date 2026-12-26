@@ -630,6 +630,10 @@ class _Judge:
         if load > most:
             detail = f"gives {most:.3g} N-m {self.at_limit}; the load is {load:.3g} N-m"
             raise _Refused("cannot lift the load", detail, most / load)
+        if most < COMFORTABLE_MARGIN * load:  # power.motor-strength warns of the same
+            self.warnings.append(
+                f"tight: it gives {most:.3g} N-m, only {most / load:.2f} times what holds the load still"
+            )
 
     def _shaft_holds(self, load: float) -> None:
         """The stopped load goes through the output shaft, whatever holds it."""

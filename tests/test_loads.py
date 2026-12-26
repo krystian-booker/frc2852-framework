@@ -119,13 +119,30 @@ def test_a_claw_that_a_chain_keeps_level_weighs_at_its_wrist() -> None:
 
 def test_a_winch_lifts_what_is_said_to_hang_on_its_rope() -> None:
     a = load_design("demo_linkage:winch", {}).assembly
-    asked = one(look(a), UNRESOLVED)
-    assert asked.message.startswith("nothing says what winch_rope (room for about 52.7 kg")
+    planned = one(look(a), INFO)  # the 55 kg that plan_winch was asked for
+    assert "winch_rope, with what the winch was planned for, 55 kg, needs 539 N" in planned.message
+    drum = 31.75 + 3  # mm: the tube, and half a rope on each side
+    assert planned.data["gives"] == pytest.approx(PUSH * 1000 * 20 * 0.9**3 / (drum / 2), rel=1e-6)  # 808 N
     declare(a, Carries(a.nodes["winch_rope"]["load"], mass_kg=50, what="the robot"))
     data = one(look(a), INFO).data
-    assert data["load"] == pytest.approx(50 * G)
-    drum = 31.75 + 3  # mm: the tube, and half a rope on each side
-    assert data["gives"] == pytest.approx(PUSH * 1000 * 16 * 0.9**3 / (drum / 2), rel=1e-6)  # 646 N
+    assert data["load"] == pytest.approx(50 * G)  # what was said takes the place of what was planned
+    declare(a, Carries(a.nodes["winch_rope"]["load"], mass_kg=4, what="CRATE"))
+    both = one(look(a), INFO)
+    assert both.data["load"] == pytest.approx(54 * G)  # and two loads that were said add up
+    assert "with the robot, 50 kg and CRATE, 4 kg," in both.message
+
+
+def test_a_winch_is_planned_with_the_margin_that_the_check_wants() -> None:
+    """16:1 lifts 55 kg with 1.20 times what it takes, and moves it in time. It is not the first choice."""
+    data = one(look(load_design("demo_linkage:winch", {}).assembly), INFO, WARNING, ERROR).data
+    assert data["margin"] == pytest.approx(0.9**3 * PUSH * 20 / (55 * G * 0.03475 / 2), rel=1e-3)  # 1.50
+    assert data["margin"] > 1.25
+
+
+def test_what_a_winch_was_planned_for_does_not_speak_for_a_hook_that_is_drawn() -> None:
+    """Nobody can tell whether the hook's own weight is in the 55 kg, so the design is asked."""
+    asked = one(look(climber()), UNRESOLVED)
+    assert asked.message.startswith("nothing says what rise ")
 
 
 def climber(*said: tuple[str, float], joint: bool = True) -> Assembly:

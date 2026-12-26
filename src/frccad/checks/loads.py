@@ -112,15 +112,19 @@ class Loads:
                     known[p.moves_with].append((found.mass.value, p.frame.point(found.center)))
                     self.carried.append((p.moves_with, f"{p.path}, {found.mass.value:.2g} kg"))
         parts = {p.path: p for p in ctx.parts}
-        for prefix, _, duty in declared(ctx.assembly, Carries):
+        said = declared(ctx.assembly, Carries)
+        for prefix, _, duty in sorted(said, key=lambda d: d[2].planned):  # so that what was said comes first
             end = end_of(prefix, duty.at)
             on = parts[end.path]
             says = f"{duty.what}, {duty.mass_kg:g} kg" if duty.mass_kg else ""
             body, at = on.moves_with, (on.frame @ end.frame).origin
             if isinstance(on.part, WoundRope):
                 held = self._pulled_by(on.path)
+                if duty.planned and (held or on.path in self.hung):
+                    continue
                 if held is None:
-                    self.hung[on.path] = duty.mass_kg, says
+                    kg, others = self.hung.get(on.path, (0.0, ""))
+                    self.hung[on.path] = kg + duty.mass_kg, " and ".join(filter(None, (others, says)))
                     continue
                 body, at = held.body, held.point  # what the rope pulls is drawn, and this is on it
             if says and not self._travels(body):

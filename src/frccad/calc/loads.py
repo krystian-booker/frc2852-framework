@@ -25,11 +25,15 @@ class Carries:
     ``at`` is a face or hole of the part that holds it, shifted to the middle of the thing. ``mass_kg`` of
     zero says that this mechanism carries nothing. At the ``load`` end of a winch's rope it is what hangs
     there, and at the hook of a climber it is the whole robot.
+
+    ``planned`` marks the load that a generator was asked for, such as the one of a winch. It counts until the
+    design says what really hangs there, or draws what the rope pulls.
     """
 
     at: Ref
     mass_kg: float
     what: str
+    planned: bool = False
 
     def __post_init__(self) -> None:
         if not (math.isfinite(self.mass_kg) and self.mass_kg >= 0):

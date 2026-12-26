@@ -9,7 +9,7 @@ from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Node
 from frccad.core.frames import Frame
 from frccad.core.geometry import mesh
-from frccad.export.bom import build_bom
+from frccad.export.bom import build_bom, hardware_list
 from frccad.generators.winch import WinchPlan, WoundRope, plan_winch
 from frccad.parts.stock import Plate, RectTube
 from frccad.units import inch
@@ -43,10 +43,10 @@ def between_plates(plan: WinchPlan, spare: float = 0.0, **settings) -> tuple[Ass
 def test_the_forces_are_what_a_sum_by_hand_gives(climb: WinchPlan) -> None:
     assert climb.load_n == pytest.approx(55 * 9.80665)
     box = climb.gearbox.gearbox
-    assert (box.motor, box.stages, climb.gearbox.current_limit_a) == ("rev.neo-v1-1", (4, 4), 40)
+    assert (box.motor, box.stages, climb.gearbox.current_limit_a) == ("rev.neo-v1-1", (5, 4), 40)
     # REV: 2.6 N-m at 105 A and 1.8 A with no load. In a jam, friction in the gearbox takes none of it.
     motor = 2.6 * (40 - 1.8) / (105 - 1.8)
-    pull = motor * 16 / ((31.75 + 3) / 2000)
+    pull = motor * 20 / ((31.75 + 3) / 2000)
     assert climb.pull_at_limit_n == pytest.approx(pull, rel=0.01)
     # Each 3 mm of tube, 1.5875 mm thick, holds the pull of one turn on either side of the drum.
     assert climb.crush_mpa == pytest.approx(pull / (3 * 1.5875), rel=0.01)
@@ -93,11 +93,13 @@ def test_it_says_which_knots_hold_and_what_the_simple_one_leaves(climb: WinchPla
 
 def test_what_the_gearbox_selection_warns_of_is_passed_on() -> None:
     plan = plan_winch(mass_kg=55, travel=500, seconds=3, motors=["rev.neo-550"])
-    (warned,) = plan.gearbox.warnings
-    assert "in hand" in warned
-    assert warned in plan.text().splitlines()
+    slow, weak = plan.gearbox.warnings
+    assert "in hand" in slow
+    assert "1.02 times what holds the load still" in weak  # power.motor-strength wants 1.25
     robot, *_ = between_plates(plan)
-    assert f"winch: {warned}" in robot.notes
+    for warned in (slow, weak):
+        assert warned in plan.text().splitlines()
+        assert f"winch: {warned}" in robot.notes
 
 
 def test_the_brake_holds_more_than_the_load(climb: WinchPlan) -> None:
@@ -182,14 +184,19 @@ def test_the_screws_of_the_hubs_are_asked_for_and_not_called_checked(climb: Winc
     notes = " ".join(robot.notes)
     assert "does not say how far the holes are from the flange, so mark them from the hub" in notes
     # 1/16 in of tube, and 0.27 in from the 1.123 in plug to the corners of a 0.504 in hex: 0.333 in.
-    assert "no longer than 5/16 in" in notes
+    # The kit's screws are 3/8 in, so nobody may be told to use those.
+    assert "two 10-32 x 5/16 in button head screws, through" in notes
+    assert "Those in its kit are longer and reach the shaft: buy these" in notes
+    assert "3/8" not in notes
     found = validate(robot, only=["robot.representation", "fastening.held"]).findings()
     unknown = " ".join(f.message for f in found if f.severity.value == "unresolved")
     assert "threaded holes: not drawn; mark them from the hub itself" in unknown
     # The job card of the tube shows no hole. It has the part's name on top of every page.
     assert robot.nodes["winch_drum"].item.name == "Winch drum (drill it from its hubs)"
     held = " ".join(f.message for f in found if f.check == "fastening.held")
-    assert "winch_drum, winch_near_flange, winch_far_flange (two 10-32 x 3/8 in button head screws" in held
+    assert "winch_drum, winch_near_flange, winch_far_flange (two 10-32 x 5/16 in button head screws" in held
+    (screws,) = [h for h in hardware_list(robot).lines if "hub of the drum" in h.style]
+    assert (screws.thread, screws.length_mm, screws.quantity) == ("10-32", pytest.approx(inch(5 / 16)), 4)
 
 
 def test_the_rope_starts_through_the_near_flange_and_its_knot_has_a_place(climb: WinchPlan) -> None:
