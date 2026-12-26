@@ -9,20 +9,24 @@ order for each subassembly, and one for the whole at the end::
             print(move.name, [f.path for f in move.fasteners])
 
 A subassembly is built apart when it comes off as one piece. A roller whose shaft runs through two side plates
-does not, so its parts are put in one by one. What does not come apart is left in ``together``: nobody has
-found an order for it, and the sheet says so.
+does not, so its parts are put in one by one. A tube with its endcaps is one piece too: each cap goes in from
+its own end, on the bench. What does not come apart is left in ``together``: nobody has found an order for
+it, and the sheet says so.
+
+Where there is a choice, what stays behind still hangs together. So a part goes on where something is already
+there to touch it. ``Order.touching`` says what touches what, so that a sheet can say when that is not so.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from frccad.checks.context import Context
-from frccad.checks.fastening import BLOCKED_VOLUME, _Fastener, _head, _in_the_way, _no_tool, _study
+from frccad.checks.fastening import BLOCKED_VOLUME, _Fastener, _head, _in_the_way, _Layer, _no_tool, _study
 from frccad.core.assembly import Assembly, Placed
 from frccad.core.frames import Vec3
 from frccad.core.part import Origin
@@ -31,6 +35,7 @@ from frccad.parts.belts import Belt
 from frccad.parts.chain import Chain
 from frccad.parts.electrical import Wire
 from frccad.parts.fasteners import HARDWARE, HeatSetInsert, RivetNut, TeeNut
+from frccad.parts.gussets import TubePlug
 from frccad.parts.pulleys import Pulley
 
 PRESSED_IN = (HeatSetInsert, RivetNut, TeeNut)  # these are in their part before anything is bolted to it
@@ -39,6 +44,7 @@ SMALL = (
     30  # parts, without hardware. A larger subassembly is always built apart: it is too much for one sheet
 )
 BENDS = (*OPENS, Belt)  # out of the way of a rigid part
+TOUCH = 0.3  # mm between two parts that still count as touching
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,8 +56,11 @@ class Move:
     group: str  # what the piece belongs to: a plate, for the sleeves and screws that are there for the plate
     way: Vec3 | None = None  # it comes off this way, so it comes in along the opposite. None: it bends in
     fasteners: tuple[_Fastener, ...] = ()
-    covered_by: tuple[str, ...] = ()  # pieces that go on later and cover its fasteners
-    shut_in_by: tuple[str, ...] = ()  # and those that leave no way in for the piece itself
+    covered_by: tuple[
+        str, ...
+    ] = ()  # pieces that go on later and are in the way of its fasteners or their tool
+    shut_in_by: str = ""  # the piece that goes on later and closes the last straight way in for this one
+    first: tuple[Move, ...] = ()  # what goes into the piece before anything else: the endcaps of a tube
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +68,9 @@ class Order:
     path: str  # of the subassembly, or "" for the whole
     moves: tuple[Move, ...]
     together: tuple[Move, ...] = ()  # what did not come apart: these go on at the same time, before the moves
+    touching: Mapping[str, frozenset[str]] = field(
+        default_factory=dict
+    )  # by name, the rigid pieces it touches
 
     @property
     def parts(self) -> list[Placed]:
@@ -66,7 +78,7 @@ class Order:
 
     @property
     def fasteners(self) -> list[_Fastener]:
-        return [f for m in (*self.together, *self.moves) for f in m.fasteners]
+        return [f for m in (*self.together, *self.moves) for part in (*m.first, m) for f in part.fasteners]
 
 
 @dataclass(eq=False, slots=True)
@@ -86,6 +98,8 @@ class _Piece:
     stops: set[str] = field(default_factory=set)  # what stopped it when it was last tried
     stopped: dict[Vec3, set[str]] = field(default_factory=dict)  # the same, for each way
     stops_slanting: set[str] = field(default_factory=set)  # and in the directions between its own
+    touches: set[str] = field(default_factory=set)
+    first: list[Move] = field(default_factory=list)
 
 
 def build_orders(ctx: Context) -> list[Order]:
@@ -99,10 +113,19 @@ def _orders(study: Any, root: Assembly, path: str, extra: frozenset[str]) -> Ite
     whole = {b for b in blocks if _is_bought(root, b)}
     joins_in: dict[str, set[str]] = {}
     best: tuple[Order, frozenset[str], dict[str, set[str]]] | None = None
+    alone: frozenset[str] = frozenset()  # endcaps that go in later: something else goes into the tube first
     while True:
-        order, stuck = _take_apart(study, root, path, extra, blocks, joins_in)
+        order, stuck = _take_apart(study, root, path, extra, blocks, joins_in, alone)
         if best is None or not stuck:  # taking blocks apart is only worth it when everything comes off
             best = order, blocks, dict(joins_in)
+        if caps := [cap.name for p in stuck for cap in p.first]:
+            for cap in caps:
+                _, left = _take_apart(study, root, path, extra, blocks, joins_in, alone | {cap})
+                if len(left) < len(stuck):
+                    caps = [cap]
+                    break
+            alone |= {*caps}
+            continue
         shut = [p for p in stuck if p.name in blocks - whole]
         loose = {p.name for p in stuck} - {p.name for p in shut}
         if not shut:
@@ -138,7 +161,7 @@ def _is_bought(root: Assembly, path: str) -> bool:
 
 def _take_apart(
     study: Any, root: Assembly, path: str, extra: frozenset[str], blocks: frozenset[str],
-    joins_in: Mapping[str, set[str]],
+    joins_in: Mapping[str, set[str]], alone: Container[str],
 ) -> tuple[Order, list[_Piece]]:  # fmt: skip
     """The order for one level, and the pieces that did not come apart."""
     owner = _owners(study, path, extra, blocks, joins_in)
@@ -147,8 +170,18 @@ def _take_apart(
     for piece in pieces.values():
         _measure(study, piece)
         piece.away = _away(piece)
+    for tube, caps in _endcaps(pieces, fasteners, alone).items():
+        pieces[tube].first = caps
+        for cap in caps:
+            owner[cap.name] = tube
+            pieces[tube].parts += pieces.pop(cap.name).parts
+            for f in cap.fasteners:
+                del fasteners[f.path]
+        _measure(study, pieces[tube])
+    for piece in pieces.values():
         if isinstance(piece.parts[0].part, Belt):
             piece.on = _pulleys(study, piece.parts[0], pieces.values())
+    _find_touching(pieces)
     for p in study.parts:
         under, name = owner.get(on_shaft(p) or ""), owner.get(p.path)
         if under in pieces and name in pieces and name != under:
@@ -183,11 +216,12 @@ def _pieces(
 ) -> dict[str, _Piece]:
     """Everything but the fasteners, with their own nuts and washers."""
     paths = {q for f in fasteners.values() for q in (f.path, *f.own)}
+    paths -= {w.path for f in fasteners.values() for w in between(f)}
     hardware = {q for q in paths if not isinstance(root.find(q).item, PRESSED_IN)}
     pieces: dict[str, _Piece] = {}
     for i, p in enumerate(study.parts):
         name = owner.get(p.path)
-        if name is None or p.path in hardware:
+        if not name or p.path in hardware:
             continue
         if name not in pieces:
             home = name.rpartition("/")[0]
@@ -201,11 +235,16 @@ def _come_off(
     path: str, pieces: dict[str, _Piece], fasteners: dict[str, _Fastener], waits: dict[str, set[str]]
 ) -> tuple[Order, list[_Piece]]:
     left, moves, group = dict(pieces), [], ""
-    base = min(p.rank for p in pieces.values())
+    size = {p.rank: _diagonal(p) for p in pieces.values()}
+    base = min(rank for rank in size if size[rank] >= max(size.values()) / 2)  # not a pad or a spacer
 
-    def turn(p: _Piece) -> tuple[bool, bool, bool, int]:
-        """Keep what the author put down first, keep a shaft while something is on it, stay with one thing."""
-        return p.rank == base, bool(p.carries & left.keys()), p.group != group, -p.rank
+    def turn(p: _Piece) -> tuple[bool, bool, bool, bool, int]:
+        """Keep what the author put down first, a shaft while something is on it, and what others hang on.
+
+        Then stay with one thing. A bearing in a tube is not a shaft: it takes two pieces to make one.
+        """
+        carries = len(p.carries) > 1 and bool(p.carries & left.keys())
+        return p.rank == base, carries, _falls_apart(p, left), p.group != group, -p.rank
 
     while len(left) > 1:
         ready = [
@@ -225,21 +264,44 @@ def _come_off(
             break
         gone = [fasteners.pop(f) for f in sorted(piece.held_by & fasteners.keys())]
         covers = {name for f in gone for name in waits[f.path]}
+        shut = next((m.name for m in reversed(moves) if m.name in piece.stops), "")
         moves.append(Move(
-            piece.name, tuple(piece.parts), piece.group, way, tuple(gone), tuple(sorted(covers)),
-            tuple(sorted(piece.stops)),
+            piece.name, tuple(piece.parts), piece.group, way, tuple(gone), tuple(sorted(covers)), shut,
+            tuple(piece.first),
         ))  # fmt: skip
         del left[piece.name]
         group = piece.group
     moves.reverse()
     rest = sorted(left.values(), key=lambda p: p.rank)
     last = [
-        Move(p.name, tuple(p.parts), p.group, None, tuple(fasteners.values()) if p is rest[-1] else ())
+        Move(
+            p.name, tuple(p.parts), p.group, None, tuple(fasteners.values()) if p is rest[-1] else (),
+            first=tuple(p.first),
+        )
         for p in rest
-    ]
+    ]  # fmt: skip
+    touching = {p.name: frozenset(p.touches) for p in pieces.values()}
     if len(rest) == 1:
-        return Order(path, (*last, *moves)), []
-    return Order(path, tuple(moves), tuple(last)), rest
+        return Order(path, (*last, *moves), touching=touching), []
+    return Order(path, tuple(moves), tuple(last), touching), rest
+
+
+def _diagonal(piece: _Piece) -> float:
+    return 0.0 if piece.box is None else float(np.linalg.norm(piece.box[3:] - piece.box[:3]))
+
+
+def _falls_apart(piece: _Piece, left: Mapping[str, _Piece]) -> bool:
+    """Whether the pieces that touch this one no longer hang together without it."""
+    around = piece.touches & left.keys()
+    if len(around) < 2:
+        return False
+    seen = {min(around)}
+    todo = [*seen]
+    while todo and not around <= seen:
+        new = (left[todo.pop()].touches & left.keys()) - seen - {piece.name}
+        seen |= new
+        todo += new
+    return not around <= seen
 
 
 def group_of(root: Assembly, path: str) -> str:
@@ -276,9 +338,30 @@ def put_on(p: Placed) -> str | None:
         ref = ref.node.item.exposed[ref.name]
 
 
+def gripped(f: _Fastener) -> list[_Layer]:
+    """The parts that a fastener really goes through or into, from its head to its tip.
+
+    What lies over the head or past the tip is not one of them. A part whose hole lets the head, the washers
+    and the nut through is not either: nothing presses on it.
+    """
+    return [
+        n for n in f.layers
+        if not f.falls_through(n) and any(min(b, f.tip) - max(a, 0.0) > 0.05 for a, b in n.walls)
+    ]  # fmt: skip
+
+
+def between(f: _Fastener) -> list[Placed]:
+    """The washers that lie between two parts. Those go in with the parts, and not with the screw."""
+    walls = [w for n in gripped(f) for w in n.walls]
+    if not walls:
+        return []
+    start, end = min(a for a, _ in walls), max(b for _, b in walls)
+    return [p for p, (a, b) in f.washers if (a + b) / 2 > start and (a + b) / 2 < end]
+
+
 def _holds(f: _Fastener) -> set[str]:
     """Paths of what a fastener goes through or threads into, without its own nut and washers."""
-    return {n.placed.path for n in f.layers if n.walls or n.hole is not None} | {h.path for h in f.holders}
+    return {p.path for p in (*(n.placed for n in gripped(f)), *between(f))} | {h.path for h in f.holders}
 
 
 def _covers(study: Any, f: _Fastener) -> set[str]:
@@ -320,6 +403,38 @@ def _away(piece: _Piece) -> Any:
         return None
     way = np.array((frame @ join.moving.frame).z_axis)
     return -way if join.style == "face" else way
+
+
+def _endcaps(
+    pieces: Mapping[str, _Piece], fasteners: Mapping[str, _Fastener], alone: Container[str]
+) -> dict[str, list[Move]]:
+    """By tube, the endcaps that are screwed in on the bench. Each cap only ever goes in from its own end."""
+    out: dict[str, list[Move]] = {}
+    for cap in [p for p in pieces.values() if isinstance(p.parts[0].part, TubePlug)]:
+        tube = pieces.get(put_on(cap.parts[0]) or "")
+        if tube is None or cap.solid is None or tube.solid is None:
+            continue
+        middle = (cap.box[:3] + cap.box[3:] - tube.box[:3] - tube.box[3:]) / 2
+        cap.ways = [max(cap.ways, key=lambda w: float(w @ middle))]
+        way, stops = _way_off(cap, [tube], slant=False)
+        if stops or cap.name in alone:
+            continue
+        own = [f for f in fasteners.values() if cap.name in _holds(f) and _holds(f) <= {cap.name, tube.name}]
+        out.setdefault(tube.name, []).append(Move(cap.name, tuple(cap.parts), "", way, tuple(own)))
+    return out
+
+
+def _find_touching(pieces: Mapping[str, _Piece]) -> None:
+    """Which rigid pieces touch each other."""
+    solid = [p for p in pieces.values() if p.solid is not None]
+    boxes = np.array([p.box for p in solid]).reshape(-1, 6)
+    for i, p in enumerate(solid):
+        low, high = p.box[:3] - TOUCH, p.box[3:] + TOUCH
+        near = np.all((boxes[i + 1 :, :3] <= high) & (boxes[i + 1 :, 3:] >= low), axis=1)
+        for q in (solid[i + 1 + k] for k in np.flatnonzero(near)):
+            if p.solid.min_gap(q.solid, 2 * TOUCH) < TOUCH:
+                p.touches.add(q.name)
+                q.touches.add(p.name)
 
 
 def _pulleys(study: Any, belt: Placed, pieces: Iterable[_Piece]) -> set[str]:
@@ -408,4 +523,4 @@ def _in_the_path(
     return set()
 
 
-__all__ = ["Move", "Order", "build_orders", "on_shaft", "put_on"]
+__all__ = ["Move", "Order", "between", "build_orders", "gripped", "on_shaft", "put_on"]
