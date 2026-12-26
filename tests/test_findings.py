@@ -107,6 +107,13 @@ class TestRepeats:
         report = self.report(exact, f.error("hole", "a", "b", repeats=("t.exact", "a", "b")))
         assert "t.rough" in [x.check for x in report.findings(f.Severity.ERROR)]
 
+    @pytest.mark.parametrize(("told", "times"), [(["left x=1", "left x=5"], 1), (["left x=1"], 2), ([], 2)])
+    def test_kept_when_the_other_check_means_other_holes(self, told: list[str], times: int) -> None:
+        holes = {"holes": [["a", "left x=5"]]}
+        again = f.warning("hole", "a", data=holes, repeats=("t.exact", "a"))
+        exact = f.warning("hole", "a", data={"holes": [["a", name] for name in told]})
+        assert len(self.report(lambda: [exact], again).findings()) == times
+
     def test_kept_when_the_other_check_was_not_asked_for(self) -> None:
         again = f.error("hole", "a", repeats=("t.exact", "a"))
         report = self.report(lambda: [f.error("hole", "a")], again, "t.rough")
