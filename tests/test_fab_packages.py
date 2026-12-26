@@ -453,8 +453,8 @@ def test_drawing_says_what_a_machinist_needs(tmp_path: Path) -> None:
         assert needed in text, needed
 
 
-# A plate 6 x 4 in about its middle, and two triangles with a square corner at the right. Then a hole, and what
-# the drawing must say of it: how far from the end and from the edge, worked out from the corners.
+# A plate 6 x 4 in about its middle, and two triangles with a square corner at the right. Then a hole, and
+# what the drawing must say of it: how far from the end and from the edge, worked out from the corners.
 WIDE = ((-3, -2), (3, -2), (3, 2), (-3, 2))
 MEASURED = [
     (WIDE, "top", (-2, -1.25), ("LEFT EDGE", 1), ("from lower edge", 0.75)),
