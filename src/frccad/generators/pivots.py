@@ -5,12 +5,12 @@
     drive = plan_pivot_drive(mass_kg=4, reach=300, travel_deg=95, seconds=0.6, motor_at=(-150, 40))
     turning = pivot(robot, arm, start=right["top"], end=left["bottom"],
                     arm_start="pivot_right", arm_end="pivot_left", joint=Joint("deploy", "revolute", 0, 95))
-    drive.install(robot, turning, left["top"])                      # left["top"] looks away from the arm
+    drive.install(robot, turning, left["top"], cam=1)               # left["top"] looks away from the arm
     stop_block(robot, turning, angle=96, edge=(120, 30), facing=90)
 
 The axle is 1/2 in hex, screwed to the two uprights through its tapped ends, so it does not turn. The arm has
 a bearing in each side plate. The torque goes from the sprocket into the arm plate through six screws, so
-neither the axle nor a hub carries it.
+neither the axle nor a hub carries it. ``cam`` adds a printed cam that sets how tight the chain is.
 
 ``start`` and ``end`` are the uprights. The axis runs from start to end, and a **positive angle turns
 right-handed about it**: with start on the robot's right and end on its left, positive swings an arm that

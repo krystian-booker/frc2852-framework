@@ -1,6 +1,10 @@
 """The level arm: the claw stays level, its chain runs along the arm, and its mistakes are refused."""
 
 import math
+import re
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -225,3 +229,22 @@ def test_a_claw_that_is_placed_already_is_refused() -> None:
             robot, turning, claw, arm_faces=("wrist_right", "wrist_left"), ears=("ear_right", "ear_left"),
             mass_kg=3, reach=120,
         )  # fmt: skip
+
+
+# The guide ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.slow
+def test_the_complete_test_in_the_guide_passes_under_pytest(tmp_path: Path) -> None:
+    """``docs/guides/mechanisms.md`` shows it to people who copy it, planted fault and all."""
+    root = Path(__file__).parents[1]
+    page = (root / "docs/guides/mechanisms.md").read_text("utf-8")
+    (code,) = [b for b in re.findall(r"^```python\n(.*?)^```", page, re.S | re.M) if "\ndef test_" in b]
+    copied = tmp_path / "test_from_the_guide.py"
+    copied.write_text(code, "utf-8")
+    ran = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--rootdir={root}", str(copied)],
+        cwd=root, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert ran.returncode == 0, ran.stdout
+    assert "2 passed" in ran.stdout
