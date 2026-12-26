@@ -1,0 +1,45 @@
+# When something goes wrong
+
+## Building a design
+
+| What you see | Why, and what to do |
+|---|---|
+| `MissingDataError: ... is unknown` | The catalog has no such number. Find it and add it (`docs/guides/catalog.md`), pick another part, or give the value yourself and say where it is from |
+| `CatalogError: 2 rows match ... Add chain:` | Two products fit your words. Add the field that it names |
+| `FastenError: no hole of ... passes through ...` | A bought part has no hole there, or the part is somewhere else. Render it, and check the first join |
+| `FastenError: ... pulls through the hole` | The hole is wider than the nut or washer. Pass `washers="auto"`, or drill a smaller hole |
+| `LoopError: the belt ... would run into wheel` | A belt touches each wheel on one side only. Move a wheel, or use two belts |
+| `NoGearboxError: no MAXPlanetary does this` | It names the nearest one. Ask for less torque there, and add a chain or belt step after the gearbox |
+| `AssemblyError: ... is moved by its own joint` | Place a subassembly by a side that stays still, and join the moving side later |
+| A part is in the wrong place | The **first** join places it. Later joins only check. `frc-cad inspect <design> <part>` shows them all |
+| A part points the wrong way | Faces meet nose to nose. Add `turn=180` to `mount`, or `flip=True` to `on_shaft` |
+
+## Checking
+
+| What you see | Why, and what to do |
+|---|---|
+| Hundreds of findings | One part is misplaced. Fix the first `structure` error and run it again |
+| `structure.fits`: play, so this bore does not locate the shaft | True for a spacer. Write `contact="clear"` only when the shaft really just passes through |
+| `structure.empty-holes` | Fill it, remove it, or give it a reason that starts with "open" |
+| `power.torque-path`: nothing is turned | Tag the part that the motor is meant to turn with `load` |
+| `power.retention` | Add a collar, a retaining ring or a shaft-end screw on both sides |
+| `motion.travel` near the end of travel | The stop and the arm meet there. Look at `--travel <joint>` |
+| `the check itself failed` | A fault in the framework. The JSON output has the place under `data.trace` |
+
+## Tools
+
+| What you see | What to do |
+|---|---|
+| No browser was found | Install Chrome, Edge or Chromium. Checks and exports work without it |
+| Viewer tests time out | The computer is busy. Run `uv run frc-cad test tests/test_viewer.py` alone |
+| The first command is very slow | Python compiles the CAD kernel once. Later runs are fast |
+| Old files in `out/` | You can delete all but the `shop` folders. A `shop` folder remembers each part's revision letter. Without it the letters start at A again, and an old drawing looks like the new one |
+| Examples from the internet use `import OCP` | Our build123d uses another package for its kernel. Use build123d's own functions |
+| `test_generated_documents_are_current` fails | Run `uv run frc-cad docs` |
+
+## Finding out more
+
+- `uv run frc-cad inspect <design>` prints the tree, with every path that other commands accept.
+- `uv run frc-cad inspect <design> <part> --to <part>` measures a gap.
+- `uv run frc-cad render <design> --isolate <part> --section y=0` shows the inside.
+- `docs/api.md` has every function. Search it for a word.

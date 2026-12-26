@@ -1,0 +1,68 @@
+# Designing for this team
+
+What works with saws, drills, a lathe and 3D printers, and with REV motors. The numbers come from
+`docs/research/07-frc-design-practice.md`, which names the team or maker behind each one. Treat them as good
+starting points. The team's own measurements win.
+
+## Before you draw
+
+1. Write down what the mechanism must do: which game piece, from where to where, how fast, how many per second.
+2. Find the game piece's real size, squash and grip. If nobody has measured it, say so.
+3. Choose the simplest mechanism that does it. One roller that works beats three that need tuning.
+4. Decide how it comes off the robot. Aim for 8 screws or fewer, and no cut wires.
+
+## Making parts by hand
+
+A student with a scribe and a drill press places a hole within about 0.8 mm. A printed drill guide gets about
+0.3 mm. A #10 clearance hole forgives 0.15 mm. So:
+
+- **Let one part place the others.** Drill the second part through the first, or bolt both and drill them together.
+- **Use bought hole patterns.** Gussets, bearing blocks and gearbox faces are already accurate.
+- **Give every belt and chain a way to be tightened**, unless its two bearings sit in one plate that is drilled with a guide.
+- **Two bearings per shaft.** A third one fights the other two when holes are hand-drilled.
+- **Straight saw cuts are cheap.** Curves in plate are cut by hand from a paper template, so keep them few and gentle.
+- **Print what is complicated**: bearing blocks for light loads, spacers, pulleys, sensor mounts, drill guides. Do not
+  print what a robot hits the wall with.
+
+## Choosing material
+
+| Part | Use | Why |
+|---|---|---|
+| Frame | 1x2 tube, 1/8 in wall, 6061-T6 | Holds threads and rivets, and survives hits |
+| Side plates of rollers | 1/4 in polycarbonate | Bends in a crash and comes back |
+| Small brackets | 1/8 in aluminum or bought gussets | Large aluminum plates are hard to make well here |
+| Shafts | 1/2 in hex. 7075 where a chain or arm pulls on it | 6061 twists at about half the torque |
+| Arms | Tube on a dead axle, sprocket bolted to the arm | No key or hex has to carry the arm's torque |
+
+**Never put threadlocker near polycarbonate**: it cracks. Use locknuts. Put a sleeve or crush block inside a tube
+wherever a bolt squeezes it.
+
+## Speed, torque and motors
+
+- Plan a motor at its **current limit**, not at stall. A NEO on 40 A gives about 1 N-m.
+- Put the ratio near the load. An arm wants its last step, usually #35 or #25 chain, at the pivot itself.
+- A MAXPlanetary's output shaft must not carry an arm. The arm turns on its own axle.
+- A roller that picks up from the floor should run at about twice the robot's driving speed at its surface.
+- An arm needs 30:1 to 200:1. Check the time it takes, and check what it does when it hits something.
+- #25 chain: add 0.018 in to the exact distance. #35: 0.012 in. Gears: 0.003 in. Belts: exact.
+
+`frccad.select` and the generators do these sums. Give them the load and read their notes.
+
+## Every moving thing needs
+
+- **A hard stop at both ends of its travel**, strong enough for the arm at full speed.
+- **A sensor that knows where it is** when the robot turns on.
+- **Wires that can follow**, with slack at the pivot and no connector inside the part that bends.
+- **Room.** Things made by hand are out by 1 to 2 mm, so leave 3 mm or more between parts that pass each other.
+
+## The game piece
+
+The checks look at robot parts. They do not know what the mechanism is for. In one of our demonstrations, a clean
+report hid a roller that only skimmed the ball and a guide that blocked it. So put the piece in the model with
+`frccad.rules.field.game_piece(2026, "FUEL")`, place it along its whole path, and measure what it touches with
+`frccad.checks.interference.find_overlaps`. `tests/test_designs.py` shows how for the intake.
+
+## Weight and balance
+
+Keep the battery and the drive low. Fill in every mass, because a total with gaps is too low, and the report names
+the gaps. Check tipping with the mechanism up, at full braking.

@@ -184,8 +184,8 @@ def component_coverage() -> str:
         "# Component coverage", "", NOTE, "",
         f"{len(parts)} components in {len(by_category)} categories, with {sizes} sizes and versions. "
         "`uv run frc-cad components show <id>` prints every number of one, with its source.", "",
-        "The status is that of the least certain number that the whole entry shares. *Unknown* means that the "
-        "entry has no such number: its sizes are in the table of versions, each with its own status. A check "
+        "The status is that of the least certain number that the whole entry shares. *Unknown* means that "
+        "the entry has no such number: its sizes are in the table of versions, each with a status. A check "
         "that needs a missing number says that it is not known.", "",
         f"| Category | Components | Sizes | {statuses} | CAD | Price |",
         "|---|---|---|" + "---|" * (len(order) + 2),

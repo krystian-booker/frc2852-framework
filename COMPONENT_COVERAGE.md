@@ -4,7 +4,7 @@
 
 335 components in 35 categories, with 2173 sizes and versions. `uv run frc-cad components show <id>` prints every number of one, with its source.
 
-The status is that of the least certain number that the whole entry shares. *Unknown* means that the entry has no such number: its sizes are in the table of versions, each with its own status. A check that needs a missing number says that it is not known.
+The status is that of the least certain number that the whole entry shares. *Unknown* means that the entry has no such number: its sizes are in the table of versions, each with a status. A check that needs a missing number says that it is not known.
 
 | Category | Components | Sizes | manufacturer verified | measured from cad | calculated | estimated | provisional | unknown | CAD | Price |
 |---|---|---|---|---|---|---|---|---|---|---|
