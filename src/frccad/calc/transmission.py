@@ -1,0 +1,554 @@
+"""Belt, chain and gear geometry, belt tension, and belt load ratings.
+
+Belts and chain are sold in fixed lengths, so the centre distance is a *result*::
+
+    c = belt_center_distance(24, 48, belt_teeth=90, pitch=5)      # 133.63 mm
+    wrap = wrap_angle(pulley_pitch_diameter(24, 5), pulley_pitch_diameter(48, 5), c)
+    teeth_in_mesh(24, wrap)                                       # 10
+
+Lengths are mm, angles degrees, torque N-m and speed rpm. Anything with three or more wheels, such as an
+idler, goes through :func:`wrap_loop`.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from functools import cached_property
+
+from frccad.catalog.registry import catalog, component
+from frccad.units import inch, lbf_in
+from frccad.values import MissingDataError, Sourced
+
+# Diameters ------------------------------------------------------------------------------------------------
+
+
+def pulley_pitch_diameter(teeth: int, pitch: float) -> float:
+    """Timing pulley pitch diameter: ``teeth x pitch / pi``. The belt's cord runs on this circle."""
+    return teeth * pitch / math.pi
+
+
+def sprocket_pitch_diameter(teeth: int, pitch: float) -> float:
+    """Chain sprocket pitch diameter: ``pitch / sin(180 / teeth)``. The chain pins sit on this circle."""
+    return pitch / math.sin(math.pi / teeth)
+
+
+def sprocket_outside_diameter(teeth: int, pitch: float) -> float:
+    """Approximate diameter over sprocket teeth: ``pitch x (0.6 + cot(180 / teeth))``.
+
+    The usual ANSI B29.1 approximation. It is within 0.03 in of the sizes REV publishes from 9 to 80 teeth.
+    """
+    return pitch * (0.6 + 1 / math.tan(math.pi / teeth))
+
+
+def chain_clearance_diameter(teeth: int, pitch: float) -> float:
+    """Space to keep clear round a sprocket with its chain on: pitch diameter + pitch.
+
+    Rule from the WCP documentation, "Sprockets and chain".
+    """
+    return sprocket_pitch_diameter(teeth, pitch) + pitch
+
+
+def gear_pitch_diameter(teeth: int, diametral_pitch: float) -> float:
+    """Spur gear pitch diameter in mm. ``diametral_pitch`` is teeth per inch, 20 for FRC gears."""
+    return inch(teeth / diametral_pitch)
+
+
+def gear_outside_diameter(spacing_teeth: int, diametral_pitch: float) -> float:
+    """Diameter over the teeth of a full-depth gear in mm: ``(teeth + 2) / diametral pitch``.
+
+    For an oversize pinion give the tooth count it is *spaced* as. REV's 14T and 15T gears, both spaced as
+    16T, are published at 0.900 in, which is (16 + 2) / 20.
+    """
+    return inch((spacing_teeth + 2) / diametral_pitch)
+
+
+def gear_center_distance(
+    spacing_teeth_a: int, spacing_teeth_b: int, diametral_pitch: float, extra: float = 0.0
+) -> float:
+    """Centre distance of two spur gears in mm.
+
+    Use ``spacing_teeth`` from the catalog, not the real tooth count. Small FRC pinions are cut oversize:
+    REV's 10T, 11T and 12T NEO pinions all have a 0.600 in pitch diameter and are all spaced as 12T. The
+    ratio still uses the real count. ``extra`` adds running clearance; WCP suggests 0.0015 to 0.003 in.
+    """
+    return inch((spacing_teeth_a + spacing_teeth_b) / (2 * diametral_pitch)) + extra
+
+
+# Loops round any number of wheels -------------------------------------------------------------------------
+
+Point = tuple[float, float]
+
+
+@dataclass(frozen=True, slots=True)
+class Wheel:
+    """One wheel in a belt or chain loop, in the plane of the loop.
+
+    ``radius`` is where the belt's pitch line runs. Set ``outside`` for an idler that presses on the back
+    of the belt. ``length_radius`` is only needed for chain, whose links are chords: a full turn takes
+    exactly ``teeth`` links, which is slightly less than the pitch circle's circumference.
+    """
+
+    x: float
+    y: float
+    radius: float
+    outside: bool = False
+    length_radius: float | None = None
+
+    @classmethod
+    def pulley(cls, x: float, y: float, teeth: int, pitch: float) -> Wheel:
+        return cls(x, y, pulley_pitch_diameter(teeth, pitch) / 2)
+
+    @classmethod
+    def sprocket(cls, x: float, y: float, teeth: int, pitch: float) -> Wheel:
+        r = sprocket_pitch_diameter(teeth, pitch) / 2
+        return cls(x, y, r, length_radius=teeth * pitch / (2 * math.pi))
+
+
+@dataclass(frozen=True, slots=True)
+class Contact:
+    """How a loop touches one wheel. Angles are degrees from +X, in the direction the loop is drawn."""
+
+    start_deg: float
+    wrap_deg: float
+    enter: Point
+    leave: Point
+
+
+@dataclass(frozen=True)
+class Loop:
+    """A closed belt or chain path, drawn anticlockwise, with one contact per wheel in the order given."""
+
+    wheels: tuple[Wheel, ...]
+    contacts: tuple[Contact, ...]
+    spans: tuple[float, ...]  # straight lengths; spans[i] leaves wheel i in drawing order
+    order: tuple[int, ...]  # wheel indices in the order the loop visits them
+
+    @cached_property
+    def length(self) -> float:
+        arcs = (
+            math.radians(c.wrap_deg) * (w.length_radius or w.radius)
+            for w, c in zip(self.wheels, self.contacts, strict=True)
+        )
+        return sum(self.spans) + sum(arcs)
+
+    @property
+    def wraps(self) -> tuple[float, ...]:
+        """Degrees of contact on each wheel, in the order the wheels were given."""
+        return tuple(c.wrap_deg for c in self.contacts)
+
+
+class LoopError(ValueError):
+    """No belt can run round these wheels as described."""
+
+
+def wrap_loop(wheels: Sequence[Wheel]) -> Loop:
+    """The path of a tight belt or chain round two or more wheels, in the order it visits them.
+
+    Exact plane geometry: straight tangents and circular arcs. It ignores belt stiffness and chain sag.
+    """
+    if len(wheels) < 2:
+        raise LoopError("a loop needs at least two wheels")
+    forward = tuple(range(len(wheels)))
+    problem = ""
+    for order in (forward, forward[::-1]):
+        loop, reason = _wrap(tuple(wheels), order)
+        if loop is not None:
+            return loop
+        problem = problem or reason
+    raise LoopError(problem)
+
+
+def _wrap(wheels: tuple[Wheel, ...], order: tuple[int, ...]) -> tuple[Loop | None, str]:
+    n = len(order)
+    heading: list[float] = []
+    spans: list[float] = []
+    for i in range(n):
+        a, b = wheels[order[i]], wheels[order[(i + 1) % n]]
+        dx, dy = b.x - a.x, b.y - a.y
+        distance = math.hypot(dx, dy)
+        offset = _signed(a) - _signed(b)
+        if distance <= abs(offset):
+            return None, (
+                f"wheels {order[i] + 1} and {order[(i + 1) % n] + 1} are {distance:.2f} mm apart, "
+                "so no straight belt fits between them"
+            )
+        lean = math.asin(offset / distance)
+        heading.append(math.atan2(dy, dx) + lean)
+        spans.append(distance * math.cos(lean))
+    contacts: list[Contact | None] = [None] * n
+    turned = 0.0
+    for i in range(n):
+        w = wheels[order[i]]
+        arrive, depart = heading[i - 1], heading[i]
+        way = -1 if w.outside else 1
+        wrap = (way * (depart - arrive)) % (2 * math.pi)
+        if wrap > 2 * math.pi - 1e-9:
+            wrap = 0.0
+        turned += way * wrap
+        contacts[order[i]] = Contact(
+            math.degrees(arrive) - way * 90, math.degrees(wrap), _touch(w, arrive), _touch(w, depart)
+        )
+    done = tuple(c for c in contacts if c is not None)
+    lines = [(done[order[i]].leave, done[order[(i + 1) % n]].enter) for i in range(n)]
+    crossed = any(_cross(*lines[i], *lines[j]) for i in range(n) for j in range(i + 1, n))
+    if abs(turned - 2 * math.pi) > 1e-6 or crossed:
+        return None, (
+            "a belt cannot run round these wheels in this order; check that each idler really presses on "
+            "the belt, and that outside=True is set only for wheels on its back"
+        )
+    return Loop(wheels, done, tuple(spans), order), ""
+
+
+def _cross(a: Point, b: Point, c: Point, d: Point) -> bool:
+    """Whether segment ab crosses segment cd."""
+
+    def side(p: Point, q: Point, r: Point) -> float:
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    return side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+
+
+def _signed(w: Wheel) -> float:
+    return -w.radius if w.outside else w.radius
+
+
+def _touch(w: Wheel, heading: float) -> Point:
+    r = _signed(w)
+    return w.x + r * math.sin(heading), w.y - r * math.cos(heading)
+
+
+def fit_loop(
+    wheels: Sequence[Wheel], length: float, move: int, along: tuple[float, float], limit: float = 200.0
+) -> float:
+    """How far wheel ``move`` must travel along a direction for the loop to have exactly ``length``.
+
+    Use it to place an idler or a sliding motor mount. The answer is the smallest move, and is negative
+    when it goes against ``along``. Raises :class:`LoopError` when nothing within ``limit`` mm fits.
+    """
+    size = math.hypot(*along)
+    if size == 0:
+        raise LoopError("the direction to move in cannot be zero")
+    ux, uy = along[0] / size, along[1] / size
+
+    def error(distance: float) -> float | None:
+        moved = list(wheels)
+        w = moved[move]
+        moved[move] = replace(w, x=w.x + ux * distance, y=w.y + uy * distance)
+        try:
+            return wrap_loop(moved).length - length
+        except LoopError:
+            return None
+
+    step = limit / 200
+    best: float | None = None
+    for way in (1, -1):
+        a, ea = 0.0, error(0.0)
+        for i in range(1, 201):
+            b = way * i * step
+            eb = error(b)
+            if ea is not None and eb is not None and ea * eb <= 0:
+                found = _bisect(error, a, b)
+                if best is None or abs(found) < abs(best):
+                    best = found
+                break
+            a, ea = b, eb
+    if best is None:
+        raise LoopError(f"moving wheel {move + 1} up to {limit:g} mm does not give a {length:.2f} mm loop")
+    return best
+
+
+def _bisect(error: Callable[[float], float | None], a: float, b: float) -> float:
+    start = error(a) or 0.0
+    for _ in range(60):
+        middle = (a + b) / 2
+        here = error(middle)
+        if here is None:
+            break
+        if (here > 0) == (start > 0) and start != 0:
+            a = middle
+        else:
+            b = middle
+    return (a + b) / 2
+
+
+# Two wheels -----------------------------------------------------------------------------------------------
+
+
+def belt_length(teeth_a: int, teeth_b: int, pitch: float, center_distance: float) -> float:
+    """Pitch length of the belt that is exactly tight at this centre distance. Divide by pitch for teeth."""
+    return wrap_loop(
+        [Wheel.pulley(0, 0, teeth_a, pitch), Wheel.pulley(center_distance, 0, teeth_b, pitch)]
+    ).length
+
+
+def belt_center_distance(teeth_a: int, teeth_b: int, belt_teeth: float, pitch: float) -> float:
+    """Exact centre distance for two pulleys and one belt.
+
+    Solves ``N p = 2 C cos(f) + pi (D + d) / 2 + f (D - d)`` with ``sin(f) = (D - d) / 2C`` (Gates, Light
+    Power and Precision manual). This adds nothing for tension. REV cuts its ratio plates at this distance.
+    """
+    small, large = sorted((pulley_pitch_diameter(teeth_a, pitch), pulley_pitch_diameter(teeth_b, pitch)))
+    c = _solve_center(small, large, small, large, belt_teeth * pitch)
+    if c is None:
+        raise LoopError(f"a {belt_teeth:g}-tooth belt is too short for {teeth_a}T and {teeth_b}T pulleys")
+    return c
+
+
+def chain_length(teeth_a: int, teeth_b: int, pitch: float, center_distance: float) -> float:
+    """Chain length in pitches (links, counting inner and outer) for a tight loop. Usually not whole."""
+    loop = wrap_loop(
+        [Wheel.sprocket(0, 0, teeth_a, pitch), Wheel.sprocket(center_distance, 0, teeth_b, pitch)]
+    )
+    return loop.length / pitch
+
+
+def chain_center_distance(teeth_a: int, teeth_b: int, links: int, pitch: float) -> float:
+    """Exact centre distance for two sprockets and a chain of ``links`` pitches.
+
+    Counts one link per tooth passed. It agrees with the closed form in the REV documentation to 0.001 in.
+    ``links`` must be even unless the chain has a half link.
+    """
+    n, big = sorted((teeth_a, teeth_b))
+    c = _solve_center(
+        sprocket_pitch_diameter(n, pitch),
+        sprocket_pitch_diameter(big, pitch),
+        n * pitch / math.pi,
+        big * pitch / math.pi,
+        links * pitch,
+    )
+    if c is None:
+        raise LoopError(f"{links} links of chain are too short for {teeth_a}T and {teeth_b}T sprockets")
+    return c
+
+
+def even_links(links: float) -> int:
+    """The nearest even number of links. A chain without a half link must have an even count."""
+    return 2 * round(links / 2)
+
+
+def _solve_center(d: float, big: float, arc_d: float, arc_big: float, length: float) -> float | None:
+    """Newton's method from the right, where the length is a convex, rising function of C."""
+    lowest = (big - d) / 2
+    if length <= math.pi * arc_big + 1e-9:
+        return None
+    c = length / 2 + lowest
+    for _ in range(100):
+        lean = math.asin(min(1.0, lowest / c))
+        error = 2 * c * math.cos(lean) + math.pi * (arc_big + arc_d) / 2 + lean * (arc_big - arc_d) - length
+        step = error / (2 * math.cos(lean))
+        c -= step
+        if c <= lowest:
+            return None
+        if abs(step) < 1e-10:
+            return c
+    return c
+
+
+def wrap_angle(diameter: float, other_diameter: float, center_distance: float) -> float:
+    """Degrees of belt or chain contact on the wheel of ``diameter``. It is under 180 on the smaller one."""
+    lean = (diameter - other_diameter) / (2 * center_distance)
+    if abs(lean) >= 1:
+        raise LoopError(f"a centre distance of {center_distance:.2f} mm puts one wheel inside the other")
+    return 180 + 2 * math.degrees(math.asin(lean))
+
+
+def teeth_in_mesh(teeth: int, wrap_deg: float) -> int:
+    """Whole teeth touching the belt or chain, rounded down as Gates does."""
+    return math.floor(teeth * wrap_deg / 360 + 1e-6)
+
+
+# Belt tension ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class BeltTension:
+    """Forces in newtons for a belt under load."""
+
+    effective: float  # the pull that carries the torque: tight side minus slack side
+    static: float  # set this in each span before running
+    tight: float
+    slack: float
+    shaft_load: float  # pull on each shaft, towards the other one
+
+
+def belt_tension(
+    torque_nm: float,
+    pitch_diameter: float,
+    *,
+    wrap_deg: float = 180.0,
+    static: float | None = None,
+    minimum_static: float = 0.0,
+) -> BeltTension:
+    """Belt forces for a torque at the pulley of ``pitch_diameter``.
+
+    Without ``static``, uses Gates' installation tension ``1.21 Q / d`` per span (Formula 1 in the Light
+    Power and Precision manual), but not less than ``minimum_static``. Gates adds a term for belt speed that
+    is left out here: 1.2 N at 1000 ft/min for a 15 mm HTD 5M belt, growing with speed squared. When running,
+    one span gains half the effective pull and the other loses it. A negative ``slack`` means the belt has
+    gone slack and can jump teeth.
+    """
+    if pitch_diameter <= 0:
+        raise ValueError("the pitch diameter must be positive")
+    pull = 2 * abs(torque_nm) * 1000 / pitch_diameter
+    installed = static if static is not None else max(1.21 * pull / 2, minimum_static)
+    tight, slack = installed + pull / 2, installed - pull / 2
+    load = math.sqrt(max(0.0, tight**2 + slack**2 - 2 * tight * slack * math.cos(math.radians(wrap_deg))))
+    return BeltTension(pull, installed, tight, slack, load)
+
+
+# Ratings --------------------------------------------------------------------------------------------------
+
+HTD_5M, GT2_3M, RT25 = "HTD 5M", "GT2 3M", "RT25"
+
+RATING_TABLES: Mapping[str, str] = {HTD_5M: "gates.5m-htd-rating", GT2_3M: "gates.3mgt-rating"}
+
+
+@dataclass(frozen=True, slots=True)
+class BeltRating:
+    """``utilisation`` is load over rating, 1.0 at the limit. It is None when ``problem`` says why."""
+
+    utilisation: float | None
+    allowed_torque_nm: float | None  # at the small pulley, after the service factor
+    basis: str
+    problem: str = ""
+    note: str = ""
+
+
+def rate_belt(  # noqa: PLR0911 - one return per thing the table does not cover
+    profile: str,
+    *,
+    width: float,
+    belt_teeth: int,
+    small_teeth: int,
+    teeth_meshed: int,
+    torque_nm: float,
+    speed_rpm: float,
+    service_factor: float | None = None,
+) -> BeltRating:
+    """Compare a load with the Gates torque table. ``torque_nm`` and speed are at the *small* pulley.
+
+    Rating = table x width factor x length factor x teeth-in-mesh factor / service factor. The table is
+    interpolated between tooth counts and speeds, and the lowest speed row is used below it. The service
+    factor defaults to the top of Gates' recommended range.
+
+    These ratings are for industrial drives that run for years, so a value over 1 means short life and not
+    sudden failure. The belts FRC suppliers sell are not all made by Gates. RT25 has no published rating.
+    """
+    table_id = RATING_TABLES.get(profile)
+    if table_id is None or table_id not in catalog():
+        return BeltRating(
+            None, None, "no vendor rating", f"nobody publishes a load rating for {profile} belts"
+        )
+    table = component(table_id)
+    basis = table.name
+    note = (
+        "upper guide: the supplier does not say its GT2 belt is this Gates belt" if profile == GT2_3M else ""
+    )
+
+    def no(problem: str) -> BeltRating:
+        return BeltRating(None, None, basis, problem, note)
+
+    smallest = table.get("minimum_recommended_grooves")
+    if small_teeth < smallest:
+        return no(f"Gates rates nothing smaller than {smallest:.0f}T; this drive has a {small_teeth}T pulley")
+    if teeth_meshed < 3:
+        return no(f"only {teeth_meshed} teeth in mesh; Gates says to redesign the drive")
+    widths = {float(k): v for k, v in table.table("width_multipliers").items()}
+    if width not in widths:
+        return no(f"Gates lists no {width:g} mm wide belt in this table")
+    length = in_range(table.table("length_factors"), belt_teeth)
+    if length is None:
+        shortest = min(int(str(k).split("-")[0].rstrip("+")) for k in table.table("length_factors"))
+        return no(f"Gates gives no length factor for a {belt_teeth}T belt; its table starts at {shortest}T")
+    meshed = {int(k): v for k, v in table.table("teeth_in_mesh_factors").items()}
+    base = _table_torque(table_id, small_teeth, speed_rpm)
+    if base is None:
+        return no(f"{small_teeth}T at {speed_rpm:.0f} rpm is outside the Gates table")
+    service = service_factor or max(table.table("recommended_service_factor"))
+    allowed = base * widths[width] * length * meshed[min(teeth_meshed, max(meshed))] / service
+    return BeltRating(abs(torque_nm) / allowed, allowed, f"{basis}, service factor {service:g}", "", note)
+
+
+def _table_torque(table_id: str, teeth: int, speed_rpm: float) -> float | None:
+    """Table torque in N-m, interpolated. None outside the table; the largest pulley covers bigger ones."""
+    table = component(table_id)
+    grooves = [float(g) for g in table.table("small_sprocket_grooves_of_table")]
+    rows = sorted(table.record.options, key=lambda r: r["rpm"])
+    if teeth < grooves[0] or speed_rpm > rows[-1]["rpm"]:
+        return None
+
+    def at(row: Mapping) -> float | None:
+        torques = row["torque_lb_in"]
+        i = 0
+        while i + 1 < len(grooves) and grooves[i + 1] <= teeth:
+            i += 1
+        if i >= len(torques):
+            return None
+        if i + 1 == len(grooves) or grooves[i] == teeth:
+            return lbf_in(torques[i])
+        if i + 1 >= len(torques):
+            return None
+        part = (teeth - grooves[i]) / (grooves[i + 1] - grooves[i])
+        return lbf_in(torques[i] + part * (torques[i + 1] - torques[i]))
+
+    speed = max(abs(speed_rpm), rows[0]["rpm"])
+    low = max((r for r in rows if r["rpm"] <= speed), key=lambda r: r["rpm"])
+    high = min((r for r in rows if r["rpm"] >= speed), key=lambda r: r["rpm"])
+    a, b = at(low), at(high)
+    if a is None or b is None:
+        return None
+    if high["rpm"] == low["rpm"]:
+        return a
+    return a + (b - a) * (speed - low["rpm"]) / (high["rpm"] - low["rpm"])
+
+
+def in_range(table: Mapping, value: float) -> float | None:
+    """The entry of a ``{"70-87": 0.8, "219+": 1.2}`` table whose range holds ``value``.
+
+    Each range starts at its first number and runs to where the next one starts, so no value falls
+    between two ranges.
+    """
+    starts = sorted((float(str(k).rstrip("+").split("-")[0]), str(k), v) for k, v in table.items())
+    found = None
+    for start, key, entry in starts:
+        if value >= start:
+            end = float(key.split("-")[1]) if "-" in key else math.inf
+            found = entry
+            last = key == starts[-1][1]
+            if last and value > end:
+                return None
+    return found
+
+
+def center_distance_tolerance(belt_pitch_length: float) -> Sourced:
+    """How much the centre distance can vary, plus or minus, because belts are not all exactly as long.
+
+    From Gates table 11. The catalog table is keyed by belt length in mm.
+    """
+    source = component(RATING_TABLES[HTD_5M])
+    try:
+        found = in_range(source.table("center_distance_tolerance"), belt_pitch_length)
+    except MissingDataError:
+        return Sourced.unknown("the Gates centre distance tolerance table is not in the catalog")
+    if found is None:
+        return Sourced.unknown(f"Gates gives no tolerance for a {belt_pitch_length:.0f} mm belt")
+    record = source.record.values["center_distance_tolerance"]
+    cited = source.record.sources.get(record.source or "")
+    from frccad.values import Source
+
+    where = Source(cited.url, cited.kind, cited.retrieved.isoformat()) if cited else None
+    return Sourced(float(found), record.status, where, "Gates, centre distance tolerance", "length")
+
+
+def static_tension(profile: str, width: float, which: str = "general") -> Sourced:
+    """Gates' installation tension per span in newtons. ``which`` is ``"general"`` or ``"minimum"``."""
+    table_id = RATING_TABLES.get(profile)
+    if table_id is None:
+        return Sourced.unknown(f"nobody publishes an installation tension for {profile} belts")
+    name = f"{which}_static_tension_per_span"
+    values = {float(k): v for k, v in component(table_id).table(name).items()}
+    if width not in values:
+        return Sourced.unknown(f"Gates lists no tension for a {width:g} mm wide {profile} belt")
+    return Sourced(values[width], component(table_id).record.values[name].status, note="Gates, per span")
