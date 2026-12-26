@@ -15,7 +15,8 @@ Two checks can find the same fault. The less exact one then says so, and the rep
     yield warning(..., repeats=("structure.empty-holes", plate.path))
 
 That finding is left out only when the named check did report those parts, just as severely or worse. When its
-``data`` lists ``holes``, as [part, name of the hole], the named check must have reported those holes too.
+``data`` lists ``holes``, as [part, name of the hole], the named check must have reported those holes too. A
+finding about a pose can only repeat another one about a pose.
 """
 
 from __future__ import annotations
@@ -234,7 +235,7 @@ def covers(told: Finding, again: Finding) -> bool:
     if not again.repeats or told.check != again.repeats[0] or not {*again.repeats[1:]} <= {*told.parts}:
         return False
     holes, others = ({tuple(h) for h in f.data.get("holes", ())} for f in (told, again))
-    if not others <= holes:
+    if not others <= holes or (again.pose is not None and told.pose is None):
         return False
     return told.severity in (again.severity, Severity.ERROR) or again.severity is Severity.INFO
 

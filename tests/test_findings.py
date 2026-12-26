@@ -114,6 +114,11 @@ class TestRepeats:
         exact = f.warning("hole", "a", data={"holes": [["a", name] for name in told]})
         assert len(self.report(lambda: [exact], again).findings()) == times
 
+    @pytest.mark.parametrize(("pose", "times"), [({"lift": 9.0}, 1), (None, 2)])
+    def test_kept_when_the_other_check_is_not_about_a_pose(self, pose, times: int) -> None:
+        again = f.error("falls over", pose={"lift": 9.0}, repeats=("t.exact",))
+        assert len(self.report(lambda: [f.error("x", pose=pose)], again).findings()) == times
+
     def test_kept_when_the_other_check_was_not_asked_for(self) -> None:
         again = f.error("hole", "a", repeats=("t.exact", "a"))
         report = self.report(lambda: [f.error("hole", "a")], again, "t.rough")

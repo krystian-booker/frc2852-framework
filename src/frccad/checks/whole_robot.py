@@ -346,7 +346,8 @@ def tipping(ctx: Context) -> Iterator[Finding]:
         )  # fmt: skip
     else:
         yield info(
-            f"the robot tips at {limit:.2f} g in its worst pose, {name}, towards the {side}",
+            f"the robot tips at {limit:.2f} g in {'its' if drives_in is None else 'the'} worst pose"
+            f"{'' if drives_in is None else ' it drives in'}, {name}, towards the {side}",
             data=data,
             repeats=again,
         )

@@ -522,6 +522,18 @@ def test_a_robot_that_tips_is_reported_once() -> None:
     assert found.measured == again[0].measured == pytest.approx(300 / 350, abs=0.001)
 
 
+def test_a_stance_with_a_mistake_in_it_hides_nothing() -> None:
+    """The Stance has wheels 2 m apart and a pose that does not exist. Its own check says so and passes."""
+    a = robot(height=350)
+    declare(a, Stance.rectangle(length=2000, width=2000, grip=1.3, poses=("home", "hoem")))
+    found, again = tipping(a)
+    assert [(f.check, f.severity) for f in found] == [
+        ("performance.tipping", ERROR),
+        ("robot.tipping", WARNING),
+    ]
+    assert not again
+
+
 def test_a_robot_that_falls_over_is_reported_once() -> None:
     a = robot(ballast_x=320)
     declare(a, stance())
