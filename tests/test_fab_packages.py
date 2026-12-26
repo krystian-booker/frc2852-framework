@@ -554,7 +554,9 @@ def test_every_way_to_place_a_hole_says_how_far_off_it_may_be() -> None:
     assert text["first"].endswith("Each hole is then within 0.012 in (0.30 mm) of its place.")
     assert text["moved"].endswith("The hole is then within 0.028 in (0.70 mm) of its place.")
     assert "within 0.012 in (0.30 mm) of its place, measured from END" in text["end"]
-    assert "if the tube is not within 0.020 in (0.50 mm) of its length, mark these holes from" in text["end"]
+    assert (
+        "if the part is not within 0.020 in (0.50 mm) of its length, mark these holes by hand" in text["end"]
+    )
     assert text["walls"].endswith("and within 0.016 in (0.41 mm) in the far wall.")
     assert "A hole marked this way is within 0.031 in (0.80 mm) of its place." in text["paper"]
     # The rivets need 0.15 mm, which neither way gives, so the student hears it for both.

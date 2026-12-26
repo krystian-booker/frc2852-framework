@@ -49,9 +49,6 @@ from frccad.units import inch
 FETCH, PER_CUT, PER_GUIDE_SETUP, PER_HOLE, PER_LARGE_HOLE, PER_TAP, PER_LATHE_FEATURE = 10, 6, 5, 1, 6, 2, 12
 
 
-MATE = "Is the part that bolts on already drilled?"
-
-
 @dataclass(frozen=True, slots=True)
 class Step:
     """One thing to do. ``picture`` names the picture that belongs beside it."""
@@ -72,11 +69,6 @@ class WorkPlan:
     safety: list[str]
     minutes: int
     unguided: list[str] = field(default_factory=list)  # holes, or walls of holes, that no guide covers
-
-    @property
-    def before_printing(self) -> int | None:
-        """The number of the step that may make the guides unnecessary."""
-        return next((i for i, s in enumerate(self.steps, 1) if s.title == MATE), None)
 
 
 def plan_work(
@@ -269,22 +261,25 @@ def _through_the_mate(
     off = dict.fromkeys(by_hand, paper)
     for _, g in guides:
         for i, s in enumerate(g.setups):
-            off |= {t: max(off.get(t, 0.0), place_error(g, i, team)) for t in s.tags}
+            for station, t in zip(g.stations, s.tags, strict=True):
+                if station.use != "pin":
+                    off[t] = max(off.get(t, 0.0), place_error(g, i, team))
     needs = {r.tag: n for r in rows if (n := position_needed(r.hole)) and 0 < n < off.get(r.tag, 0.0)}
     if not needs:
         return []
     meets = "the holes they meet" if len(needs) > 1 else "the hole it meets"
-    ways = (
-        [f"a guide only gives {both(min(off[t] for t in needs))} at best"] if needs.keys() - by_hand else []
-    )
-    ways += [f"marking from paper only {both(paper)}"] if needs.keys() & by_hand else []
+    ways = []
+    if needs.keys() - by_hand:
+        ways.append(f"a guide only gives {both(min(off[t] for t in needs))} at best")
+    if needs.keys() & by_hand:
+        ways.append(f"marking from paper only {both(paper)}")
     return [Step(
-        MATE,
+        "Is the part that bolts on already drilled?",
         f"{tag_list(list(needs))} must be within {both(min(needs.values()))} of {meets}, and "
         f"{', and '.join(ways)}. So if the other part has its holes already, clamp it on in its place, and "
-        "drill through its holes instead. If its holes are threaded, do not drill "
-        "through them: mark their centers on this part. If it is not drilled yet, go on, and drill that "
-        "part through this one later.",
+        "drill through its holes instead. If its holes are threaded, do not drill through them: "
+        "mark their centers on this part. If it is not drilled yet, go on, and drill that part through this "
+        "one later.",
     )]  # fmt: skip
 
 
@@ -351,8 +346,8 @@ def _how_close(
     if s.end == "end":
         off = team.accuracy[Accuracy.HAND].value - near
         words += (
-            ", measured from END. From START it is also off by the error in the cut length. So if the tube "
-            f"is not within {both(off)} of its length, mark these holes from the paper template instead"
+            ", measured from END. From START it is also off by the error in the cut length. So if the part "
+            f"is not within {both(off)} of its length, mark these holes by hand from START instead"
         )
     return f"{words}."
 
