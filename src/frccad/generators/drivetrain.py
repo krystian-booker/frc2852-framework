@@ -253,13 +253,14 @@ TOUCHING = 0.05  # mm: parts that only meet a face are not in its way
 
 
 def perimeter_margin(team: TeamProfile | None = None) -> float:
-    """How much longer than drawn the string round a finished frame may be, in mm, in the worst case.
+    """How much saw cuts and drill guides may add to the string round a finished frame, in mm.
 
     Each side of the frame is a rail with a module on both ends. The rail may be too long by the accuracy of
     the saw, and each module by the accuracy of the drill guide for its holes. For four sides that is
     4 x (0.8 + 2 x 0.3) = 5.6 mm, or 0.22 in, with the numbers in ``team/profile.yaml``. Nobody has measured
-    those yet. A tube that is wider than its nominal size is not counted, so put a string round the real
-    frame before the bumpers go on.
+    those yet. Two things are not counted, so put a string round the real frame before the bumpers go on. A
+    tube may be wider than its nominal size. And screws have play: a 10-32 screw can sit 0.14 mm to one side
+    in its 0.201 in hole, which is about 1.1 mm more when all 8 joints are at their loosest.
     """
     from frccad.team.profile import Accuracy, load_profile
 
