@@ -26,7 +26,7 @@ from frccad.checks.context import Context
 from frccad.checks.findings import CheckResult, Report, Severity, run_checks
 from frccad.checks.interference import find_overlaps, intended_contacts
 from frccad.checks.power import PowerModel
-from frccad.core.assembly import Assembly, Node
+from frccad.core.assembly import Assembly, Contact, Node
 from frccad.core.frames import Frame
 from frccad.core.part import Part
 from frccad.generators import elevator as elevators
@@ -269,6 +269,12 @@ def test_the_fix_gives_the_right_distance():
 
 def test_small_errors_that_a_real_drive_has_are_allowed():
     assert severe(run(drive(belt_off=-0.3, chain_off=0.3, gear_off=0.05, slide=0.4))) == set()
+
+
+@pytest.mark.parametrize(("extra", "outcome"), [(0.018, "pass"), (0.020, "fail"), (-0.060, "pass")])
+def test_a_chain_at_the_guides_own_number_passes(extra: float, outcome: str) -> None:
+    """docs/guides/designing.md says to add 0.018 in to the exact distance, and so it must not fail here."""
+    assert run(drive(chain_off=inch(extra)))["power.chain-length"].outcome == outcome
 
 
 def bearings_of(a: Assembly) -> Report:
@@ -662,7 +668,9 @@ def test_gears_whose_pressure_angle_is_not_known_are_not_passed(monkeypatch):
 MAKERS_WAY = "retained: two 10-32 x 3/8 in screws in each hub"
 
 
-def driven_roller(tube: Part | None = None, *tags: str, hub: Part | None = None) -> tuple[Assembly, Node]:
+def driven_roller(
+    tube: Part | None = None, *tags: str, hub: Part | None = None, contact: Contact = "touch"
+) -> tuple[Assembly, Node]:  # fmt: skip
     """MAXPlanetary, shaft in its socket, and a roller tube on two hubs."""
     a = Assembly("roller")
     box = a.add(MaxPlanetary(motor="rev.neo-v1-1", stages=(5,)).assembly(), "gearbox", at=Frame.identity())
@@ -672,9 +680,9 @@ def driven_roller(tube: Part | None = None, *tags: str, hub: Part | None = None)
     roller = a.add(tube, "tube", tags={"load", *tags})
     first, second = a.add(hub or RollerHub(), "hub1"), a.add(hub or RollerHub(), "hub2")
     a.on_shaft(first["bore"], s["axis"], at=50)
-    a.on_shaft(roller["bore"], first["plug"])
+    a.on_shaft(roller["bore"], first["plug"], contact=contact)
     a.on_shaft(second["bore"], s["axis"], at=250, flip=True)
-    a.on_shaft(second["plug"], roller["bore"])
+    a.on_shaft(second["plug"], roller["bore"], contact=contact)
     return a, s
 
 
@@ -700,6 +708,13 @@ def test_a_roller_tube_that_is_only_slipped_over_its_hubs_is_not_known_to_turn()
     assert "0.05 mm of room" in f.message
     assert "two 10-32 x 3/8 in button head screws from its kit" in f.fix  # as its maker does it
     assert "a tag on tube:" in f.fix
+
+
+def test_a_press_fit_with_room_in_it_does_not_turn_a_tube():
+    """Its maker says to press the hubs in, but these sizes leave 0.05 mm."""
+    (f,) = run(driven_roller(contact="press")[0])["power.torque-path"].findings
+    assert f.severity is Severity.UNRESOLVED
+    assert "0.05 mm of room, which is no press fit" in f.message
 
 
 def test_a_tag_on_the_whole_roller_does_not_say_what_turns_its_tube():

@@ -9,11 +9,13 @@ from dataclasses import replace
 import numpy as np
 
 from frccad.checks.findings import Finding, Method, Severity, error, info, unresolved, warning
+from frccad.checks.motion import placement_error
 from frccad.core.assembly import Placed
 from frccad.generators.drivetrain import perimeter_margin
 from frccad.rules.limits import Limit, at_most
 from frccad.rules.registry import evaluator
 from frccad.rules.robot import Reach, RobotView, hull_points, is_fastener, mass_of, points, turns_for_ever
+from frccad.team.profile import load_profile
 from frccad.units import to_inch
 from frccad.values import Status
 
@@ -26,6 +28,13 @@ SWEEP = (
     "keeps joints apart is judged on its named configurations; anything else its joints allow is a warning, "
     "unless one joint has to pass it on the way from one configuration to another. With two joints moving a "
     "part, the way is not known, so it stays a warning."
+)
+
+
+JOINS = 2  # from the frame to what sticks out: the least that a mechanism has
+BY_HAND = (
+    "The margin for building errors counts two joins: the mechanism on the frame, and the part on the "
+    "mechanism. Each has two holes marked by hand and a saw cut, from the team profile. More joins add more."
 )
 
 
@@ -130,25 +139,20 @@ def perimeter(robot: RobotView, *, limit: Limit) -> Iterator[Finding]:
 @evaluator(
     "height",
     Method.MESH,
-    limits=[SWEEP, "Cables, hoses and antennas count too, if they are not in the model."],
+    limits=[SWEEP, BY_HAND, "Cables, hoses and antennas count too, if they are not in the model."],
 )
 def height(robot: RobotView, *, limit: Limit, pose: str) -> Iterator[Finding]:
     """The robot's height above the floor, at the start or in every configuration of a match."""
     robot.require_floor()
     if pose == "starting":
         robot.require_starting()
-        yield _height_at(robot, "starting", robot.starting_pose, robot.parts, limit)
+        yield _by_hand(_height_at(robot, "starting", robot.starting_pose, robot.parts, limit), limit)
         return
     if pose != "match":
         raise ValueError(f"height knows the poses 'starting' and 'match', not {pose!r}")
     found = [_height_at(robot, n, p, robot.parts_at(p), limit) for n, p in robot.match_poses.items()]
-    yield from _worst(found)
-    if limit.none or limit.unknown or any(f.severity is Severity.ERROR for f in found):
-        return
-    for reach, forced in _breaking(robot, lambda r: r.top > limit.at_inspection + NOISE):
-        names = [p.path for p in reach.parts]
-        top = at_most(f"the travel of {_several(names)} takes it to a height that", reach.top, limit, *names)
-        yield _reachable(robot, reach, top, reach.top_pose, forced)
+    yield from _worst(found, limit)
+    yield from _travel(robot, found, limit, lambda r: (r.top, r.top_pose), "to a height that")
 
 
 def _height_at(
@@ -171,7 +175,7 @@ def _height_at(
 @evaluator(
     "extension",
     Method.MESH,
-    limits=[SWEEP, "Game pieces held by the robot are not part of it and do not count."],
+    limits=[SWEEP, BY_HAND, "Game pieces held by the robot are not part of it and do not count."],
 )
 def extension(robot: RobotView, *, limit: Limit) -> Iterator[Finding]:
     """How far the robot reaches beyond its perimeter, measured level, in every configuration of a match."""
@@ -199,13 +203,10 @@ def extension(robot: RobotView, *, limit: Limit) -> Iterator[Finding]:
                 pose=pose,
             )
         )
-    yield from _worst(found)
-    if limit.none or limit.unknown or any(f.severity is Severity.ERROR for f in found):
-        return
-    for reach, forced in _breaking(robot, lambda r: r.out > limit.at_inspection + NOISE):
-        names = [p.path for p in reach.parts]
-        text = f"the travel of {_several(names)} takes it past the perimeter by a distance that"
-        yield _reachable(robot, reach, at_most(text, reach.out, limit, *names), reach.out_pose, forced)
+    yield from _worst(found, limit)
+    yield from _travel(
+        robot, found, limit, lambda r: (r.out, r.out_pose), "past the perimeter by a distance that"
+    )
 
 
 @evaluator(
@@ -330,6 +331,28 @@ def floor_contact(robot: RobotView) -> Iterator[Finding]:
         yield info("no mechanism reaches below the floor")
 
 
+def _travel(
+    robot: RobotView, found: list[Finding], limit: Limit,
+    far: Callable[[Reach], tuple[float, dict[str, float]]], where: str,
+) -> Iterator[Finding]:  # fmt: skip
+    """The places that the joints go to beside the named poses: past the limit, or else close to it."""
+    if limit.none or limit.unknown or any(f.severity is Severity.ERROR for f in found):
+        return
+
+    def judged(reach: Reach) -> Finding:
+        names = [p.path for p in reach.parts]
+        return at_most(f"the travel of {_several(names)} takes it {where}", far(reach)[0], limit, *names)
+
+    past = list(_breaking(robot, lambda r: far(r)[0] > limit.at_inspection + NOISE))
+    for reach, forced in past:
+        yield _reachable(robot, reach, judged(reach), far(reach)[1], forced)
+    if past or any(_by_hand(f, limit) is not f for f in found):
+        return
+    for reach, forced in _breaking(robot, lambda r: _by_hand(judged(r), limit).severity is Severity.WARNING):
+        if forced or not robot.names_an_extended_pose:  # or software can keep the robot away from there
+            yield _reachable(robot, reach, _by_hand(judged(reach), limit), far(reach)[1], forced)
+
+
 def _breaking(robot: RobotView, breaks: Callable[[Reach], bool]) -> Iterator[tuple[Reach, bool]]:
     """Each moving body that breaks a rule somewhere in its travel, and whether it has to pass that place."""
     for reach in filter(breaks, robot.reaches):
@@ -403,13 +426,30 @@ def _reachable(
     )
 
 
-def _worst(found: list[Finding]) -> Iterator[Finding]:
+def _by_hand(finding: Finding, limit: Limit) -> Finding:
+    """The same finding, but a warning when hand-made parts could take the robot past the limit."""
+    margin = JOINS * (placement_error(load_profile()) or 0.0)
+    if limit.none or limit.unknown or finding.severity is not Severity.INFO or not finding.measured:
+        return finding
+    left = limit.value - finding.measured
+    if left >= margin:
+        return finding
+    return replace(
+        finding,
+        severity=Severity.WARNING,
+        message=f"{finding.message}. Holes and cuts made by hand can add {limit.show(margin)}, so the real "
+        "robot may fail inspection",
+        fix=f"take {limit.show(margin - left)} or more off, and measure the finished robot before the event",
+    )
+
+
+def _worst(found: list[Finding], limit: Limit) -> Iterator[Finding]:
     """Every problem, or when there is none the finding closest to its limit."""
     bad = [f for f in found if f.severity in {Severity.ERROR, Severity.WARNING}]
     if bad:
         yield from bad
     elif found:
-        yield max(found, key=lambda f: f.measured or 0.0)
+        yield _by_hand(max(found, key=lambda f: f.measured or 0.0), limit)
 
 
 def _side_name(robot: RobotView, xy: np.ndarray) -> str:

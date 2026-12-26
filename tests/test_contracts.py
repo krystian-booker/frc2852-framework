@@ -305,6 +305,14 @@ def test_a_part_that_leaves_its_space_on_the_way_between_two_poses() -> None:
     assert parse_contract(LOW).check("lifter", fixed) == []  # it never goes to the other side
 
 
+def test_a_small_miss_in_a_named_pose_does_not_hide_a_large_one_on_the_way() -> None:
+    """The arm's end is at x = -90 at 'in'. A space that starts 1 mm later is 1 mm short there."""
+    c = parse_contract(LOW.replace("min: [-200, -100, 100]", "min: [-89, -100, 100]"))
+    named, way = (b.message for b in c.check("lifter", swinging()))
+    assert named == "arm sticks 1.0 mm out of its subsystem's space at pose in"
+    assert way.startswith("between poses in and out, at swing=87, arm sticks 70.3 mm out")
+
+
 def test_the_way_between_poses_needs_a_box_of_its_own_when_every_box_is_for_a_pose() -> None:
     b = said(parse_contract(FOR_POSES).check("lifter", swinging()), "no box is for the way", known=False)
     assert "arm sticks 70.3 mm out of every box" in b.message

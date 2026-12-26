@@ -221,8 +221,25 @@ def _counter_clockwise(points: Sequence[tuple[float, float]]) -> tuple[tuple[flo
     return given if area > 0 else given[::-1]
 
 
+def _corners(outline: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The points where a polygon turns, without a point given twice or one along a straight side."""
+    out = [p for i, p in enumerate(outline) if math.dist(p, outline[i - 1]) > ROUNDING]
+    while len(out) > 3:
+        for i, (x, y) in enumerate(out):
+            (x0, y0), (x1, y1) = out[i - 1], out[(i + 1) % len(out)]
+            across = (x - x0) * (y1 - y) - (y - y0) * (x1 - x)
+            onward = (x - x0) * (x1 - x) + (y - y0) * (y1 - y) > 0  # and not back the way it came
+            if onward and abs(across) <= ROUNDING * math.dist((x0, y0), (x1, y1)):
+                del out[i]
+                break
+        else:
+            break
+    return out
+
+
 def _roundest(outline: Sequence[tuple[float, float]]) -> float:
     """The corner radius at which two neighbouring round corners of a polygon meet and leave no straight."""
+    outline = _corners(outline)
     count, taken = len(outline), []  # of the edges beside each corner, for each mm of radius
     for i, (x, y) in enumerate(outline):
         (x0, y0), (x1, y1) = outline[i - 1], outline[(i + 1) % count]

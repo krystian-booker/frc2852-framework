@@ -660,7 +660,9 @@ def threadlocker(ctx: Context) -> Iterator[Finding]:
             f"nothing stops {_short(names)} shaking loose from {_short(holders, 2)}: threadlocker would "
             f"crack the polycarbonate, and no nut can go on",
             *holders, *names,
-            fix="put lock washers under the heads, or make the polycarbonate part from aluminium",
+            fix="make the polycarbonate part from aluminium and pass threadlocker=True. If it has to stay, "
+            "paint a line across each head and look at the lines before every match. The catalog has no lock "
+            "washer or screw with a nylon patch; add one from its maker's page if you find it",
         )  # fmt: skip
     if loose:
         yield warning(

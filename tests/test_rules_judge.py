@@ -27,6 +27,37 @@ def errors(result):
     return [f for f in result.findings if f.severity is Severity.ERROR]
 
 
+# Room for building errors ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("height", "warned"), [(29.85, True), (29.7, False)])
+def test_a_height_that_hand_work_could_push_past_the_limit_is_a_warning(height, warned):
+    """Four holes marked by hand and two saw cuts can add 0.19 in, and the 2026 limit is 30 in."""
+    result = one(build(height=height), 2026, "R104")
+    close = [f.message for f in result.findings if "may fail inspection" in f.message]
+    assert (result.outcome is WARN) is warned
+    assert len(close) == warned
+    assert not warned or "0.15 in to spare. Holes and cuts made by hand can add 0.19 in" in close[0]
+
+
+@pytest.mark.parametrize(("arm", "warned"), [(16.9, True), (16.7, False)])
+def test_an_extension_that_hand_work_could_push_past_the_limit_is_a_warning(arm, warned):
+    """The arm turns 5 in behind the front of the frame, so it reaches ``arm - 5`` of the 12 in."""
+    result = one(build(arm=arm), 2026, "R105")
+    assert (result.outcome is WARN) is warned
+
+
+def test_a_place_that_an_arm_has_to_pass_counts_too():
+    """It passes 11.9 in out on its way from 60 to 120 degrees, and both of those are 10 in or less."""
+    robot = build(arm=16.9)
+    joint = next(j.joint for j in robot.joins if j.joint)
+    object.__setattr__(joint, "upper", 120)
+    robot.configure("extended", arm=60)
+    robot.configure("low", arm=120)
+    (close,) = [f for f in one(robot, 2026, "R105").findings if "may fail inspection" in f.message]
+    assert "It has to pass here between 'extended' and 'low'" in close.message
+
+
 # The same design, two seasons -------------------------------------------------------------------------
 
 

@@ -15,7 +15,7 @@ The tag speaks for that part and what it was put on, and for nothing else. The m
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -122,7 +122,7 @@ def held(ctx: Context) -> Iterator[Finding]:
     ]  # its shaft holds it up, and it turns with the shaft
     yield from _report(loose, parts, screwed, {k.path: k.by for k in said if k.on is None})
     tagged = {k.path for k in said}
-    yield from _one_screw(study, parts, {p: on for p, on in screwed.items() if p not in tagged})
+    yield from _one_screw(study, joins, parts, {p: on for p, on in screwed.items() if p not in tagged})
     if said:
         ways: dict[str, list[str]] = defaultdict(list)
         for k in said:
@@ -137,14 +137,18 @@ def held(ctx: Context) -> Iterator[Finding]:
 # What holds --------------------------------------------------------------------------------------------
 
 
-def _firm(study: _Study, joins: Joined, parts: Parts, said: list[Kept]) -> _Ties:
-    """Parts that hold together and do not turn on each other."""
+def _firm(
+    study: _Study, joins: Joined, parts: Parts, said: list[Kept], but: Collection[str] = ()
+) -> _Ties:  # fmt: skip
+    """Parts that hold together and do not turn on each other. What only parts in ``but`` hold is not."""
     out = _Ties(parts)
     for f in study.fasteners:
-        for path in _grips(f):
+        for path in _grips(f) if _grips(f).isdisjoint(but) else ():
             out.tie(f.path, path)
     hung = set()
     for _, join, a, b in joins:
+        if a.path in but or b.path in but:
+            continue
         belt = next((e.path for e in (a, b) if isinstance(e.part, (Belt, Chain))), None)
         if belt is not None:  # it hangs on a wheel, and holds none of them
             if belt not in hung:
@@ -279,7 +283,7 @@ def _screwed(joins: Joined) -> dict[str, str]:
     return out
 
 
-def _one_screw(study: _Study, parts: Parts, screwed: Mapping[str, str]) -> Iterator[Finding]:
+def _one_screw(study: _Study, joins: Joined, parts: Parts, screwed: Mapping[str, str]) -> Iterator[Finding]:
     """Motors and gearboxes on a single screw. The mount has to take all their torque, and they turn on it."""
     kit = _Ties(parts)
     for a, b in _undrawn(study, parts):
@@ -290,6 +294,9 @@ def _one_screw(study: _Study, parts: Parts, screwed: Mapping[str, str]) -> Itera
         mine = {p for p in parts if kit.tied(path, p)}
         rest = {p for p in parts if not isinstance(parts[p].part, HARDWARE)} - mine
         screws = [f for f in study.fasteners if _grips(f) & mine and _grips(f) & rest]
+        if len(screws) > 1:  # what hangs on the gearbox by some of them does not keep it from turning
+            alone = _firm(study, joins, parts, [], but=mine)
+            screws = [f for f in screws if any(alone.tied(p, on) for p in _grips(f) & rest)]
         if len(screws) == 1:
             yield warning(
                 f"a single screw, {screws[0].path}, holds {path} to {on}. Only the friction under its head "
@@ -310,8 +317,9 @@ def _report(
     ``lost`` are the tags of parts, or of whole subassemblies, that were never put on anything.
     """
     kinds: dict[tuple[str, str], list[_Loose]] = defaultdict(list)
+    speaks = {id(x): tag for tag in lost if (x := _spoken_for(tag, loose, parts))}
     for x in loose:
-        if tag := next((t for t in lost if f"{x.path}/".startswith(f"{t}/")), None):
+        if tag := speaks.get(id(x)):
             yield _held_to_what(x, tag, lost[tag], parts)
             continue
         part = parts[x.path].part
@@ -325,6 +333,16 @@ def _report(
         kinds[kind, part.key if ours else type(part).__name__].append(x)
     for (kind, _), same in kinds.items():
         yield _finding(kind, same, parts)
+
+
+def _spoken_for(tag: str, loose: list[_Loose], parts: Parts) -> _Loose | None:
+    """The loose set that a tag on nothing is about: the body of what has the tag, and not a part in it."""
+    within = {p for p in parts if f"{p}/".startswith(f"{tag}/")}
+    apart = [x for x in loose if x.path in within]
+    body = max((x for x in apart if x.on not in within), key=lambda x: len(x.along), default=None)
+    held = within - {p for x in apart for p in (x.path, *x.along)}
+    held = {p for p in held if not isinstance(parts[p].part, HARDWARE)}
+    return body if body is not None and len(held) <= len(body.along) else None
 
 
 def _held_to_what(x: _Loose, tagged: str, by: str, parts: Parts) -> Finding:

@@ -219,7 +219,11 @@ class Entry:
         return self.findings[0]
 
     def text(self) -> str:
-        """The first finding in full, then the words in which each of the others differs from it."""
+        """The first finding in full, then the words in which each of the others differs from it.
+
+        When each has a number of its own and differs in more than one place, as collisions do, each gets a
+        line, the worst first.
+        """
         said = [f.message.split(" ") for f in self.findings]
         start, end = _shared(said), _shared([words[::-1] for words in said])
         if any(word.endswith(":") for word in said[0][start:]):
@@ -230,6 +234,8 @@ class Entry:
             while stop < len(words) and re.fullmatch(r"\(?-?[\d.]+", words[stop - 1]):
                 stop += 1  # a number keeps its unit
             rest.append(_differs(said[0], words[start:stop]) + more.rstrip("."))
+        if any("..." in words for words in rest) and all(f.measured is not None for f in self.findings):
+            return self._one_line_each()
         shown = rest if self.first.severity is Severity.ERROR or len(rest) <= MOST_ALSO else rest[:MOST_ALSO]
         text = f"{self.first.message}.{self.more[0]}"
         if shown:
@@ -237,8 +243,20 @@ class Entry:
             text += f"; and {len(rest) - len(shown)} more." if len(rest) > len(shown) else "."
         return text
 
+    def _one_line_each(self) -> str:
+        def bad(i: int) -> float:
+            f = self.findings[i]
+            return -abs((f.measured or 0.0) - (f.limit or 0.0))
+
+        order = sorted(range(len(self.findings)), key=bad)
+        first, *others = (f"{self.findings[i].message}.{self.more[i]}" for i in order[:MOST_LINES])
+        left = len(order) - 1 - len(others)
+        more = [f"{left} more: --json lists each"] if left else []
+        return "\n   - ".join([f"{first}\n   Also:", *others, *more])
+
 
 MOST_ALSO = 12  # written out in one entry, unless they are errors. The rest are counted.
+MOST_LINES = 5  # findings of one entry that get a line each
 
 
 def _differs(first: list[str], words: list[str]) -> str:
@@ -362,7 +380,7 @@ def to_dict(report: Report) -> dict[str, Any]:
             "assumptions": list(c.assumptions) if c else [], "limitations": list(c.limitations) if c else [],
         }  # fmt: skip
 
-    return {
+    out = {
         "format": 1,
         "subject": report.subject,
         "exit_code": exit_code(report),
@@ -371,6 +389,16 @@ def to_dict(report: Report) -> dict[str, Any]:
         "checks": [row(r) for r in report.results],
         "not_covered": not_covered(report),
     }
+    return _no_infinity(out)
+
+
+def _no_infinity(value: Any) -> Any:
+    """The same data with nothing where a number is endless or none at all: JSON has no word for those."""
+    if isinstance(value, dict):
+        return {k: _no_infinity(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_no_infinity(v) for v in value]
+    return None if isinstance(value, float) and not math.isfinite(value) else value
 
 
 def to_json(report: Report) -> str:

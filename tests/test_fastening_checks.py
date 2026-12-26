@@ -883,7 +883,8 @@ def test_polycarbonate_on_a_motor_gets_advice_that_works() -> None:
     a.mount(shield["bottom"], neo["mount"])
     fasten(a, neo["mount"], [shield])
     (f,) = found(a, "threadlocker", W)
-    assert "lock washers" in f.fix
+    assert "from aluminium and pass threadlocker=True" in f.fix
+    assert "paint a line across each head" in f.fix  # the catalog has no lock washer to buy
     assert "locknut" not in f.fix
 
 

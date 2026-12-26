@@ -1,6 +1,7 @@
 """The elevator generator: hand calculations, geometry at every height, planted faults, the demonstration."""
 
 import math
+import re
 from dataclasses import replace
 
 import numpy as np
@@ -323,9 +324,9 @@ def test_a_bare_elevator_has_no_errors(options) -> None:
 
 def test_the_stop_pucks_meet_first_at_the_top(two) -> None:
     robot, _ = two
-    notes = [f for f in validate(robot, only=["motion.hard-stops"]).findings() if f.severity.value == "info"]
-    assert "right_stop meets elevator_fixed/right_stop" in notes[0].message
-    assert "elevator_stage/right meets elevator_fixed/base" in notes[0].message
+    said = " ".join(f.message for f in validate(robot, only=["motion.hard-stops"]).findings())
+    assert "right_stop meets elevator_fixed/right_stop" in said
+    assert re.search("elevator_stage/right (meets|against) elevator_fixed/base", said)
 
 
 def test_a_missing_stop_is_found(monkeypatch) -> None:

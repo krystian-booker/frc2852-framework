@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import replace
 
 import pytest
@@ -154,6 +155,32 @@ def test_a_long_entry_is_cut_with_a_count_unless_it_holds_errors() -> None:
     assert "; and 4 more." in summary(with_findings(*(edge(n) for n in range(many))))
     text = summary(with_findings(*(edge(n, Severity.ERROR) for n in range(many))))
     assert all(f"plate{n}: " in text for n in range(many))
+
+
+def test_collisions_with_one_fix_get_a_line_each_with_the_worst_first() -> None:
+    """Five in one paragraph, with dots for the words they share, hid which number belongs to which pair."""
+
+    def hit(n: int, mm: float) -> Finding:
+        words = (
+            f"arm{n} hits the left_plate of the frame during travel (swing {n} to {n + 20} deg); {mm} mm deep"
+        )
+        return Finding(Severity.ERROR, words, fix="move one part", measured=mm, limit=0.0, check="robot.mass")
+
+    text = summary(with_findings(*(hit(n, mm) for n, mm in enumerate((1.5, 9.5, 2.5, 7.5, 3.5, 0.5, 4.5)))))
+    lines = text.split("1. ERROR [robot.mass] ")[1].split("   Fix:")[0].splitlines()
+    assert [line.split(";")[-1] for line in lines if "hits" in line] == [
+        f" {mm} mm deep." for mm in (9.5, 7.5, 4.5, 3.5, 2.5)
+    ]
+    assert lines[0].startswith("arm1 hits")
+    assert lines[2].startswith("   - arm3 hits")
+    assert lines[-1] == "   - 2 more: --json lists each"
+    assert "..." not in "".join(lines)
+
+
+def test_a_number_that_json_has_no_word_for_does_not_lose_the_report() -> None:
+    odd = Finding(Severity.INFO, "far", measured=math.inf, data={"at": [math.nan, 1.0]}, check="robot.mass")
+    (row,) = json.loads(to_json(with_findings(odd)))["findings"]
+    assert (row["measured"], row["data"]) == (None, {"at": [None, 1.0]})
 
 
 def test_severities_are_never_put_together() -> None:
