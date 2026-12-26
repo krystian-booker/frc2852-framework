@@ -391,7 +391,6 @@ def _output_shafts(ctx: Context, path: str, box: PlanetaryGearbox) -> list[tuple
 def current_limit(ctx: Context) -> Iterator[Finding]:
     default = component("rev.spark-max").value("default_current_limit").value
     motors = [p for p in ctx.parts if isinstance(p.part, (Motor, VortexMotor))]
-    yield from _to_set(ctx)
     for placed in ctx.examine(motors):
         part = placed.part
         assert isinstance(part, (Motor, VortexMotor))
@@ -445,23 +444,6 @@ def current_limit(ctx: Context) -> Iterator[Finding]:
             )
 
 
-def _to_set(ctx: Context) -> Iterator[Finding]:
-    """The limits that the design counts on. A gearbox or chain is safe only if the robot code sets them."""
-    given: dict[str, float] = {}
-    by_amps: dict[float, list[str]] = {}
-    for p in ctx.parts:
-        amps = p.part.current_limit_a if isinstance(p.part, (Motor, VortexMotor)) else None
-        if amps is not None:
-            given[p.path] = amps
-            by_amps.setdefault(amps, []).append(p.path)
-    if given:
-        says = "; ".join(f"{amps:g} A on {', '.join(paths)}" for amps, paths in sorted(by_amps.items()))
-        yield info(
-            f"the robot code has to set these current limits, because the design counts on them: {says}",
-            *given, data={"limits_a": given},
-        )  # fmt: skip
-
-
 def _too_much(path: str, part: Motor | VortexMotor, limit: float, high: float, said: str) -> Finding:
     lasts, about = stall_time(part.component_id, limit).value, "about"
     tested = stall_tests(part.component_id)
@@ -477,3 +459,26 @@ def _too_much(path: str, part: Motor | VortexMotor, limit: float, high: float, s
         limit=high,
         unit="A",
     )
+
+
+@check(
+    "power.limits-to-set",
+    "Someone sets each motor's current limit in the robot code",
+    Method.EXACT,
+    limits=["nothing here can read the robot code: a person has to compare it with this list"],
+)
+def limits_to_set(ctx: Context) -> Iterator[Finding]:
+    """The limits that the design counts on. A gearbox or a chain is safe only while the code sets them."""
+    given: dict[str, float] = {}
+    by_amps: dict[float, list[str]] = {}
+    for p in ctx.examine([p for p in ctx.parts if isinstance(p.part, (Motor, VortexMotor))]):
+        amps = p.part.current_limit_a  # type: ignore[union-attr]
+        if amps is not None:
+            given[p.path] = amps
+            by_amps.setdefault(amps, []).append(p.path)
+    if given:
+        says = "; ".join(f"{amps:g} A on {', '.join(paths)}" for amps, paths in sorted(by_amps.items()))
+        yield info(
+            f"the robot code has to set these current limits, because the design counts on them: {says}",
+            *given, data={"limits_a": given},
+        )  # fmt: skip

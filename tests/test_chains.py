@@ -198,7 +198,7 @@ def test_a_motor_without_a_limit_leaves_its_chain_unjudged() -> None:
 
 def test_every_current_limit_is_named_in_one_place() -> None:
     a, _ = rig.arm(amps=17)
-    named = next(f for f in look(a, "power.motor-current-limit") if "limits_a" in f.data)
+    (named,) = look(a, "power.limits-to-set")
     assert named.data["limits_a"] == {"drive_box/motor": 17}
     assert "17 A on drive_box/motor" in named.message
 

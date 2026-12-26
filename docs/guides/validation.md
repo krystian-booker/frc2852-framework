@@ -58,7 +58,7 @@ little less.
 
 ## Other checks on things that move
 
-- **`power.motor-current-limit`** lists the current limit of every motor in one line. Copy it into the robot code. A
+- **`power.limits-to-set`** lists the current limit of every motor in one line. Copy it into the robot code. A
   gearbox or chain that is safe at 24 A can break at 40 A.
 - **`power.belt-load`** compares the pull on each belt and chain with its rating, when the motor jams at that limit. The
   chain that keeps a claw level is judged by the weight behind it, and by what happens when the claw hits something.
