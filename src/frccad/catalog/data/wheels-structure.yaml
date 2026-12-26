@@ -779,8 +779,18 @@
           status: manufacturer_verified, source: s1}, stage_gap: {value: 0.5, unit: in, status: manufacturer_verified, source: s1, note: gap
             between the tubes of neighbouring stages}, body_length: {value: 1.34, unit: in, status: manufacturer_verified, source: d1},
         body_width: {value: 0.98, unit: in, status: manufacturer_verified, source: d1}, body_bbox: {value: [1.7362, 0.98, 0.8809], unit: in,
-          status: measured_from_cad, source: c1}}, interfaces: [{name: mounting pair, kind: bolt_pattern, values: {spacing: {value: 0.5,
-              unit: in, status: measured_from_cad, source: c1}, clearance_hole: {value: 0.1969, unit: in, status: measured_from_cad,
+          status: measured_from_cad, source: c1}, pad_thickness: {value: 0.187, unit: in, status: measured_from_cad, source: c1, note: of
+            the foot under the two screw heads}, face_roller_diameter: {value: 0.748, unit: in, status: measured_from_cad, source: c1,
+          note: '698ZZ, runs on the 1 in face of the next stage'}, face_roller_width: {value: 0.2362, unit: in, status: measured_from_cad,
+          source: c1, note: starts 1 in from the middle of the tube it is bolted to}, face_roller_height: {value: 0.374, unit: in, status: measured_from_cad,
+          source: c1, note: 'axis above the mounting face, so it runs level with that face'}, face_roller_screw_end: {value: 1.3372,
+          unit: in, status: measured_from_cad, source: c1, note: 'head of its axle screw, from the middle of the tube'}, side_roller_diameter: {
+          value: 0.4724, unit: in, status: measured_from_cad, source: c1, note: '126ZZ and 604ZZ on one axle, run on the 2 in side of
+            the next stage'}, side_roller_depth: {value: 0.315, unit: in, status: measured_from_cad, source: c1, note: 'both together,
+            down from the mounting face'}, side_roller_offset: {value: 0.764, unit: in, status: measured_from_cad, source: c1, note: axis
+            from the middle of the tube}, side_roller_screw_end: {value: 0.3799, unit: in, status: measured_from_cad, source: c1, note: end
+            of its axle screw below the mounting face}}, interfaces: [{name: mounting pair, kind: bolt_pattern, values: {spacing: {
+              value: 0.5, unit: in, status: measured_from_cad, source: c1}, clearance_hole: {value: 0.1969, unit: in, status: measured_from_cad,
               source: c1}, tapped_hole_drill: {value: 0.159, unit: in, status: measured_from_cad, source: c1}}, count: 2, hole: 'one
             #10 clearance and one 10-32 tapped, mirrored'}], options_complete: true, options: [{part_number: REV-21-2636-PK2, name: Clamping
             Elevator Bearing Block - 2 Pack, pack_quantity: 2, cad_url: 'https://revrobotics.com/content/cad/REV-21-2636.STEP', drawing_url: 'https://www.revrobotics.com/content/docs/REV-21-2636-DR.pdf'}],

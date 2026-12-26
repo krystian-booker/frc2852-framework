@@ -960,19 +960,25 @@
         a half link available.}, {id: rev.25-chain-turnbuckle, category: chain, name: '#25 Chain Turnbuckle', manufacturer: REV Robotics,
       part_number: REV-21-2617, product_url: 'https://www.revrobotics.com/rev-21-2617/', cad_url: 'https://revrobotics.com/content/cad/REV-21-2617.STEP',
       datasheet_url: 'https://revrobotics.com/content/docs/REV-21-2617-DR.pdf', sources: {s1: {url: 'https://www.revrobotics.com/rev-21-2617/',
-          kind: product_page, retrieved: 2026-12-25}}, values: {adjustment_range: {value: 19.1, unit: mm, status: manufacturer_verified,
-          source: s1}, retracted_length: {value: 41.3, unit: mm, status: manufacturer_verified, source: s1}, extended_length: {value: 60.3,
-          unit: mm, status: manufacturer_verified, source: s1}, mass: {value: 14, unit: g, status: manufacturer_verified, source: s1}},
-      prices: [{value: 11.0, currency: USD, source: s1, retrieved: 2026-12-25}], unknown: [load_rating, body_outer_size], notes: 'Replaces
-        a few links in a straight run. Only for chain that does not run continuously around the sprockets (arms, elevators).'}, {id: rev.35-chain,
-      category: chain, name: '#35 Roller Chain, 10 ft', manufacturer: REV Robotics, part_number: REV-21-3745, product_url: 'https://www.revrobotics.com/ION-35-Sprockets/',
-      sources: {s1: {url: 'https://www.revrobotics.com/ION-35-Sprockets/', kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/rev-21-3745/',
-          kind: product_page, retrieved: 2026-12-26}}, values: {pitch: {value: 0.375, unit: in, status: manufacturer_verified, source: s1},
-        length: {value: 10, unit: ft, status: manufacturer_verified, source: s2}, connecting_links_included: {value: 0, unit: '', status: manufacturer_verified,
-          source: s2, note: a single strand; the page sells connecting links separately}}, options: [{item: 'connecting links, 5 pack',
-          part_number: REV-21-3744-PK5, status: manufacturer_verified, source: s1}, {item: turnbuckle, part_number: REV-21-3705, status: manufacturer_verified,
-          source: s1}], compatible_with: [rev.35-sprocket], unknown: [working_load, price]}, {id: wcp.chain-links, category: chain,
-      name: 'Master links, half links and tensioners', manufacturer: West Coast Products, product_url: 'https://docs.wcproducts.com/welcome/frc-build-system/belts-chain-and-gears/sprockets-and-chain/chain-accessories',
+          kind: product_page, retrieved: 2026-12-25}, c1: {url: 'https://revrobotics.com/content/cad/REV-21-2617.STEP', kind: cad, retrieved: '2026-12-26'}},
+      values: {adjustment_range: {value: 19.1, unit: mm, status: manufacturer_verified, source: s1}, retracted_length: {value: 41.3,
+          unit: mm, status: manufacturer_verified, source: s1}, extended_length: {value: 60.3, unit: mm, status: manufacturer_verified,
+          source: s1}, mass: {value: 14, unit: g, status: manufacturer_verified, source: s1}, pin_distance_as_drawn: {value: 2.0, unit: in,
+          status: measured_from_cad, source: c1, note: between the holes in its two eyes}, eye_hole: {value: 0.0917, unit: in, status: measured_from_cad,
+          source: c1, note: ''}, eye_width: {value: 0.175, unit: in, status: measured_from_cad, source: c1, note: fits between the outer
+            plates of a connecting link}, eye_height: {value: 0.232, unit: in, status: measured_from_cad, source: c1, note: ''}, body_diameter: {
+          value: 0.433, unit: in, status: measured_from_cad, source: c1, note: over the corners}, body_length: {value: 1.25, unit: in,
+          status: measured_from_cad, source: c1, note: ''}}, prices: [{value: 11.0, currency: USD, source: s1, retrieved: 2026-12-25}],
+      unknown: [load_rating], notes: 'Replaces a few links in a straight run. Only for chain that does not run continuously around the
+        sprockets (arms, elevators).'}, {id: rev.35-chain, category: chain, name: '#35 Roller Chain, 10 ft', manufacturer: REV Robotics,
+      part_number: REV-21-3745, product_url: 'https://www.revrobotics.com/ION-35-Sprockets/', sources: {s1: {url: 'https://www.revrobotics.com/ION-35-Sprockets/',
+          kind: product_page, retrieved: 2026-12-25}, s2: {url: 'https://www.revrobotics.com/rev-21-3745/', kind: product_page, retrieved: 2026-12-26}},
+      values: {pitch: {value: 0.375, unit: in, status: manufacturer_verified, source: s1}, length: {value: 10, unit: ft, status: manufacturer_verified,
+          source: s2}, connecting_links_included: {value: 0, unit: '', status: manufacturer_verified, source: s2, note: a single strand;
+            the page sells connecting links separately}}, options: [{item: 'connecting links, 5 pack', part_number: REV-21-3744-PK5,
+          status: manufacturer_verified, source: s1}, {item: turnbuckle, part_number: REV-21-3705, status: manufacturer_verified, source: s1}],
+      compatible_with: [rev.35-sprocket], unknown: [working_load, price]}, {id: wcp.chain-links, category: chain, name: 'Master links,
+        half links and tensioners', manufacturer: West Coast Products, product_url: 'https://docs.wcproducts.com/welcome/frc-build-system/belts-chain-and-gears/sprockets-and-chain/chain-accessories',
       sources: {s1: {url: 'https://docs.wcproducts.com/welcome/frc-build-system/belts-chain-and-gears/sprockets-and-chain/chain-accessories',
           kind: manual, retrieved: 2026-12-25}}, options: [{item: '#25 master link', part_number: WCP-0765, status: manufacturer_verified,
           source: s1}, {item: '#25H master link', part_number: WCP-0768, status: manufacturer_verified, source: s1}, {item: '#35 master
