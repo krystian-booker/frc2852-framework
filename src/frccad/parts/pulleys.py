@@ -21,7 +21,7 @@ from statistics import mean
 from typing import TYPE_CHECKING, Any
 
 from frccad.calc.transmission import GT2_3M, HTD_5M, RATING_TABLES, RT25, pulley_pitch_diameter
-from frccad.catalog.registry import CatalogError, Component, catalog
+from frccad.catalog.registry import CatalogError, Component, catalog, of_category
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Interface, Profile, Shaft
 from frccad.parts.collars import (
@@ -76,10 +76,13 @@ class Pulley(ToothedWheel):
             return False
         if self.belt_width is None:
             return True
-        teeth_wide = row.get("pulley_width_mm")
-        if teeth_wide is not None:
-            return 0.7 * teeth_wide <= self.belt_width <= teeth_wide  # the catalog names no belt for these
+        if row.get("pulley_width_mm") is not None:
+            return takes_belt(row, self.belt_width)
         return self.belt_width in _belt_widths(row) or not _belt_widths(row)
+
+    def _choices(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        widths = _belt_widths(row) or [w for w in _widths_sold(self.profile) if takes_belt(row, w)]
+        return {**super()._choices(row), "belt_width": widths}
 
     def _fill(self) -> None:
         super()._fill()
@@ -196,7 +199,8 @@ class Pulley(ToothedWheel):
 
     @property
     def description(self) -> str:
-        return self.name or f"{self.count}T {self.profile} pulley, {self.bore}, {self._belt_width:g} mm belt"
+        what = f"{self.count}T {self.profile} pulley, {self.bore}, {self._belt_width:g} mm belt"
+        return self.name or f"{what}{self._unnumbered}"
 
     def interfaces(self) -> Mapping[str, Interface]:
         s = self._sizes()[0]
@@ -226,6 +230,19 @@ def _belt_widths(row: Mapping[str, Any]) -> list[float]:
     """The belt widths a row says it takes."""
     one = row.get("belt_width_mm")
     return [float(w) for w in row.get("belt_widths_mm") or ([] if one is None else [one])]
+
+
+def takes_belt(row: Mapping[str, Any], width: float) -> bool:
+    """Whether a row takes a belt this wide. Some rows give only the width of the teeth."""
+    across = row.get("pulley_width_mm")
+    return width in _belt_widths(row) or (across is not None and 0.7 * across <= width <= across)
+
+
+def _widths_sold(profile: str) -> list[float]:
+    """Every width that a belt of this tooth shape is sold in."""
+    names = ("htd-5m", "gt2-3mm", "rt25")
+    belts = [c for c in of_category("belt") if any(n in c.id for n in names) and belt_profile(c) == profile]
+    return sorted({w for c in belts if (w := c.value("width").value) is not None})
 
 
 def _beside(owner: Component, name: str, base: Any) -> float | None:

@@ -15,7 +15,8 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from functools import cached_property
+from functools import cached_property, partial
+from itertools import pairwise
 
 from frccad.catalog.registry import catalog, component
 from frccad.units import inch, lbf_in
@@ -115,6 +116,21 @@ class Contact:
     enter: Point
     leave: Point
 
+    def covers(self, wheel: Wheel, angle_deg: float) -> bool:
+        """Whether the belt lies on the wheel in this direction from its centre."""
+        way = -1 if wheel.outside else 1
+        return (way * (angle_deg - self.start_deg)) % 360 <= self.wrap_deg
+
+
+@dataclass(frozen=True, slots=True)
+class Pass:
+    """Where a loop goes past a wheel that it does not touch there."""
+
+    between: tuple[int, int]  # the wheels at both ends of this piece of belt; twice the same for an arc
+    wheel: int
+    gap: float  # mm from this piece's pitch line to the wheel's; negative when it runs through the wheel
+    covered: bool  # the belt also lies on this side of the wheel, so two pieces of belt face each other
+
 
 @dataclass(frozen=True)
 class Loop:
@@ -138,41 +154,98 @@ class Loop:
         """Degrees of contact on each wheel, in the order the wheels were given."""
         return tuple(c.wrap_deg for c in self.contacts)
 
+    @cached_property
+    def passes(self) -> tuple[Pass, ...]:
+        """How near each straight and each arc comes to every wheel that it does not touch."""
+        out = []
+        for i, j in pairwise((*self.order, self.order[0])):
+            start, end = self.contacts[i].leave, self.contacts[j].enter
+            for k, w in enumerate(self.wheels):
+                if k not in (i, j):
+                    out.append(self._pass((i, j), k, _nearest(start, end, (w.x, w.y))))
+        for i, (a, contact) in enumerate(zip(self.wheels, self.contacts, strict=True)):
+            for k, w in enumerate(self.wheels):
+                towards = math.atan2(w.y - a.y, w.x - a.x)
+                if k != i and contact.covers(a, math.degrees(towards)):
+                    spot = a.x + a.radius * math.cos(towards), a.y + a.radius * math.sin(towards)
+                    out.append(self._pass((i, i), k, spot))
+        return tuple(out)
+
+    def _pass(self, between: tuple[int, int], wheel: int, spot: Point) -> Pass:
+        w = self.wheels[wheel]
+        angle = math.degrees(math.atan2(spot[1] - w.y, spot[0] - w.x))
+        gap = math.hypot(spot[0] - w.x, spot[1] - w.y) - w.radius
+        return Pass(between, wheel, gap, self.contacts[wheel].covers(w, angle))
+
 
 class LoopError(ValueError):
-    """No belt can run round these wheels as described."""
+    """No belt can run round these wheels as described. ``depth`` is how far it runs into one of them."""
+
+    def __init__(self, message: str, depth: float = math.inf) -> None:
+        super().__init__(message)
+        self.depth = depth
 
 
-def wrap_loop(wheels: Sequence[Wheel]) -> Loop:
+NO_LOOP = (
+    "a belt cannot run round these wheels in this order; check that each idler really presses on the belt, "
+    "and that outside=True is set only for wheels on its back"
+)
+
+
+def wrap_loop(wheels: Sequence[Wheel], length: float | None = None) -> Loop:
     """The path of a tight belt or chain round two or more wheels, in the order it visits them.
 
-    Exact plane geometry: straight tangents and circular arcs. It ignores belt stiffness and chain sag.
+    Exact plane geometry: straight tangents and circular arcs. It ignores belt stiffness and chain sag. The
+    order may go either way round. When an idler sits so deep that a belt could pass on either side of it,
+    this takes the path nearest to ``length``, or the shorter one.
     """
     if len(wheels) < 2:
         raise LoopError("a loop needs at least two wheels")
+    found, problems = [], []
+    for order in _directions(wheels):
+        try:
+            found.append(wrap_in_order(wheels, order))
+        except LoopError as problem:
+            problems.append(problem)
+    if not found:  # say what is wrong with the direction that comes nearest to fitting
+        raise min(problems, key=lambda p: (str(p) == NO_LOOP, p.depth))
+    return min(found, key=lambda loop: loop.length if length is None else abs(loop.length - length))
+
+
+def _directions(wheels: Sequence[Wheel]) -> tuple[tuple[int, ...], tuple[int, ...]]:
     forward = tuple(range(len(wheels)))
-    problem = ""
-    for order in (forward, forward[::-1]):
-        loop, reason = _wrap(tuple(wheels), order)
-        if loop is not None:
-            return loop
-        problem = problem or reason
-    raise LoopError(problem)
+    return forward, forward[::-1]
 
 
-def _wrap(wheels: tuple[Wheel, ...], order: tuple[int, ...]) -> tuple[Loop | None, str]:
+def wrap_in_order(wheels: Sequence[Wheel], order: tuple[int, ...]) -> Loop:
+    """Like :func:`wrap_loop`, for wheel indices in the order an anticlockwise loop visits them."""
+    loop = trace_loop(wheels, order)
+    worst = min(loop.passes, key=lambda p: p.gap, default=None)
+    if worst is not None and worst.gap < -1e-6:
+        i, j = worst.between
+        piece = f"on wheel {i + 1}" if i == j else f"between wheels {i + 1} and {j + 1}"
+        raise LoopError(
+            f"the belt {piece} would run {-worst.gap:.2f} mm into wheel {worst.wheel + 1}, or into the belt "
+            "on it. A belt touches each wheel on one side only: move a wheel, or use a second belt",
+            depth=-worst.gap,
+        )
+    return loop
+
+
+def trace_loop(wheels: Sequence[Wheel], order: tuple[int, ...]) -> Loop:
+    """The tangents and arcs in this order, without looking whether they run into a wheel further on."""
     n = len(order)
     heading: list[float] = []
     spans: list[float] = []
-    for i in range(n):
-        a, b = wheels[order[i]], wheels[order[(i + 1) % n]]
+    for i, j in pairwise((*order, order[0])):
+        a, b = wheels[i], wheels[j]
         dx, dy = b.x - a.x, b.y - a.y
         distance = math.hypot(dx, dy)
         offset = _signed(a) - _signed(b)
         if distance <= abs(offset):
-            return None, (
-                f"wheels {order[i] + 1} and {order[(i + 1) % n] + 1} are {distance:.2f} mm apart, "
-                "so no straight belt fits between them"
+            raise LoopError(
+                f"wheels {i + 1} and {j + 1} are {distance:.2f} mm apart, so no straight belt fits between "
+                "them"
             )
         lean = math.asin(offset / distance)
         heading.append(math.atan2(dy, dx) + lean)
@@ -191,14 +264,20 @@ def _wrap(wheels: tuple[Wheel, ...], order: tuple[int, ...]) -> tuple[Loop | Non
             math.degrees(arrive) - way * 90, math.degrees(wrap), _touch(w, arrive), _touch(w, depart)
         )
     done = tuple(c for c in contacts if c is not None)
-    lines = [(done[order[i]].leave, done[order[(i + 1) % n]].enter) for i in range(n)]
+    lines = [(done[i].leave, done[j].enter) for i, j in pairwise((*order, order[0]))]
     crossed = any(_cross(*lines[i], *lines[j]) for i in range(n) for j in range(i + 1, n))
     if abs(turned - 2 * math.pi) > 1e-6 or crossed:
-        return None, (
-            "a belt cannot run round these wheels in this order; check that each idler really presses on "
-            "the belt, and that outside=True is set only for wheels on its back"
-        )
-    return Loop(wheels, done, tuple(spans), order), ""
+        raise LoopError(NO_LOOP)
+    return Loop(tuple(wheels), done, tuple(spans), order)
+
+
+def _nearest(a: Point, b: Point, to: Point) -> Point:
+    """The point of segment ab that is nearest to ``to``."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    size = dx * dx + dy * dy
+    along = ((to[0] - a[0]) * dx + (to[1] - a[1]) * dy) / size if size else 0.0
+    along = min(1.0, max(0.0, along))
+    return a[0] + along * dx, a[1] + along * dy
 
 
 def _cross(a: Point, b: Point, c: Point, d: Point) -> bool:
@@ -225,52 +304,69 @@ def fit_loop(
     """How far wheel ``move`` must travel along a direction for the loop to have exactly ``length``.
 
     Use it to place an idler or a sliding motor mount. The answer is the smallest move, and is negative
-    when it goes against ``along``. Raises :class:`LoopError` when nothing within ``limit`` mm fits.
+    when it goes against ``along``. The belt stays on the side of each wheel where it is at the start. Raises
+    :class:`LoopError` when nothing within ``limit`` mm fits.
     """
     size = math.hypot(*along)
     if size == 0:
         raise LoopError("the direction to move in cannot be zero")
     ux, uy = along[0] / size, along[1] / size
 
-    def error(distance: float) -> float | None:
+    def error(order: tuple[int, ...], distance: float) -> float | None:
         moved = list(wheels)
         w = moved[move]
         moved[move] = replace(w, x=w.x + ux * distance, y=w.y + uy * distance)
         try:
-            return wrap_loop(moved).length - length
+            return wrap_in_order(moved, order).length - length
         except LoopError:
             return None
 
-    step = limit / 200
-    best: float | None = None
-    for way in (1, -1):
-        a, ea = 0.0, error(0.0)
-        for i in range(1, 201):
-            b = way * i * step
-            eb = error(b)
-            if ea is not None and eb is not None and ea * eb <= 0:
-                found = _bisect(error, a, b)
-                if best is None or abs(found) < abs(best):
-                    best = found
-                break
-            a, ea = b, eb
-    if best is None:
+    both = _directions(wheels)
+    orders = [order for order in both if error(order, 0.0) is not None] or both
+    found = [
+        fit
+        for order in orders
+        for way in (limit, -limit)
+        if (fit := _first_zero(partial(error, order), way)) is not None
+    ]
+    if not found:
         raise LoopError(f"moving wheel {move + 1} up to {limit:g} mm does not give a {length:.2f} mm loop")
-    return best
+    return min(found, key=abs)
 
 
-def _bisect(error: Callable[[float], float | None], a: float, b: float) -> float:
-    start = error(a) or 0.0
+def _first_zero(error: Callable[[float], float | None], limit: float) -> float | None:
+    """The first distance on the way from 0 to ``limit`` where ``error`` is zero. None means no loop fits."""
+    a, ea = 0.0, error(0.0)
+    for i in range(1, 201):
+        b = limit * i / 200
+        eb = error(b)
+        low, high, start, end = a, b, ea, eb
+        if start is None and end is not None:  # the loop becomes possible somewhere in this step
+            low = _halve(a, b, lambda d: error(d) is None)[1]
+            start = error(low)
+        elif start is not None and end is None:
+            high = _halve(a, b, lambda d: error(d) is not None)[0]
+            end = error(high)
+        if start == 0:
+            return low
+        if start is not None and end is not None and start * end <= 0:
+            rising = end > start
+            spot = _halve(low, high, lambda d, up=rising: ((error(d) or 0.0) < 0) == up)[1]
+            if abs(error(spot) or 0.0) < 1e-6:
+                return spot
+        a, ea = b, eb
+    return None
+
+
+def _halve(a: float, b: float, like_a: Callable[[float], bool]) -> tuple[float, float]:
+    """Closes in on the place between a and b where ``like_a`` stops being true."""
     for _ in range(60):
         middle = (a + b) / 2
-        here = error(middle)
-        if here is None:
-            break
-        if (here > 0) == (start > 0) and start != 0:
+        if like_a(middle):
             a = middle
         else:
             b = middle
-    return (a + b) / 2
+    return a, b
 
 
 # Two wheels -----------------------------------------------------------------------------------------------
@@ -405,18 +501,28 @@ HTD_5M, GT2_3M, RT25 = "HTD 5M", "GT2 3M", "RT25"
 RATING_TABLES: Mapping[str, str] = {HTD_5M: "gates.5m-htd-rating", GT2_3M: "gates.3mgt-rating"}
 
 
+RT25_GUIDE = 2.0  # how far RT25 may be over the guide before it is called overloaded. Our estimate
+
+
 @dataclass(frozen=True, slots=True)
 class BeltRating:
-    """``utilisation`` is load over rating, 1.0 at the limit. It is None when ``problem`` says why."""
+    """``utilisation`` is load over rating, 1.0 at the limit. It is None when ``problem`` says why.
+
+    ``guide`` then compares the load with the nearest rating there is, which ``guide_basis`` names.
+    ``overloaded`` is None when neither of them can tell.
+    """
 
     utilisation: float | None
     allowed_torque_nm: float | None  # at the small pulley, after the service factor
     basis: str
     problem: str = ""
     note: str = ""
+    guide: float | None = None
+    guide_basis: str = ""
+    overloaded: bool | None = None
 
 
-def rate_belt(  # noqa: PLR0911 - one return per thing the table does not cover
+def rate_belt(
     profile: str,
     *,
     width: float,
@@ -433,42 +539,75 @@ def rate_belt(  # noqa: PLR0911 - one return per thing the table does not cover
     interpolated between tooth counts and speeds, and the lowest speed row is used below it. The service
     factor defaults to the top of Gates' recommended range.
 
+    A drive outside the table has no rating. Its ``guide`` uses the nearest entry that is certain to be too
+    high: ratings fall with a smaller pulley, a shorter or narrower belt, fewer teeth in mesh and more speed.
+
     These ratings are for industrial drives that run for years, so a value over 1 means short life and not
-    sudden failure. The belts FRC suppliers sell are not all made by Gates. RT25 has no published rating.
+    sudden failure. The belts FRC suppliers sell are not all made by Gates. RT25 has no published rating, so
+    its guide is a slightly wider HTD 5M belt on pulleys of the same diameter.
     """
     table_id = RATING_TABLES.get(profile)
     if table_id is None or table_id not in catalog():
-        return BeltRating(
+        none = BeltRating(
             None, None, "no vendor rating", f"nobody publishes a load rating for {profile} belts"
         )
+        if profile != RT25:
+            return none
+        size = component("rev.rt25-belt").get("pitch") / component(RATING_TABLES[HTD_5M]).get("pitch")
+        like = rate_belt(
+            HTD_5M, width=width, belt_teeth=round(belt_teeth * size), small_teeth=round(small_teeth * size),
+            teeth_meshed=math.floor(teeth_meshed * size), torque_nm=torque_nm, speed_rpm=speed_rpm,
+            service_factor=service_factor,
+        )  # fmt: skip
+        guide = like.guide if like.utilisation is None else like.utilisation
+        if guide is None:
+            return none
+        far = True if guide > RT25_GUIDE else False if guide <= 1 else None
+        basis = "what Gates allows for a wider HTD 5M belt on pulleys of this size"
+        return replace(none, guide=guide, guide_basis=basis, overloaded=far)
     table = component(table_id)
-    basis = table.name
+    gaps: list[str] = []
+    smallest = table.get("minimum_recommended_grooves")
+    if small_teeth < smallest:
+        gaps.append(
+            f"Gates rates nothing smaller than {smallest:.0f}T; this drive has a {small_teeth}T pulley"
+        )
+    if teeth_meshed < 3:
+        gaps.append(f"only {teeth_meshed} teeth in mesh; Gates says to redesign the drive")
+    widths = {float(k): v for k, v in table.table("width_multipliers").items()}
+    if width not in widths:
+        gaps.append(f"Gates lists no {width:g} mm wide belt in this table")
+    lengths = table.table("length_factors")
+    length = in_range(lengths, belt_teeth)
+    if length is None:
+        ends = [int(n) for k in lengths for n in str(k).rstrip("+").split("-")]
+        limit = f"starts at {min(ends)}T" if belt_teeth < min(ends) else f"ends at {max(ends)}T"
+        gaps.append(f"Gates gives no length factor for a {belt_teeth}T belt; its table {limit}")
+        length = in_range(lengths, min(ends)) if belt_teeth < min(ends) else None
+    base = _table_torque(table_id, small_teeth, speed_rpm)
+    if base is None:
+        gaps.append(f"{small_teeth}T at {speed_rpm:.0f} rpm is outside the Gates table")
+        speeds = [0, *(r["rpm"] for r in table.record.options if r["rpm"] <= abs(speed_rpm))]
+        rows = (_table_torque(table_id, max(small_teeth, int(smallest)), rpm) for rpm in speeds)
+        base = min(t for t in rows if t is not None)
+    meshed = {int(k): v for k, v in table.table("teeth_in_mesh_factors").items()}
+    mesh = meshed[min(max(teeth_meshed, min(meshed)), max(meshed))]
+    across = min((v for w, v in widths.items() if w >= width), default=None)
+    service = service_factor or max(table.table("recommended_service_factor"))
     note = (
         "upper guide: the supplier does not say its GT2 belt is this Gates belt" if profile == GT2_3M else ""
     )
-
-    def no(problem: str) -> BeltRating:
-        return BeltRating(None, None, basis, problem, note)
-
-    smallest = table.get("minimum_recommended_grooves")
-    if small_teeth < smallest:
-        return no(f"Gates rates nothing smaller than {smallest:.0f}T; this drive has a {small_teeth}T pulley")
-    if teeth_meshed < 3:
-        return no(f"only {teeth_meshed} teeth in mesh; Gates says to redesign the drive")
-    widths = {float(k): v for k, v in table.table("width_multipliers").items()}
-    if width not in widths:
-        return no(f"Gates lists no {width:g} mm wide belt in this table")
-    length = in_range(table.table("length_factors"), belt_teeth)
-    if length is None:
-        shortest = min(int(str(k).split("-")[0].rstrip("+")) for k in table.table("length_factors"))
-        return no(f"Gates gives no length factor for a {belt_teeth}T belt; its table starts at {shortest}T")
-    meshed = {int(k): v for k, v in table.table("teeth_in_mesh_factors").items()}
-    base = _table_torque(table_id, small_teeth, speed_rpm)
-    if base is None:
-        return no(f"{small_teeth}T at {speed_rpm:.0f} rpm is outside the Gates table")
-    service = service_factor or max(table.table("recommended_service_factor"))
-    allowed = base * widths[width] * length * meshed[min(teeth_meshed, max(meshed))] / service
-    return BeltRating(abs(torque_nm) / allowed, allowed, f"{basis}, service factor {service:g}", "", note)
+    used = allowed = None
+    if length is not None and across is not None:
+        allowed = base * across * length * mesh / service
+        used = abs(torque_nm) / allowed
+    if not gaps:
+        over = used is not None and used > 1
+        basis = f"{table.name}, service factor {service:g}"
+        return BeltRating(used, allowed, basis, "", note, overloaded=over)
+    over = True if used is not None and used > 1 else None  # the real rating is lower still
+    most = "the most that the Gates table could allow this belt"
+    return BeltRating(None, None, table.name, gaps[0], note, used, most if used else "", over)
 
 
 def _table_torque(table_id: str, teeth: int, speed_rpm: float) -> float | None:
@@ -476,7 +615,7 @@ def _table_torque(table_id: str, teeth: int, speed_rpm: float) -> float | None:
     table = component(table_id)
     grooves = [float(g) for g in table.table("small_sprocket_grooves_of_table")]
     rows = sorted(table.record.options, key=lambda r: r["rpm"])
-    if teeth < grooves[0] or speed_rpm > rows[-1]["rpm"]:
+    if teeth < grooves[0] or abs(speed_rpm) > rows[-1]["rpm"]:
         return None
 
     def at(row: Mapping) -> float | None:

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
-from frccad.calc.transmission import Loop, LoopError, Wheel, wrap_loop
+from frccad.calc.transmission import Loop, LoopError, Wheel, trace_loop, wrap_loop
 from frccad.catalog.registry import CatalogError
 from frccad.core.assembly import Assembly, AssemblyError, Node, Ref
 from frccad.core.frames import Frame
@@ -51,7 +51,7 @@ class LoopPart:
         """The pitch line round the wheels as they are placed."""
         if len(self.wheels) < 2:
             raise LoopError("this belt or chain has no wheels yet: use belt_around() or chain_around()")
-        return wrap_loop(self.wheels)
+        return wrap_loop(self.wheels, self.nominal_length)
 
     @property
     def tightness(self) -> float:
@@ -66,22 +66,22 @@ class LoopPart:
         return out
 
 
-def band(wheels: Sequence[Wheel], inner: float, outer: float, z0: float, z1: float) -> Any:
+def band(path: Loop, inner: float, outer: float, z0: float, z1: float) -> Any:
     """A solid band along a loop. ``inner`` and ``outer`` are distances outward from the pitch line."""
     from build123d import Pos, extrude
 
-    ring = _outline(wheels, outer) - _outline(wheels, inner)
+    ring = _outline(path, outer) - _outline(path, inner)
     return Pos(0, 0, z0) * extrude(ring, z1 - z0)
 
 
-def _outline(wheels: Sequence[Wheel], out: float) -> Any:
+def _outline(path: Loop, out: float) -> Any:
     """The face enclosed by the loop, grown outward by ``out``."""
     from build123d import Edge, Face, Vector, Wire
 
-    grown = [Wheel(w.x, w.y, w.radius + (-out if w.outside else out), w.outside) for w in wheels]
+    grown = [Wheel(w.x, w.y, w.radius + (-out if w.outside else out), w.outside) for w in path.wheels]
     if any(w.radius <= 0 for w in grown):
         raise LoopError("a wheel in this loop is smaller than the belt or chain is thick")
-    loop = wrap_loop(grown)
+    loop = trace_loop(grown, path.order)
     edges = []
     for i, here in enumerate(loop.order):
         w, c = grown[here], loop.contacts[here]
@@ -196,7 +196,7 @@ class Belt(LoopPart, CatalogRow):
 
     def model(self) -> Body:
         inside, outside, _ = self._depths()
-        return band(self.wheels, -inside, outside, 0, self.band_width)
+        return band(self.path, -inside, outside, 0, self.band_width)
 
     def mass(self) -> Sourced:
         return self.number("mass") if self._row else Sourced.unknown("this belt length is not in the catalog")
@@ -215,7 +215,8 @@ def belt_around(
     """Run a belt round pulleys that are already on their shafts, and return its node.
 
     ``belt`` is a catalog id such as ``"rev.rt25-belt"``. ``on`` lists every wheel in the order the belt
-    visits them. Idlers that press on the back of the belt go in ``on`` and also in ``outside``. A plain
+    visits them, either way round. When it could pass on either side of an idler, it takes the side that
+    suits its length. Idlers that press on the back of the belt go in ``on`` and also in ``outside``. A plain
     idler is given by the face it runs on, such as ``bearing["seat"]``. ``any_length`` draws a belt that no
     catalog row lists, while you are still deciding; the ``power.belt-length`` check will still report it.
 
@@ -285,9 +286,17 @@ def loop_wheels(
     return refs, tuple(wheels)
 
 
+def with_names(problem: LoopError, names: Sequence[str]) -> str:
+    """The problem, and which part each of its wheel numbers is."""
+    return f"{problem} (wheel {', '.join(f'{i} is {name}' for i, name in enumerate(names, start=1))})"
+
+
 def place_loop(assembly: Assembly, part: Any, refs: Sequence[Ref], name: str) -> Node:
     """Put the loop on its first wheel, centred on the teeth, and claim the others."""
-    _ = part.path  # fail now, with a clear message, if the loop is impossible
+    try:
+        _ = part.path  # fail now, with a clear message, if the loop is impossible
+    except LoopError as problem:
+        raise LoopError(with_names(problem, [r.node.name for r in refs])) from None
     node = assembly.add(part, name)
     for i, ref in enumerate(refs, start=1):
         spec = ref.interface.spec

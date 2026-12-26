@@ -33,6 +33,7 @@ from frccad.parts.collars import (
     disc,
     ring_faces,
 )
+from frccad.units import inch
 from frccad.values import MissingDataError
 
 if TYPE_CHECKING:
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
 
     Body = Solid | Compound
 
+CLEARANCE = inch(0.003)  # mm: the most that WCP adds to the exact distance of a pair of gears
 POCKET_GAP = 1.0  # mm of air round a gear in a hand-drilled plate or printed cover. Our estimate.
 
 
@@ -57,6 +59,9 @@ class Gear(ToothedWheel):
         if row.get("kind") and "gear" not in str(row["kind"]).lower():
             return False
         return super()._matches(row) and self.spacing_teeth in (None, *_spacings(row))
+
+    def _choices(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        return {**super()._choices(row), "spacing_teeth": list(_spacings(row))}
 
     def _fill(self) -> None:
         super()._fill()
@@ -138,8 +143,10 @@ class Gear(ToothedWheel):
 
     @property
     def description(self) -> str:
-        spaced = f", spaced as {self.spacing_teeth}T" if self.spacing_teeth not in (None, self.teeth) else ""
-        return self.name or f"{self.count}T {self.diametral_pitch:g}DP gear, {self.bore}{spaced}"
+        plain = self.spacing_teeth in (None, self.teeth) and len(_spacings(self._row)) < 2
+        spaced = "" if plain else f", spaced as {self.spacing_teeth}T"
+        what = f"{self.count}T {self.diametral_pitch:g}DP gear, {self.bore}"
+        return self.name or f"{what}{spaced}{self._unnumbered}"
 
     def interfaces(self) -> Mapping[str, Interface]:
         s = self._sizes()[0]
@@ -180,7 +187,8 @@ def mesh_gears(
 
     Put both gears on their shafts first. If ``second`` is not placed yet, this places it at the right
     distance from ``first``, in the direction ``angle`` (degrees from the first gear's +X, about its +Z),
-    with its face centred on the first gear's. ``extra`` is clearance added to the distance, in mm.
+    with its face centred on the first gear's. ``extra`` is clearance added to the distance, in mm. When both
+    are placed already, up to 0.003 in too far apart counts as clearance without saying so.
     """
     a, b = _pitch_ref(first), _pitch_ref(second)
     pa, pb = a.interface.spec, b.interface.spec
@@ -202,6 +210,8 @@ def mesh_gears(
     actual = math.hypot(x, y)
     if actual < 1e-6:
         raise AssemblyError(f"{a.node.name} and {b.node.name} are on the same axis, so they cannot mesh")
+    if distance < actual <= distance + CLEARANCE + 1e-6:
+        distance = actual
     spot = a.shifted(x * distance / actual, y * distance / actual)
     return assembly.on_shaft(b, spot, contact="mesh")
 

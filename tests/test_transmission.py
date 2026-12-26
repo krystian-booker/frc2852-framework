@@ -156,6 +156,77 @@ def test_an_idler_that_does_not_touch_the_belt_is_refused(wheel):
         wrap_loop([Wheel(0, 0, 20), Wheel(150, 0, 20), wheel])
 
 
+def test_a_belt_never_runs_through_a_wheel():
+    """Two 16T pulleys either side of a 64T one. A tight belt would touch the 64T above and below."""
+    left, big, right = Wheel(-120, -30, 16.17), Wheel(0, 0, 64.68), Wheel(120, -30, 16.17)
+    for order in ([left, big, right], [right, big, left], [big, left, right]):
+        with pytest.raises(LoopError, match=r"18\.51 mm into wheel"):  # 64.68 - (30 + 16.17)
+            wrap_loop(order)
+
+
+def test_every_loop_round_random_wheels_is_their_hull_or_is_refused():
+    """The hull tells which wheels a tight belt touches, in what order, and how long it is."""
+    rng, turn = np.random.default_rng(1), np.linspace(0, 2 * np.pi, 3600, endpoint=False)
+    made = refused = 0
+    for _ in range(150):
+        n = int(rng.integers(3, 6))
+        wheels = [(*rng.uniform(-120, 120, 2), rng.uniform(5, 60)) for _ in range(n)]
+        points = np.concatenate([np.c_[x + r * np.cos(turn), y + r * np.sin(turn)] for x, y, r in wheels])
+        hull = ConvexHull(points)
+        owner = hull.vertices // len(turn)
+        touched = [int(w) for w, before in zip(owner, np.roll(owner, 1), strict=True) if w != before]
+        loop = [Wheel(*wheels[i]) for i in touched] if sorted(touched) == list(range(n)) else None
+        if loop is None:
+            with pytest.raises(LoopError):
+                wrap_loop([Wheel(*w) for w in wheels])
+            refused += 1
+        else:
+            assert wrap_loop(loop).length == pytest.approx(hull.area, abs=0.01)
+            assert wrap_loop(loop[::-1]).length == pytest.approx(hull.area, abs=0.01)
+            made += 1
+    assert made > 30
+    assert refused > 30
+
+
+def test_a_loop_says_how_near_it_comes_to_the_wheels_it_passes():
+    """The third wheel lifts the top of the belt by 5 mm, so it is 5 mm above the bottom of the belt."""
+    loop = wrap_loop([Wheel(0, 0, 20), Wheel(200, 0, 20), Wheel(100, 5, 20)])
+    near = min(loop.passes, key=lambda p: p.gap)
+    assert (near.wheel, near.gap, near.covered) == (2, pytest.approx(5), False)
+
+
+def pressed_length(y: float) -> float:
+    """By hand: two 24T pulleys 160 mm apart, and a bearing at the middle pressing on the top of the belt."""
+    big, small = 24 * 5 / (2 * math.pi), 28.575 / 2 + 1.4
+    apart = math.hypot(80, y)
+    slope = math.asin((big + small) / apart) - math.atan2(y, 80)
+    straight = math.sqrt(apart**2 - (big + small) ** 2)
+    return 160 + 2 * straight + 2 * big * (math.pi + slope) + 2 * small * slope
+
+
+@pytest.mark.parametrize("teeth", [89, 90, 91])
+def test_a_deep_idler_is_placed_where_the_belt_really_fits(teeth):
+    a, b = Wheel.pulley(0, 0, 24, HTD), Wheel.pulley(160, 0, 24, HTD)
+    idler = Wheel(80, 20, 28.575 / 2 + 1.4, outside=True)
+    for wheels in ([a, idler, b], [b, idler, a]):
+        down = fit_loop(wheels, teeth * HTD, 1, (0, -1))
+        assert pressed_length(20 - down) == pytest.approx(teeth * HTD, abs=1e-4)
+        moved = [wheels[0], Wheel(80, 20 - down, idler.radius, outside=True), wheels[2]]
+        assert wrap_loop(moved, teeth * HTD).length == pytest.approx(teeth * HTD)
+
+
+def test_an_idler_is_never_pushed_through_the_other_side_of_the_belt():
+    """A 92T belt needs the idler at y = -5.0. It then reaches y = -20.7, past the lower run at -19.1."""
+    assert pressed_length(-4.997) == pytest.approx(460, abs=0.01)
+    wheels = [
+        Wheel.pulley(0, 0, 24, HTD),
+        Wheel(80, 20, 15.6875, outside=True),
+        Wheel.pulley(160, 0, 24, HTD),
+    ]
+    with pytest.raises(LoopError, match="does not give a 460"):
+        fit_loop(wheels, 460, 1, (0, -1))
+
+
 def test_fit_loop_finds_where_the_tensioner_goes():
     wheels = [Wheel.pulley(0, 0, 24, HTD), Wheel.pulley(133, 0, 48, HTD)]
     moved = fit_loop(wheels, 90 * HTD, 1, (1, 0))
@@ -230,6 +301,49 @@ def test_what_the_table_does_not_cover_is_not_guessed(changes, why):
     result = rate(**changes)
     assert result.utilisation is None
     assert why in result.problem
+
+
+@pytest.mark.parametrize(
+    ("torque", "rpm", "table"), [(2.6, 5000, (8.8 + 10.2) / 2), (5, 2000, 12.0), (12, 100, (19.0 + 22.3) / 2)]
+)
+def test_a_belt_too_short_for_the_table_is_still_seen_to_be_overloaded(torque, rpm, table):
+    """15T, 9 mm, 55T belt. Gates' shortest listed belts get 0.8, and the default service factor is 2."""
+    found = rate(small_teeth=15, belt_teeth=55, torque_nm=torque, speed_rpm=rpm, service_factor=None)
+    assert found.utilisation is None
+    assert found.guide == pytest.approx(torque / (lbf_in(table) * 0.8 / 2))
+    assert found.overloaded is True
+    assert rate(small_teeth=15, belt_teeth=55, torque_nm=0.01).overloaded is None  # low, but still not rated
+
+
+@pytest.mark.parametrize(
+    "outside",
+    [
+        {"small_teeth": 12},
+        {"belt_teeth": 60},
+        {"teeth_meshed": 2},
+        {"width": 12},
+        {"speed_rpm": 9e3},
+        {"speed_rpm": -9e3},
+    ],
+)
+def test_every_way_out_of_the_table_still_catches_a_gross_overload(outside):
+    assert rate(torque_nm=30, **outside).overloaded is True
+
+
+def test_rt25_is_compared_with_an_htd_belt_of_the_same_size():
+    """16T RT25 is as large as 20T HTD 5M: 23.4 lb-in at 500 rpm, x 1.89 for 15 mm, x 0.9 for 102T, / 2."""
+    job: dict[str, Any] = {
+        "width": 12.7,
+        "belt_teeth": 80,
+        "small_teeth": 16,
+        "teeth_meshed": 7,
+        "speed_rpm": 500,
+    }
+    limit = lbf_in(23.4) * 1.89 * 0.9 / 2
+    for torque, overloaded in ((40, True), (1.5 * limit, None), (0.9 * limit, False)):
+        found = rate_belt("RT25", torque_nm=torque, **job)
+        assert found.guide == pytest.approx(torque / limit)
+        assert found.overloaded is overloaded
 
 
 def test_rt25_has_no_vendor_rating():

@@ -111,9 +111,9 @@ class Chain(LoopPart, BoughtPart):
         width, gap = self.band_width, self.between_plates
         plate, roller = self.height / 2, self._size("roller_diameter") / 2
         low, high = (width - gap) / 2, (width + gap) / 2
-        sides = band(self.wheels, -plate, plate, 0, low) + band(self.wheels, -plate, plate, high, width)
+        sides = band(self.path, -plate, plate, 0, low) + band(self.path, -plate, plate, high, width)
         # The rollers tie the two sides together, but only away from the sprocket teeth.
-        rollers = band(self.wheels, -roller, roller, low, high)
+        rollers = band(self.path, -roller, roller, low, high)
         for w in self.wheels:
             if w.length_radius is not None:
                 clear = chain_clearance_diameter(_teeth(w, self.pitch), self.pitch)

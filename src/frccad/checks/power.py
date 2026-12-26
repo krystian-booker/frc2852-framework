@@ -25,7 +25,9 @@ import numpy as np
 
 from frccad.calc.transmission import (
     RATING_TABLES,
+    Loop,
     LoopError,
+    Pass,
     Wheel,
     even_links,
     fit_loop,
@@ -40,7 +42,7 @@ from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Face, Fit, HolePattern, Interface, Profile, Shaft, check_fit
 from frccad.core.part import Origin, Part
 from frccad.parts.bearings import Bearing
-from frccad.parts.belts import Belt, LoopPart
+from frccad.parts.belts import Belt, LoopPart, with_names
 from frccad.parts.chain import Chain
 from frccad.parts.collars import CENTER_GUESS, Collar, ToothedWheel
 from frccad.parts.fasteners import HARDWARE, RetainingRing, Washer
@@ -60,6 +62,7 @@ CHAIN_WRAP = 120.0  # degrees: the usual rule for roller chain
 GEAR_TIGHT, GEAR_GOOD, GEAR_LOOSE = inch(0.001), inch(0.003), inch(0.010)  # WCP adds 0.0015 to 0.003 in;
 # the other two are our estimates for 20DP teeth, which are 0.11 in deep
 SHAFT_PLAY = 1.5  # mm end to end: our estimate
+LOOSE_BORE = 0.3  # mm of play in a bore that has to drive, carry or grip the shaft: our estimate
 ON_LINE, ON_LINE_TILT = 1.5, 2.0  # mm and degrees: nearer than this, a bore is meant to be on the shaft
 TOUCHING = 0.05  # mm
 PRESSED = (
@@ -187,14 +190,8 @@ class Line:
         return self.shaft.size
 
     def fit(self, rider: Rider) -> Fit:
-        """Whether the shaft goes in the bore. Rounded hex also runs in round bearings, by its corners."""
-        section = self.section_at(rider)
-        corner = getattr(self.placed.part, "corner_diameter", None)
-        if section.profile is Profile.ROUNDED_HEX and rider.bore.profile is Profile.ROUND and corner:
-            section = replace(section, profile=Profile.ROUND, size=corner)
-            if rider.bore.drives:
-                return Fit(False, "a round bore cannot drive a hex shaft", rider.bore.size - corner)
-        return check_fit(Interface("shaft", self.frame, section), rider.interface)
+        """Whether the shaft goes in the bore, at the place where the rider sits."""
+        return check_fit(Interface("shaft", self.frame, self.section_at(rider)), rider.interface)
 
     def drives(self, rider: Rider) -> bool:
         """Whether torque passes between the shaft and this rider."""
@@ -300,7 +297,16 @@ class PowerModel:
         """Gear meshes: joins between two pitch circles."""
         return [k for k in self.links if k.join.contact == "mesh" and _both(k, Shaft)]
 
-    # Questions the shaft and torque checks ask ------------------------------------------------------------
+    # Questions the checks ask -----------------------------------------------------------------------------
+
+    def is_idler(self, end: End) -> bool:
+        """Whether a wheel only guides its belt: tagged 'idle', or free to turn and fastened to nothing."""
+        if "idle" in end.placed.tags:
+            return True
+        held = [k for k in self.by_part[end.path] if k.join.contact not in ("mesh", "clear")]
+        loops = {run.path for run in self.loops}
+        free = isinstance(end.part, ToothedWheel) and not end.part.grips
+        return free and bool(held) and not self.torque_links()[end.path] - loops
 
     def is_powered(self, path: str) -> bool:
         """Whether this is a motor, a gearbox or a piece of one."""
@@ -314,6 +320,13 @@ class PowerModel:
         if "idle" in placed.tags or placed.part.origin is Origin.REFERENCE:
             return False
         return "load" in placed.tags or self.categories[placed.path] in LOADS
+
+    def must_be_snug(self, rider: Rider) -> bool:
+        """Whether this bore turns, carries or grips its shaft. A spline's sizes do not say how it fits."""
+        if rider.bore.profile is Profile.SPLINE:
+            return False
+        grips = isinstance(rider.part, Collar) or self.categories[rider.path] == "collar"
+        return rider.bore.drives or grips or is_bearing(rider.part)
 
     def supports(self, line: Line) -> tuple[list[Rider], list[str]]:
         """What holds a shaft square: bearings joined to a plate or tube, and gearbox sockets.
@@ -346,6 +359,10 @@ class PowerModel:
 
     def torque_links(self) -> dict[str, set[str]]:
         """Which parts turn each other."""
+        return self._torque_links
+
+    @cached_property
+    def _torque_links(self) -> dict[str, set[str]]:
         out: dict[str, set[str]] = defaultdict(set)
 
         def connect(a: str, b: str) -> None:
@@ -422,6 +439,20 @@ class LoopRun:
     def path(self) -> str:
         return self.placed.path
 
+    @cached_property
+    def route(self) -> Loop | None:
+        """The way it runs round its wheels where they really are. None when no belt can run there."""
+        return None if self.problem else wrap_loop(self.wheels, self.part.nominal_length)
+
+    @cached_property
+    def problem(self) -> str:
+        """Why no belt or chain can run round these wheels, or nothing."""
+        try:
+            wrap_loop(self.wheels)
+        except LoopError as problem:
+            return with_names(problem, [e.path for e in self.ends])
+        return ""
+
     @classmethod
     def read(cls, model: PowerModel, placed: Placed) -> LoopRun:
         part = placed.part
@@ -452,6 +483,20 @@ class LoopRun:
         part = self.ends[i].part
         return part.count if isinstance(part, ToothedWheel) else None
 
+    def room(self, past: Pass) -> float:
+        """How far apart the pitch lines of a passing piece and of a wheel must be, so nothing touches."""
+        part, wheel = self.part, self.wheels[past.wheel]
+        inside, outside = (
+            (part.tooth_tip, part.back) if isinstance(part, Belt) else (part.height / 2, part.height / 2)
+        )
+        if past.covered:  # two pieces of belt face each other
+            return 2 * (inside if wheel.outside else outside)
+        spec = self.ends[past.wheel].interface.spec
+        assert isinstance(spec, Shaft)
+        if not spec.standard or (wheel.outside and isinstance(part, Belt)):
+            return 0.0  # the wheel's radius already has the belt's thickness in it
+        return outside if wheel.outside else inside
+
     def slack(self, i: int) -> float:
         """How far the belt or chain can sit to one side on this wheel."""
         spec = self.ends[i].interface.spec
@@ -481,7 +526,48 @@ def _in(mm: float) -> str:
     return f"{mm:.2f} mm ({mm / 25.4:.3f} in)"
 
 
+def _no_route(run: LoopRun) -> Finding:
+    """For checks that need the belt's path. ``power.belt-path`` reports what is wrong with it."""
+    return unresolved(
+        f"{run.path} cannot be judged, because it cannot run round its wheels", run.path,
+        fix="correct what power.belt-path reports first",
+    )  # fmt: skip
+
+
 # Belts and chain ------------------------------------------------------------------------------------------
+
+
+@check(
+    "power.belt-path",
+    "Each belt and chain can run round its wheels",
+    Method.EXACT,
+    assumes=["a belt or chain is tight and runs straight from wheel to wheel"],
+    limits=[
+        "looks at the home pose only",
+        "other parts in the way are found by the interference check, not here",
+    ],
+)
+def belt_path(ctx: Context) -> Iterator[Finding]:
+    for run in ctx.examine(power_model(ctx).loops):
+        if run.route is None:
+            yield error(
+                f"{run.path} cannot run here: {run.problem}",
+                run.path, *(e.path for e in run.ends),
+                fix="move a wheel, list the wheels in the order the belt visits them, or use a second belt",
+            )  # fmt: skip
+            continue
+        near = [(p.gap - run.room(p), p) for p in run.route.passes]
+        short, worst = min(near, key=lambda n: n[0], default=(0.0, None))
+        if worst is not None and short < -TOUCHING:
+            wheel, (a, b) = run.ends[worst.wheel], (run.ends[i].path for i in worst.between)
+            where = f"on {a}" if a == b else f"between {a} and {b}"
+            on = "the part of itself on " if worst.covered else ""
+            yield error(
+                f"{run.path} {where} passes too close to {on}{wheel.path}: it needs {-short:.2f} mm more",
+                run.path, wheel.path,
+                fix=f"move {wheel.path} away from there, or use smaller wheels",
+                measured=worst.gap, limit=worst.gap - short, unit="mm", at=wheel.frame.origin,
+            )  # fmt: skip
 
 
 @check(
@@ -496,7 +582,10 @@ def _in(mm: float) -> str:
 )
 def coplanar(ctx: Context) -> Iterator[Finding]:
     for run in ctx.examine(power_model(ctx).loops):
-        path = wrap_loop(run.wheels)
+        path = run.route
+        if path is None:
+            yield _no_route(run)
+            continue
         worst: tuple[float, int, int, float] = (0.0, 0, 0, 0.0)
         for k, i in enumerate(path.order):
             j = path.order[(k + 1) % len(path.order)]
@@ -593,11 +682,10 @@ def chain_length(ctx: Context) -> Iterator[Finding]:
 
 
 def _length(run: LoopRun, tight: float, slack: float, what: str) -> Iterator[Finding]:
-    try:
-        needs = wrap_loop(run.wheels).length
-    except LoopError as problem:
-        yield error(f"{run.path}: {problem}", run.path, fix="move a wheel, or list the wheels in order")
+    if run.route is None:
+        yield _no_route(run)
         return
+    needs = run.route.length
     have = run.part.nominal_length
     excess = (needs - have) / 2  # near enough to centre distance for any two spans; made exact below
     move, target = "", ""
@@ -636,35 +724,44 @@ def _length(run: LoopRun, tight: float, slack: float, what: str) -> Iterator[Fin
     assumes=[
         "Gates derates a belt with fewer than 6 teeth in mesh and says to redesign it below 3",
         f"{CHAIN_WRAP:.0f} degrees is the usual rule for chain, not a supplier's limit",
+        "a wheel tagged 'idle', or free to turn on a bearing, carries no torque, so any contact is enough",
     ],
     limits=["does not calculate load; use frccad.calc.transmission.rate_belt for that"],
 )
 def wrap(ctx: Context) -> Iterator[Finding]:
-    for run in ctx.examine(power_model(ctx).loops):
+    model = power_model(ctx)
+    for run in ctx.examine(model.loops):
+        if run.route is None:
+            yield _no_route(run)
+            continue
         belt = isinstance(run.part, Belt)
         profile = run.part.profile if isinstance(run.part, Belt) else ""
         table = catalog().get(RATING_TABLES.get(profile, ""))
-        for i, degrees in enumerate(wrap_loop(run.wheels).wraps):
+        for i, degrees in enumerate(run.route.wraps):
             teeth, name = run.teeth(i), run.ends[i].path
             if teeth is None or (run.wheels[i].outside and belt):
                 continue
-            meshed = teeth_in_mesh(teeth, degrees)
-            if (belt and meshed < FEW_TEETH) or (not belt and degrees < CHAIN_WRAP):
+            idler, meshed = model.is_idler(run.ends[i]), teeth_in_mesh(teeth, degrees)
+            if not idler and ((belt and meshed < FEW_TEETH) or (not belt and degrees < CHAIN_WRAP)):
                 worse = belt and meshed < TOO_FEW_TEETH
                 yield (error if worse else warning)(
                     f"{run.path} touches only {degrees:.0f} degrees of {name}: {meshed} teeth",
                     name, run.path,
-                    fix="use a larger wheel, move the shafts apart, or add an idler close to this wheel",
+                    fix="use a larger wheel, move the shafts apart, or add an idler close to this wheel. If "
+                    "this wheel only guides the belt, tag it 'idle'",
                     measured=meshed if belt else degrees,
                     limit=FEW_TEETH if belt else CHAIN_WRAP, unit="teeth" if belt else "deg",
                 )  # fmt: skip
-            least = table.value("minimum_recommended_grooves").value if table else None
-            if least is not None and teeth < least:
+            least = "minimum_inside_idler_grooves" if idler else "minimum_recommended_grooves"
+            limit = table.value(least).value if table else None
+            if limit is not None and teeth < limit:
                 yield warning(
-                    f"{name} has {teeth} teeth; Gates gives no rating below {least:.0f} for this belt",
+                    f"{name} has {teeth} teeth; Gates gives "
+                    + (f"{limit:.0f} as the smallest idler" if idler else f"no rating below {limit:.0f}")
+                    + " for this belt",
                     name,
                     fix="use a larger pulley, or expect the belt to wear out sooner",
-                    measured=teeth, limit=least, unit="teeth",
+                    measured=teeth, limit=limit, unit="teeth",
                 )  # fmt: skip
 
 
@@ -773,9 +870,19 @@ def gear_spacing(ctx: Context) -> Iterator[Finding]:
 def _pressure_angles(a: End, b: End) -> Iterator[Finding]:
     if not (isinstance(a.part, Gear) and isinstance(b.part, Gear)):
         return
-    found = [e.part.component.value("pressure_angle").value for e in (a, b) if isinstance(e.part, Gear)]
-    known = [v for v in found if v is not None]
-    if len(known) == 2 and abs(known[0] - known[1]) > 0.1:
+    if a.part.component_id == b.part.component_id:
+        return
+    found = [(e, e.part.component.value("pressure_angle").value) for e in (a, b) if isinstance(e.part, Gear)]
+    known = [v for _, v in found if v is not None]
+    if silent := [e for e, v in found if v is None]:
+        ids = sorted({str(e.part.catalog_id) for e in silent})
+        yield unresolved(
+            f"nothing says that {a.path} and {b.path} can mesh: the pressure angle of {' and '.join(ids)} is "
+            "not known",
+            a.path, b.path,
+            fix=f"ask the supplier, and add pressure_angle to {' and '.join(ids)} in the catalog",
+        )  # fmt: skip
+    elif abs(known[0] - known[1]) > 0.1:
         yield error(
             f"{a.path} has {known[0]:g} degree teeth and {b.path} has {known[1]:g}: they cannot mesh",
             a.path, b.path, fix="use two gears with the same pressure angle",
@@ -830,7 +937,10 @@ def shaft_support(ctx: Context) -> Iterator[Finding]:
     "power.bore-fit",
     "Everything on a shaft fits it",
     Method.EXACT,
-    assumes=["a bore within 1.5 mm of a shaft's centre line is meant to be on that shaft"],
+    assumes=[
+        "a bore within 1.5 mm of a shaft's centre line is meant to be on that shaft",
+        f"a wheel, bearing or collar with over {LOOSE_BORE} mm of play is on the wrong shaft (estimated)",
+    ],
     limits=["uses nominal sizes: real 1/2 in hex varies by several hundredths of a millimetre"],
 )
 def bore_fit(ctx: Context) -> Iterator[Finding]:
@@ -849,6 +959,13 @@ def bore_fit(ctx: Context) -> Iterator[Finding]:
                 rider.path, line.path,
                 fix="choose the same part with a bore that matches the shaft, or change the shaft",
                 measured=fit.clearance, limit=0.0, unit="mm", at=rider.placed.frame.origin,
+            )  # fmt: skip
+        elif fit.ok and model.must_be_snug(rider) and (fit.clearance or 0) > LOOSE_BORE:
+            yield error(
+                f"{rider.path} is loose on {line.path}, by {fit.clearance:.2f} mm: {fit.reason}",
+                rider.path, line.path,
+                fix="choose the same part with a bore that matches the shaft, or change the shaft",
+                measured=fit.clearance, limit=LOOSE_BORE, unit="mm", at=rider.placed.frame.origin,
             )  # fmt: skip
         length, engaged = rider.high - rider.low, line.engaged(rider)
         if engaged < length - TOUCHING and not model.is_gearbox(rider):
