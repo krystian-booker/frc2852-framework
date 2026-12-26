@@ -128,8 +128,8 @@ def indexer(
         f"the wheels and the still wall both need a grip (friction) of about {grip:.2f} on the ball, or a "
         "ball that stops between two rollers stays there. Nobody has measured the grip. Keep the wall clean",
         "the floor rollers must turn the other way from the channel's rollers. If they stand still, a heap "
-        "of balls jams in simulation. With them turning, about 1 heap in 50 did, for grip that was made up: see "
-        "docs/guides/simulation.md",
+        "of balls jams in simulation. With them turning, about 1 heap in 50 did, for grip that was made up: "
+        "see docs/guides/simulation.md",
     ]
     return robot, channel, feed
 
