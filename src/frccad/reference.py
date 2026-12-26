@@ -139,9 +139,12 @@ def validation_coverage() -> str:
     from frccad.checks import load_all
     from frccad.checks.findings import REGISTRY
     from frccad.fab import validate  # registers the checks of drill guides
+    from frccad.rules import available_seasons, load_season
 
     assert validate
     load_all()
+    rules = [r for year in available_seasons() for r in load_season(year).rules.values()]
+    by_hand = {f"rules.{r.topic}" for r in rules} - {f"rules.{r.topic}" for r in rules if r.checks}
     checks = sorted(REGISTRY.values(), key=lambda c: c.id)
     methods = Counter(c.method.value for c in checks)
     lines = [
@@ -161,6 +164,10 @@ def validation_coverage() -> str:
         lines += [f"### `{c.id}`", "", f"{c.title}. *{c.method.value.capitalize()}.*", ""]
         lines += [f"- Takes for granted: {text}" for text in c.assumptions]
         lines += [f"- Does not see: {text}" for text in c.limitations]
+        if c.id in by_hand:
+            lines.append(
+                "- **It judges nothing today.** Every rule of this topic is for a person: see `rules.person`."
+            )
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 

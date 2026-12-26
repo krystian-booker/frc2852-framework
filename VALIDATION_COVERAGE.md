@@ -732,6 +732,7 @@ Game rules that limit the design. *Exact.*
 - Takes for granted: the robot stands on z = 0, and its parts carry the tags in frccad.rules.TAGS
 - Does not see: the season package is a summary; the game manual and its Team Updates decide
 - Does not see: rules.person lists what this check cannot judge
+- **It judges nothing today.** Every rule of this topic is for a person: see `rules.person`.
 
 ### `rules.pneumatics`
 
@@ -740,6 +741,7 @@ Compressed air. *Exact.*
 - Takes for granted: the robot stands on z = 0, and its parts carry the tags in frccad.rules.TAGS
 - Does not see: the season package is a summary; the game manual and its Team Updates decide
 - Does not see: rules.person lists what this check cannot judge
+- **It judges nothing today.** Every rule of this topic is for a person: see `rules.person`.
 
 ### `rules.power`
 
@@ -756,6 +758,7 @@ Sharp edges, traction and other hazards. *Exact.*
 - Takes for granted: the robot stands on z = 0, and its parts carry the tags in frccad.rules.TAGS
 - Does not see: the season package is a summary; the game manual and its Team Updates decide
 - Does not see: rules.person lists what this check cannot judge
+- **It judges nothing today.** Every rule of this topic is for a person: see `rules.person`.
 
 ### `rules.size`
 
