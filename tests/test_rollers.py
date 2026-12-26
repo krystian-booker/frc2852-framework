@@ -192,8 +192,8 @@ def test_a_roller_without_room_for_the_drive_is_refused() -> None:
 
 def test_the_planned_drive_reaches_the_speed_that_was_asked_for() -> None:
     drive = plan_drive(speed_rpm=1000, torque_nm=1.2, motor_at=(90, 0), ratio=1.5)
-    assert drive.roller_rpm(1.2) >= 1000 * (1.5 / drive.link.ratio) * 0.999
-    assert drive.roller_rpm(0.1) > drive.roller_rpm(1.2)
+    assert drive.driven_rpm(1.2) >= 1000 * (1.5 / drive.link.ratio) * 0.999
+    assert drive.driven_rpm(0.1) > drive.driven_rpm(1.2)
 
 
 def test_speed_at_the_surface() -> None:

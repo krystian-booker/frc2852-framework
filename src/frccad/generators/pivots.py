@@ -1,0 +1,304 @@
+"""An arm that swings on a fixed axle, turned by a chain and a sprocket bolted to the arm.
+
+    from frccad.generators.pivots import pivot, plan_pivot_drive, stop_block
+
+    drive = plan_pivot_drive(mass_kg=4, reach=300, travel_deg=95, seconds=0.6, motor_at=(-150, 40))
+    turning = pivot(robot, arm, start=right["top"], end=left["bottom"],
+                    arm_start="pivot_right", arm_end="pivot_left", joint=Joint("deploy", "revolute", 0, 95))
+    drive.install(robot, turning, left["top"])                      # left["top"] looks away from the arm
+    stop_block(robot, turning, angle=96, edge=(120, 30), facing=90)
+
+The axle is 1/2 in hex, screwed to the two uprights through its tapped ends, so it does not turn. The arm has
+a bearing in each side plate. The torque goes from the sprocket into the arm plate through six screws, so
+neither the axle nor a hub carries it.
+
+``start`` and ``end`` are the uprights. The axis runs from start to end, and a **positive angle turns
+right-handed about it**: with start on the robot's right and end on its left, positive swings an arm that
+points forward down. At zero the X axis of the arm's plate and that of the ``end`` upright point the same way.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+
+from frccad.core.assembly import Assembly, Joint, Node, Ref
+from frccad.core.frames import Frame
+from frccad.core.part import Part
+from frccad.generators.drives import (
+    GearedDrive,
+    along_shaft,
+    crossing,
+    drillable,
+    flange_thickness,
+    height_above,
+    hex_spacer,
+    peak_torque_nm,
+    pick_link,
+)
+from frccad.generators.fastening import fasten, mount_and_fasten
+from frccad.parts.bearings import half_hex_bearing
+from frccad.parts.chain import chain_around
+from frccad.parts.collars import HALF_HEX
+from frccad.parts.fasteners import thread
+from frccad.parts.spacers import CrushBlock
+from frccad.parts.sprockets import Sprocket
+from frccad.parts.stock import HexShaft, Plate, TappedEnd
+from frccad.select.gearbox import Move, select_gearbox
+from frccad.select.transmission import Availability, select_drive
+from frccad.units import inch
+
+SPROCKET_GAP = inch(0.25)  # between the arm plate and the sprocket, so that the chain clears the plate
+CHAIN_ROOM = 12.0  # mm from the sprocket's near face to the upright: its plate, screw heads, chain and air
+SIDE_GAP = 6.0  # mm between an upright and the arm on the side without a sprocket
+PLAY = 0.5  # mm that the arm may slide along the axle; with none, the bearings bind
+TAP_DEPTH = inch(0.75)
+STOP_SCREWS = 20.0  # mm between the two screws of a stop block
+
+
+@dataclass(frozen=True)
+class Pivot:
+    """What :func:`pivot` built. ``axle`` lies along the axis, from the start upright to the end one."""
+
+    axle: Node
+    start: Ref  # the start upright's inside face, at the axis
+    arm: Node
+    arm_start: Ref  # inside the arm: the outer face of its start plate, at the axis
+    arm_end: Ref  # inside the arm: the outer face of its other plate, where the sprocket goes
+    joint: Joint
+    span: float  # between the uprights
+    arm_from: float  # where the arm's outer faces lie along the axle
+    arm_to: float
+
+
+def pivot(
+    assembly: Assembly,
+    arm: Node,
+    *,
+    start: Ref,
+    end: Ref,
+    arm_start: str,
+    arm_end: str,
+    joint: Joint,
+    axle_thread: str = "10-32",
+    name: str = "pivot",
+) -> Pivot:
+    """Hang an arm between two uprights that are already placed.
+
+    ``start`` is the point on the first upright's inside face where the axis goes, and ``end`` names the
+    other's inside face. ``arm_start`` and ``arm_end`` are interfaces that the arm exposes: the outer faces of
+    its two side plates, at the axis. The sprocket goes on the ``arm_end`` side, so leave more room there.
+    """
+    if joint.kind != "revolute":
+        raise ValueError("a pivot needs a revolute joint")
+    if not isinstance(arm.item, Assembly):
+        raise TypeError(f"{arm.name} must be a subassembly with two side plates")
+    outside = [_plate_face(arm.item, n) for n in (arm_start, arm_end)]
+    inside = [_through(arm.item, ref) for ref in outside]
+    thick = [ref.node.item.thickness for ref in outside]  # type: ignore[union-attr]
+    width = _apart(arm.item, *outside)
+
+    tap = TappedEnd(axle_thread, thread(axle_thread).hole("tapped").diameter, TAP_DEPTH)
+    far = crossing(assembly, start, end)
+    span = height_above(assembly, start, far)
+    first, last = SIDE_GAP, SIDE_GAP + width
+    if span < uprights_apart(width) - 0.05:
+        raise ValueError(
+            f"the uprights are {span:.1f} mm apart and the arm is {width:.1f} mm wide: they must be at least "
+            f"{uprights_apart(width):.1f} mm apart to leave room for the chain"
+        )
+    axle = assembly.add(
+        HexShaft(length=span, start_tap=tap, end_tap=tap, name=f"{name} axle"),
+        f"{name}_axle",
+        tags={"dead-axle"},
+    )
+    mount_and_fasten(assembly, axle["start_tap"], start, reason=f"{name} axle")
+    assembly.mount(axle["end_tap"], far)
+    fasten(assembly, axle["end_tap"], [end.node], reason=f"{name} axle")
+
+    def put(part: Part, label: str, z: float, *, flip: bool = False) -> Node:
+        node = assembly.add(part, f"{name}_{label}")
+        assembly.on_shaft(node["bore"], axle["axis"], at=z, flip=flip)
+        return node
+
+    bearing, flange = half_hex_bearing(), flange_thickness()
+    body = bearing.width - flange
+    low, high = first + thick[0], last - thick[1]  # inside faces of the arm's plates, where the flanges sit
+    near = put(bearing, "start_bearing", low - body)
+    other = put(half_hex_bearing(), "end_bearing", high + body, flip=True)
+    put(hex_spacer(low - body), "start_spacer", 0.0)
+    put(hex_spacer(high - low - 2 * flange - PLAY), "middle_spacer", low + flange)
+    put(hex_spacer(span - high - body), "end_spacer", high + body)
+
+    hole = bearing.housing_hole()
+    for ref in inside:
+        drillable(ref).drill(ref.name, *ref.local.origin[:2], hole, reason=f"{name} bearing")
+    names = [f"{name}_seat_start", f"{name}_seat_end"]
+    for label, ref in zip(names, inside, strict=True):
+        arm.item.expose(label, ref)
+    # The bearing at the end faces along the axis, so its joint turns right-handed about the axis.
+    assembly.mount(arm[names[1]], other["mount"], joint=joint)
+    assembly.mount(arm[names[0]], near["mount"])
+    outside[1].node.tags |= {"load"}  # what the motor is meant to turn
+    return Pivot(axle, start, arm, outside[0], outside[1], joint, span, first, last)
+
+
+def uprights_apart(width: float) -> float:
+    """The least room between the uprights for an arm ``width`` mm wide over its two plates."""
+    return SIDE_GAP + width + SPROCKET_GAP + CHAIN_ROOM
+
+
+def _plate_face(arm: Assembly, name: str) -> Ref:
+    if name not in arm.exposed:
+        raise KeyError(
+            f"{arm.name} does not expose {name!r}: arm.expose({name!r}, plate['top'].shifted(...))"
+        )
+    ref = arm.exposed[name]
+    if not isinstance(ref.node.item, Plate) or ref.name not in ("top", "bottom"):
+        raise TypeError(
+            f"{name} of {arm.name} must be the top or bottom of a Plate, because a bearing goes in it"
+        )
+    return ref
+
+
+def _through(arm: Assembly, ref: Ref) -> Ref:
+    """The same point on the plate's other face."""
+    return crossing(arm, ref, ref.node[{"top": "bottom", "bottom": "top"}[ref.name]])
+
+
+def _apart(arm: Assembly, start: Ref, end: Ref) -> float:
+    """The arm's width at the axis, or a ValueError when its two faces do not share an axis."""
+    a, b = (arm.locate(r.node) @ r.frame for r in (start, end))
+    off, tilt = a.axis_offset(b)
+    if off > 0.05 or tilt > 0.05:
+        raise ValueError(f"{start} and {end} are not on one axis: {off:.2f} mm and {tilt:.2f} degrees apart")
+    if a.inverse().point(b.origin)[2] > 0:
+        raise ValueError(f"{start} and {end} face each other; give the outer faces of the arm's plates")
+    return a.distance_to(b)
+
+
+# Drive ----------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class PivotDrive(GearedDrive):
+    """A gearbox, a chain and a plate sprocket for a pivot. Coordinates are the axle's own."""
+
+    def install(
+        self, assembly: Assembly, turning: Pivot, plate: Ref, *, turn: float = 0.0, name: str = "arm_drive"
+    ) -> None:
+        """Bolt the sprocket to the arm, and the gearbox to the **outside** face of the end upright."""
+        driven, arm = self.link.driven.part(), turning.arm.item
+        assert isinstance(arm, Assembly)
+        sprocket = arm.add(driven, f"{name}_sprocket")  # bolted to the arm, so it is part of the arm
+        mount_and_fasten(
+            arm, sprocket["mount"], turning.arm_end, gap=SPROCKET_GAP, crush="sleeve",
+            reason=f"{name} sprocket",
+        )  # fmt: skip
+        arm.expose(f"{name}_teeth", sprocket["pitch"])
+
+        axis = turning.axle["axis"]
+        middle = turning.arm_to + SPROCKET_GAP + along_shaft(driven) / 2
+        first = self.bolt_on(
+            assembly, axis, plate, middle=height_above(assembly, axis, plate) - middle, turn=turn, name=name
+        )
+        assert self.link.loop_teeth is not None
+        chain_around(  # carried by the gearbox's sprocket, which stays still when the arm swings
+            assembly, "ansi.25-chain", links=self.link.loop_teeth,
+            on=[first, turning.arm[f"{name}_teeth"]], name=f"{name}_chain",
+        )  # fmt: skip
+
+
+def plan_pivot_drive(
+    *,
+    mass_kg: float,
+    reach: float,
+    travel_deg: float,
+    seconds: float,
+    motor_at: tuple[float, float],
+    ratio: float = 4.0,
+    inertia_kg_m2: float | None = None,
+    hold_unpowered: bool = False,
+    motors: Sequence[str] | None = None,
+    current_limit_a: float | None = None,
+    availability: Availability | None = None,
+) -> PivotDrive:
+    """Choose a MAXPlanetary, a #25 chain and a sprocket that swing an arm in a given time.
+
+    ``reach`` is the distance in mm from the axis to the arm's centre of mass. Gravity is taken as if the arm
+    were level all the way. ``motor_at`` is where the gearbox should go, measured from the axis in the axle's
+    x and y; the result gives the exact place where a whole number of chain links runs tight. ``ratio`` is
+    gearbox turns for each turn of the arm, and must be one that a 48T or 64T plate sprocket can give.
+    ``hold_unpowered`` adds a brake that holds the arm with the robot off.
+    """
+    arm = Move.arm(
+        mass_kg=mass_kg, reach=reach, travel_deg=travel_deg, seconds=seconds, inertia_kg_m2=inertia_kg_m2
+    )
+    felt = replace(
+        arm, inertia_kg_m2=arm.inertia_kg_m2 / ratio**2, travel_deg=travel_deg * ratio,
+        load_torque_nm=arm.load_torque_nm / ratio,
+    )  # fmt: skip
+    best = select_gearbox(
+        move=felt, use="arm", motors=motors, current_limit_a=current_limit_a, hold_unpowered=hold_unpowered
+    ).best
+    peak = peak_torque_nm(best)
+    speed = 2 * travel_deg / 6 / seconds * ratio  # rpm: the fastest moment of a steady start and stop
+    links = select_drive(
+        motor_at, (0.0, 0.0), ratio=ratio, torque_nm=peak, speed_rpm=speed, kinds=["chain"],
+        driver_bore=HALF_HEX, driven_bore="MAXSpline", availability=availability, limit=2000,
+    )  # fmt: skip
+    plates = [
+        o
+        for o in links.options
+        if o.driver.adapter is None
+        and isinstance(part := o.driven.part(), Sprocket)
+        and "mount" in part.interfaces()
+    ]
+    link = pick_link(links, plates, f"chain with a bolt-on plate sprocket near {ratio:g}:1")
+    dx, dy = link.new_driven
+    exact = (motor_at[0] - dx, motor_at[1] - dy)
+    return PivotDrive(gearbox=best, link=link, motor_at=exact, peak_torque_nm=peak)
+
+
+# Hard stops -----------------------------------------------------------------------------------------------
+
+
+def stop_block(
+    assembly: Assembly,
+    turning: Pivot,
+    *,
+    angle: float,
+    edge: tuple[float, float],
+    facing: float,
+    size: tuple[float, float] = (40.0, 25.0),
+    material: str = "PETG",
+    name: str = "stop",
+) -> Node:
+    """A printed block, screwed to the start upright, that the arm's plate lands on at ``angle``.
+
+    ``edge`` is the point of the plate's edge that lands on the middle of the block, and ``facing`` the
+    direction in degrees that this edge looks, out of the plate. Both are measured in the axle's x and y with
+    the arm at zero. ``size`` is the block's length along the edge and its depth. Set ``angle`` a degree past
+    the joint's limit, so that the software stops the arm before the block does.
+    """
+    out = math.radians(facing + angle)
+    turned = Frame.identity().turned(angle).point((*edge, 0.0))
+    x, y = turned[0] + size[1] / 2 * math.cos(out), turned[1] + size[1] / 2 * math.sin(out)
+    axis = turning.axle["axis"]
+    spot = crossing(assembly, axis, turning.start, x, y)
+    plate = turning.arm_start.node.item
+    assert isinstance(plate, Plate)
+    block = assembly.add(
+        CrushBlock(
+            length=size[0], width=size[1], height=turning.arm_from + plate.thickness, material=material,
+            name=f"{name} block",
+        ), name,
+    )  # fmt: skip
+    along = (assembly.locate(axis.node) @ axis.frame @ Frame.identity().turned(facing + angle - 90)).x_axis
+    dx, dy, _ = (assembly.locate(spot.node) @ spot.frame).inverse().direction(along)
+    middle, half = size[0] / 2, STOP_SCREWS / 2  # a block starts at x = 0
+    assembly.mount(block["bottom"].shifted(x=middle), spot, turn=math.degrees(math.atan2(dy, dx)))
+    screws = [(middle - half, 0.0), (middle + half, 0.0)]
+    fasten(assembly, block["top"], [spot.node], points=screws, reason=f"{name} block")
+    return block

@@ -24,7 +24,7 @@ from frccad.calc.transmission import (
 )
 from frccad.catalog.registry import CatalogError, Component, of_category
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Interface, Profile, Shaft
+from frccad.core.interfaces import Hole, HolePattern, Interface, Profile, Shaft
 from frccad.parts.collars import (
     CENTER_GUESS,
     HUB_GUESS,
@@ -126,7 +126,7 @@ class Sprocket(ToothedWheel):
 
     @property
     def is_plate(self) -> bool:
-        """A flat plate that bolts to a hub, rather than a sprocket with its own hub."""
+        """A flat plate that bolts to an arm or a hub, rather than a sprocket with its own hub."""
         return "plate" in (self.bore or "")
 
     def _sizes(self) -> tuple[dict[str, float], list[str]]:
@@ -186,11 +186,31 @@ class Sprocket(ToothedWheel):
         circle = Shaft(Profile.ROUND, self.pitch_diameter, s["tooth"], self.size)
         for name, z in zip(("pitch", "pitch2"), self._centers(), strict=False):
             out[name] = Interface(name, Frame.at(z=z - s["tooth"] / 2), circle, "where the chain runs")
+        if pattern := self._bolt_circle():
+            out["mount"] = Interface("mount", Frame.looking((0, 0, 0), "-Z"), pattern, "either face will do")
         return out | ring_faces(s["hub"], s["overall"])
 
+    def _bolt_circle(self) -> HolePattern | None:
+        """Of a plate sprocket. Billet ones have it too, in a hub whose shape is not in the catalog."""
+        if not self.is_plate:
+            return None
+        for record in self.component.record.interfaces:
+            if record.kind == "bolt_circle":
+                numbers = {k: self.component.record.sourced(v).value for k, v in record.values.items()}
+                circle, hole = numbers.get("diameter"), numbers.get("hole_diameter")
+                if record.count and circle and hole:
+                    return HolePattern.circle(record.count, circle, Hole(hole))
+        return None
+
     def model(self) -> Body:
+        from build123d import Pos
+
         s = self._sizes()[0]
         body: Any = disc(s["hub"], 0, s["overall"])
         for z in self._centers():
             body += disc(self.outside_diameter, z - s["tooth"] / 2, z + s["tooth"] / 2)
+        if pattern := self._bolt_circle():
+            hole = pattern.hole.diameter
+            for x, y in pattern.points:
+                body -= Pos(x, y, 0) * disc(hole, -1, s["overall"] + 1)
         return bored(body, self.bore_size, s["overall"])

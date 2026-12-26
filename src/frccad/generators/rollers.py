@@ -14,50 +14,51 @@ the ``start`` plate and z=gap the inside face of the ``end`` plate, which is the
 The bearings have their flanges on the inside, so the plates trap them. A collar outside each plate stops the
 shaft. Spacers touch only the bearings' inner rings.
 
-A belt pulls the gearbox's output shaft sideways, and REV warns that this weakens the gearbox. So the drive
-includes a small outer plate on three posts, with a bearing for the far end of that shaft.
+The drive includes a small outer plate with a bearing for the far end of the gearbox's shaft; see
+:mod:`frccad.generators.drives`.
 """
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from frccad.calc.flywheel import inertia_of, total_inertia
-from frccad.calc.motors import MotorCurve
 from frccad.calc.rollers import rpm_for_surface_speed, surface_speed_m_s
-from frccad.catalog.registry import component
 from frccad.core.assembly import Assembly, Node, Ref
-from frccad.core.features import MadePart
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Bore, Profile
+from frccad.core.interfaces import Profile
 from frccad.core.part import Part
+from frccad.generators.drives import (
+    HEAD_ROOM,
+    SHIM,
+    THIN,
+    GearedDrive,
+    along_shaft,
+    crossing,
+    drillable,
+    flange_thickness,
+    height_above,
+    hex_spacer,
+    peak_torque_nm,
+    pick_link,
+)
 from frccad.parts.bearings import half_hex_bearing
 from frccad.parts.collars import HALF_HEX, Collar, read_bore
-from frccad.parts.planetary import OUTPUT_SHAFT, OUTPUT_STAGE, MaxPlanetary
-from frccad.parts.rollers import RollerHub, RollerTube, SiliconeSleeve, TubeSpacer
-from frccad.parts.spacers import TurnedSpacer
-from frccad.parts.stock import HexShaft, Plate
+from frccad.parts.rollers import RollerHub, RollerTube, SiliconeSleeve
+from frccad.parts.stock import HexShaft
 from frccad.parts.wheels import Wheel, WheelHub
-from frccad.select.gearbox import GearboxOption, select_gearbox
-from frccad.select.transmission import Availability, DriveOption, Kind, select_drive
+from frccad.select.gearbox import select_gearbox
+from frccad.select.transmission import Availability, Kind, select_drive
 from frccad.units import inch
 from frccad.values import Sourced
 
 if TYPE_CHECKING:
     from frccad.parts.planetary import Use
 
-SPACER_BORE = 15.0  # mm: slides over 1/2 in hex, which is 14.66 mm across its corners
-# mm: meant to clear a bearing's outer ring. No supplier publishes where the inner ring ends, so measure one.
-SPACER_OUTSIDE = inch(0.75)
 END_ROOM = 3.0  # mm between a bearing's flange and the first thing that turns
-THIN = 1.0  # mm: a thinner spacer cannot be printed or turned reliably
-LONG_SPACER = 50.0  # mm: past this a printed spacer is tall and slender, and sawn tube is quicker
-SHIM = 2.0  # mm: keeps a collar off the bearing's outer ring
-HEAD_ROOM = 7.0  # mm from the plate to a pulley or belt: a 10-32 socket head on a washer is about 6 mm high
 TAIL = 2.0  # mm of shaft past the collar
 MAXHUB = "REV-21-2037-PK2"  # aluminium, one in each side of a wheel
 
@@ -142,7 +143,7 @@ def roller(
     slide between the bearings: with none, the bearings bind when the plates are bolted up.
     """
     bearing, collar = half_hex_bearing(), Collar(component_id="rev.half-hex-shaft-collar", part_number=COLLAR)
-    seat = -bearing.interface("mount").frame.origin[2] + bearing.width  # flange thickness
+    seat = flange_thickness()
     body = bearing.width - seat
     outside = max(plate, body)
 
@@ -162,7 +163,7 @@ def roller(
 
     def fill(label: str, z0: float, z1: float) -> None:
         if z1 - z0 > 0.01:
-            put(_spacer(z1 - z0, spacer_material), label, z0)
+            put(hex_spacer(z1 - z0, spacer_material), label, z0)
 
     unit.expose("axis", shaft["axis"])
     unit.expose("start", put(bearing, "start_bearing", -body)["mount"])
@@ -228,17 +229,6 @@ def _middles(gap: float, seat: float, sizes: Sequence[float], at: Sequence[float
     return middles
 
 
-def _spacer(length: float, material: str) -> TurnedSpacer | TubeSpacer:
-    """Short ones are printed or turned. Long ones are sawn from roller tube."""
-    if length > LONG_SPACER:
-        return TubeSpacer(length=round(length, 3))
-    printed = not material.startswith(("60", "70"))
-    return TurnedSpacer(
-        length=round(length, 3), bore=SPACER_BORE, outside_diameter=SPACER_OUTSIDE,
-        printed=printed, material=material,
-    )  # fmt: skip
-
-
 def _carry(unit: Roller, put: Callable[..., Node], item: Wheel | Drum, i: int, z: float) -> float:
     """Put one wheel or drum on the shaft, starting at ``z``. Returns the diameter that touches the piece."""
     if isinstance(item, Drum):
@@ -279,17 +269,6 @@ def _carry(unit: Roller, put: Callable[..., Node], item: Wheel | Drum, i: int, z
 # Between the plates ---------------------------------------------------------------------------------------
 
 
-def _spot(assembly: Assembly, roller_node: Node, face: Ref, x: float = 0.0, y: float = 0.0) -> Ref:
-    """Where the line (x, y) of a placed roller crosses a plate's face."""
-    here = assembly.locate(face.node) @ face.node.item.interface(face.name).frame
-    line = assembly.locate(roller_node) @ Frame.at(x, y)
-    if (tilt := line.axis_offset(here)[1]) > 0.05:
-        raise ValueError(f"{face} is {tilt:.2f} degrees from square to the roller")
-    p, z = here.inverse().point(line.origin), here.inverse().direction(line.z_axis)
-    t = -p[2] / z[2]
-    return Ref(face.node, face.name, Frame.at(p[0] + t * z[0], p[1] + t * z[1]))
-
-
 def _roller(node: Node) -> Roller:
     if not isinstance(node.item, Roller):
         raise TypeError(f"{node.name} is not a roller; make it with roller(...)")
@@ -304,195 +283,56 @@ def hang(assembly: Assembly, roller_node: Node, start: Ref, end: Ref) -> None:
     """
     unit = _roller(roller_node)
     assembly.mount(roller_node["start"], start)
-    far = _spot(assembly, roller_node, end)
-    place = assembly.locate(roller_node).inverse() @ assembly.locate(end.node) @ far.frame
-    if abs(place.origin[2] - unit.gap) > 0.05:
+    far = crossing(assembly, roller_node["axis"], end)
+    gap = height_above(assembly, roller_node["axis"], far) + unit.shaft_start
+    if abs(gap - unit.gap) > 0.05:
         raise ValueError(
-            f"{end} is {place.origin[2]:.2f} mm from {start}, and the roller was made for a gap of "
-            f"{unit.gap:.2f} mm"
+            f"{end} is {gap:.2f} mm from {start}, and the roller was made for a gap of {unit.gap:.2f} mm"
         )
     hole = half_hex_bearing().housing_hole()
     for ref in (start, far):
-        part = ref.node.item
-        if not isinstance(part, MadePart):
-            raise TypeError(f"{ref.node.name} is not a part the team makes, so it cannot be drilled")
         x, y, _ = ref.local.origin
-        part.drill(ref.name, x, y, hole, through="all", reason=f"{roller_node.name} bearing")
+        drillable(ref).drill(ref.name, x, y, hole, through="all", reason=f"{roller_node.name} bearing")
     assembly.mount(roller_node["end"], far)
 
 
 # Drive ----------------------------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, kw_only=True)
-class RollerDrive:
-    """A gearbox and a belt or chain that fit together. ``motor_at`` is the exact place for the gearbox."""
-
-    gearbox: GearboxOption
-    link: DriveOption
-    motor_at: tuple[float, float]  # from the roller's axis, in the roller's own x and y
-    peak_torque_nm: float  # at the gearbox output with the motor stalled at its current limit
+class RollerDrive(GearedDrive):
+    """A gearbox and a belt or chain for a roller. Coordinates are the roller's own."""
 
     @property
     def width(self) -> float:
         """Shaft length to leave outside the end plate: ``roller(outboard=...)``."""
-        return max(_along(self.link.driver.part()), _along(self.link.driven.part()))
-
-    def roller_rpm(self, torque_nm: float) -> float:
-        """Speed of the roller under a steady torque on it, at the current limit or below."""
-        box = self.gearbox.gearbox
-        curve = MotorCurve.from_catalog(box.motor)
-        share = torque_nm / (box.ratio * self.link.ratio * _efficiency(self.gearbox))
-        return (
-            curve.speed_at(share, current_limit_a=self.gearbox.current_limit_a) / box.ratio / self.link.ratio
-        )
-
-    def text(self) -> str:
-        x, y = self.motor_at
-        return "\n".join(
-            [f"{self.gearbox.gearbox.title}, limit {self.gearbox.current_limit_a:g} A", str(self.link),
-             f"gearbox at x={x:.3f}, y={y:.3f} mm from the roller", *self.link.problems, *self.link.notes]
-        )  # fmt: skip
+        return max(along_shaft(self.link.driver.part()), along_shaft(self.link.driven.part()))
 
     def install(
         self, assembly: Assembly, roller_node: Node, plate: Ref, *, turn: float = 0.0, name: str = "drive"
     ) -> None:
         """Bolt the gearbox to the inside face of the end plate and connect it to the roller outside it."""
-        from frccad.generators.fastening import mount_and_fasten
-
-        unit = _roller(roller_node)
-        driver, driven = self.link.driver.part(), self.link.driven.part()
+        unit, driven = _roller(roller_node), self.link.driven.part()
         if unit.outboard < self.width - 1e-6:
             raise ValueError(
                 f"make the roller with outboard={self.width:.2f}: the drive needs that much shaft"
             )
-        spot = _spot(assembly, roller_node, plate, *self.motor_at)
-        if not isinstance(plate.node.item, MadePart):
-            raise TypeError(f"{plate.node.name} is not a part the team makes, so it cannot be drilled")
+        axis = roller_node["axis"]
+        middle = unit.outboard_at + unit.outboard / 2 - unit.gap
+        first = self.bolt_on(assembly, axis, plate, middle=middle, turn=turn, name=name)
 
-        middle = unit.outboard_at + unit.outboard / 2 - unit.gap  # of the belt, from the plate's inside face
-        bearing = half_hex_bearing()
-        flange = bearing.width + bearing.interface("mount").frame.origin[2] * -1
-        outer = middle + _along(driver) / 2 + SHIM + flange  # inside face of the outer plate
-        spec = _with_shaft(self.gearbox, outer - flange + bearing.width)
-        box = assembly.add(spec.assembly(), f"{name}_gearbox")
-        x, y, _ = spot.local.origin
-        plate.node.item.drill(plate.name, x, y, SHAFT_HOLE, through="all", reason=f"{name} shaft")
-        mount_and_fasten(assembly, box["mount"], spot, turn=turn, reason=f"{name} gearbox")
-
-        def put(part: Part, label: str, on: Ref, z: float) -> Node:
+        def put(part: Part, label: str, z: float) -> Node:
             node = assembly.add(part, f"{name}_{label}")
-            assembly.on_shaft(node["bore"], on, at=z)
+            assembly.on_shaft(node["bore"], axis, at=z)
             return node
 
-        out, own = box["output"], roller_node["axis"]
-        low = middle - _along(driver) / 2
-        put(_spacer(low, "PETG"), "spacer", out, 0.0)
-        first = put(driver, "driver", out, low)
-        put(_spacer(SHIM, "PETG"), "shim", out, low + _along(driver))
-        far = assembly.add(bearing, f"{name}_bearing")
-        assembly.on_shaft(far["bore"], out, at=outer - flange + bearing.width, flip=True)
-        self._outer_plate(assembly, roller_node, plate, spot, far, outer, name)
-
         base = unit.outboard_at - unit.shaft_start
-        room = (unit.outboard - _along(driven)) / 2
+        room = (unit.outboard - along_shaft(driven)) / 2
         if room > THIN:
-            put(_spacer(room, "PETG"), "inner_spacer", own, base)
-        second = put(driven, "driven", own, base + room)
-        rest = unit.outboard + THIN - room - _along(driven)
-        put(_spacer(rest, "PETG"), "outer_spacer", own, base + room + _along(driven))
+            put(hex_spacer(room), "inner_spacer", base)
+        second = put(driven, "driven", base + room)
+        rest = unit.outboard + THIN - room - along_shaft(driven)
+        put(hex_spacer(rest), "outer_spacer", base + room + along_shaft(driven))
         self.link.connect(assembly, first, second, name=f"{name}_{self.link.kind}")
-
-    def _outer_plate(
-        self, assembly: Assembly, roller_node: Node, plate: Ref, spot: Ref, bearing: Node, inside: float,
-        name: str,
-    ) -> None:  # fmt: skip
-        """A plate on three posts that holds the bearing at the far end of the gearbox's shaft."""
-        from frccad.generators.fastening import FastenError, fasten
-
-        thick = inch(0.25)
-        away = math.degrees(math.atan2(self.motor_at[1], self.motor_at[0]))
-        posts = self._posts()
-        hole = half_hex_bearing().housing_hole()
-        edge = hole.diameter / 2 + PLATE_EDGE
-        low, high = min(-edge, posts[0][0] - PLATE_EDGE), posts[-1][0] + PLATE_EDGE
-        middle = (low + high) / 2
-        width = 2 * max(edge, posts[0][1] + PLATE_EDGE)
-        outer = assembly.add(
-            Plate(thickness=thick, size=(high - low, width), name=f"{name} outer plate"),
-            f"{name}_outer_plate",
-        )
-        here = assembly.locate(plate.node) @ spot.frame
-        x_axis = (assembly.locate(roller_node) @ Frame.identity().turned(away)).x_axis
-        dx, dy, _ = here.inverse().direction(x_axis)
-        assembly.mount(
-            outer["top"].shifted(x=-middle), spot, gap=-(inside + thick),
-            turn=math.degrees(math.atan2(dy, dx)), contact="clear", note="held off by the posts",
-        )  # fmt: skip
-        seat = _spot(assembly, roller_node, outer["bottom"], *self.motor_at)
-        x, y, _ = seat.local.origin
-        assert isinstance(outer.item, Plate)
-        outer.item.drill("bottom", x, y, hole, reason=f"{name} shaft bearing")
-        assembly.mount(bearing["mount"], seat)
-        try:
-            fasten(
-                assembly, outer["top"], [plate.node], points=[(px - middle, py) for px, py in posts],
-                crush="sleeve", reason=f"{name} outer plate",
-            )  # fmt: skip
-        except FastenError as problem:
-            raise ValueError(
-                f"the posts of the outer plate must stand on {plate.node.name}. Give it "
-                f"{math.hypot(*posts[0]) + PLATE_EDGE:.0f} mm of plate all round the gearbox's shaft, or "
-                f"move the motor. ({problem})"
-            ) from problem
-
-    def _posts(self) -> list[tuple[float, float]]:
-        """Three posts round the gearbox's shaft, clear of the belt. X points away from the roller."""
-        far, (small, big) = math.hypot(*self.motor_at), (d / 2 for d in self.link.diameters)
-
-        def clear(x: float, y: float) -> bool:
-            return all(
-                math.hypot(x + t * far, y) > small + t * (big - small) + POST / 2 + 2
-                for t in (i / 50 for i in range(51))
-            )
-
-        for radius in range(POST_CIRCLE, 200, 2):
-            x, y = radius * math.cos(math.radians(105)), radius * math.sin(math.radians(105))
-            if clear(x, y) and clear(radius, 0):
-                return [(x, y), (x, -y), (float(radius), 0.0)]
-        raise ValueError("there is no room for the posts of the outer plate beside this belt")
-
-
-POST = 12.7  # mm: widest thing on a post's screw, with room to spare
-POST_CIRCLE = 48  # mm: smallest radius that clears the gearbox and the heads of its four face screws
-PLATE_EDGE = 10.0  # mm from the middle of a post, or the edge of the bearing, to the plate's edge
-SHAFT_HOLE = inch(0.875)  # mm: clears the 3/4 in spacer on the gearbox's shaft
-
-
-def _along(part: Part) -> float:
-    """How much shaft a part takes up."""
-    spec = part.interface("bore").spec
-    assert isinstance(spec, Bore)
-    return spec.length
-
-
-def _with_shaft(option: GearboxOption, reach: float) -> MaxPlanetary:
-    """The gearbox with the shortest REV output shaft that reaches ``reach`` mm past its face."""
-    socket = component(OUTPUT_STAGE).get("socket_depth")
-    sold = sorted(inch(row["length_in"]) for row in component(OUTPUT_SHAFT).record.options)
-    long_enough = [length for length in sold if length - socket >= reach]
-    if not long_enough:
-        raise ValueError(
-            f"the drive needs {reach + socket:.0f} mm of output shaft, and REV's longest is {sold[-1]:.0f}: "
-            "use a thinner plate or a narrower belt"
-        )
-    return replace(option.gearbox, output_shaft=long_enough[0])
-
-
-def _efficiency(option: GearboxOption) -> float:
-    from frccad.select.gearbox import STAGE_EFFICIENCY, train_efficiency
-
-    return train_efficiency(option.gearbox, STAGE_EFFICIENCY.require("stage efficiency"))
 
 
 def plan_drive(
@@ -520,22 +360,14 @@ def plan_drive(
         current_limit_a=current_limit_a,
     )  # fmt: skip
     best = boxes.best
-    curve = MotorCurve.from_catalog(best.gearbox.motor)
-    peak = curve.torque_at(0, current_limit_a=best.current_limit_a) * best.gearbox.ratio * _efficiency(best)
+    peak = peak_torque_nm(best)
     links = select_drive(
         motor_at, (0.0, 0.0), ratio=ratio, torque_nm=peak, speed_rpm=speed_rpm * ratio, kinds=kinds,
         driver_bore=HALF_HEX, driven_bore=HALF_HEX, availability=availability, limit=200,
     )  # fmt: skip
     # A wheel that needs an adapter hub is left out: one that fits the shaft has fewer parts to go wrong.
     direct = [o for o in links.options if o.driver.adapter is None and o.driven.adapter is None]
-    if not direct:
-        raise LookupError(f"no {' or '.join(kinds)} on 1/2 in hex shaft does this. {links.why()}")
-    link = direct[0]
-    if link.problems:
-        raise LookupError(
-            f"every {' or '.join(kinds)} that fits has a problem. The best is {link.title}: "
-            f"{'; '.join(link.problems)}. Move the motor, change the ratio or lower the current limit"
-        )
+    link = pick_link(links, direct, f"{' or '.join(kinds)} on 1/2 in hex shaft")
     dx, dy = link.new_driven  # the selector moves the driven shaft; here the roller stays and the motor moves
     exact = (motor_at[0] - dx, motor_at[1] - dy)
     return RollerDrive(gearbox=best, link=link, motor_at=exact, peak_torque_nm=peak)

@@ -155,7 +155,7 @@ def _canonical(value: Any) -> Any:  # noqa: PLR0911 - one return per kind of val
     if value is None or isinstance(value, (bool, str)):
         return str(value) if isinstance(value, StrEnum) else value
     if isinstance(value, (int, float)):
-        return float(f"{value:.10g}")
+        return 0.0 if abs(value) < 1e-9 else float(f"{value:.10g}")  # also turns -0.0 into 0.0
     if isinstance(value, Frame):
         return _canonical(value.rounded())
     if isinstance(value, Mapping):

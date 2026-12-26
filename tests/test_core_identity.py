@@ -23,6 +23,16 @@ def test_whole_and_decimal_lengths_are_one_part_number() -> None:
     assert RectTube(length=300).key != RectTube(length=300.001).key
 
 
+def test_a_hole_on_the_middle_line_is_one_part_however_zero_was_worked_out() -> None:
+    def drilled(y: float) -> str:
+        plate = Plate(thickness=6.35, size=(100, 50))
+        plate.drill("top", 10, y, 5)
+        return plate.key
+
+    assert drilled(0.0) == drilled(-0.0) == drilled(1e-15)
+    assert drilled(0.0) != drilled(0.001)
+
+
 PART = """
 from dataclasses import dataclass
 from frccad.parts.stock import Plate

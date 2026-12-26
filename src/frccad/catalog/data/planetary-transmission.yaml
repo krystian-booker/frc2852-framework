@@ -959,44 +959,46 @@
         price], notes: The docs page prints the half-link numbers as WCP-766 and WCP-769.}, {id: rev.25-sprocket, category: sprocket,
       name: 'ION #25 Sprockets', manufacturer: REV Robotics, product_url: 'https://www.revrobotics.com/ION-25-Sprockets/', sources: {
         cad: {url: 'https://revrobotics.com/content/cad/REV-21-2016.STEP', kind: cad, retrieved: 2026-12-25}, s1: {url: 'https://www.revrobotics.com/ION-25-Sprockets/',
-          kind: product_page, retrieved: 2026-12-25}}, values: {tooth_position: {value: centered, unit: text, status: measured_from_cad,
-          source: cad}, tooth_width: {value: 3.0, unit: mm, status: measured_from_cad, source: cad, note: billet rows are 3.175}, chain_pitch: {
-          value: 0.25, unit: in, status: manufacturer_verified, source: s1}}, interfaces: [{name: plate_and_billet_mount, kind: bolt_circle,
-          values: {diameter: {value: 2.0, unit: in, status: manufacturer_verified, source: s1}}, hole: '#10 clearance'}], options: [
-        {teeth: 12, bore: 1/2 in hex, part_number: REV-21-2014, hub_diameter_mm: 17.46, material: steel, mass_g: 12, pitch_diameter_in: 0.9659,
-          pitch_diameter_status: calculated, chain_clearance_diameter_in: 1.216, outer_diameter_in: 1.1, width_in: 0.375, cad_url: 'https://revrobotics.com/content/cad/REV-21-2014.STEP',
-          status: manufacturer_verified, source: s1}, {teeth: 16, bore: 1/2 in hex, part_number: REV-21-2012, hub_diameter_mm: 19.05,
-          row_spacing_mm: 9.144, material: steel, mass_g: 15, pitch_diameter_in: 1.2815, pitch_diameter_status: calculated, chain_clearance_diameter_in: 1.532,
-          outer_diameter_in: 1.41, width_in: 0.75, note: 'double row, for chain in tube; REV lists 15 g for the double and 21 g for
-            the single, so one of the two masses is probably swapped', cad_url: 'https://revrobotics.com/content/cad/REV-21-2012.STEP',
-          status: manufacturer_verified, source: s1}, {teeth: 16, bore: 1/2 in hex, part_number: REV-21-2016, hub_diameter_mm: 19.05,
-          material: steel, mass_g: 21, pitch_diameter_in: 1.2815, pitch_diameter_status: calculated, chain_clearance_diameter_in: 1.532,
-          outer_diameter_in: 1.41, width_in: 0.375, cad_url: 'https://revrobotics.com/content/cad/REV-21-2016.STEP', status: manufacturer_verified,
-          source: s1}, {teeth: 24, bore: 1/2 in hex, part_number: REV-21-2017, hub_diameter_mm: 19.05, material: aluminum 6061, mass_g: 15,
+          kind: product_page, retrieved: 2026-12-25}, cad2: {url: 'https://www.revrobotics.com/content/cad/REV-21-3382.STEP', kind: cad,
+          retrieved: 2026-12-26, note: REV-21-1972 and REV-21-3374 have the same six holes}}, values: {tooth_position: {value: centered,
+          unit: text, status: measured_from_cad, source: cad}, tooth_width: {value: 3.0, unit: mm, status: measured_from_cad, source: cad,
+          note: billet rows are 3.175}, chain_pitch: {value: 0.25, unit: in, status: manufacturer_verified, source: s1}}, interfaces: [
+        {name: plate_and_billet_mount, kind: bolt_circle, values: {diameter: {value: 2.0, unit: in, status: manufacturer_verified, source: s1},
+            hole_diameter: {value: 5.0, unit: mm, status: measured_from_cad, source: cad2, note: bigger sizes have more holes further
+                out}}, hole: '5.0 mm clearance for #10, six at 60 degrees', count: 6}], options: [{teeth: 12, bore: 1/2 in hex, part_number: REV-21-2014,
+          hub_diameter_mm: 17.46, material: steel, mass_g: 12, pitch_diameter_in: 0.9659, pitch_diameter_status: calculated, chain_clearance_diameter_in: 1.216,
+          outer_diameter_in: 1.1, width_in: 0.375, cad_url: 'https://revrobotics.com/content/cad/REV-21-2014.STEP', status: manufacturer_verified,
+          source: s1}, {teeth: 16, bore: 1/2 in hex, part_number: REV-21-2012, hub_diameter_mm: 19.05, row_spacing_mm: 9.144, material: steel,
+          mass_g: 15, pitch_diameter_in: 1.2815, pitch_diameter_status: calculated, chain_clearance_diameter_in: 1.532, outer_diameter_in: 1.41,
+          width_in: 0.75, note: 'double row, for chain in tube; REV lists 15 g for the double and 21 g for the single, so one of the
+            two masses is probably swapped', cad_url: 'https://revrobotics.com/content/cad/REV-21-2012.STEP', status: manufacturer_verified,
+          source: s1}, {teeth: 16, bore: 1/2 in hex, part_number: REV-21-2016, hub_diameter_mm: 19.05, material: steel, mass_g: 21,
+          pitch_diameter_in: 1.2815, pitch_diameter_status: calculated, chain_clearance_diameter_in: 1.532, outer_diameter_in: 1.41,
+          width_in: 0.375, cad_url: 'https://revrobotics.com/content/cad/REV-21-2016.STEP', status: manufacturer_verified, source: s1},
+        {teeth: 24, bore: 1/2 in hex, part_number: REV-21-2017, hub_diameter_mm: 19.05, material: aluminum 6061, mass_g: 15, pitch_diameter_in: 1.9153,
+          pitch_diameter_status: calculated, chain_clearance_diameter_in: 2.165, outer_diameter_in: 2.05, width_in: 0.375, cad_url: 'https://revrobotics.com/content/cad/REV-21-2017.STEP',
+          status: manufacturer_verified, source: s1}, {teeth: 32, bore: 1/2 in hex, part_number: REV-21-2018, hub_diameter_mm: 19.05,
+          width_in: 0.375, outer_diameter_in: 2.68, material: aluminum 6061, mass_g: 27, pitch_diameter_in: 2.5506, pitch_diameter_status: calculated,
+          chain_clearance_diameter_in: 2.801, cad_url: 'https://revrobotics.com/content/cad/REV-21-2018.STEP', status: manufacturer_verified,
+          source: s1}, {teeth: 24, bore: MAXSpline, part_number: REV-21-2015, hub_diameter_mm: 38.1, material: aluminum 7075, mass_g: 17,
           pitch_diameter_in: 1.9153, pitch_diameter_status: calculated, chain_clearance_diameter_in: 2.165, outer_diameter_in: 2.05,
-          width_in: 0.375, cad_url: 'https://revrobotics.com/content/cad/REV-21-2017.STEP', status: manufacturer_verified, source: s1},
-        {teeth: 32, bore: 1/2 in hex, part_number: REV-21-2018, hub_diameter_mm: 19.05, width_in: 0.375, outer_diameter_in: 2.68, material: aluminum
-            6061, mass_g: 27, pitch_diameter_in: 2.5506, pitch_diameter_status: calculated, chain_clearance_diameter_in: 2.801, cad_url: 'https://revrobotics.com/content/cad/REV-21-2018.STEP',
-          status: manufacturer_verified, source: s1}, {teeth: 24, bore: MAXSpline, part_number: REV-21-2015, hub_diameter_mm: 38.1,
-          material: aluminum 7075, mass_g: 17, pitch_diameter_in: 1.9153, pitch_diameter_status: calculated, chain_clearance_diameter_in: 2.165,
-          outer_diameter_in: 2.05, width_in: 0.5, cad_url: 'https://revrobotics.com/content/cad/REV-21-2015.STEP', status: manufacturer_verified,
-          source: s1}, {teeth: 32, bore: MAXSpline, part_number: REV-21-2019, hub_diameter_mm: 38.1, width_in: 0.5, outer_diameter_in: 2.68,
-          material: aluminum 7075, mass_g: 27, pitch_diameter_in: 2.5506, pitch_diameter_status: calculated, chain_clearance_diameter_in: 2.801,
-          cad_url: 'https://revrobotics.com/content/cad/REV-21-2019.STEP', status: manufacturer_verified, source: s1}, {teeth: 48, bore: MAXSpline
-            plate, part_number: REV-21-1964, material: aluminum 6061, mass_g: 50, pitch_diameter_in: 3.8224, pitch_diameter_status: calculated,
-          chain_clearance_diameter_in: 4.072, outer_diameter_in: 3.96, width_in: 0.125, cad_url: 'https://revrobotics.com/content/cad/REV-21-1964.STEP',
-          status: manufacturer_verified, source: s1}, {teeth: 64, bore: MAXSpline plate, part_number: REV-21-1972, material: aluminum
-            6061, mass_g: 64, pitch_diameter_in: 5.095, pitch_diameter_status: calculated, chain_clearance_diameter_in: 5.345, outer_diameter_in: 5.24,
-          width_in: 0.125, cad_url: 'https://revrobotics.com/content/cad/REV-21-1972.STEP', status: manufacturer_verified, source: s1},
-        {teeth: 40, bore: MAXSpline billet, part_number: REV-21-3370, width_in: 0.5, tooth_width_mm: 3.175, material: aluminum 6061,
-          mass_g: 72, pitch_diameter_in: 3.1864, pitch_diameter_status: calculated, chain_clearance_diameter_in: 3.436, cad_url: 'https://revrobotics.com/content/cad/REV-21-3370.STEP',
-          status: manufacturer_verified, source: s1}, {teeth: 48, bore: MAXSpline billet, part_number: REV-21-3374, width_in: 0.5, tooth_width_mm: 3.175,
-          material: aluminum 6061, mass_g: 95, pitch_diameter_in: 3.8224, pitch_diameter_status: calculated, chain_clearance_diameter_in: 4.072,
-          cad_url: 'https://revrobotics.com/content/cad/REV-21-3374.STEP', status: manufacturer_verified, source: s1}, {teeth: 56, bore: MAXSpline
-            billet, part_number: REV-21-3378, material: aluminum 6061, mass_g: 113, pitch_diameter_in: 4.4587, pitch_diameter_status: calculated,
-          chain_clearance_diameter_in: 4.709, cad_url: 'https://revrobotics.com/content/cad/REV-21-3378.STEP', status: manufacturer_verified,
-          source: s1}, {teeth: 64, bore: MAXSpline billet, part_number: REV-21-3382, material: aluminum 6061, mass_g: 127, pitch_diameter_in: 5.095,
-          pitch_diameter_status: calculated, chain_clearance_diameter_in: 5.345, cad_url: 'https://revrobotics.com/content/cad/REV-21-3382.STEP',
+          width_in: 0.5, cad_url: 'https://revrobotics.com/content/cad/REV-21-2015.STEP', status: manufacturer_verified, source: s1},
+        {teeth: 32, bore: MAXSpline, part_number: REV-21-2019, hub_diameter_mm: 38.1, width_in: 0.5, outer_diameter_in: 2.68, material: aluminum
+            7075, mass_g: 27, pitch_diameter_in: 2.5506, pitch_diameter_status: calculated, chain_clearance_diameter_in: 2.801, cad_url: 'https://revrobotics.com/content/cad/REV-21-2019.STEP',
+          status: manufacturer_verified, source: s1}, {teeth: 48, bore: MAXSpline plate, part_number: REV-21-1964, material: aluminum
+            6061, mass_g: 50, pitch_diameter_in: 3.8224, pitch_diameter_status: calculated, chain_clearance_diameter_in: 4.072, outer_diameter_in: 3.96,
+          width_in: 0.125, cad_url: 'https://revrobotics.com/content/cad/REV-21-1964.STEP', status: manufacturer_verified, source: s1},
+        {teeth: 64, bore: MAXSpline plate, part_number: REV-21-1972, material: aluminum 6061, mass_g: 64, pitch_diameter_in: 5.095,
+          pitch_diameter_status: calculated, chain_clearance_diameter_in: 5.345, outer_diameter_in: 5.24, width_in: 0.125, cad_url: 'https://revrobotics.com/content/cad/REV-21-1972.STEP',
+          status: manufacturer_verified, source: s1}, {teeth: 40, bore: MAXSpline billet, part_number: REV-21-3370, width_in: 0.5, tooth_width_mm: 3.175,
+          material: aluminum 6061, mass_g: 72, pitch_diameter_in: 3.1864, pitch_diameter_status: calculated, chain_clearance_diameter_in: 3.436,
+          cad_url: 'https://revrobotics.com/content/cad/REV-21-3370.STEP', status: manufacturer_verified, source: s1}, {teeth: 48, bore: MAXSpline
+            billet, part_number: REV-21-3374, width_in: 0.5, tooth_width_mm: 3.175, material: aluminum 6061, mass_g: 95, pitch_diameter_in: 3.8224,
+          pitch_diameter_status: calculated, chain_clearance_diameter_in: 4.072, cad_url: 'https://revrobotics.com/content/cad/REV-21-3374.STEP',
+          status: manufacturer_verified, source: s1}, {teeth: 56, bore: MAXSpline billet, part_number: REV-21-3378, material: aluminum
+            6061, mass_g: 113, pitch_diameter_in: 4.4587, pitch_diameter_status: calculated, chain_clearance_diameter_in: 4.709, cad_url: 'https://revrobotics.com/content/cad/REV-21-3378.STEP',
+          status: manufacturer_verified, source: s1}, {teeth: 64, bore: MAXSpline billet, part_number: REV-21-3382, material: aluminum
+            6061, mass_g: 127, pitch_diameter_in: 5.095, pitch_diameter_status: calculated, chain_clearance_diameter_in: 5.345, cad_url: 'https://revrobotics.com/content/cad/REV-21-3382.STEP',
           status: manufacturer_verified, source: s1}, {teeth: 72, bore: MAXSpline billet, part_number: REV-21-3386, material: aluminum
             6061, mass_g: 145, pitch_diameter_in: 5.7314, pitch_diameter_status: calculated, chain_clearance_diameter_in: 5.981, cad_url: 'https://revrobotics.com/content/cad/REV-21-3386.STEP',
           status: manufacturer_verified, source: s1}], prices: [{value: 9.75, currency: USD, source: s1, retrieved: 2026-12-25, note: lowest

@@ -25,6 +25,8 @@ from frccad.parts.bought import BoughtPart
 from frccad.parts.collars import ToothedWheel
 from frccad.parts.motors import Motor, VortexMotor
 from frccad.parts.planetary import PlanetaryGearbox, PlanetaryShaft
+from frccad.parts.rollers import TubeSpacer
+from frccad.parts.spacers import TurnedSpacer
 from frccad.select.gearbox import SAFETY_FACTOR, SHAFT_SAFETY_FACTOR, assumed, shaft_limit
 from frccad.values import MissingDataError, Sourced
 
@@ -218,7 +220,8 @@ def arm_on_gearbox(ctx: Context) -> Iterator[Finding]:
             carried = [
                 r.path
                 for r in others
-                if not isinstance(r.part, ToothedWheel) and _category(r.part) not in passive
+                if not isinstance(r.part, ToothedWheel | TurnedSpacer | TubeSpacer)
+                and _category(r.part) not in passive
             ]
             if carried and len(bearings) < 2:
                 yield error(
