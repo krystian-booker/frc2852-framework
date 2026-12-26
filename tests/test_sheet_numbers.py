@@ -246,7 +246,7 @@ def test_the_outline_on_a_template_starts_at_the_same_lines_as_its_holes(
     """A plate is cut by this outline after its holes are drilled."""
     (strip,) = strips(paper_template(part, tmp_path / "t.pdf", faces=[face]))
     drawn = [v for v in lines(strip) if v.width == pytest.approx(0.18, abs=0.005) and not v.dashed]
-    ends = {tuple(round(v, 2) + 0.0 for v in from_the_lines(strip, end)) for v in drawn for end in v.ends}
+    ends = {tuple(round(v, 3) + 0.0 for v in from_the_lines(strip, end)) for v in drawn for end in v.ends}
     assert ends == set(corners)
 
 
