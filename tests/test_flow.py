@@ -4,7 +4,8 @@ The numbers for grip and squash in here are made up. No test says how a real rob
 """
 
 import math
-from collections.abc import Mapping
+import re
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -15,7 +16,8 @@ import pytest
 
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
-from frccad.core.part import Mirrored
+from frccad.core.geometry import mesh
+from frccad.core.part import LOD, Mirrored
 from frccad.design import load_design
 from frccad.generators.conveyor import grip_needed
 from frccad.parts.curved_sheet import Bend, CurvedSheet
@@ -105,6 +107,43 @@ def test_a_piece_that_fell_out_is_taken_away_at_once_and_the_run_goes_on() -> No
     assert "it last touched floor at 0.1 s, with its middle at x=" in str(gone)
 
 
+THROW = Piece(FUEL, (0, 0, 800), (5, 0, 0))  # after 1500 mm it has fallen by 441 mm
+NEAR, BESIDE = Frame.looking((1500, 0, 350), "+X"), Frame.looking((1500, 500, 350), "+X")
+
+
+@pytest.mark.parametrize(
+    ("exit", "radius", "goes"),
+    [(NEAR, 100, True), (NEAR, math.inf, True), (BESIDE, 400, False), (NEAR.shifted(z=-3000), 100, False)],
+)
+def test_a_piece_that_flies_to_an_exit_clear_of_the_parts_is_not_lost(
+    exit: Frame, radius: float, goes: bool
+) -> None:
+    """A shot at a gate 1.5 m away was once taken away 350 mm from the table, and counted as lost."""
+    done = run(table(THROW, exit=exit, exit_radius=radius), 0.6)
+    assert (count(done).passed, len(done.lost)) == ((1, 0) if goes else (0, 1))
+    if goes:
+        assert done.left[0] == pytest.approx(0.3, abs=0.01)  # 1.5 m at 5 m/s
+
+
+def test_a_piece_that_falls_down_beside_the_robot_never_goes_out_through_an_exit_without_edges() -> None:
+    """It rolls slowly off the table towards the gate, and passes under it far below."""
+    drops = Piece(FUEL, (150, 0, R), (0.3, 0, 0))
+    done = run(table(drops, exit=Frame.looking((900, 0, R), "+X"), exit_radius=math.inf), 3)
+    assert (count(done).passed, len(done.lost)) == (0, 1)
+
+
+def test_the_demonstration_shooter_hits_a_gate_in_front_of_it() -> None:
+    robot = load_design("demo_shooter").assembly
+    start = next(p.frame.origin for p in robot.parts() if p.path == "fuel_going_in")
+    model = mechanism(robot)
+    x, _, z = model.place()["wheels/shaft"].origin
+    shot = Scene(
+        mechanism=model, feel=feel(0.4, rollers="wheels/wheel*"), pieces=[Piece(FUEL, start, (-2, 0, 0))],
+        speeds={"wheels/shaft": 3500}, exit=Frame.looking((x + 600, 0, z + 1000), "+X"), exit_radius=1000,
+    )  # fmt: skip
+    assert count(run(shot, 0.6)).passed == 1
+
+
 def test_a_piece_that_is_only_high_up_is_not_lost() -> None:
     """It flies 5 m up, far over everything, and comes down on the table again."""
     done = run(table(Piece(FUEL, (0, 0, R), (0, 0, 10))), 2.5)
@@ -160,23 +199,31 @@ def test_a_ball_presses_on_the_floor_with_its_weight_and_on_what_squeezes_it() -
 # A jam is never missed --------------------------------------------------------------------------------------
 
 
-def gated(left: list[float], *, seconds: float = 6, fed: list[float] | None = None) -> Count:
-    """The count of a run in which pieces stood still and left at these times, NaN for never."""
+def gated(left: list[float], *, seconds: float = 6) -> Count:
+    """The count of a queue at an exit that lets one go at each of these times, NaN for never.
 
-    start = fed or [0.0] * len(left)
-    pieces = [Piece(FUEL, (300.0 * i, 0, R), when=t) for i, t in enumerate(start)]
-    times = np.arange(0, seconds + 1e-9, 0.01)
+    The first one stands at the exit, and the others touch each other behind it. When one goes, those behind
+    it get one place further in 0.05 s.
+    """
+    pieces = [Piece(FUEL, (980 - 2 * R * i, 0, R)) for i in range(len(left))]
+    times, gone = np.arange(0, seconds + 1e-9, 0.01), np.nan_to_num(left, nan=math.inf)
     where = np.tile(np.array([p.at for p in pieces]), (len(times), 1, 1))
-    where[times[:, None] >= np.nan_to_num(left, nan=math.inf)] = math.nan
-    return count(recorded(pieces, times, where, left, start))
+    for i in range(len(left)):
+        for before in gone[:i]:
+            where[:, i, 0] += 2 * R * np.clip((times - before) / 0.05, 0, 1)
+        where[times >= gone[i], i] = math.nan
+    return count(recorded(pieces, times, where, left))
 
 
-def recorded(pieces: list[Piece], times: Any, where: Any, left: Any, start: Any, **more: Any) -> Any:
+def recorded(pieces: list[Piece], times: Any, where: Any, left: Any, **more: Any) -> Any:
     from frccad.sim.run import Run
 
-    scene = shelf(pieces, exit=Frame.looking((9000, 0, R), "+X"), **more)
-    speed = np.gradient(where, 0.01, axis=0) / 1000
-    return Run(scene, times, where, speed, {}, {}, {}, np.array(start), np.array(left), lost=(), notes=())
+    speed = np.diff(where, axis=0, prepend=np.nan) / 10  # m/s, from the moment before
+    speed = np.where(np.isnan(speed) & np.isfinite(where), np.diff(where, axis=0, append=np.nan) / 10, speed)
+    start = np.zeros(len(pieces))
+    return Run(
+        shelf(pieces, **more), times, where, speed, {}, {}, {}, start, np.array(left), lost=(), notes=()
+    )
 
 
 def test_a_jam_is_the_first_word_and_the_rate_is_over_the_whole_run() -> None:
@@ -192,19 +239,24 @@ def test_a_jam_is_the_first_word_and_the_rate_is_over_the_whole_run() -> None:
 
 
 def test_nothing_at_all_is_a_jam_and_a_run_that_was_too_short_is_not() -> None:
-    assert str(gated([math.nan] * 3)).startswith("JAMMED: 0 of 3 pieces came through in 6 s")
+    none = str(gated([math.nan] * 3))
+    assert none.startswith("JAMMED: 0 of 3 pieces came through in 6 s")
+    assert "look at the direction of the rollers and of the exit first" in none
     short = gated([*(0.5 * i for i in range(1, 11)), math.nan], seconds=5.5)
     assert not short.jammed
     assert str(short).startswith("NOT FINISHED: 10 of 11 pieces came through when the 5.5 s were over.")
+    assert (short.stops, short.slow) == ((), ())  # each stood at the exit for 0.45 s
 
 
 def test_a_stop_that_cleared_by_itself_is_reported() -> None:
     found = gated([0.5, 0.7, 0.9, 1.1, 3.6, 3.8, 4.0])
     assert found.longest_wait_s == pytest.approx(2.5)
     assert str(found).startswith("STOPS AND STARTS: 7 of 7 pieces came through")
-    assert "nothing came out once for 1 s or longer, because the next piece got nowhere" in str(found)
-    assert "from 1.1 to 3.6 s, piece 4 stood still for 2.5 s" in str(found)
-    assert found.look_at_s == pytest.approx(3.5)
+    (stop,) = found.stops  # and none of those that waited behind it
+    assert (stop.piece, stop.at[0]) == (4, pytest.approx(980, abs=1))
+    assert (stop.start_s, stop.end_s) == (pytest.approx(1.1, abs=0.1), pytest.approx(3.6, abs=0.1))
+    assert "1 of the 7 pieces stood still with nothing before them, for 2.4 s in all" in str(found)
+    assert found.look_at_s == pytest.approx(3.5, abs=0.1)
 
 
 def test_a_stop_at_the_end_like_those_that_cleared_before_is_not_yet_a_jam() -> None:
@@ -235,18 +287,36 @@ def test_a_slow_even_flow_is_called_slow_and_never_jammed(seconds: float) -> Non
     found = count(run(slow_lane(), seconds))
     assert found.verdict == "SLOW BUT STEADY", str(found)
     assert not found.jammed
-    assert (found.stops, found.stuck) == ((), ())
-    assert found.every_s == pytest.approx(2.1, abs=0.2)
-    assert found.next_m_s == pytest.approx(
+    assert (found.stops, found.stuck, found.caught_up, found.unexplained) == ((), (), (), ())
+    assert found.step_s == pytest.approx(2.1, abs=0.2)
+    assert found.open_m_s == pytest.approx(
         0.075, abs=0.01
     )  # half of 0.16 m/s at the surface, and a little slip
     assert (found.left == 0) is (seconds > 28)
     said = str(found)
     assert said.startswith("SLOW BUT STEADY: ")
-    assert "one every 2.1 s" in said
-    assert "nothing stopped: whenever nothing came out, the next piece kept moving, at 0.07 m/s" in said
+    assert f"at 0.07 m/s. So each row of them gives at most one every {found.step_s:.1f} s" in said
+    assert "not for an arch: none stood still for 1 s with nothing before it" in said
     assert "JAMMED" not in said
     assert "STOPS" not in said
+
+
+@pytest.mark.parametrize(("rows", "seconds"), [(2, 15), (3, 6.4)])
+def test_slow_rows_side_by_side_are_called_slow_as_well(rows: int, seconds: float) -> None:
+    """Each row starts 0.2 s after the one beside it. This was once called STOPS AND STARTS, and JAMMED."""
+    lane = Lane(rollers=4, pitch=80, gap=136, climb_deg=0, width=155 * rows)
+    balls = [
+        Piece(FUEL, lane.frame.point((-20, R, (k - (rows - 1) / 2) * 155)), (0.1, 0, 0), 2.1 * i + 0.2 * k)
+        for i in range(6) for k in range(rows)
+    ]  # fmt: skip
+    scene = Scene(
+        mechanism=lane.mechanism(), feel=feel(rollers="roller*"), pieces=balls, exit=lane.exit,
+        speeds=dict.fromkeys(lane.names, 60),
+    )  # fmt: skip
+    found = count(run(scene, seconds))
+    assert found.verdict == "SLOW BUT STEADY", str(found)
+    assert found.stops == ()
+    assert found.step_s == pytest.approx(2.1, abs=0.2)
 
 
 def test_a_slow_feeder_is_not_blamed_on_the_mechanism() -> None:
@@ -255,7 +325,7 @@ def test_a_slow_feeder_is_not_blamed_on_the_mechanism() -> None:
         assert found.passed == (5 if seconds < 10 else 6)
         assert found.feeder_set_pace, str(found)
         assert found.verdict in ("", "NOT FINISHED")
-        assert found.stops == ()
+        assert (found.stops, found.slow, found.unexplained) == ((), (), ())
 
 
 def test_an_even_flow_in_which_each_ball_waits_for_the_next_one_stops_and_starts() -> None:
@@ -280,6 +350,45 @@ def test_an_even_flow_in_which_each_ball_waits_for_the_next_one_stops_and_starts
     assert "roller2 (under 1 N) moved against it; it pressed on wall" in str(found)
 
 
+@pytest.mark.parametrize(
+    ("starts", "seconds", "verdict"),
+    [
+        ((0, 0.01, 4, 7, 10, 13), 16.5, "STOPS AND STARTS"),  # two together, so that the first is pushed on
+        (tuple(2.5 * i for i in range(6)), 20, "JAMMED"),  # nothing comes behind the last one
+    ],
+)
+def test_a_dead_spot_far_from_the_exit_is_named(
+    starts: tuple[float, ...], seconds: float, verdict: str
+) -> None:
+    """Uphill, with the third of eight rollers left out. There each ball waits for the next one to push it.
+
+    The way from there to the exit takes 3 s, so the exit alone does not show that anything stood still. This
+    was once called SLOW BUT STEADY, "not for an arch".
+    """
+    lane = Lane(rollers=8, pitch=80, gap=136, climb_deg=20)
+    whole, up = lane.mechanism(), lane.frame.x_axis
+    gap = replace(whole, links=tuple(k for k in whole.links if k.name != "roller3"))
+    names = [n for n in lane.names if n != "roller3"]
+    way_out = Frame.looking(lane.frame.point((7 * 80 + 20, 68, 0)), up)  # in reach of the last roller
+    scene = Scene(
+        mechanism=gap, feel=feel(rollers="roller*"), exit=way_out, speeds=dict.fromkeys(names, 120),
+        pieces=[Piece(FUEL, lane.entry(2 * R), (0.16 * up[0], 0, 0.16 * up[2]), when=t) for t in starts],
+    )  # fmt: skip
+    found = count(run(scene, seconds))
+    assert found.verdict == verdict, str(found)
+    assert len(found.stops) >= 3
+    for stop in (*found.stops, *found.stuck):
+        assert stop.stood_s > 1
+        assert (
+            80 + 40 < lane.frame.inverse().point(stop.at)[0] < 80 + 70
+        )  # just past the second roller's reach
+        assert stop.moving == ("roller2",)
+    if verdict == "JAMMED":
+        assert found.stuck[0].piece == len(starts) - 1
+        assert found.stuck[0].stood_s > 1.5 * max(s.stood_s for s in found.stops)
+    assert "not for an arch" not in str(found)
+
+
 def test_a_jam_names_the_roller_that_slips_on_the_ball_and_the_wall_behind_it() -> None:
     """Rollers 140 mm apart in a steep lane: below the first one, a ball lies on nothing that drives it up."""
     lane = Lane(pitch=140)
@@ -297,10 +406,231 @@ def test_a_jam_names_the_roller_that_slips_on_the_ball_and_the_wall_behind_it() 
     assert first.stood_s > 2
 
 
+# Cases that can be worked out by hand -----------------------------------------------------------------------
+
+EVER = math.inf
+QUICK, SLOW = 1000.0, 75.0  # mm/s: a ball gets on by its own size in 0.15 s, and in 2 s
+
+
+def driven(
+    speed: float | Callable[[float], float] = QUICK, *, rows: int = 1, each: int = 6, seconds: float = 12,
+    stops: Mapping[tuple[int, int], tuple[float, float]] | None = None, gap: float = 5,
+) -> Any:  # fmt: skip
+    """A run without physics. Rows of balls start in a queue behind x=0 and go to an exit at x=1000.
+
+    Every ball goes at ``speed``, which may depend on x, and never closer than its size to the one before it.
+    ``stops`` says for a ball, as (row, number), at which x it stands still and for how many seconds. Each row
+    starts 40 mm behind the one beside it.
+    """
+    stops, balls = stops or {}, [(r, k) for k in range(each) for r in range(rows)]
+    pieces = [Piece(FUEL, (-(2 * R + gap) * k - 40.0 * r, 155.0 * r, R)) for r, k in balls]
+    times = np.arange(0, seconds + 1e-9, 0.01)
+    where, left = np.full((len(times), len(balls), 3), math.nan), [math.nan] * len(balls)
+    at, stood = {b: p.at[0] for b, p in zip(balls, pieces, strict=True)}, dict.fromkeys(balls, 0.0)
+    for step, now in enumerate(times):
+        for n, (r, k) in enumerate(balls):
+            if not math.isnan(left[n]):
+                continue
+            where[step, n] = (at[r, k], 155.0 * r, R)
+            on = at[r, k] + 0.01 * (speed(at[r, k]) if callable(speed) else speed)
+            place, long = stops.get((r, k), (EVER, 0.0))
+            if at[r, k] < place <= on and stood[r, k] < long:
+                stood[r, k] += 0.01
+                continue
+            before = at.get((r, k - 1), EVER)
+            at[r, k] = min(on, before - 2 * R)
+            if at[r, k] >= 1000:
+                left[n], at[r, k] = float(now), EVER
+    return recorded(pieces, times, where, left, exit=Frame.looking((1000, 0, R), "+X"))
+
+
+@pytest.mark.parametrize("rows", [1, 2, 3])
+def test_balls_that_all_keep_moving_are_slow_or_nothing_at_all(rows: int) -> None:
+    quick, slow, cut = (
+        driven(rows=rows),
+        driven(SLOW, rows=rows, seconds=26),
+        driven(SLOW, rows=rows, seconds=17),
+    )
+    assert count(quick).verdict == ""
+    for one in (slow, cut):
+        found = count(one)
+        assert found.verdict == "SLOW BUT STEADY", str(found)
+        assert found.step_s == pytest.approx(2 * R / SLOW, abs=0.05)
+    for one in (quick, slow, cut):
+        found = count(one)
+        assert (found.stops, found.stuck, found.caught_up, found.unexplained) == ((), (), (), ())
+
+
+@pytest.mark.parametrize("rows", [1, 2, 3])
+@pytest.mark.parametrize("place", [100, 500, 980])
+def test_one_ball_that_stands_is_found_at_the_entrance_in_the_middle_and_at_the_exit(
+    rows: int, place: float
+) -> None:
+    """The third ball of the first row stands there for 2 s, and in the second run for ever."""
+    found = count(driven(rows=rows, stops={(0, 2): (place, 2)}))
+    assert found.verdict == "STOPS AND STARTS", str(found)
+    (stop,) = found.stops
+    assert (stop.piece, stop.at[0]) == (2 * rows, pytest.approx(place, abs=12))
+    assert stop.stood_s == pytest.approx(2, abs=0.15)
+    assert "1 of the " in str(found)
+
+    jam = count(driven(rows=rows, stops={(0, 2): (place, EVER)}))
+    assert jam.jammed, str(jam)
+    assert (jam.stuck[0].piece, jam.stuck[0].at[0]) == (2 * rows, pytest.approx(place, abs=12))
+    assert jam.left == len(jam.stuck) == 4  # with those that wait behind it
+
+
+def test_every_ball_that_stands_at_a_dead_spot_in_the_middle_is_counted() -> None:
+    """Each waits 2 s for the next one. The rest of the way is so long that the exit does not show it."""
+    found = count(driven(500, each=8, seconds=25, stops={(0, k): (300, 2) for k in range(8)}))
+    assert found.verdict == "STOPS AND STARTS", str(found)
+    assert {s.piece for s in found.stops} == set(range(8))
+    assert "And 7 times more within 75 mm of there" in str(found)
+    assert "of the 8 pieces stood still" in str(found)
+    assert found.caught_up == ()
+
+
+def test_balls_that_wait_because_the_queue_before_them_is_full_are_not_blamed() -> None:
+    """Twelve in a queue. The exit takes one every 0.5 s, so the last one stands still for 5.5 s in all."""
+    calm = gated([0.5 * i for i in range(1, 13)], seconds=7)
+    assert (calm.verdict, calm.stops, calm.caught_up) == ("", (), ())
+    # One every 2 s: now the ball at the exit is held up, and only that one.
+    held = gated([2.0 * i for i in range(1, 7)], seconds=13)
+    assert held.verdict == "STOPS AND STARTS"
+    assert len(held.stops) == 6
+    assert all(s.at[0] == pytest.approx(980, abs=12) for s in held.stops)
+    # Quick rollers up to x=500 and slow ones from there: a queue forms before them.
+    queue = count(driven(lambda x: QUICK if x < 500 else SLOW, each=8, seconds=30, gap=100))
+    assert queue.verdict == "SLOW BUT STEADY", str(queue)
+    assert queue.stops == ()
+
+
+def test_a_slow_entrance_before_a_quick_channel_is_slow() -> None:
+    found = count(driven(lambda x: SLOW if x < 200 else QUICK, each=8, seconds=30))
+    assert found.verdict == "SLOW BUT STEADY", str(found)
+
+
+@pytest.mark.parametrize("rows", [1, 2])
+def test_slow_balls_of_which_one_stands_are_not_given_one_word(rows: int) -> None:
+    found = count(driven(SLOW, rows=rows, seconds=30, stops={(0, 2): (500, 3)}))
+    assert found.verdict == "NOT CLEAR"
+    said = str(found)
+    assert said.splitlines()[1].startswith("no one word fits. This is all that cost time")
+    assert "1 of the" in said
+    (stop,) = found.stops
+    assert (stop.stood_s, stop.at[0]) == (pytest.approx(3, abs=0.2), pytest.approx(500, abs=12))
+    assert f"{6 * rows} pieces were slow with nothing before them, at 0.0" in said
+    assert "not for an arch" not in said
+
+
+def test_a_stop_that_the_ball_makes_up_for_is_told_but_not_blamed() -> None:
+    """The last ball stands for 3 s far behind. The slow ones before it are still there when it comes."""
+    slow_end = driven(lambda x: QUICK if x < 200 else SLOW, seconds=30, stops={(0, 5): (-300, 3)})
+    found = count(slow_end)
+    assert found.verdict == "SLOW BUT STEADY", str(found)
+    (stop,) = found.caught_up
+    assert (stop.piece, stop.at[0]) == (5, pytest.approx(-300, abs=12))
+    assert "once a piece stood still for 1 s or longer, but caught up with those before it" in str(found)
+    assert "none stood still" not in str(found)
+
+
+def test_one_row_that_is_jammed_while_the_other_goes_on_is_not_given_one_word() -> None:
+    both = {"rows": 2, "each": 12, "stops": {(0, 2): (500, EVER)}}
+    found = count(driven(500, seconds=5, **both))
+    assert found.verdict == "NOT CLEAR"
+    (held,) = found.stuck
+    assert (held.piece, held.at[0]) == (4, pytest.approx(500, abs=12))
+    assert "That was at the end, while others still got on" in str(found)
+    assert count(driven(500, seconds=12, **both)).verdict == "JAMMED"  # the other row is empty by then
+
+
+def test_a_ball_that_stays_for_good_where_the_others_only_waited_is_jammed() -> None:
+    """Each stood for 1.5 s. The last one has nothing behind it that pushes it on."""
+    waits = {(0, k): (300, 1.5) for k in range(5)}
+    found = count(driven(500, seconds=20, stops={**waits, (0, 5): (300, EVER)}))
+    assert found.jammed, str(found)
+    assert "before that, 5 of the 6 pieces stood still with nothing before them" in str(found)
+    # Cut off when the last one has stood 1.4 times as long as the others did, it may still go on.
+    again = count(driven(500, seconds=11.8, stops={**waits, (0, 5): (300, EVER)}))
+    assert again.verdict == "STOPS AND STARTS", str(again)
+    # That others came loose somewhere else says nothing about this place.
+    other = count(driven(500, seconds=12, stops={**waits, (0, 5): (500, EVER)}))
+    assert other.jammed, str(other)
+
+
+def test_a_ball_that_waited_until_just_now_is_not_blamed_at_the_end() -> None:
+    """The first ball stands for 4 s. The one behind waits for it, and then lies there a moment longer."""
+    found = count(driven(500, seconds=5.7, stops={(0, 0): (500, 4), (0, 1): (350, 4.8)}))
+    assert [(s.piece, round(s.stood_s)) for s in found.stops] == [(0, 4)], str(found)
+    assert found.stuck == ()
+
+
+@pytest.mark.parametrize("long", [3, EVER])
+def test_a_ball_that_rocks_on_the_spot_stands_there(long: float) -> None:
+    """As on a roller that turns under it. It never lies still, and gets nowhere."""
+    done = driven(stops={(0, 2): (500, long)})
+    rocks = np.abs(done.where[:, 2, 0] - 500) < 11
+    done.where[rocks, 2, 0] += 30 * np.sin(2 * math.pi * done.times[rocks])
+    found = count(done)
+    assert found.verdict == ("JAMMED" if long == EVER else "STOPS AND STARTS"), str(found)
+    assert (found.stuck or found.stops)[0].piece == 2
+
+
+def test_stands_that_are_each_too_short_to_name_are_added_up() -> None:
+    found = count(driven(each=8, stops={(0, k): (500, 0.8) for k in range(8)}))
+    assert (found.verdict, found.stops) == ("", ())
+    assert found.brief_s == pytest.approx(8 * 0.8, abs=0.4)
+    assert "stood still for less than 1 s each with nothing before them, but for 6." in str(found)
+
+
+def test_an_even_flow_of_less_than_one_ball_in_10_s_counts_as_standing_still() -> None:
+    """The guide says so. Below that, a ball that creeps and one that is stuck look the same."""
+    assert count(driven(16, each=3, seconds=100)).verdict == "SLOW BUT STEADY"
+    found = count(driven(12, each=3, seconds=120))
+    assert found.verdict == "STOPS AND STARTS"
+    assert "got only 1000 mm on in 83" in str(found)
+
+
+def test_balls_that_go_round_before_the_entrance_are_not_given_a_word() -> None:
+    """They never stand still and are quick, but only one in 2 s gets in. The rule cannot tell why."""
+    times = np.arange(0, 12.001, 0.01)
+    pieces = [Piece(FUEL, (-300, 0, R)) for _ in range(5)]
+    where, left = np.zeros((len(times), 5, 3)), [2.0 * k + 2.5 for k in range(5)]
+    for k, out in enumerate(left):
+        turn = 2 * math.pi * (times + k / 5)
+        where[:, k] = np.stack([-300 + 140 * np.cos(turn), 140 * np.sin(turn), np.full(len(times), R)], 1)
+        goes = times > out - 1
+        where[goes, k] = np.stack([1000 * (times[goes] - out + 1), 0 * times[goes], 0 * times[goes] + R], 1)
+        where[times >= out, k] = math.nan
+    found = count(recorded(pieces, times, where, left, exit=Frame.looking((1000, 0, R), "+X")))
+    assert found.verdict == "NOT CLEAR", str(found)
+    assert (found.stops, found.slow) == ((), ())
+    assert len(found.unexplained) >= 3
+    assert "nothing came out, and the next one, piece 2, does not show why" in str(found)
+    assert found.look_at_s == pytest.approx(3.5, abs=0.2)
+
+
+def test_two_balls_of_an_arch_do_not_excuse_each_other() -> None:
+    """Side by side over a gap, each lies in the way of the other. The one that goes first is held up."""
+    times = np.arange(0, 6.001, 0.01)
+    pieces = [Piece(FUEL, (0, y, R)) for y in (-R, R)]
+    where = np.tile(np.array([p.at for p in pieces]), (len(times), 1, 1))
+    left = [3.3, 3.6]
+    for k, out in enumerate(left):
+        on = np.clip(times - (out - 0.3), 0, None)
+        where[:, k, 0] += 1000 * on
+        where[:, k, 1] *= np.clip(1 - 10 * on, 0, 1)  # both go through the middle
+        where[times >= out, k] = math.nan
+    found = count(recorded(pieces, times, where, left, exit=Frame.looking((300, 0, R), "+X")))
+    assert found.verdict == "STOPS AND STARTS", str(found)
+    assert found.stops[0].piece == 0
+    assert found.stops[0].stood_s == pytest.approx(3, abs=0.1)
+
+
 def test_a_motor_that_is_too_weak_is_named() -> None:
     from frccad.sim.flow import Stop
 
-    said = str(Stop(1, 4, 2, 3, 0, (0, 0, 0), {"wall": 40.0, "roller1": 38.0}, stalled=("roller1",)))
+    said = str(Stop(1, 4, 2, 0, (0, 0, 0), {"wall": 40.0, "roller1": 38.0}, stalled=("roller1",)))
     assert (
         "No moving part touched it; the motor could not turn roller1 (38 N); it pressed on wall (40 N)"
         in said
@@ -311,14 +641,14 @@ def test_a_ball_that_creeps_although_the_others_were_quick_is_stuck_too() -> Non
     times = np.arange(0, 6.001, 0.01)
     where = np.zeros((len(times), 5, 3))
     where[:, :, 1] = 300 * np.arange(5)
-    where[:, 4, 0] = 18 * times  # mm: too fast to stand still, but it gets on by less than its own size
+    where[:, 4, 0] = 18 * times  # mm: more than a tenth of its size in a second, but less than a fifth
     left = [0.2, 0.4, 0.6, 0.8, math.nan]
     for i, gone in enumerate(left[:4]):
         where[times >= gone, i] = math.nan
-    found = count(recorded([Piece(FUEL, (0, 300.0 * i, 0)) for i in range(5)], times, where, left, [0.0] * 5))
+    found = count(recorded([Piece(FUEL, (0, 300.0 * i, 0)) for i in range(5)], times, where, left))
     assert found.jammed
-    assert found.stuck[0].moved_mm == pytest.approx(18 * 5.2, abs=1)
-    assert "piece 4 got only 9" in str(found)
+    assert found.stuck[0].moved_mm == pytest.approx(18 * 6, abs=1)
+    assert "piece 4 got only 108 mm on in 6.0 s" in str(found)
 
 
 def test_the_row_of_balls_that_holds_an_arch_is_named() -> None:
@@ -331,7 +661,7 @@ def test_the_row_of_balls_that_holds_an_arch_is_named() -> None:
     walls = {n: Box(Frame.at(0, 0, -5000), (10, 10, 10)) for n in ("floor", "back", "front")}
     pieces, times = [Piece(FUEL, (0, 300.0 * i, R)) for i in range(4)], np.arange(0, 3.001, 0.01)
     where = np.tile(np.array([p.at for p in pieces]), (len(times), 1, 1))
-    still = recorded(pieces, times, where, [math.nan] * 4, [0.0] * 4, obstacles=walls)
+    still = recorded(pieces, times, where, [math.nan] * 4, obstacles=walls)
     found = count(replace(still, pushes=(pushes,) * len(times)))
     assert found.jammed
     row = ("floor", "piece 1", "piece 2", "piece 3", "front")
@@ -688,6 +1018,24 @@ def pour(
         exit=Frame.looking((226, 0, top + 20), "+Z"), exit_radius=180,
     )  # fmt: skip
     return count(run(scene, 2 + balls / 4))
+
+
+@pytest.mark.parametrize(("height", "balls", "holds"), [("20in", 24, 16), ("28in", 40, 26)])
+def test_the_design_says_how_many_balls_its_hopper_really_holds(height: str, balls: int, holds: int) -> None:
+    """The fence of a heap keeps balls above the hopper that would roll off a real one."""
+    robot = load_design("demo_indexer", {"height": height}).assembly
+    side = next(p for p in robot.parts() if p.path == "left_side")
+    edge = side.frame.points(mesh(side.part, LOD.MECHANICAL).vertices)[:, 2].max()
+    low, high = (-540, -160, edge - 80), (-90, 160, edge + 1700)
+    still = Scene(
+        mechanism=mechanism(robot), feel=feel(rollers=GRIPPING), obstacles=fence(low, high),
+        pieces=heap(FUEL, low=low, high=high, count=balls), speeds={"roller2/shaft": 0, "floor6/shaft": 0},
+    )  # fmt: skip
+    lie = run(still, 3).where[-1, :, 2]
+    assert (lie < edge).sum() == pytest.approx(holds, abs=2)
+    (note,) = [n for n in robot.notes if "heaps of 16 balls" in n]
+    assert re.search(rf"about {holds}\b", note)
+    assert "walls that only the simulation has" in note
 
 
 def test_a_heap_empties_through_the_indexer_for_many_grips(indexer) -> None:

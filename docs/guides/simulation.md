@@ -167,7 +167,7 @@ the engine used in place of your parts. If a shape there fills a space that a ba
   `model.place("extended")["arm/roller/shaft"].z_axis`. If the balls go the wrong way, change the sign.
 - **`exit`** is a flat gate. A ball that crosses it towards its +Z is counted and taken away. Give `exit_radius`, about
   half the width of the way out, when balls can also be beyond it somewhere else, such as in a hopper that is
-  higher than the exit.
+  higher than the exit. The gate may stand clear of the parts: put it where a goal is, and a shot through it counts.
 - **Names of parts** in `surfaces` are whole paths, so a wheel is `"*/wheel*"` and not `"wheel*"`. A name that finds
   nothing is an error. The first one that fits wins, so put `"*"` last.
 - **Joints that you do not name** are held still in `pose`.
@@ -237,8 +237,11 @@ For your own hopper, change these things:
 3. **`exit`**: a point on the middle of the way out, and the direction the balls go.
 4. **`surfaces`**: one line for each kind of thing that grips. Check them with `print(scene.grips())`.
 
-**Use as many balls as the hopper will really hold.** The first version of this design emptied 38 of 40 heaps of 16
-balls, and its notes said so. With 32 balls only 26 of 40 did, and nobody had tried.
+**Use at least as many balls as the hopper will really hold.** The first version of this design emptied 38 of 40 heaps
+of 16 balls, and its notes said so. With 32 balls only 26 of 40 did, and nobody had tried. This hopper holds only about
+16: the fence kept the others above its edge. So 32 is a harder test than the robot will ever see, and not a number of
+balls that it carries. To see how many yours holds, draw a run with all rollers standing still, and count the balls
+below the edge.
 
 Then change one thing at a time in the *mechanism*, and run all the starts again. Do not change the grip until it
 works: the real balls will not follow.
@@ -250,13 +253,28 @@ says why:
 
 | First words | What happened | What to look at |
 |---|---|---|
-| `JAMMED` | The next ball got nowhere at all, for 1 s or longer, until the end | What holds that ball: an arch, a still wall, or a roller that slips on it |
-| `STOPS AND STARTS` | The next ball stood still for 1 s or longer, and then came loose. Or it was pushed on by the ball behind it | The place where it stood. On a robot it may not come loose |
-| `SLOW BUT STEADY` | The balls came more than 1 s apart, but the next one was always moving | The speed and the grip of the rollers. There is no arch |
+| `JAMMED` | A ball stood still until the end, and nothing else got on | What holds that ball: an arch, a still wall, or a roller that slips on it |
+| `STOPS AND STARTS` | Balls stood still with nothing before them, and then went on. Or the ball behind pushed them on | The place where they stood. On a robot they may not come loose |
+| `SLOW BUT STEADY` | No ball stood still like that, but each needed more than 1 s to get on by its own size | The speed and the grip of the rollers. There is no arch |
+| `NOT CLEAR` | More than one of these, or a wait at the exit that none of them explains | Each line of the list below it |
 | `NOT FINISHED` | Balls were still coming when the time was over | Give `simulate` more seconds |
 | Only `16 of 16 pieces came through` | They all came, with no stop | The rate, against that of another layout |
 
-"Standing still" is moving less than 5 % of the ball's size in half a second.
+**How it decides.** It follows every ball over its whole way, and asks at each moment whether the ball gets on, and
+whether its way is free of the balls that go out before it. A ball *stood* when it got nowhere for 1 s or longer although
+its way was free, and it was *slow* when it needed more than 1 s for its own size with its way free: a ball that waits
+behind another one is never blamed, nor is one that stood still but caught up again. When only one of these cost time,
+or when stops cost more than three times as much as the rest, you get that one word, and in every other case you get
+`NOT CLEAR` and a list of what it saw.
+
+What it cannot tell:
+
+- An even flow of less than one ball in 10 s counts as standing still.
+- A ball that still stands when the time is over may come loose later. It counts as jammed only when it stood more than
+  1.5 times as long as the balls that came loose at the same place before it. In doubt, give `simulate` more seconds.
+- Read how many balls it names. One ball of 32 that hung for 1 s is a warning about that place. It is not the reason why
+  an indexer gives one ball every 2 s.
+- It was tried with balls only. Long pieces that lie side by side may count as being in each other's way.
 
 **A jam** looks like this, in the indexer below. Three balls are wedged between its two side plates:
 
@@ -272,8 +290,8 @@ look where they stopped: contact_sheet(run.picture(robot, at=9.8), Path("out/jam
 
 Read it from the top:
 
-1. **Where.** The first piece in the list has the least way to go, so the others wait for it. Draw the picture that it
-   asks for. `x`, `y` and `z` are robot coordinates in mm.
+1. **Where.** The first piece in the list has the least way to go, so the others wait for it. Draw the picture that the
+   text asks for. `x`, `y` and `z` are robot coordinates in mm.
 2. **What moves against it.** With a roller there, the roller slips: it needs more grip, more squeeze, or less that
    holds the ball back. With `No moving part touched it`, the ball lies in a place that no roller reaches.
 3. **What it presses on.** A still wall with many newtons holds it back.
@@ -283,12 +301,26 @@ Read it from the top:
 
 The newtons hold only for the grip and squash that went in. With made-up numbers, use the places and the order.
 
+**Stops and starts** looks like this. In this lane one roller is missing in the middle, so each ball stands there until
+the next one pushes it on:
+
+```text
+STOPS AND STARTS: 5 of 7 pieces came through when the 17 s were over. 5 in 17 s is 0.3 a second. Run it for longer
+left behind: 2 inside
+5 of the 7 pieces stood still with nothing before them, for 9.0 s in all. Where, the longest first:
+  from 10.3 to 12.3 s, piece 4 stood still for 2.0 s, with its middle at x=98, y=-0, z=115. roller2 (under 1 N) moved against it; it pressed on wall (2 N). And 4 times more within 75 mm of there
+6 pieces were slow with nothing before them, at 0.14 m/s. So each row of them gives at most one every 1.1 s. Look at the speed and the grip of the rollers. But the stops cost far more time, so start there
+```
+
+The number of times at one place matters most. An arch above the entrance that breaks by itself every 2 s shows up here
+as well, with its place, even when a long channel after it hides the stop from the exit.
+
 **Slow but steady** looks like this. No ball stands still anywhere, so looking for a jam would waste your time:
 
 ```text
-SLOW BUT STEADY: 3 of 12 pieces came through, one every 2.1 s, when the 10.5 s were over. 3 in 10.5 s is 0.3 a second. Run it for longer
+SLOW BUT STEADY: 3 of 12 pieces came through when the 10.5 s were over. 3 in 10.5 s is 0.3 a second. Run it for longer
 left behind: 2 inside, and 7 never found room to start
-nothing stopped: whenever nothing came out, the next piece kept moving, at 0.07 m/s. So look at the speed and the grip of the rollers, not for an arch
+4 pieces were slow with nothing before them, at 0.07 m/s. So each row of them gives at most one every 2.2 s. Look at the speed and the grip of the rollers, not for an arch: none stood still for 1 s with nothing before it
 ```
 
 Compare that speed with what the rollers should give. A ball between a roller and a still wall gets on at half the speed
@@ -300,22 +332,26 @@ of the roller's surface, so at `3.14 x diameter in mm x rpm / 120000` metres a s
 - **The balls come with wide gaps between them**: the place where they enter is slow, not the channel. Look at the
   pictures there.
 
-**To find out which of the three your real robot does**, film it from the side in slow motion and look at the ball that
-is next to come out. A counter of balls per second cannot tell you: one ball every 2 s can be any of them.
+**To find out which of the three your real robot does**, film it from the side in slow motion. Look along the whole way
+for a ball that stands still with nothing before it, and not only at the one that is next to come out. A counter of balls
+per second cannot tell you: one ball every 2 s can be any of them.
 
 Other words to look for:
 
 | It says | It means |
 |---|---|
-| `JAMMED: 0 of 16` | Nothing ever came out. Look at the direction of the rollers and of `exit` first |
+| `nothing ever came out` | Look at the direction of the rollers and of `exit` first. If those are right, go to the places in the list |
 | `15 of 16` | The last ball has nothing behind it to push it. Look for a place where no roller touches it |
+| `once a piece stood still for 1 s or longer, but caught up` | It hung somewhere, mostly in the hopper, but the balls before it were still there when it came. Look at that place if you make the rest quicker |
+| `from 3.0 to 5.1 s nothing came out, and the next one ... does not show why` | The balls moved, but did not get on. They may go round and round before the entrance. Look at pictures of that time |
 | `the motor could not turn roller2` | With `volts`, the load was too much for the motor and its current limit |
 | `THE FEEDER SET THIS PACE` | The balls did not arrive any faster. The mechanism may do more: use `heap` |
 | `fell or flew out somewhere else: piece 4 was gone at 1.0 s` | A ball left through a gap or over a wall. It says what the ball touched last, when, and where. The ball is taken away at once, and the run goes on without it |
 | `a piece was squashed 23 mm on one side` | Real foam gets stiffer than that, so such a ball may slip through a gap here that would hold it on a robot |
 | `TRIAL` | The grip and squash were made up. The rate is not a promise |
 
-In your own code, `count(run)` gives the same as data: `verdict`, `jammed`, `stops`, `stuck`, `arch`, `lost`, `every_s`.
+In your own code, `count(run)` gives the same as data: `verdict`, `jammed`, `stops`, `stuck`, `arch`, `lost`,
+`slow`, `step_s`, `unexplained`. `journeys(run)` in `frccad.sim.journey` gives what each ball did, moment by moment.
 `run.touching(4, 2.0, 3.0)` says what piece 4 pressed on from 2 to 3 s, and how hard.
 
 ### What helps against an arch
@@ -324,6 +360,9 @@ This is what the demonstration indexer did with two lanes, its channel at 900 rp
 squash were made up**, and nobody has built it. Each number is how many heaps did *not* come out completely, because
 they jammed, lost a ball, or were not done after 6, 8 and 10 s. "Of 40" is five sets of made-up numbers with eight
 starts each. A few heaps more or less may be luck: only a big difference in a row means something.
+
+This hopper holds about 16 balls, of which some stick out over the edge. The heaps of 24 and 32 stood between walls that
+only the simulation has, as a harder test. **It does not carry 32 balls.**
 
 | Two lanes, hopper 20 in high | 16 balls | 24 balls | 32 balls |
 |---|---|---|---|
@@ -344,11 +383,14 @@ starts each. A few heaps more or less may be luck: only a big difference in a ro
 | All rollers at half the speed | 4 of 40 | not run | 6 of 40 |
 | All rollers at 1.7 times the speed | 0 of 40 | not run | 3 of 40 |
 
-| As it is now, in another size | Heaps that did not come out |
-|---|---|
-| Hopper 28 in high in place of 20 in | 2 of 40 with 32 balls, 1 of 40 with 40 balls |
-| One lane | 1 of 40 with 8 balls, 0 of 40 with 12, 2 of 40 with 16 |
-| Three lanes | 0 of 40 with 24 balls, 0 of 40 with 36 |
+| As it is now, in another size | It holds about | Heaps that did not come out |
+|---|---|---|
+| Hopper 28 in high in place of 20 in | 26 balls | 2 of 40 with 32 balls, 1 of 40 with 40 balls |
+| One lane | 8 balls | 1 of 40 with 8 balls, 0 of 40 with 12, 2 of 40 with 16 |
+| Three lanes | 24 balls | 0 of 40 with 24 balls, 0 of 40 with 36 |
+
+"It holds" counts the balls that lie with their middle below the top edge of the side plates, when all rollers stand
+still. Up to a quarter of them stick out over it.
 
 - **Drive the floor**, all the way under the heap and not only at the entrance. This matters most by far. An arch must
   stand on something still.
