@@ -43,7 +43,7 @@ def watch(server: ViewerServer, target: str, settings: Sequence[str], *, check: 
     server.status = "building", building
 
     def loop() -> None:
-        seen: dict[Path, int] = {}
+        seen: dict[Path, int] | None = None
         why = ""
         while True:
             now = _stamp(folders)

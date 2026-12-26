@@ -7,6 +7,7 @@ import struct
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +19,7 @@ from frccad.checks.interference import find_overlaps
 from frccad.core.assembly import Assembly, Joint
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Interface, Zone
-from frccad.design import load_design
+from frccad.design import Design, load_design
 from frccad.export.glb import write_glb
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.viewer import headless as r
@@ -124,6 +125,26 @@ def test_server_announces_each_new_version(tmp_path) -> None:
         server.close()
 
 
+def test_server_tells_the_page_what_happens_to_the_model(tmp_path) -> None:
+    server = ViewerServer(tmp_path / "a.glb")
+
+    def told() -> dict:
+        event, data, _ = [events.readline().decode() for _ in range(3)]
+        assert event == "event: state\n"
+        return json.loads(data.removeprefix("data: "))
+
+    try:
+        server.status = "building", "Building arm with length=12in."
+        with urllib.request.urlopen(server.url + "events", timeout=5) as events:
+            first = told()
+            assert (first["phase"], first["version"]) == ("building", "")
+            assert first["message"] == "Building arm with length=12in."
+            server.status = "failed", "no length"
+            assert (told()["phase"], server.state()["message"]) == ("failed", "no length")
+    finally:
+        server.close()
+
+
 def test_missing_browser_says_what_to_install(monkeypatch) -> None:
     monkeypatch.delenv("FRCCAD_BROWSER", raising=False)
     monkeypatch.setattr("frccad.viewer.browser._candidates", lambda: iter(()))
@@ -157,6 +178,17 @@ def test_findings_and_overlays_are_stored_in_the_file(tmp_path) -> None:
     assert (keep_out["min"], keep_out["max"]) == ([-50, -30, 0], [50, 30, 200])
     with pytest.raises(ValueError, match="below"):
         Overlay("flat", (0, 0, 0), (1, 1, 0))
+
+
+def test_no_check_results_differ_from_no_findings() -> None:
+    assert "findings" not in viewer_extras()
+    assert viewer_extras([])["findings"] == []
+    assert "checks" not in viewer_extras([])  # a plain list does not say what was looked at
+    a = arm()
+    stored = viewer_extras(Design(a).validate(only=["procurement"]), settings={"length": "12in"})
+    assert list(stored["checks"]["ran"]) == ["procurement.supply"]
+    assert "geometry.interference" in stored["checks"]["not_run"]
+    assert stored["settings"] == {"length": "12in"}
 
 
 # Pictures -------------------------------------------------------------------------------------------------
@@ -272,6 +304,32 @@ def test_travel_keeps_one_scale(can_render, tmp_path) -> None:
     assert first == pytest.approx(second, abs=1.5)  # equal steps up the page
     assert first > 40
     assert heights[0][2] == pytest.approx(heights[2][2], rel=0.05)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    ("tilt", "about", "best"), [(90, "+Y", "front"), (90, "+X", "right"), (0, "+X", "top")]
+)
+def test_travel_looks_along_the_axis_and_fades_what_stands_still(
+    can_render, tmp_path, tilt, about, best
+) -> None:
+    a = Assembly("wheel")
+    base = a.add(block(MAGENTA), "base", at=Frame.identity())
+    hand = a.add(Plate(thickness=10, size=(150, 20), color=RED), "hand")
+    a.mount(hand["bottom"], base["top"].shifted(z=5), joint=Joint("turn", "revolute", 0, 90))
+    robot = Assembly("robot")
+    robot.add(a, "arm", at=Frame.identity().turned(tilt, about))
+    look = {"steps": 2, "size": (400, 400)}
+    made = r.travel(robot, "arm/turn", tmp_path / "a.png", **look)
+    asked = r.travel(robot, "arm/turn", tmp_path / "b.png", view=best, **look)
+    assert made.read_bytes() == asked.read_bytes()
+    sheet = pixels(made)
+    assert blob(sheet, MAGENTA)[2] == 0  # the base stands still, so it is pale
+    first, last = sheet[45:330, :400], sheet[45:330, 400:]  # without the heading and the axes
+    red = [(i[..., 0] > 150) & (i[..., 1] < 90) for i in (first, last)]
+    spans = [(np.ptp(np.nonzero(m)[1]), np.ptp(np.nonzero(m)[0])) for m in red]
+    assert max(spans[0]) > 3 * min(spans[0])
+    assert spans[0] == pytest.approx(spans[1][::-1], abs=4)  # a quarter turn, seen face on
 
 
 @pytest.mark.browser
@@ -405,6 +463,26 @@ class Page:
         extras = viewer_extras([error("too thin", "base", at=place, fix="use thicker tube")])
         write_glb(self.assembly, self.glb, extras=extras)
 
+    def show(self, findings, overlays=(), settings=None) -> None:
+        """Give the page a new version of the file, and wait until it is drawn."""
+        write_glb(self.assembly, self.glb, extras=viewer_extras(findings, overlays, settings=settings))
+        self.wait(lambda: self.run("viewer.version") == self.server.version())
+
+    def wait(self, done: Callable[[], bool]) -> None:
+        deadline = time.monotonic() + 10
+        while not done():
+            assert time.monotonic() < deadline, self.run("document.body.innerText")
+            time.sleep(0.02)
+
+    def until(self, selector: str, words: str) -> None:
+        self.wait(lambda: words in self.text(selector))
+
+    def slide(self, selector: str, value: float) -> None:
+        self.run(
+            f"(() => {{ const e = document.querySelector({selector!r}); e.value = {value};"
+            " e.dispatchEvent(new Event('input')); })()"
+        )
+
     def click(self, x: float, y: float) -> None:
         for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
             self.browser.send("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
@@ -521,13 +599,125 @@ def test_page_reloads_and_keeps_the_view(page) -> None:
 
 
 @pytest.mark.browser
+def test_page_measures_the_robot_and_not_the_exploded_view(page) -> None:
+    page.key("5")  # top
+    page.key("m")
+    page.click(*page.where("base", 53, 0, 25.4))
+    page.click(*page.where("two", 0, 0, 40))
+    assembled = page.text("#distance")
+    page.slide("#explode", 1)
+    assert page.text("#distance") == assembled
+    assert "distances when assembled" in page.text("#measured")
+    page.key("Escape")
+    page.slide("#explode", 0)
+
+
+@pytest.mark.browser
+def test_page_shows_a_finding_on_the_assembled_robot(page) -> None:
+    page.slide("#explode", 1)
+    page.press(".finding")
+    assert page.run("viewer.stage.explode") == 0
+    assert page.text("#explodevalue") == "off"
+    page.key("Escape")
+
+
+@pytest.mark.browser
+def test_page_can_cut_a_part_that_a_joint_has_raised(page) -> None:
+    page.press("[data-axis=z]")
+    page.slide("[data-joint=lift] input", 0)
+    low = page.run("Number(document.getElementById('cutat').max)")
+    page.slide("[data-joint=lift] input", 100)
+    top = page.run("viewer.stage.bounds(viewer.stage.visibleParts()).max.z")
+    assert page.run("Number(document.getElementById('cutat').max)") == pytest.approx(top, abs=1) != low
+    page.press("[data-axis='']")
+
+
+@pytest.mark.browser
+def test_page_hides_the_zone_of_a_hidden_part(page) -> None:
+    zone = Overlay("removal", (0, 0, 0), (50, 50, 50), kind="keep_out", part="two")
+    page.key("a")
+    page.show([], [zone, Overlay("height", (-300, -300, 0), (300, 300, 500))])
+    drawn = "viewer.stage.shownOverlays().map(o => o.name)"
+    assert page.run(drawn) == ["removal", "height"]
+    boxes = page.run("viewer.stage.layers.extras.children.length")
+    page.run("viewer.stage.selected = new Set([viewer.model.byPath.get('two')])")
+    page.key("h")
+    assert page.run(drawn) == ["height"]
+    assert page.run("viewer.stage.layers.extras.children.length") == boxes / 2
+    page.key("a")
+
+
+@pytest.mark.browser
+def test_page_says_what_was_checked_and_with_which_settings(page) -> None:
+    page.show(None)
+    assert page.text("#findings") == "Not checked. No checks were run on this version."
+    assert page.run("document.getElementById('settings').hidden")  # the file does not say
+    page.show([], settings={})
+    assert "does not show that the design works" in page.text("#findings")
+    assert "does not say which checks ran" in page.text("#findings")
+    assert page.text("#settings") == "normal values"
+    page.show(Design(page.assembly).validate(only=["geometry.interference"]), settings={"length": "12in"})
+    assert "checks ran: geometry.interference. Nothing else was checked." in page.text("#findings")
+    assert re.search(r"Only 1 of \d+ checks ran", page.text("#findings"))
+    assert page.text("#settings") == "length=12in"
+    assert page.run("document.title") == "arm, length=12in"
+
+
+@pytest.mark.browser
+def test_page_says_that_a_newer_version_is_being_built_or_is_broken(page) -> None:
+    page.server.status = "building", "arm.py changed. Building arm."
+    page.until("#live", "Building…")
+    assert page.text("#message") == "arm.py changed. Building arm.\nWhat you see is the version before."
+    assert page.text("#findingshead") == "Findings of the version before"
+    page.server.status = "failed", "no interface 'botom'"
+    page.until("#live", "Build failed")
+    assert "no interface 'botom'\nWhat you see is the version before." in page.text("#message")
+    page.server.status = "ready", ""
+    page.until("#live", "Built ")
+    assert page.run("document.getElementById('message').hidden")
+    assert page.text("#findingshead") == "Findings"
+    page.glb.write_bytes(b"not a model")
+    page.until("#message", "The new model could not be shown.")
+    page.show([])
+    page.until("#live", "Built ")
+
+
+@pytest.mark.browser
+def test_page_opens_in_the_pose_of_the_file_and_waits_for_the_first_model(can_render, tmp_path) -> None:
+    server = ViewerServer(tmp_path / "late.glb")
+    server.status = "building", "Building arm."
+    try:
+        with Browser() as b:
+            b.open(server.url, ready="window.viewer && document.getElementById('message').innerText")
+            assert b.evaluate("document.getElementById('message').innerText") == "Building arm."
+            assert b.evaluate("document.querySelector('h1').innerText") == "No model yet"
+            assert b.evaluate("document.querySelectorAll('[inert]').length") == 3  # nothing to click yet
+            write_glb(arm(), tmp_path / "late.glb", pose="raised")
+            server.status = "ready", ""
+            deadline = time.monotonic() + 10
+            while not b.evaluate("viewer.version"):
+                assert time.monotonic() < deadline
+                time.sleep(0.02)
+            assert b.evaluate("viewer.model.pose") == {"lift": 80, "lift2": 160, "swing": 45}
+            assert b.evaluate("document.querySelectorAll('[inert]').length") == 0
+            assert not b.page_errors
+    finally:
+        server.close()
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_page_text_is_readable_in_both_themes(page, theme) -> None:
     if page.run("document.documentElement.dataset.theme") != theme:
         page.press("#theme")
+    page.write()
+    page.server.status = "building", "arm.py changed. Building arm."
+    page.until("#live", "Building…")
+    page.until("#findings", "too thin")
     page.press(".finding")
     worst = page.run("worstContrast()")
     page.key("Escape")
+    page.server.status = "ready", ""
     assert worst[0] >= 4.5, worst
 
 
