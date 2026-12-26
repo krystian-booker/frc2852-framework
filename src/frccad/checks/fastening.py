@@ -40,9 +40,10 @@ from frccad.calc.fasteners import (
 from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
 from frccad.checks.interference import Scene
+from frccad.checks.manufacturing import position_needed
 from frccad.core import geometry
 from frccad.core.assembly import Placed
-from frccad.core.features import MadePart, made
+from frccad.core.features import DrilledHole, MadePart, made
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Hole
 from frccad.core.part import LOD, Mirrored, Origin, Part
@@ -73,6 +74,7 @@ from frccad.parts.fasteners import (
     TeeNut,
     Washer,
     hex_key_reach,
+    thread,
 )
 from frccad.parts.pulleys import Pulley
 from frccad.parts.spacers import TurnedSpacer
@@ -1377,7 +1379,8 @@ def _filled(f: _Fastener, hollow: _Layer, gap: Interval) -> bool:
     "Holes keep their distance from edges and from each other",
     Method.MESH,
     assumes=["1.5 diameters is the least and 2 normal from hole to edge (NASA RP-1228); 2.5 for plastic",
-             "holes 2.5 diameters apart do not weaken each other much (Aluminum Design Manual)"],
+             "screws keep 2.5 of their own diameters between their middles, whatever the size of their holes "
+             "(Aluminum Design Manual 2015, J.5.2). Rivets and other holes count with the size of the hole"],
     limits=["judges parts the team makes, not bought ones", "ignores the direction of the load",
             "compares only holes that are drilled from the same face"],
 )  # fmt: skip
@@ -1455,10 +1458,9 @@ def _spacing(study: _Study) -> Iterator[Finding]:
                 if a.face != b.face or max(a.hole.diameter, b.hole.diameter) > SMALL_HOLE:  # an edge instead
                     continue
                 apart = math.hypot(a.x - b.x, a.y - b.y)
-                size = max(a.hole.diameter, b.hole.diameter)
-                between = apart - (a.hole.diameter + b.hole.diameter) / 2
-                limit = (SPACING_MINIMUM - 1) * size  # metal left between two screw holes
-                if between < limit - 0.1:
+                between = apart - (a.hole.diameter + b.hole.diameter) / 2  # metal
+                sizes = _in_the_rule(a), _in_the_rule(b)
+                if apart - sum(sizes) / 2 < (SPACING_MINIMUM - 1) * max(sizes) - 0.1:
                     close.append((between, i, j))
         if not close:
             continue
@@ -1468,8 +1470,22 @@ def _spacing(study: _Study) -> Iterator[Finding]:
         yield make(
             f"{_count(len(close), 'pair')} of holes in {p.path} too close together. On {a.face}, those at "
             f"x={a.x:.1f} y={a.y:.1f} and x={b.x:.1f} y={b.y:.1f}, leave {max(between, 0):.1f} mm",
-            p.path, measured=between, unit="mm", fix="keep hole centres at least 2.5 diameters apart",
+            p.path, measured=between, unit="mm",
+            fix=f"keep the middles of two screws at least {SPACING_MINIMUM} x their diameter apart",
         )  # fmt: skip
+
+
+def _in_the_rule(h: DrilledHole) -> float:
+    """The size that the rule for spacing counts in: "the nominal diameter of the screw", not of its hole.
+
+    Aluminum Design Manual 2015, J.5.2 (printed in erratum 8, at aluminum.org). It says nothing about rivets
+    or about holes for something else, so those count with their own size.
+    """
+    if h.hole.thread:
+        return thread(h.hole.thread).major
+    if "rivet" in (h.hole.for_fastener or "") or (play := position_needed(h)) is None:
+        return h.hole.diameter
+    return h.hole.diameter - play
 
 
 # Rivets ------------------------------------------------------------------------------------------------
