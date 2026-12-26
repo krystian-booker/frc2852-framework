@@ -919,3 +919,16 @@ def test_rays_find_the_walls_of_a_tube() -> None:
     )
     assert np.allclose(straight, [(74.6, 77.775), (122.225, 125.4)])
     assert outside == along == []
+
+
+@pytest.mark.parametrize("tilt", [0, 6e-17, -6e-17, 1e-16, -1e-16])
+def test_a_ray_along_an_edge_of_the_outline_still_finds_the_wall(tilt: float) -> None:
+    """A hole in line with an inner corner had no wall round it, so it was called too close to the edge."""
+    for i in range(20):
+        x, y = 7.3 + 1.7 * i, 9.1 + 0.9 * i
+        plate = Plate(thickness=6, outline=((0, 0), (80, 0), (80, 50), (x, 50), (x, y), (0, y)))
+        mesh = geometry.mesh(plate)
+        low = mesh.vertices.min(axis=0)
+        for way in ((tilt, 1, 0), (tilt, -1, 0)):
+            stretches = crossings(mesh, np.array([low + np.array((x, y / 2, 3))]), way)[0]
+            assert any(start < -y / 2 + 0.01 and end > y / 2 - 0.01 for start, end in stretches)

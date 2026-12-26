@@ -22,6 +22,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
+from difflib import get_close_matches
 from typing import Any
 
 from frccad.catalog.registry import component
@@ -177,9 +178,11 @@ def _declared(ctx: Context, motors: list[Placed]) -> dict[str, list[str]] | Find
     for circuit in ctx.options.get("circuits") or ():
         for source, loads in circuit.feeds.items():
             if missing := [path for path in (source, *loads) if path not in known]:
-                return unresolved(
+                like = [m for path in missing for m in get_close_matches(path, known, 1)]
+                return error(
                     f"a circuit names {', '.join(missing)}, which is not in the design",
-                    fix="use full part paths, as the report prints them",
+                    fix="use full part paths, as the report prints them"
+                    + (f". Did you mean {', '.join(dict.fromkeys(like))}?" if like else ""),
                 )
             for load in loads:
                 if load in turning and source not in out.setdefault(load, []):

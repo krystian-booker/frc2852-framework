@@ -48,6 +48,11 @@ def _need_circuits(robot: RobotView) -> tuple[Circuit, ...]:
             "pass circuits=[Circuit(breaker_a=40, wire_awg=12, "
             "feeds={'controller path': ['motor path']}), ...]",
         )
+    if robot.not_here:
+        raise CannotJudgeError(
+            f"a circuit names {', '.join(robot.not_here)}, which is not in the design",
+            "correct the path: electrical.motor-controller says what it could be",
+        )
     return robot.circuits
 
 

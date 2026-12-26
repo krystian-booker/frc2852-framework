@@ -120,7 +120,7 @@ def test_a_controller_that_cannot_run_the_motor_is_an_error():
 
 def test_wiring_that_names_a_missing_part_is_reported():
     result = run(bench([NEO], 1), "motor-controller", circuits=[Circuit(feeds={"spark_9": ["motor_0"]})])
-    assert "spark_9" in texts(result, Severity.UNRESOLVED)
+    assert "spark_9" in texts(result, Severity.ERROR)
 
 
 def test_a_motor_the_team_does_not_use_is_an_error():

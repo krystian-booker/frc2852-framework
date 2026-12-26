@@ -136,10 +136,8 @@ class RobotView:
                         f"{p.path} has the unknown tag {tag!r}; bumper tags are: "
                         f"{', '.join(t for t in TAGS if t.startswith('bumper'))}"
                     )
-        for circuit in self.circuits or ():
-            for path in (*circuit.feeds, *(m for motors in circuit.feeds.values() for m in motors)):
-                if path not in self.by_path:
-                    raise KeyError(f"a circuit names {path!r}, which is not a part of {self.assembly.name}")
+        named = (p for c in self.circuits or () for item in c.feeds.items() for p in (item[0], *item[1]))
+        self.not_here = [path for path in dict.fromkeys(named) if path not in self.by_path]
 
     # Poses ------------------------------------------------------------------------------------------
 

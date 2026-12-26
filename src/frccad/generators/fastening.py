@@ -89,6 +89,7 @@ PROBE_OUTSIDE = 0.3  # mm beyond the hole's edge where the material is measured
 SQUARE = 0.3  # mm that a surface may vary across the hole and still count as flat
 MESH_TOLERANCE = 0.05
 BLOCK_MARGIN = 2.6  # diameters of crush block beyond the outermost hole; plastic needs 2.5
+ASIDE = np.array([(2e-4, 1.1e-4, 0), (-1.3e-4, 1.9e-4, 0), (-1.7e-4, -1.2e-4, 0), (0.9e-4, -2.1e-4, 0)])  # mm
 _ANGLES = np.radians([7, 53, 98, 141, 188, 232, 277, 324])  # uneven, so rays miss mesh edges
 
 
@@ -195,35 +196,50 @@ def crossings(mesh: geometry.Mesh, origins: NDArray[Any], direction: Vec3) -> li
     corners = corners[near]
     out = []
     for ray in rays:
-        a, b, c = (corners[:, i, :2] - ray[:2] for i in range(3))
-        wa, wb, wc = _cross(b, c), _cross(c, a), _cross(a, b)
-        area = wa + wb + wc
-        inside = ((wa >= 0) & (wb >= 0) & (wc >= 0)) | ((wa <= 0) & (wb <= 0) & (wc <= 0))
-        inside &= np.abs(area) > 1e-12
-        weights = np.stack((wa, wb, wc), axis=1)[inside] / area[inside, None]
-        t = (weights * corners[inside][:, :, 2]).sum(axis=1) - ray[2]
-        out.append(_intervals(t, np.where(area[inside] < 0, 1, -1)))
+        found = [_along(corners, ray)]
+        # Along a face, a ray can miss where it goes in or out. Then it is sent again, a hair to the side.
+        for aside in ASIDE if found[0][1] else ():
+            found.append(_along(corners, ray + aside))
+            if not found[-1][1]:
+                break
+        out.append((found[0] if found[-1][1] else found[-1])[0])
     return out
+
+
+def _along(corners: NDArray[Any], ray: NDArray[Any]) -> tuple[list[Interval], bool]:
+    """The solid stretches along one ray, and whether its ways in and out do not match."""
+    a, b, c = (corners[:, i, :2] - ray[:2] for i in range(3))
+    wa, wb, wc = _cross(b, c), _cross(c, a), _cross(a, b)
+    area = wa + wb + wc
+    inside = ((wa >= 0) & (wb >= 0) & (wc >= 0)) | ((wa <= 0) & (wb <= 0) & (wc <= 0))
+    inside &= np.abs(area) > 1e-12
+    weights = np.stack((wa, wb, wc), axis=1)[inside] / area[inside, None]
+    t = (weights * corners[inside][:, :, 2]).sum(axis=1) - ray[2]
+    return _intervals(t, np.where(area[inside] < 0, 1, -1))
 
 
 def _cross(a: NDArray[Any], b: NDArray[Any]) -> NDArray[Any]:
     return a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
 
 
-def _intervals(t: NDArray[Any], step: NDArray[Any]) -> list[Interval]:
-    """Pair entries (+1) with exits (-1). A ray through a shared mesh edge reports the same crossing twice."""
+def _intervals(t: NDArray[Any], step: NDArray[Any]) -> tuple[list[Interval], bool]:
+    """Pair entries (+1) with exits (-1), and say whether any was left over.
+
+    A ray through a shared mesh edge reports the same crossing twice.
+    """
     events: list[tuple[float, int]] = []
     for at, kind in sorted(zip(t.tolist(), step.tolist(), strict=True)):
         if not any(abs(at - seen) < 1e-6 and kind == k for seen, k in events[-3:]):
             events.append((at, kind))
-    out, depth, start = [], 0, 0.0
+    out, depth, start, odd = [], 0, 0.0, False
     for at, kind in events:
         if depth == 0 and kind > 0:
             start = at
         depth += kind
+        odd |= depth < 0
         if depth == 0 and kind < 0 and at - start > 1e-3:
             out.append((start, at))
-    return out
+    return out, odd or depth != 0
 
 
 def walls_around(part: Part, point: Vec3, direction: Vec3, radius: float) -> list[list[Interval]]:

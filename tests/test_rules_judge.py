@@ -476,9 +476,15 @@ def test_two_motor_controllers_behind_one_adapter_board_are_a_question_for_first
     assert one(robot, 2026, "R621", circuits=wiring).outcome is UNRESOLVED
 
 
-def test_a_circuit_must_name_real_parts():
-    with pytest.raises(KeyError, match="spark_9"):
-        view_of(build(), 2026, circuits=[Circuit(feeds={"spark_9": []})])
+def test_a_circuit_that_names_no_real_part_stops_only_the_wiring_rules():
+    """One wrong letter in a path once made every rule fail with a KeyError."""
+    robot, wiring = build(), [Circuit(feeds={"spark_9": []}, breaker_a=40, wire_awg=12)]
+    wires = one(robot, 2026, "R622", circuits=wiring)
+    assert wires.outcome is UNRESOLVED
+    assert "a circuit names spark_9, which is not in the design" in wires.findings[0].message
+    usual = {r.rule.id: r.outcome for r in judge(robot, 2026).results}
+    typo = {r.rule.id: r.outcome for r in judge(robot, 2026, circuits=wiring).results}
+    assert typo == usual  # without any circuit the same rules cannot be judged
 
 
 def test_the_wrong_main_controller():
