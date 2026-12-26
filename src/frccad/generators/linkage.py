@@ -390,6 +390,13 @@ class FollowingJoint(Joint):
         low, high = self.four.limits
         return Frame.rotation("+Z", self.turned(min(max(value / self.ratio, low + 1e-6), high - 1e-6)))
 
+    def curve(self) -> list[tuple[float, float]]:
+        """(value, real angle) at every half degree of the crank, for programs that cannot call ``motion``."""
+        first, last = self.lower / self.ratio, self.upper / self.ratio
+        steps = max(math.ceil(2 * (last - first)), 1)
+        cranks = [first + (last - first) * i / steps for i in range(steps + 1)]
+        return [(self.ratio * c, self.turned(c)) for c in cranks]
+
 
 def _following(four: FourBar, member: Literal["coupler", "rocker"], leader: Joint) -> FollowingJoint:
     rates = [four.rates(t) for t in _between(leader.lower, leader.upper)]

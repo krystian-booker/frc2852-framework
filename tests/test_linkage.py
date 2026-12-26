@@ -198,9 +198,11 @@ def built(
         "rocker": bars(SQUARE.rocker, over=over, stock=stock, name="Rocker"),  # type: ignore[arg-type]
         "coupler": bars(SQUARE.coupler, over=width, name="Coupler", brace_at=SQUARE.coupler / 2),
     }
-    nodes = {name: robot.add(unit, name) for name, unit in members.items()}
+    crank, rocker, coupler = (robot.add(unit, name) for name, unit in members.items())
     faces = (left["bottom"], right["top"]) if outside else (left["top"], right["bottom"])
-    made = linkage(robot, SQUARE, start=faces[0], end=faces[1], joint=LIFT, **nodes)
+    made = linkage(
+        robot, SQUARE, start=faces[0], end=faces[1], crank=crank, coupler=coupler, rocker=rocker, joint=LIFT
+    )
     robot.configure("low", lift=LIFT.lower)
     robot.configure("high", lift=LIFT.upper)
     return robot, made
@@ -243,6 +245,7 @@ def test_a_follower_built_for_another_loop_is_found() -> None:
     """The planted fault: the rocker's joint follows a linkage whose pivot is 2 mm away."""
     robot, _ = built()
     join = next(j for j in robot.joins if j.joint and j.joint.name == "lift_rocker")
+    assert isinstance(join.joint, FollowingJoint)
     wrong = replace(join.joint, four=replace(SQUARE, rocker_pivot=(2, 110)))
     bad = replace(join, joint=wrong)
     robot.joins[robot.joins.index(join)] = bad
@@ -259,6 +262,16 @@ def test_the_followers_never_turn_faster_than_their_ratio() -> None:
         steps = [joint.turned(-15 + 0.05 * i) for i in range(1201)]  # type: ignore[attr-defined]
         fastest = max(abs(b - a) for a, b in pairwise(steps)) / 0.05
         assert 0.9 * joint.ratio < fastest <= joint.ratio
+
+
+def test_the_curve_of_a_follower_is_its_motion() -> None:
+    joint = built()[0].joints()["lift_coupler"]
+    assert isinstance(joint, FollowingJoint)
+    points = joint.curve()
+    assert (points[0][0], points[-1][0]) == pytest.approx((joint.lower, joint.upper))
+    for (a, x), (b, y) in pairwise(points):
+        half_way = joint.motion((a + b) / 2)
+        assert half_way.is_close(Frame.rotation("+Z", (x + y) / 2), tol_deg=0.01)
 
 
 def test_a_follower_stays_put_past_the_toggle() -> None:
