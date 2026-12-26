@@ -11,7 +11,7 @@ mirrored pattern or a guide for an old version of the part shows up here::
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -57,7 +57,7 @@ from frccad.fab.guides import (
     TubeGuide,
     print_strength,
 )
-from frccad.fab.planning import OPPOSITE, drill_needed, shots, tube_variation, work_depth
+from frccad.fab.planning import drill_needed, drilled_by, not_drilled, tube_variation, work_depth
 from frccad.fab.printed import PrintedTool
 from frccad.fab.shop import hole_table, stamp
 from frccad.parts.stock import RectTube
@@ -198,9 +198,7 @@ class _Job:
 
     def face_of(self, station: Station) -> str:
         """The part's face under a bushing, from where the guide really is."""
-        way = (self.work.frame.inverse() @ self.at).direction(self.guide.wall_frame(station.wall).z_axis)
-        faces = self.part.faces()
-        return max(faces, key=lambda f: sum(a * b for a, b in zip(faces[f].z_axis, way, strict=True)))
+        return self.guide.face_under(self.part, self.work.frame.inverse() @ self.at, station)
 
     def depth(self, station: Station) -> float:
         """How far the drill goes into the work."""
@@ -331,23 +329,11 @@ def check_holes(ctx: Context) -> Iterator[Finding]:
                     measured=offset, limit=POSITION_TOLERANCE, unit="mm", fix="make the guides again",
                 )  # fmt: skip
         done = drilled.setdefault(j.part.key, set())
-        for s in j.guide.stations:
-            if s.use != "pin":
-                face = j.face_of(s)
-                done |= {(j.tag(s), f) for f in ((face, OPPOSITE[face]) if s.both else (face,))}
+        done |= drilled_by(j.part, j.guide, j.guide.setups[j.setup], into)
     for key, (part, path) in parts.items():
-        if missing := not_drilled(part, drilled[key]):
-            yield warning(f"no guide here drills {', '.join(missing)}", path)
-
-
-def not_drilled(part: MadePart, done: Collection[tuple[str, str]]) -> list[str]:
-    """Holes that a set of (hole, face) leaves out, with the wall when only one of two is missing."""
-    walls: dict[str, list[str]] = {}
-    for s in shots(part):
-        walls.setdefault(s.tag, []).append(s.face)
-    left = {t: [f for f in faces if (t, f) not in done] for t, faces in walls.items()}
-    whole = [t for t, faces in left.items() if faces == walls[t]]
-    return whole + [f"{t} in the {f} wall" for t, faces in left.items() for f in faces if t not in whole]
+        if left := not_drilled(part, drilled[key]):
+            words = ", ".join(f"{tag} in the {face} wall" if face else tag for tag, face in left)
+            yield warning(f"no guide here drills {words}", path)
 
 
 @check(

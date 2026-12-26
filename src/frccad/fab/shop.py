@@ -163,7 +163,7 @@ def outline_corners(part: MadePart, face: str) -> list[tuple[float, float]]:
 class HoleRow:
     """One line of the hole table. Distances are from the datum end and the datum edge."""
 
-    tag: str  # "A3": the letter is the hole size, the number counts along the part
+    tag: str  # "A3": the letter is the size and kind of hole, the number counts along the part
     face: str
     from_end: float
     from_edge: float
@@ -179,16 +179,18 @@ class HoleRow:
     @property
     def action(self) -> str:
         """What to do, in the words a student sees."""
+        return f"{self.work}, {self.how_deep}"
+
+    @property
+    def work(self) -> str:
         h = self.hole.hole
         if not is_drilled_with_guide(self.hole):
-            out = f"{self.hole.process.value.replace('_', ' ')} to {both(h.diameter)}"
-        elif h.thread:
-            out = f"drill {self.drill}, tap {h.thread}"
-        elif h.diameter > LARGE_HOLE:
-            out = f"step drill or hole saw to {self.drill.name}"
-        else:
-            out = f"drill {self.drill}"
-        return f"{out}, {self.how_deep}"
+            return f"{self.hole.process.value.replace('_', ' ')} to {both(h.diameter)}"
+        if h.thread:
+            return f"drill {self.drill}, tap {h.thread}"
+        if h.diameter > LARGE_HOLE:
+            return f"step drill or hole saw to {self.drill.name}"
+        return f"drill {self.drill}"
 
     @property
     def how_deep(self) -> str:
@@ -211,12 +213,12 @@ def hole_table(part: MadePart) -> list[HoleRow]:
     order = list(part.faces())
     holes = [_seen_from_top(part, h) for h in part.holes]
     holes.sort(key=lambda h: (order.index(h.face), round(h.x, 2), round(h.y, 2)))
-    letters: dict[tuple[float, str | None, float | None], str] = {}
+    letters: dict[tuple[float, str | None, float | None, Process], str] = {}
     counts: dict[str, int] = {}
     out = []
     hollow = part.stock().get("form") in {"rectangular tube", "round tube"}
     for h in holes:
-        kind = (round(h.hole.diameter, 2), h.hole.thread, h.hole.depth)
+        kind = (round(h.hole.diameter, 2), h.hole.thread, h.hole.depth, h.process)
         letter = letters.setdefault(kind, _letter(len(letters)))
         counts[letter] = counts.get(letter, 0) + 1
         d = datum(part, h.face)

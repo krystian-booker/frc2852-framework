@@ -7,12 +7,17 @@
 
 Printers and print dialogs quietly change the scale, and paper changes size with damp air. So every page
 has a 6 in bar in **both** directions, with a box for what it really measures. A page that is off by more
-than 0.015 in over 6 in is not used. Each piece of a long part is placed from the datum end with a tape
-measure, never from the piece before it, so errors do not add up.
+than 0.015 in over 6 in is not used. Each piece of a long part is placed from the datum edges with a tape
+measure, never from the piece before it, so errors do not add up. A plate that takes several pages starts with
+a map that shows where each page goes.
+
+A plate that is not a plain rectangle gets a template of its whole outline, to cut it by. Paper does not lie
+flat on round stock, so round tube has no template.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,8 +25,8 @@ from pathlib import Path
 from frccad.checks.manufacturing import Circle, Line, drill_for, face_outline
 from frccad.core.features import MadePart
 from frccad.fab.planning import shots
-from frccad.fab.sheets import MARGIN, Point, Sheet, inches, text_width
-from frccad.fab.shop import FabError, datum, hole_table, stamp
+from frccad.fab.sheets import GREY, MARGIN, Point, Sheet, inches, text_width
+from frccad.fab.shop import Datum, FabError, datum, hole_table, is_drilled_with_guide, is_shaped, stamp
 from frccad.units import inch, to_inch
 
 BAR = inch(6)
@@ -30,6 +35,7 @@ ACCEPT_IN = 0.015  # over 6 in: a quarter of one percent, or a third of a hand l
 TILE = (inch(9), inch(5.5))
 ToPage = Callable[[float, float], Point]
 GUTTER = 13.0  # mm between two strips on one page, for the labels
+ROUND = {"round tube", "round bar", "silicone tube"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,13 +58,30 @@ class Piece:
     y: tuple[float, float]
 
 
+def has_template(part: MadePart) -> bool:
+    """Whether there is anything to print: holes in a flat face, or the shape of a plate."""
+    form = str(part.stock().get("form", ""))
+    return form not in ROUND and (bool(part.holes) or is_shaped(part))
+
+
 def paper_template(
     part: MadePart, path: Path, *, faces: Sequence[str] | None = None, title: str = ""
 ) -> Path:
-    """Write a 1:1 PDF of every face with holes. Holes through both walls appear on both faces."""
+    """Write a 1:1 PDF of every face with holes, and of the outline of a shaped plate.
+
+    Holes through both walls appear on both faces.
+    """
     marks = _marks(part)
     if unknown := set(faces or ()) - set(part.faces()):
         raise FabError(f"no face named {', '.join(sorted(unknown))}; use {', '.join(part.faces())}")
+    form = str(part.stock().get("form", ""))
+    if form in ROUND:
+        raise FabError(
+            f"paper does not lie flat on {form}; measure the holes of {part.description} from its START end, "
+            "along a scribed line"
+        )
+    if is_shaped(part):
+        marks.setdefault("top", [])
     wanted = [f for f in part.faces() if f in marks and (faces is None or f in faces)]
     if not wanted:
         raise FabError(f"{part.description} has no holes to mark on {', '.join(faces or ['any face'])}")
@@ -66,10 +89,15 @@ def paper_template(
     foot = "Cut the paper along the heavy lines. Those edges of the paper meet the edges of the metal."
     sheet = Sheet(path, f"{name} template, {stamp(part)}", landscape=True, foot=foot)
     pages = _pages([p for f in wanted for p in pieces(part, f, marks[f])])
-    for n, page in enumerate(pages):
+    maps = wanted if part.stock().get("form") == "sheet" and len(pages) > 1 else []
+    for n, face in enumerate(maps):
         if n:
             sheet.next_page()
-        _frame(sheet, name, part, first=n == 0)
+        _map(sheet, name, part, face, marks[face], pages, len(maps) + 1)
+    for n, page in enumerate(pages):
+        if n or maps:
+            sheet.next_page()
+        _frame(sheet, name, part, first=sheet.page == 1)
         y = sheet.top - 21.0
         for piece in page:
             tall = piece.y[1] - piece.y[0]
@@ -79,30 +107,48 @@ def paper_template(
 
 
 def _marks(part: MadePart) -> dict[str, list[Mark]]:
-    """Holes by face. Countersinks, slots and anything else that is not drilled stays out."""
-    actions = {r.tag: r.hole.hole.thread for r in hole_table(part)}
+    """Every hole by face, whatever tool makes it."""
+    rows = {r.tag: r for r in hole_table(part)}
     out: dict[str, list[Mark]] = {}
     for s in shots(part):
-        d = s.hole.hole.diameter
-        words = drill_for(d).name + (f", tap {actions[s.tag]}" if actions[s.tag] else "")
+        d, tap = s.hole.hole.diameter, s.hole.hole.thread
+        words = drill_for(d).name + (f", tap {tap}" if tap else "")
+        if not is_drilled_with_guide(s.hole):
+            words = rows[s.tag].work
         out.setdefault(s.face, []).append(Mark(s.tag, s.x, s.y, d, words))
     return out
 
 
 def pieces(part: MadePart, face: str, marks: Sequence[Mark]) -> list[Piece]:
-    """Cut a face into page-size rectangles, moving a boundary that would cut through a hole."""
-    points = [p for e in face_outline(part, face) if isinstance(e, Line) for p in (e.a, e.b)]
-    xs, ys = [p[0] for p in points], [p[1] for p in points]
-    across = _cuts(min(xs), max(xs), TILE[0], [(m.x, m.diameter / 2) for m in marks])
-    up = _cuts(min(ys), max(ys), TILE[1], [(m.y, m.diameter / 2) for m in marks])
+    """Cut a face into page-size rectangles, moving a boundary that would cut through a hole.
+
+    Only pieces with a hole in them are used, and for a shaped plate those that its outline passes too.
+    """
+    lines = [e for e in face_outline(part, face) if isinstance(e, Line)]
+    xs, ys = zip(*(p for e in lines for p in (e.a, e.b)), strict=True)
+    if part.stock().get("form") != "sheet":  # a flat stops at a turned end, and the part goes on
+        xs = (0.0, float(part.stock()["length"]))
+    d = datum(part, face)
+    across = _cuts(min(xs), max(xs), TILE[0], [(m.x, m.diameter / 2) for m in marks], d.way)
+    up = _cuts(min(ys), max(ys), TILE[1], [(m.y, m.diameter / 2) for m in marks], d.side)
+    spots = [(m.x, m.y) for m in marks]
+    if is_shaped(part) and face == "top":
+        for e in lines:
+            n = int(math.dist(e.a, e.b) / 3) + 2
+            spots += [
+                (e.a[0] + (e.b[0] - e.a[0]) * i / n, e.a[1] + (e.b[1] - e.a[1]) * i / n) for i in range(n + 1)
+            ]
     out = [Piece(face, x, y) for y in up for x in across]
-    used = [p for p in out if any(p.x[0] <= m.x <= p.x[1] and p.y[0] <= m.y <= p.y[1] for m in marks)]
-    return used
+    return [p for p in out if any(p.x[0] <= x <= p.x[1] and p.y[0] <= y <= p.y[1] for x, y in spots)]
 
 
 def _cuts(
-    low: float, high: float, room: float, holes: Sequence[tuple[float, float]]
+    low: float, high: float, room: float, holes: Sequence[tuple[float, float]], way: int
 ) -> list[tuple[float, float]]:
+    """Stretches of at most ``room``, measured from the low end, or from the high end when ``way`` is -1."""
+    if way < 0:
+        back = _cuts(-high, -low, room, [(-x, r) for x, r in holes], 1)
+        return [(-b, -a) for a, b in back]
     out, at = [], low
     while high - at > room:
         cut = at + room
@@ -133,13 +179,73 @@ def _pages(items: Sequence[Piece]) -> list[list[Piece]]:
     return out
 
 
-def _frame(sheet: Sheet, name: str, part: MadePart, *, first: bool) -> None:
-    """The heading and the two scale bars."""
+def _heading(sheet: Sheet, name: str, part: MadePart, *, first: bool) -> None:
     top = sheet.top
     if not first:
         sheet.box(MARGIN - 1, top - 9, sheet.width, 12, width=0.01, color=(1, 1, 1), fill=(1, 1, 1))
     wide = sheet.text(MARGIN, top - 5, name, size=15, bold=True)
     sheet.text(MARGIN + wide + 4, top - 5, f"version {stamp(part)}", size=10)
+    sheet.text(sheet.right, top - 5, f"Page {sheet.page}", size=15, bold=True, align="right")
+
+
+def _map(
+    sheet: Sheet, name: str, part: MadePart, face: str, marks: Sequence[Mark],
+    pages: Sequence[Sequence[Piece]], first: int,
+) -> None:  # fmt: skip
+    """The whole plate, small, with the number of the page that goes on each place."""
+    _heading(sheet, name, part, first=sheet.page == 1)
+    d = datum(part, face)
+    words = f"{face.upper()} FACE. Do not measure on this page. The pages after it are full size."
+    sheet.text(MARGIN, sheet.top - 11, words, size=9)
+    sheet.text(
+        MARGIN, sheet.top - 16,
+        f"Place every page from {d.end.upper()} and {d.edge.upper()} with a tape measure, never from the "
+        "page beside it.", size=9,
+    )  # fmt: skip
+    lines = [e for e in face_outline(part, face) if isinstance(e, Line)]
+    xs, ys = zip(*(p for e in lines for p in (e.a, e.b)), strict=True)
+    room = (sheet.right - MARGIN - 30, sheet.top - MARGIN - 34)
+    scale = min(room[0] / (max(xs) - min(xs)), room[1] / (max(ys) - min(ys)))
+    left, low = MARGIN + 15, MARGIN + 10
+
+    def to_page(x: float, y: float) -> Point:
+        return left + scale * (x - min(xs)), low + scale * (y - min(ys))
+
+    for number, page in enumerate(pages, first):
+        for piece in page:
+            if piece.face == face:
+                (x0, y0), (x1, y1) = to_page(piece.x[0], piece.y[0]), to_page(piece.x[1], piece.y[1])
+                sheet.box(x0, y0, x1 - x0, y1 - y0, width=0.15, color=GREY)
+                sheet.text((x0 + x1) / 2, (y0 + y1) / 2 - 3, str(number), size=24, align="center", color=GREY)
+    for e in lines:
+        sheet.line([to_page(*e.a), to_page(*e.b)], width=0.35)
+    for m in marks:
+        x, y = to_page(m.x, m.y)
+        sheet.circle(x, y, max(scale * m.diameter / 2, 0.6), width=0.15)
+        sheet.text(x + scale * m.diameter / 2 + 1, y + 0.6, m.tag, size=7)
+    (x0, y0), (x1, y1) = to_page(min(xs), min(ys)), to_page(max(xs), max(ys))
+    x = x0 - 0.6 if d.way > 0 else x1 + 0.6
+    sheet.line([(x, y0), (x, y1)], width=0.8)
+    sheet.text(
+        x - 3 if d.way > 0 else x + 5,
+        (y0 + y1) / 2,
+        d.end.upper(),
+        size=10,
+        bold=True,
+        turn=90,
+        align="center",
+    )
+    y = y0 - 0.6 if d.side > 0 else y1 + 0.6
+    sheet.line([(x0, y), (x1, y)], width=0.8)
+    sheet.text(
+        (x0 + x1) / 2, y - 4.5 if d.side > 0 else y + 2, d.edge.upper(), size=10, bold=True, align="center"
+    )
+
+
+def _frame(sheet: Sheet, name: str, part: MadePart, *, first: bool) -> None:
+    """The heading and the two scale bars."""
+    top = sheet.top
+    _heading(sheet, name, part, first=first)
     sheet.text(MARGIN, top - 10, 'Print at 100 % ("Actual size", not "Fit"). Center punch only.', size=9)
     # The bar along X, low on the page.
     x, y = MARGIN + 13.0, MARGIN + 10.0
@@ -206,10 +312,13 @@ def _piece(
         _tag(sheet, m, (x, y), inside, to_page, (at[0], at[0] + x1 - x0))
     where = f"{piece.face.upper()} FACE"
     if part.stock().get("form") == "sheet":
-        where += f", {inches(x0 - d.x0)} to {inches(x1 - d.x0)} in from the {d.end}"
+        (a, c), (b, e) = d.measure(x0, y0), d.measure(x1, y1)
+        where += f", {inches(min(a, b))} to {inches(max(a, b))} in from the {d.end}"
+        where += f", {inches(min(c, e))} to {inches(max(c, e))} in from the {d.edge}"
     elif (x0, x1) != (0.0, float(part.stock()["length"])):
         where += f", from {inches(x0)} to {inches(x1)} in"
-    y = at[1] + y1 - y0 + 2.2
+    # The name of a datum edge along the top goes between the piece and its heading.
+    y = at[1] + y1 - y0 + (6.2 if d.side < 0 and part.stock().get("form") == "sheet" else 2.2)
     wide = sheet.text(at[0], y, where, size=10, bold=True)
     sheet.text(at[0] + wide + 3, y, f"{part.part_id} {stamp(part)}   " + _legend(inside), size=8)
 
@@ -225,53 +334,54 @@ def _is_mark(e: Circle, marks: Sequence[Mark]) -> bool:
 
 
 def _edges(sheet: Sheet, part: MadePart, piece: Piece, to_page: ToPage) -> None:
-    """Heavy lines on the edges that are lined up with the metal, with their names."""
-    (x0, x1), (y0, y1) = piece.x, piece.y
+    """Heavy lines on the edges that are lined up with the metal, and dashed lines where the tape goes."""
     d = datum(part, piece.face)
     tube = part.stock().get("form") != "sheet"
-    if x0 == d.x0 or abs(x0 - d.x0) < 0.01:
-        a, b = to_page(x0, y0), to_page(x0, y1)
-        sheet.line([(a[0] - 0.4, a[1]), (b[0] - 0.4, b[1])], width=0.8)
-        word = d.end.upper()
-        sheet.text(a[0] - 3, (a[1] + b[1]) / 2, word, size=10, bold=True, align="center", turn=90)
-    else:
-        a, b = to_page(x0, y0), to_page(x0, y1)
-        sheet.line([(a[0], a[1] - 3), (b[0], b[1] + 1)], width=0.18, dash=(2, 1))
-        words = f"{inches(x0 - d.x0)} in from {d.end.upper()}"
-        if text_width(words, 8, bold=True) > y1 - y0 + 8:
-            sheet.text(
-                a[0] - 7,
-                (a[1] + b[1]) / 2,
-                f"{inches(x0 - d.x0)} in",
-                size=8,
-                bold=True,
-                align="center",
-                turn=90,
-            )
-            sheet.text(
-                a[0] - 3,
-                (a[1] + b[1]) / 2,
-                f"from {d.end.upper()}",
-                size=8,
-                bold=True,
-                align="center",
-                turn=90,
-            )
-        else:
-            sheet.text(a[0] - 3, (a[1] + b[1]) / 2, words, size=8, bold=True, align="center", turn=90)
+    _end_line(sheet, piece, d, to_page)
+    (x0, x1), (y0, y1) = piece.x, piece.y
     low = d.side > 0
     edge = y0 if low else y1
+    a, b = to_page(x0, edge), to_page(x1, edge)
+    y = a[1] - 4.6 if low else a[1] + 1.8
     if abs(edge - d.y0) < 0.01:
         shift = -0.4 if low else 0.4
-        a, b = to_page(x0, edge), to_page(x1, edge)
         sheet.line([(a[0], a[1] + shift), (b[0], b[1] + shift)], width=0.8)
         word = f"{d.edge.upper()} SIDE" if tube and d.edge != "centreline" else d.edge.upper()
-        y = a[1] - 4.6 if low else a[1] + 1.8
         text = f"{word}: line this edge up"
-        if low:
-            sheet.text((a[0] + b[0]) / 2, y, text, size=8, bold=True, align="center")
-        else:
-            sheet.text(b[0], y, text, size=8, bold=True, align="right")
+    elif tube:
+        return
+    else:
+        sheet.line([(a[0] - 3, a[1]), (b[0] + 1, b[1])], width=0.18, dash=(2, 1))
+        text = f"{inches(d.measure(0, edge)[1])} in from {d.edge.upper()}"
+    if low:
+        sheet.text((a[0] + b[0]) / 2, y, text, size=8, bold=True, align="center")
+    else:
+        sheet.text(b[0], y, text, size=8, bold=True, align="right")
+
+
+def _end_line(sheet: Sheet, piece: Piece, d: Datum, to_page: ToPage) -> None:
+    """The side of the piece that is nearer to the datum end, with its distance from there."""
+    (y0, y1), first = piece.y, d.way > 0
+    x = piece.x[0] if first else piece.x[1]
+    a, b = to_page(x, y0), to_page(x, y1)
+    middle, out = (a[1] + b[1]) / 2, -1 if first else 1
+
+    def label(words: str, size: float, line: int = 0) -> None:
+        away = 3.0 + 4.0 * line if first else 5.5 + 3.5 * line
+        sheet.text(a[0] + out * away, middle, words, size=size, bold=True, align="center", turn=90)
+
+    away = d.measure(x, 0)[0]
+    if abs(away) < 0.01:
+        sheet.line([(a[0] + 0.4 * out, a[1]), (b[0] + 0.4 * out, b[1])], width=0.8)
+        label(d.end.upper(), 10)
+        return
+    sheet.line([(a[0], a[1] - 3), (b[0], b[1] + 1)], width=0.18, dash=(2, 1))
+    words = f"{inches(away)} in from {d.end.upper()}"
+    if text_width(words, 8, bold=True) > y1 - y0 + 8:
+        label(f"{inches(away)} in", 8, 1 if first else 0)
+        label(f"from {d.end.upper()}", 8, 0 if first else 1)
+    else:
+        label(words, 8)
 
 
 def _tag(
@@ -299,4 +409,4 @@ def _tag(
     sheet.text(at[0] + s[0], at[1] + s[1], m.tag, size=8, bold=True, halo=False)
 
 
-__all__ = ["ACCEPT_IN", "Mark", "Piece", "paper_template", "pieces"]
+__all__ = ["ACCEPT_IN", "Mark", "Piece", "has_template", "paper_template", "pieces"]

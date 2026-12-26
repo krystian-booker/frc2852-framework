@@ -303,7 +303,7 @@ def inches(length: float) -> str:
 
 def both(length: float) -> str:
     """``0.250 in (6.35 mm)``."""
-    return f"{inches(length)} in ({length:.2f} mm)"
+    return f"{inches(length)} in ({round(length, 2) + 0.0:.2f} mm)"
 
 
 def spread(wanted: Sequence[float], gap: float, low: float, high: float) -> list[float]:

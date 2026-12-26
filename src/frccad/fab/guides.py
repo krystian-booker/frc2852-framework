@@ -150,6 +150,11 @@ class DrillGuide(PrintedTool):
             return frame.shifted(x=setup.shift)
         return frame.shifted(x=float(part.stock()["length"]) - setup.shift).turned(180)
 
+    def face_under(self, part: MadePart, at: Frame, station: Station) -> str:
+        """The part's face under a bushing, when the guide is at ``at`` in the part's coordinates."""
+        way, faces = at.direction(self.wall_frame(station.wall).z_axis), part.faces()
+        return max(faces, key=lambda f: sum(a * b for a, b in zip(faces[f].z_axis, way, strict=True)))
+
     def interfaces(self) -> Mapping[str, Interface]:
         """``seat`` meets the drilled face. Each bushing pocket is a bore named by its number."""
         out = {"seat": Interface("seat", Frame.identity().flipped(), Face())}

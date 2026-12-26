@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any, Literal
@@ -123,7 +123,7 @@ def drill_guides(
         return _plate(job, faces)
     if "across_flats" in part.stock():
         return _shaft(job, faces)
-    raise FabError(f"no drill guide for {form or 'this stock'}; print a paper template instead")
+    raise FabError(f"no guide fits {form or 'this stock'}; mark the holes with a rule and a center punch")
 
 
 def _refuse_missing_metal(part: MadePart, skip: Sequence[str]) -> None:
@@ -195,6 +195,31 @@ def shots(part: MadePart) -> list[Shot]:
             x, y, _ = part.faces()[other].inverse().point(far.origin)
             out.append(Shot(row.tag, other, round(x, 6), round(y, 6), h))
     return out
+
+
+def drilled_by(
+    part: MadePart, guide: DrillGuide, setup: Setup, at: Frame | None = None
+) -> set[tuple[str, str]]:
+    """What one setup drills: (hole label, the face of each wall that the drill goes through)."""
+    out = set()
+    at = at or guide.place(part, setup)
+    for station, tag in zip(guide.stations, setup.tags, strict=True):
+        if station.use != "pin":
+            face = guide.face_under(part, at, station)
+            out |= {(tag, face), (tag, OPPOSITE[face])} if station.both else {(tag, face)}
+    return out
+
+
+def not_drilled(part: MadePart, done: Collection[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The holes that are left, as (label, face). The face is ``""`` when every wall of the hole is left."""
+    walls: dict[str, list[str]] = {}
+    for s in shots(part):
+        walls.setdefault(s.tag, []).append(s.face)
+    out = []
+    for tag, faces in walls.items():
+        left = [f for f in faces if (tag, f) not in done]
+        out += [(tag, "")] if left == faces else [(tag, f) for f in left]
+    return sorted(out, key=lambda i: i[1] != "")  # whole holes first
 
 
 def work_depth(part: MadePart, hole: DrilledHole, *, both: bool) -> float:
@@ -756,6 +781,6 @@ def _pads(
 
 
 __all__ = [
-    "OPPOSITE", "Shot", "Window", "drill_guides", "drill_needed", "goes_through_both", "shots", "split",
-    "tube_variation", "work_depth",
+    "OPPOSITE", "Shot", "Window", "drill_guides", "drill_needed", "drilled_by", "goes_through_both",
+    "not_drilled", "shots", "split", "tube_variation", "work_depth",
 ]  # fmt: skip

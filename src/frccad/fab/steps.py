@@ -3,7 +3,8 @@
 ``plan_work(part, guides, team)`` returns a :class:`WorkPlan`. The order is chosen so that nothing done
 later spoils something done earlier: holes are drilled while both ends are still square, because the end is
 what every guide is pushed against, and angled ends are cut after that. Lathe work comes before drilling,
-because facing an end moves the place that every hole is measured from.
+because facing an end moves the place that every hole is measured from. A plate is drilled as a square blank
+and gets its shape last. A shaft is marked before the lathe, while its two ends still have to be told apart.
 """
 
 from __future__ import annotations
@@ -12,13 +13,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from frccad.checks.manufacturing import LARGE_HOLE, drill_for, family, thread
-from frccad.core.features import MadePart, Process
+from frccad.core.features import MadePart
 from frccad.fab.drawings import miter_words, stock_lines
 from frccad.fab.fixtures import MiterGuide
-from frccad.fab.guides import DrillGuide, PlateGuide, Setup, TubeGuide
-from frccad.fab.sheets import both
-from frccad.fab.shop import HoleRow, datum, hole_table
-from frccad.parts.stock import HexShaft, RectTube, TappedEnd
+from frccad.fab.guides import DrillGuide, PlateGuide, Setup, Station, TubeGuide
+from frccad.fab.planning import drilled_by, not_drilled
+from frccad.fab.sheets import both, inches
+from frccad.fab.shop import HoleRow, datum, hole_table, is_drilled_with_guide, is_shaped
+from frccad.fab.templates import has_template
+from frccad.parts.rollers import SiliconeSleeve
+from frccad.parts.spacers import TurnedSpacer
+from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd, TurnedEnd
 from frccad.team.profile import Accuracy, TeamProfile
 
 # Minutes, guessed by the author and not measured in any shop. They only help to plan an evening.
@@ -44,7 +49,7 @@ class WorkPlan:
     checks: list[tuple[str, str]]  # (what to measure, what it must be)
     safety: list[str]
     minutes: int
-    unguided: list[str] = field(default_factory=list)  # holes that no guide covers
+    unguided: list[str] = field(default_factory=list)  # holes, or walls of holes, that no guide covers
 
 
 def plan_work(
@@ -54,32 +59,49 @@ def plan_work(
     rows = hole_table(part)
     drilling = [(n, g) for n, g in guides if isinstance(g, DrillGuide)]
     miters = [(n, g) for n, g in guides if isinstance(g, MiterGuide)]
-    guided = {t for _, g in drilling for s in g.setups for t in s.tags}
-    loose = [r for r in rows if r.tag not in guided]
-    steps = _cut(part) + (_lathe(part) if isinstance(part, HexShaft) else []) + [_mark(part)]
-    for name, g in drilling:
-        for i, setup in enumerate(g.setups, 1):
-            steps.append(_guided(part, rows, name, g, setup, i))
-    steps += _finish(rows, drilling)
+    loose = not_drilled(part, {d for _, g in drilling for s in g.setups for d in drilled_by(part, g, s)})
+    steps = [*_cut(part), *_mark(part, rows), *_lathe(part)]
+    if rows and family(part.material) == "polycarbonate":
+        steps.append(_speeds())
+    steps += [_guided(part, rows, *use) for use in _in_order(drilling)]
+    steps += _finish(part, rows, drilling)
     if loose:
-        steps.append(_by_template(loose))
-    steps += _tap(rows)
+        steps.append(_by_hand(part, rows, loose))
+    steps += _tap(part, rows)
+    steps += _outline(part)
     steps += _miters(part, miters)
-    steps.append(Step(
-        "Take off the sharp edges",
-        "File or deburr every edge and both sides of every hole, inside the tube too where you can reach. "
-        "Blow or brush the chips out." if part.stock().get("form") == "rectangular tube" else
-        "File or deburr every edge and both sides of every hole.",
-    ))  # fmt: skip
+    if not isinstance(part, SiliconeSleeve):
+        holes = " and both sides of every hole" if rows else ""
+        inside = ", inside the tube too where you can reach" if _form(part).endswith("tube") else ""
+        words = f"File or deburr every edge{holes}{inside}. Blow or brush the chips out."
+        steps.append(Step("Take off the sharp edges", words))
     steps.append(Step("Check it", "Go through the checklist. Write the part number and version on the part."))
     threads = {r.hole.hole.thread for r in rows if r.hole.hole.thread}
     end_taps = [t for t in (part.start_tap, part.end_tap) if t] if isinstance(part, HexShaft) else []
     return WorkPlan(
-        tools=_tools(part, rows, bool(guides), bool(loose)), drills=_drills(rows, drilling, end_taps),
-        taps=[f"{t} tap, with cutting fluid" for t in sorted(threads | {t.thread for t in end_taps})],
+        tools=_tools(part, rows, bool(guides), bool(loose)), drills=_drills(part, rows, drilling, end_taps),
+        taps=[f"{t} tap, with {_coolant(part)}" for t in sorted(threads | {t.thread for t in end_taps})],
         printed=_printed(guides), steps=steps, checks=_checks(part, rows, team), safety=_safety(part, rows),
-        minutes=_minutes(part, rows, drilling), unguided=[r.tag for r in loose],
+        minutes=_minutes(part, rows, drilling), unguided=[_place(t, f) for t, f in loose],
     )  # fmt: skip
+
+
+def _form(part: MadePart) -> str:
+    return str(part.stock().get("form", ""))
+
+
+def _on_lathe(part: MadePart) -> bool:
+    return any(p.value.startswith("lathe") for p in part.processes())
+
+
+def _coolant(part: MadePart) -> str:
+    """What goes on a drill or a tap. Oil makes polycarbonate crack, often days later."""
+    known = {"aluminum": "cutting fluid", "polycarbonate": "water or air, and no oil"}
+    return known.get(family(part.material), f"the coolant that suits {part.material}")
+
+
+def _place(tag: str, face: str) -> str:
+    return f"{tag} in the {face} wall" if face else tag
 
 
 # Steps ------------------------------------------------------------------------------------------------
@@ -87,16 +109,27 @@ def plan_work(
 
 def _cut(part: MadePart) -> list[Step]:
     lines = dict(stock_lines(part))
-    form = part.stock().get("form")
+    form = _form(part)
     if form == "sheet":
-        curved = Process.SHEET_CUT_CURVED in part.processes()
         words = f"Take {lines['Stock']}. Cut a blank {lines['Blank size']}."
         if family(part.material) == "polycarbonate":
             words += " Leave the film on until the last step."
-        if curved:
-            words += " Tape the paper template on, saw outside the line, and file down to it."
-        return [Step("Cut the blank", words + " Two edges that meet must be straight and square: "
-                     "every hole is measured from them.")]  # fmt: skip
+        words += " Two edges that meet must be straight and square: every hole is measured from them."
+        if is_shaped(part):
+            words += " Do not cut the shape yet, because the blank is easier to measure and to clamp."
+        return [Step("Cut the blank", words)]
+    if isinstance(part, SiliconeSleeve):
+        return [
+            Step(
+                "Cut the sleeve",
+                f"Take {lines['Stock']}. Cut a piece {lines['Cut length']} long, square, with a sharp knife "
+                "on a board. This length is an estimate, so cut it a little long.",
+            ),
+            Step("Fit it", f"Pull it over the roller. Trim it to {both(part.length)} on the roller."),
+        ]
+    if form == "round bar":
+        words = f"Take {lines['Stock']}. Saw off a piece a little longer than {lines['Length']}."
+        return [Step("Cut a piece of bar", words)]
     long = " The length is to the long point of the angled end." if _angled(part) else ""
     if isinstance(part, HexShaft) and any((part.start_turn, part.end_turn, part.start_tap, part.end_tap)):
         long = " Leave 1/16 in extra, because the lathe faces it to its final length."
@@ -104,8 +137,8 @@ def _cut(part: MadePart) -> list[Step]:
         Step(
             "Cut it square to length",
             f"Take {lines['Stock']}. Check its size with calipers. Clamp a stop block to the saw fence and "
-            f"cut it square, {lines['Cut length']} long.{long} Take the burr off both ends, or the end stop "
-            "of a guide will not sit flat.",
+            f"cut it square, {lines['Cut length']} long.{long} Take the burr off both ends"
+            f"{'.' if form == 'round tube' else ', or the end stop of a guide will not sit flat.'}",
         )
     ]
 
@@ -114,36 +147,113 @@ def _angled(part: MadePart) -> bool:
     return isinstance(part, RectTube) and any(c and c.angle for c in (part.start_cut, part.end_cut))
 
 
-def _mark(part: MadePart) -> Step:
-    form = part.stock().get("form")
+def _mark(part: MadePart, rows: Sequence[HoleRow]) -> list[Step]:
+    form = _form(part)
+    title = "Mark the ends and the faces"
     if form == "sheet":
+        d = datum(part, "top")
         words = (
-            "Pick the good face and write TOP on it. Write LEFT and LOWER on the two square edges that match "
-            "the drawing. Everything is measured from those two edges."
+            f"Pick the good face and write TOP on it. Write {d.end.upper()} and {d.edge.upper()} on the two "
+            "square edges that match the drawing. Everything is measured from those two edges."
         )
-    elif form == "rectangular tube":
+        return [Step("Mark the edges", words)]
+    if form == "rectangular tube":
         words = (
             "Write START on one end. Look at the tube from that end and write TOP, LEFT, RIGHT and BOTTOM as "
             "the small end view on the drawing shows. A mirrored part is the usual mistake, and it "
             "happens here."
         )
-    else:
-        words = "Write START on one end, and put a dot on the flat named in the drawing."
-    return Step("Mark the edges" if form == "sheet" else "Mark the ends and the faces", words)
+        return [Step(title, words)]
+    if isinstance(part, HexShaft):
+        words = f"{_shaft_ends(part)} {_round_the_part(rows, 'flat')}".strip()
+        if _on_lathe(part):
+            words += " Write on the flats, clear of the parts that the lathe cuts."
+        return [Step(title, words)]
+    if form == "round tube" and rows:
+        words = (
+            f"Write START on one end. {_round_the_part(rows, 'quarter turn')} Scribe each of these lines "
+            "along the tube, with a piece of angle laid on it as a ruler."
+        )
+        return [Step(title, words)]
+    return []
+
+
+def _shaft_ends(part: HexShaft) -> str:
+    """Which end is START, by what the lathe makes of it."""
+
+    def will_be(turn: TurnedEnd | None, tap: TappedEnd | None) -> str:
+        out = [f"turned to {inches(turn.diameter)} in for {inches(turn.length)} in"] if turn else []
+        out += [f"tapped {tap.thread}"] if tap else []
+        return " and ".join(out)
+
+    start, end = will_be(part.start_turn, part.start_tap), will_be(part.end_turn, part.end_tap)
+    if start == end:
+        return "Write START on one end and END on the other."
+    first = f"the end that will be {start}" if start else "the end that stays plain"
+    last = f"the end that will be {end}" if end else "the end that stays plain"
+    return f"Write START on {first}, and END on {last}."
+
+
+def _round_the_part(rows: Sequence[HoleRow], step: str) -> str:
+    """How to number the flats or the sides that have holes. They count clockwise, seen from START."""
+    faces = list(dict.fromkeys(r.face for r in rows))
+    if not faces:
+        return ""
+    first, *others = sorted(faces, key=lambda f: int(f[-1]))
+    words = f"Write {first.upper()} on any flat." if step == "flat" else f"Write {first.upper()} anywhere."
+    if others:
+        far = []
+        for f in others:
+            n = int(f[-1]) - int(first[-1])
+            far.append(f"{f.upper()} is {n} {step}{'s' if n > 1 else ''} further")
+        words += f" Then look at it from START and count clockwise: {', '.join(far)}."
+    return words
+
+
+def _speeds() -> Step:
+    """From docs/research/09 section 3.3, with the slower end of each range."""
+    return Step(
+        "Set the drill speed",
+        "Polycarbonate melts under a fast drill, and it cracks where oil or cutting fluid touches it. Use "
+        "1750 rpm up to 1/8 in, 1000 rpm up to 1/4 in, 350 rpm up to 1/2 in, and slower for larger holes. "
+        "Cool with water or air only, and lift the drill often to clear the chips.",
+    )
+
+
+Use = tuple[str, DrillGuide, Setup, int]
+
+
+def _in_order(guides: Sequence[tuple[str, DrillGuide]]) -> list[Use]:
+    """Every place of every guide, with the hole for a pin always drilled before the pin goes in."""
+    todo = [(name, g, s, i) for name, g in guides for i, s in enumerate(g.setups, 1)]
+    out: list[Use] = []
+    drilled: set[tuple[str, str]] = set()
+    while todo:
+        ready = (u for u in todo if (p := _pin(u[1], u[2])) is None or (u[2].face, p[1]) in drilled)
+        use = next(ready, todo[0])
+        todo.remove(use)
+        out.append(use)
+        _, g, s, _ = use
+        drilled |= {(s.face, t) for x, t in zip(g.stations, s.tags, strict=True) if x.use != "pin"}
+    return out
+
+
+def _pin(g: DrillGuide, s: Setup) -> tuple[Station, str] | None:
+    return next((p for p in zip(g.stations, s.tags, strict=True) if p[0].use == "pin"), None)
 
 
 def _guided(part: MadePart, rows: Sequence[HoleRow], name: str, g: DrillGuide, s: Setup, n: int) -> Step:
+    of = {r.tag: r for r in rows}
     drills: dict[str, list[str]] = {}
     for station, tag in zip(g.stations, s.tags, strict=True):
         if station.use != "pin":
             use = " as a pilot" if station.use == "pilot" else ""
-            drills.setdefault(f"{drill_for(station.part.bore).name}{use}", []).append(tag)
-    do = "; ".join(f"{', '.join(dict.fromkeys(tags))} with {d}" for d, tags in drills.items())
+            how = f"with {drill_for(station.part.bore).name}{use}, {_how_far(of[tag], station)}"
+            drills.setdefault(how, []).append(tag)
+    do = "; ".join(f"{', '.join(dict.fromkeys(tags))} {how}" for how, tags in drills.items())
     more = ""
-    if isinstance(g, TubeGuide):
-        more = " Drill through this wall only."
-        if g.style == "slip_on" and any(x.wall == "-Z" for x in g.stations):
-            more += " Then turn it all over and drill from the far side, without moving the guide."
+    if isinstance(g, TubeGuide) and g.style == "slip_on" and any(x.wall == "-Z" for x in g.stations):
+        more = " Then turn it all over and drill from the far side, without moving the guide."
     where = f", place {n}" if len(g.setups) > 1 else ""
     what = "the version and the face" if isinstance(g, PlateGuide) else "the version, the face and the end"
     return Step(
@@ -154,6 +264,14 @@ def _guided(part: MadePart, rows: Sequence[HoleRow], name: str, g: DrillGuide, s
     )
 
 
+def _how_far(row: HoleRow, station: Station) -> str:
+    if row.hole.hole.depth is not None:
+        return row.how_deep
+    if row.hollow:
+        return "right through BOTH walls" if station.both else "through this wall only"
+    return "right through"
+
+
 def _put(part: MadePart, g: DrillGuide, s: Setup) -> str:
     face = s.face.upper()
     if isinstance(g, TubeGuide):
@@ -162,19 +280,22 @@ def _put(part: MadePart, g: DrillGuide, s: Setup) -> str:
             return f"Put the guide on with one row of bushings over the {face} face and one over {wall}"
         return f"Put the guide on the {face} face, with its engraved side against the {wall} face"
     if isinstance(g, PlateGuide):
-        return f"Put the guide on the {face} face, with its two inside edges tight against the marked edges"
+        a, b = (e.upper() for e in g.edges)
+        return f"Put the guide on the {face} face, with its two inside edges tight against {a} and {b}"
     return f"Slide the guide on so that the bushing is over {face}"
 
 
 def _hold(g: DrillGuide) -> str:
+    vise = "hold the work and the guide together in a vise with soft jaws"
     if isinstance(g, TubeGuide):
         if g.style == "corner":
-            return "Clamp it with two clamps, one across the tube to keep the engraved side tight"
-        return "Tighten the clamp screws by hand, then put a shop clamp on the CLAMP mark"
+            clamp = "Clamp it with two clamps, one across the tube to keep the engraved side tight"
+            return clamp if g.pads else f"With the engraved side tight, {vise}"
+        clamp = "put a shop clamp on the CLAMP mark" if g.pads else vise
+        return f"Tighten the clamp screws by hand, then {clamp}"
     if isinstance(g, PlateGuide):
-        if g.pads:
-            return "Clamp it on the CLAMP marks, with scrap wood under the plate"
-        return "Hold the plate and the guide together in a vise with soft jaws"
+        clamp = "Clamp it on the CLAMP marks, with scrap wood under the plate"
+        return clamp if g.pads else vise.capitalize()
     return "Tighten the screw by hand, so that the shaft sits down in the V"
 
 
@@ -183,14 +304,17 @@ def _locate(part: MadePart, g: DrillGuide, s: Setup) -> str:
         return ""
     if s.locate == "stop":
         return f", and push it along until the end marked {s.end.upper()} touches the stop"
-    if s.locate == "pin":
-        d = next(x.part.bore for x in g.stations if x.use == "pin")
+    if pin := _pin(g, s):
+        station, tag = pin
+        d = station.part.bore
         text = (
-            f". Slide it along until the bushing marked PIN is over hole {s.tags[0]}, and put the shank of a "
+            f". Slide it along until the bushing marked PIN is over hole {tag}, and put the shank of a "
             f"{drill_for(d).name} drill through both"
         )
+        if station.finished > d + 0.01:
+            text += f". {tag} must still have its pilot size here"
         if s.chain > 1:  # small errors add up from place to place, so catch them on the way
-            at = next(r.from_end for r in hole_table(part) if r.tag == s.tags[0])
+            at = next(r.from_end for r in hole_table(part) if r.tag == tag)
             text += f". Measure from START to the pin: it must be {both(at)}"
         return text
     at = f"{both(s.shift)} from the end marked {s.end.upper()}"
@@ -203,7 +327,7 @@ def _wall_name(part: MadePart, g: TubeGuide, s: Setup) -> str:
     return max(faces, key=lambda f: sum(a * b for a, b in zip(faces[f].z_axis, way, strict=True)))
 
 
-def _finish(rows: Sequence[HoleRow], guides: Sequence[tuple[str, DrillGuide]]) -> list[Step]:
+def _finish(part: MadePart, rows: Sequence[HoleRow], guides: Sequence[tuple[str, DrillGuide]]) -> list[Step]:
     """Holes that only got a pilot from their guide."""
     pilots = {
         tag
@@ -216,7 +340,7 @@ def _finish(rows: Sequence[HoleRow], guides: Sequence[tuple[str, DrillGuide]]) -
     big = [r for r in rows if r.tag in pilots and r.hole.hole.diameter > LARGE_HOLE]
     out = []
     if small:
-        text = "; ".join(f"{r.tag} to {r.drill}" for r in small)
+        text = "; ".join(f"{r.tag} to {r.drill}, {r.how_deep}" for r in small)
         out.append(
             Step("Drill the pilots to size", f"Take the guide off. Drill {text}, following the pilots.")
         )
@@ -224,7 +348,7 @@ def _finish(rows: Sequence[HoleRow], guides: Sequence[tuple[str, DrillGuide]]) -
         sizes = "; ".join(f"{r.tag} to {r.drill.name}" for r in big)
         words = (
             f"Take the guide off. Open {sizes}, following the pilot, with a hole saw or step drill. Clamp "
-            "the work, run slowly, and use cutting fluid."
+            f"the work, run slowly, and use {_coolant(part)}."
         )
         if any(r.hollow and r.hole.through == "all" for r in big):
             words += " Do each wall from its own face."
@@ -234,25 +358,54 @@ def _finish(rows: Sequence[HoleRow], guides: Sequence[tuple[str, DrillGuide]]) -
     return out
 
 
-def _by_template(rows: Sequence[HoleRow]) -> Step:
-    tags = ", ".join(r.tag for r in rows)
-    return Step(
-        f"Mark and drill {tags}",
-        f"No guide covers {tags}. Print the paper template at 100 %, measure both 6 in bars, and tape it on. "
-        "Center punch, then drill a small pilot before the full size.",
-    )
+def _by_hand(part: MadePart, rows: Sequence[HoleRow], loose: Sequence[tuple[str, str]]) -> Step:
+    """Holes that no guide covers: marked from paper, or with a rule where paper does not lie flat."""
+    of = {r.tag: r for r in rows}
+    names = ", ".join(_place(t, f) for t, f in loose)
+    jobs: dict[str, list[str]] = {}
+    for tag, face in loose:
+        row = of[tag]
+        jobs.setdefault(f"{row.work}, through this wall only" if face else row.action, []).append(
+            _place(tag, face)
+        )
+    if has_template(part):
+        words = "Print the paper template at 100 %, measure both 6 in bars, and tape it on."
+    else:
+        words = "Measure every hole from START along its line, with the distances in the list of holes."
+        if _form(part) == "round tube":
+            words += " Hold the tube in a V-block."
+    words += " Center punch every hole. "
+    if any(is_drilled_with_guide(of[t].hole) for t, _ in loose):
+        words += "Drill a small pilot before the full size. "
+    words += ". ".join(f"{', '.join(tags)}: {job}" for job, tags in jobs.items()) + "."
+    return Step(f"Mark and drill {names}", f"No guide covers {names}. {words}")
 
 
-def _tap(rows: Sequence[HoleRow]) -> list[Step]:
+def _tap(part: MadePart, rows: Sequence[HoleRow]) -> list[Step]:
     tapped = [r for r in rows if r.hole.hole.thread]
     if not tapped:
         return []
     text = "; ".join(f"{r.tag} {r.hole.hole.thread}" for r in tapped)
     return [Step(
         "Tap the threads",
-        f"Tap {text}. Keep the tap square to the face, use cutting fluid, and turn back half a turn for "
+        f"Tap {text}. Keep the tap square to the face, use {_coolant(part)}, and turn back half a turn for "
         "every turn forward. Stop if it binds: a broken tap spoils the part.",
     )]  # fmt: skip
+
+
+def _outline(part: MadePart) -> list[Step]:
+    if not is_shaped(part):
+        return []
+    d = datum(part, "top")
+    words = (
+        f"Tape the paper template on, against {d.end.upper()} and {d.edge.upper()} and with its marks "
+        "over the holes. Saw just outside the line, then file down to it. The drawing lists every corner."
+    )
+    if isinstance(part, Plate) and part.cutouts:
+        words += " Drill a hole inside each window first, so that the jigsaw blade goes in."
+    if isinstance(part, Plate) and part.corner_radius:
+        words += f" Round the outside corners to a radius of {both(part.corner_radius)}."
+    return [Step("Cut the outline", words)]
 
 
 def _miters(part: MadePart, miters: Sequence[tuple[str, MiterGuide]]) -> list[Step]:
@@ -277,7 +430,20 @@ def _miters(part: MadePart, miters: Sequence[tuple[str, MiterGuide]]) -> list[St
     return out
 
 
-def _lathe(part: HexShaft) -> list[Step]:
+def _lathe(part: MadePart) -> list[Step]:
+    if isinstance(part, TurnedSpacer):
+        return [
+            Step(
+                "Lathe: outside and hole",
+                f"Face one end square. Turn the bar to {both(part.outside_diameter)} in diameter, if it is "
+                f"not that size already. Center drill, then drill {drill_for(part.bore)} right through.",
+            ),
+            Step(
+                "Lathe: length", f"Turn it round and face the other end, to a length of {both(part.length)}."
+            ),
+        ]
+    if not isinstance(part, HexShaft):
+        return []
     lines = [(h, w) for h, w in stock_lines(part) if h.split()[0] in {"Turn", "Tap", "Groove"}]
     out: list[Step] = []
     faced: set[str] = set()
@@ -297,6 +463,12 @@ def _lathe(part: HexShaft) -> list[Step]:
         else:
             text = f"{face}Center drill first. Then {words}. Turn the tap by hand."
         out.append(Step(f"Lathe: {head.lower()}", text))
+    if out:
+        out.append(Step(
+            "Look at the marks",
+            "The lathe may have rubbed off START, END or the names of the flats. Write them again where they "
+            "were. Every hole is measured from START.",
+        ))  # fmt: skip
     return out
 
 
@@ -304,33 +476,47 @@ def _lathe(part: HexShaft) -> list[Step]:
 
 
 def _tools(part: MadePart, rows: Sequence[HoleRow], guides: bool, loose: bool) -> list[str]:
-    form = part.stock().get("form")
+    form = _form(part)
     out = ["safety glasses", "calipers", "tape measure", "marker and scriber"]
-    out.append("bandsaw or jigsaw" if form == "sheet" else "chop saw with a stop block")
+    saws = {
+        "sheet": "bandsaw or jigsaw",
+        "silicone tube": "sharp knife and a board",
+        "round bar": "bandsaw or hacksaw",
+    }
+    out.append(saws.get(form, "chop saw with a stop block"))
     if rows:
-        out.append("drill press" if form != "rectangular tube" else "drill press or hand drill")
+        out.append("drill press or hand drill" if form == "rectangular tube" else "drill press")
         out.append("two clamps")
     if guides:
         out.append("the printed guides listed below")
     if loose:
         out.append("center punch and hammer")
+    if form == "round tube" and rows:
+        out.append("V-block")
     if any(r.hole.hole.diameter > LARGE_HOLE for r in rows):
-        out.append("hole saw or step drill, with cutting fluid")
-    if isinstance(part, HexShaft) and any(p.value.startswith("lathe") for p in part.processes()):
+        out.append(f"hole saw or step drill, with {_coolant(part)}")
+    if _on_lathe(part):
         out.append("lathe")
-    return [*out, "file and deburring tool"]
+    return out if form == "silicone tube" else [*out, "file and deburring tool"]
 
 
 def _drills(
-    rows: Sequence[HoleRow], guides: Sequence[tuple[str, DrillGuide]], end_taps: Sequence[TappedEnd]
-) -> list[str]:
+    part: MadePart, rows: Sequence[HoleRow], guides: Sequence[tuple[str, DrillGuide]],
+    end_taps: Sequence[TappedEnd],
+) -> list[str]:  # fmt: skip
     out = {f"{drill_for(t.diameter)}, tap drill for {t.thread}": t.diameter for t in end_taps}
-    if end_taps:
+    if isinstance(part, TurnedSpacer):
+        out[str(drill_for(part.bore))] = part.bore
+    if out:
         out["center drill"] = 0.0
     for r in rows:
-        kind = " hole saw or step drill" if r.hole.hole.diameter > LARGE_HOLE else ""
-        use = f", tap drill for {r.hole.hole.thread}" if r.hole.hole.thread else ""
-        out[f"{r.drill}{kind}{use}"] = r.hole.hole.diameter
+        size = r.hole.hole.diameter
+        if is_drilled_with_guide(r.hole):
+            kind = " hole saw or step drill" if size > LARGE_HOLE else ""
+            use = f", tap drill for {r.hole.hole.thread}" if r.hole.hole.thread else ""
+            out[f"{r.drill}{kind}{use}"] = size
+        else:
+            out[f"{r.tag}: tool to {r.work}"] = size
     for _, g in guides:
         for s in g.stations:
             if s.use == "pilot":
@@ -346,18 +532,33 @@ def _printed(guides: Sequence[tuple[str, DrillGuide | MiterGuide]]) -> list[str]
     return out
 
 
-def _checks(part: MadePart, rows: Sequence[HoleRow], team: TeamProfile) -> list[tuple[str, str]]:
-    saw = team.accuracy[Accuracy.SAW].value
+def _sizes(part: MadePart, team: TeamProfile) -> list[tuple[str, str]]:
+    saw, lathe = team.accuracy[Accuracy.SAW].value, team.accuracy[Accuracy.LATHE].value
     s = part.stock()
+    if isinstance(part, SiliconeSleeve):
+        return [("Length on the roller", both(part.length))]
+    if isinstance(part, TurnedSpacer):
+        return [
+            ("Overall length", f"{both(part.length)}, within {both(lathe)}"),
+            ("Outside diameter", both(part.outside_diameter)),
+            ("Hole", both(part.bore)),
+        ]
     out = [("Overall length", f"{both(float(s['length']))}, within {both(saw)}")]
     if s.get("form") == "sheet":
         out.append(("Width", f"{both(float(s['width']))}, within {both(saw)}"))
+    if is_shaped(part):
+        out.append(("Outline", "Matches the paper template all round"))
     if isinstance(part, HexShaft):
-        lathe = team.accuracy[Accuracy.LATHE].value
         for end, t in (("START", part.start_turn), ("END", part.end_turn)):
             if t:
                 out.append((f"Turned {end} diameter", f"{both(t.diameter)}, within {both(lathe)}"))
-    out.append(("Faces and ends", "The hole pattern matches the drawing and is not mirrored"))
+    return out
+
+
+def _checks(part: MadePart, rows: Sequence[HoleRow], team: TeamProfile) -> list[tuple[str, str]]:
+    out = _sizes(part, team)
+    if rows:
+        out.append(("Faces and ends", "The hole pattern matches the drawing and is not mirrored"))
     # One hole per face and size, at the far end, shows every kind of mistake without measuring them all.
     shown: dict[tuple[str, float], HoleRow] = {}
     for r in rows:
@@ -380,8 +581,11 @@ def _checks(part: MadePart, rows: Sequence[HoleRow], team: TeamProfile) -> list[
 
 
 def _safety(part: MadePart, rows: Sequence[HoleRow]) -> list[str]:
+    form = _form(part)
     out = ["Wear safety glasses. Tie back long hair and loose sleeves."]
-    if rows:
+    if form == "silicone tube":
+        return [*out, "Cut away from your hands and your body."]
+    if rows or _on_lathe(part):
         out += [
             "No gloves at the drill press or the lathe: a spinning drill catches them.",
             "Clamp the work. A drill guide does not replace a clamp.",
@@ -389,16 +593,17 @@ def _safety(part: MadePart, rows: Sequence[HoleRow]) -> list[str]:
             "Ease off just before the drill breaks through. That is when it grabs.",
             "Clear chips with a brush, never with your hand.",
         ]
-    if part.stock().get("form") != "sheet":
+    if form not in {"sheet", "round bar"}:
         out.append("Wear hearing protection at the chop saw. Let the blade stop before you lift it.")
-    if isinstance(part, HexShaft) and any(p.value.startswith("lathe") for p in part.processes()):
+    if _on_lathe(part):
         out.append("Lathe: someone trained must be there. Never file or measure while it turns.")
     return out
 
 
 def _minutes(part: MadePart, rows: Sequence[HoleRow], guides: Sequence[tuple[str, DrillGuide]]) -> int:
     """A rough planning number, rounded up to five minutes. Printing time is not in it."""
-    cuts = 1 + (2 if _angled(part) else 0) + (1 if part.stock().get("form") == "sheet" else 0)
+    cuts = 1 + (2 if _angled(part) else 0) + (1 if _form(part) == "sheet" else 0)
+    cuts += 2 if is_shaped(part) else 0
     big = sum(r.hole.hole.diameter > LARGE_HOLE for r in rows)
     total = FETCH + PER_CUT * cuts + PER_GUIDE_SETUP * sum(len(g.setups) for _, g in guides)
     total += PER_HOLE * (len(rows) - big) + PER_LARGE_HOLE * big
@@ -406,6 +611,8 @@ def _minutes(part: MadePart, rows: Sequence[HoleRow], guides: Sequence[tuple[str
     if isinstance(part, HexShaft):
         features = (part.start_turn, part.end_turn, part.start_tap, part.end_tap, *part.grooves)
         total += PER_LATHE_FEATURE * sum(f is not None for f in features)
+    if isinstance(part, TurnedSpacer):
+        total += PER_LATHE_FEATURE * 2
     return int(-(-total // 5) * 5)
 
 
