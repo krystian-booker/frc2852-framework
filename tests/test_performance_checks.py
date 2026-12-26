@@ -16,7 +16,7 @@ from frccad.core.frames import Frame
 from frccad.core.part import Mirrored
 from frccad.parts.bearings import Bearing
 from frccad.parts.planetary import MaxPlanetary
-from frccad.parts.rollers import RollerTube
+from frccad.parts.rollers import RollerTube, TubeSpacer
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.parts.wheels import Wheel, WheelHub
 from frccad.units import inch
@@ -180,6 +180,14 @@ def test_a_part_beside_the_shaft_cannot_load_it():
     a.add(wheel, "elsewhere", at=Frame.at(x=100))
     declare(a, duty(loads=(PartLoad("elsewhere", force=(10, 0, 0)),)))
     assert "100 mm to the side" in said(run(a, "shaft-strength"), Severity.ERROR)
+
+
+def test_a_tube_spacer_is_not_called_a_shaft_without_loads():
+    a = roller()
+    a.on_shaft(a.add(TubeSpacer(length=20), "spacer")["bore"], a.nodes["shaft"]["axis"], at=120)
+    a.add(RollerTube(stock_id="rev.dead-axle-tube", length=100), "tube", at=Frame.at(x=300))
+    (found,) = run(a, "shaft-strength").findings
+    assert found.parts == ("shaft", "tube")
 
 
 def test_shafts_without_declared_loads_are_named():
@@ -364,6 +372,32 @@ def test_tipping_depends_on_the_pose():
     assert warned[0].measured == pytest.approx(0.4, abs=0.001)
     assert run(tower(poses=("low",)), "tipping").outcome == "pass"
     assert run(tower(grip=0.3), "tipping").outcome == "pass"
+
+
+def test_all_poses_that_tip_are_in_one_finding_with_the_worst_first():
+    a = tower()
+    for name, up in (("middle", 600), ("higher", 800)):
+        a.configure(name, lift=up)
+    findings = run(a, "tipping").findings
+    (warned,) = [f for f in findings if f.severity is Severity.WARNING]
+    assert "at high the robot tips at 0.40 g" in warned.message
+    assert warned.data["tips_at_g"] == pytest.approx(
+        {"high": 0.4, "higher": 0.444, "middle": 0.571}, abs=0.001
+    )
+    assert "higher (0.44 g), middle (0.57 g)" in warned.message
+    assert "at home" in said(run(a, "tipping"), Severity.INFO)  # the poses that are fine are in the note
+
+
+def test_a_pose_that_falls_over_is_not_put_with_those_that_only_tip():
+    """Three equal plates. One slides 900 mm out, which takes the balance 300 mm out, past the wheels."""
+    a = tower()
+    rail = a.add(RectTube(length=20), "rail", at=Frame.at(z=60))
+    out = a.add(Plate(size=(100, 100), thickness=40, material=ALLOY), "arm")
+    a.mount(out["bottom"], rail["end"], joint=Joint("out", "prismatic", 0, 900))
+    a.configure("reaching", out=900)
+    r = run(a, "tipping")
+    assert "falls over at reaching" in said(r, Severity.ERROR)
+    assert "at high the robot tips" in said(r, Severity.WARNING)
 
 
 def test_joints_are_moved_when_no_pose_is_named():

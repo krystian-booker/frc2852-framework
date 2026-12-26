@@ -10,6 +10,9 @@ from typing import Any
 import pytest
 from test_planted_faults import CLEAR, Bearing, Block, Rod, bolted_plate, check, robot
 
+from frccad.calc.shafts import declare
+from frccad.calc.stability import Stance
+from frccad.checks import fastening, performance  # noqa: F401 - registers the checks
 from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Severity
 from frccad.checks.geometry import model_of
@@ -456,6 +459,105 @@ def test_a_bearing_that_runs_free_on_a_shaft_is_named() -> None:
     [found] = check(a, "structure.bearing-holes").findings()
     assert found.severity is INFO
     assert "idler" in found.message
+
+
+# The floor --------------------------------------------------------------------------------------------------
+
+
+def low_robot(**heights: float) -> Assembly:
+    """The robot with one small block at each of these heights."""
+    a = robot()
+    for n, (name, z) in enumerate(heights.items()):
+        a.add(Block(size=(10, 10, 20), kg=0), name, at=Frame.at(30 * n, 0, z))
+    return a
+
+
+def test_parts_through_the_floor_are_one_finding_that_gives_every_depth() -> None:
+    """A plate and its screws are one fault: raising the plate puts them all right."""
+    [found] = check(low_robot(plate=-2, screw1=-6, screw2=-7), "robot.ground-clearance").findings(ERROR)
+    assert found.parts == ("screw2", "screw1", "plate")  # the lowest first
+    assert found.measured == pytest.approx(-7)
+    assert found.data["lowest_mm"] == {"screw2": -7, "screw1": -6, "plate": -2}
+    assert "screw1 (6.0 mm deep), plate (2.0 mm deep)" in found.message
+
+
+def test_what_moves_apart_is_reported_apart() -> None:
+    a = low_robot(plate=-2)
+    down = Joint("down", "prismatic", 0, 60)
+    a.mount(a.add(Block(kg=0), "foot")["top"], a.nodes["frame"]["bottom"], joint=down)
+    a.configure("lowered", down=60)
+    found = check(a, "robot.ground-clearance").findings(ERROR)
+    assert [f.parts for f in found] == [("foot",), ("plate",)]
+    assert found[0].measured == pytest.approx(40 - 20 - 60)
+    assert "pose lowered" in found[0].message
+
+
+def test_every_part_that_is_too_low_is_named() -> None:
+    [found] = check(low_robot(plate=9, screw=5, bracket=39), "robot.ground-clearance").findings(WARNING)
+    assert found.parts == ("screw", "plate")
+    assert found.measured == pytest.approx(5)
+
+
+# Tipping, which two checks can judge ------------------------------------------------------------------------
+
+
+def tipping(a: Assembly) -> tuple[list[Finding], list[Finding]]:
+    report = check(a, "robot.tipping", "performance.tipping")
+    return report.findings(ERROR, WARNING), report.repeats()
+
+
+def stance(grip: float = 1.3, **more: Any) -> Stance:
+    return Stance.rectangle(length=600, width=830, grip=grip, **more)
+
+
+def test_a_robot_that_tips_is_reported_once() -> None:
+    """300 mm from its middle to its wheels and 350 mm high: 0.86 g."""
+    a = robot(height=350)
+    [alone], again = tipping(a)
+    assert (alone.check, again) == ("robot.tipping", [])  # nobody declared a Stance
+    declare(a, stance())
+    [found], again = tipping(a)
+    assert found.check == "performance.tipping"
+    assert [f.check for f in again] == ["robot.tipping"]
+    assert found.measured == again[0].measured == pytest.approx(300 / 350, abs=0.001)
+
+
+def test_a_robot_that_falls_over_is_reported_once() -> None:
+    a = robot(ballast_x=320)
+    declare(a, stance())
+    [found], again = tipping(a)
+    assert (found.check, found.severity) == ("performance.tipping", ERROR)
+    assert [f.severity for f in again] == [ERROR]
+
+
+def test_tipping_is_still_reported_when_the_other_check_cannot_judge_it() -> None:
+    """With a mass missing, performance.tipping stops. What is known already tips."""
+    a = robot(height=350)
+    a.add(Block(kg=None), "box", at=Frame.at(100, 0, 60))
+    declare(a, stance())
+    [found], again = tipping(a)
+    assert found.check == "robot.tipping"
+    assert not again
+
+
+@pytest.mark.parametrize(("grip", "warns"), [(1.3, True), (0.8, False)])
+def test_the_grip_that_a_stance_declares_is_used(grip: float, warns: bool) -> None:
+    a = robot(height=350)
+    a.add(Block(kg=None), "box", at=Frame.at(100, 0, 60))  # so that robot.tipping speaks for itself
+    declare(a, stance(grip=grip))
+    assert bool(tipping(a)[0]) is warns
+
+
+@pytest.mark.parametrize("reach", [500.0, 4000.0])
+def test_a_pose_the_robot_never_drives_in_is_judged_standing_still(reach: float) -> None:
+    """10 of 60 kg slides forward. At 4 m the balance is 667 mm forward, 367 past the wheels."""
+    a = robot()
+    hub = a.add(Block(kg=0), "hub", at=Frame.looking((0, 0, 80), "+X", "+Z"))
+    a.mount(a.add(Block(kg=10), "arm")["bottom"], hub["top"], joint=Joint("out", "prismatic", 0, reach))
+    a.configure("driving", out=0)
+    declare(a, stance(poses=("driving",)))
+    found, _ = tipping(a)
+    assert [f.severity for f in found] == ([] if reach == 500 else [ERROR])
 
 
 # Balance between the ends of travel -------------------------------------------------------------------------

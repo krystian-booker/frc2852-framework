@@ -454,7 +454,7 @@ def shaft_support(ctx: Context) -> Iterator[Finding]:
                 fix="keep the two bearings nearest the loads, or split the shaft with a coupling",
                 measured=float(len(seats)),
                 limit=2.0,
-                repeats=("power.shaft-support", shaft.path),
+                repeats=("power.shaft-support", shaft.path, *paths),
             )
         first, last = seats[0].at, seats[-1].at
         sideways = [p.at for p in loads if math.hypot(p.fx, p.fy) > 0]
