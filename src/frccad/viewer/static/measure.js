@@ -29,12 +29,15 @@ export function snap(stage, x, y) {
   const inside = hole && face?.normal && isInside(hit.part, face, hole);
   if (hole && !inside) return pickOf(view, hole);
 
+  // In a hole counts what lies within its wall, but no corner of a screw's socket or of a shaft.
   const filled = inside && isFilling(hit.part, hole);
+  const counts = (c) => !inside || ((c.diameter || !filled) && (c.onCut || fromAxis(c.point, hole) < hole.radius - LOOSE));
+  // The floor was clicked, so it is in sight, although its edge can lie exactly behind the edge of the hole.
+  const isFloor = (c) => inside && c.diameter && isInLine(c.point, hole);
+  const isSeen = (c) => c.seen.some((p) => isDrawn(stage, p));
   const parts = hit ? [hit.part] : stage.visibleParts().filter((p) => isNear(view, p));
-  const found = parts.flatMap((p) => [...(filled ? [] : edgePoints(view, p)), ...roundEdges(view, p)]);
-  // The floor was clicked, so it is in sight. Its edge can lie exactly behind the edge of the hole.
-  const isFloor = (c) => inside && c.diameter && isInLine(c.point, hole) && isInPicture(view, c);
-  const near = found.filter((c) => isFloor(c) || (c.away <= REACH && c.seen.some((p) => isDrawn(stage, p)))).sort((a, b) => a.away - b.away);
+  const found = parts.flatMap((p) => [...edgePoints(view, p), ...roundEdges(view, p)]).filter(counts);
+  const near = found.filter((c) => isFloor(c) || (c.away <= REACH && isSeen(c))).sort((a, b) => a.away - b.away);
   if (near.length) {
     if (face?.normal) return pickOf(view, near[0]); // all of them lie in one plane
     const far = (c) => c.point.distanceTo(view.ray.origin);
@@ -42,6 +45,7 @@ export function snap(stage, x, y) {
   }
   if (filled) return pickOf(view, hole);
   if (!hit) return null;
+  if (inside && hit.part === hole.part && isSquare(face, hole)) return pickOf(view, { ...hole, point: atDepth(hole, hit.point), face: face.normal });
   return pickOf(view, { ...hit, kind: face ? `point${face.normal ? "" : " on a curved face"}` : "point on the cut face", onCut: !face, rough: face && !face.normal });
 }
 
@@ -135,7 +139,10 @@ function isInside(part, { corners }, hole) {
 }
 
 const isBehindOpening = (hole, front) => hole.radius * WIDE < front.radius;
-const isInLine = (point, hole) => point.clone().sub(hole.point).projectOnPlane(hole.inward).length() < LOOSE;
+const fromAxis = (point, hole) => point.clone().sub(hole.point).projectOnPlane(hole.inward).length();
+const isInLine = (point, hole) => fromAxis(point, hole) < LOOSE;
+const isSquare = ({ normal }, hole) => Math.abs(normal.clone().transformDirection(hole.part.drawn()).dot(hole.inward)) > PARALLEL;
+const atDepth = (hole, point) => hole.point.clone().addScaledVector(hole.inward, point.clone().sub(hole.point).dot(hole.inward));
 
 /** Whether another part sits in a hole in line with it, as a screw, a bearing or a shaft does. */
 function isFilling(part, hole) {
