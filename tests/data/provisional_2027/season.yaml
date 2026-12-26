@@ -1,0 +1,18 @@
+# A small season before its manual exists, for the tests. It stays provisional when seasons/2027 no longer is.
+season: 2027
+game: BIOCORE
+provisional: true
+warning: The 2027 manual is not published. Planning estimates are ours.
+manual_revision: not published
+sources:
+  preview:
+    title: 2027 Event & Robot Rule Preview, Part 1 (2026-08-31)
+    url: https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-1
+    retrieved: 2026-12-25
+perimeter:
+  zone_bottom: EST-R405.zone_bottom
+  zone_top: EST-R405.zone_top
+  minor_protrusion: EST-R101.minor_protrusion_max
+not_covered:
+  2026 R501: the list of allowed motors
+  2026 R609: main breaker, power distribution device and main wires

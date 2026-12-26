@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from test_rules_robots import Block, Pin, StandIn, build, circuits, put
+from test_rules_robots import Block, Pin, StandIn, build, circuits, provisional, put
 
 from frccad.checks.findings import Severity
 from frccad.core.assembly import Joint
@@ -87,14 +87,19 @@ def test_an_intake_gap_is_legal_in_2026_and_not_in_2025():
     assert one(robot, 2026, "R401").outcome is PASS
 
 
-def test_2027_is_never_reported_as_legal():
+def test_a_season_without_a_manual_is_never_reported_as_legal():
+    season = provisional()
     report = judge(
-        build(), 2027, circuits=circuits(build()), confirmed=dict.fromkeys(load_season(2027).rules, "Ana")
+        build(), season, circuits=circuits(build()), confirmed=dict.fromkeys(season.rules, "Ana, 2027-01-02")
     )
     text = report.text()
     assert not report.ok
     assert "PROVISIONAL" in text.splitlines()[0]
-    assert "cannot show that a robot is legal in 2027" in " ".join(text.split())
+    words = " ".join(text.split())
+    assert "cannot show that a robot is legal in 2027" in words
+    # A subject with no announcement and no estimate must not look as if it had been judged.
+    assert "nothing here judges these 2 subjects" in words
+    assert "main breaker, power distribution device and main wires (2026 R609)" in words
     for line in text.splitlines():
         if line.startswith("  EST-"):
             assert "PLANNING ESTIMATE, NOT A RULE" in line
@@ -105,10 +110,10 @@ def test_2027_is_never_reported_as_legal():
 
 def test_breaking_an_estimate_is_a_warning_and_breaking_an_announcement_is_not():
     robot = build(length=32, width=28, drive_motors=19)  # perimeter 120 in
-    size = one(robot, 2027, "EST-R104")
+    size = one(robot, provisional(), "EST-R104")
     assert size.outcome is WARN
     assert "PLANNING ESTIMATE, NOT A RULE" in size.first(Severity.WARNING).message
-    motors = one(robot, 2027, "2027-P01")
+    motors = one(robot, provisional(), "2027-P01")
     assert motors.outcome is FAIL
     assert "announced, not final" in motors.first(Severity.ERROR).message
     assert one(robot, 2026, "R501").outcome is PARTLY  # 2026 set no limit on the number
@@ -116,7 +121,7 @@ def test_breaking_an_estimate_is_a_warning_and_breaking_an_announcement_is_not()
 
 def test_an_unknown_limit_is_unresolved_and_a_missing_limit_is_not():
     robot = build()
-    unknown = one(robot, 2027, "EST-R107")
+    unknown = one(robot, provisional(), "EST-R107")
     assert unknown.outcome is UNRESOLVED
     assert "28.00 in, and the limit is not known" in unknown.findings[0].message
     free = one(robot, 2025, "R105")
@@ -149,6 +154,26 @@ def test_a_person_settles_what_the_program_cannot_but_never_a_failure():
     assert report.outcome("R104") is FAIL
     with pytest.raises(KeyError, match="no rule R999"):
         judge(robot, 2026, confirmed={"R999": "Ana"})
+
+
+def test_a_note_does_not_outlive_a_team_update_that_changed_the_rule():
+    """In 2026, Team Update 11 of 2026-02-17 changed R402."""
+    robot = build()
+    for note, settled in (
+        ("Ana, 2026-02-14: foam and cloth checked", False),
+        ("Ana, 2026-02-18: foam and cloth checked", True),
+        ("Ana: foam and cloth checked", False),
+        ("Ana, 14 Feb: foam and cloth checked", False),
+        ("Ana, 2026-02-31: foam and cloth checked", False),
+    ):
+        result = judge(robot, 2026, confirmed={"R402": note}).rule("R402")
+        assert (result.outcome is Outcome.CONFIRMED) is settled, note
+        if not settled:
+            assert result.outcome is UNRESOLVED
+            assert "TU11" in result.first(Severity.UNRESOLVED).message
+            assert result.person  # the check is still to be done
+    # No update touched R202, so its note needs no date.
+    assert judge(robot, 2026, confirmed={"R202": "Ana"}).outcome("R202") is Outcome.CONFIRMED
 
 
 # Size and reach ---------------------------------------------------------------------------------------
@@ -274,6 +299,67 @@ def test_wiring_faults(rule, circuit, says):
     assert not errors(one(robot, 2026, rule, circuits=circuits(robot)))
 
 
+@pytest.mark.parametrize("season", [2025, 2026])
+@pytest.mark.parametrize(
+    ("amps", "awg", "breaker_ok", "fuse_ok"),
+    [
+        # Table 8-4: a breaker of up to 5 A needs 22 AWG, 6 to 20 A needs 18.
+        # A fuse of up to 1 A needs 26 AWG, 2 A needs 24, 10 A needs 22, 11 to 20 A needs 18.
+        (1, 26, False, True),
+        (2, 26, False, False),
+        (2, 24, False, True),
+        (5, 22, True, True),
+        (10, 22, False, True),
+        (10, 24, False, False),
+        (10, 18, True, True),
+        (15, 22, False, False),
+        (20, 18, True, True),
+    ],
+)
+def test_a_fuse_allows_thinner_wire_than_a_breaker(season, amps, awg, breaker_ok, fuse_ok):
+    robot = build(drive_motors=0)
+    for fuse, legal in ((False, breaker_ok), (True, fuse_ok)):
+        wiring = [Circuit(breaker_a=amps, fuse=fuse, wire_awg=awg, feeds={"mast": []})]
+        result = one(robot, season, "R622", circuits=wiring)
+        assert result.outcome is (PASS if legal else FAIL)
+        if not fuse and fuse_ok and not legal:
+            assert "fuse=True" in errors(result)[0].fix
+
+
+def test_a_fuse_too_large_for_the_table_is_unresolved():
+    wiring = [Circuit(breaker_a=30, fuse=True, wire_awg=12, feeds={"mast": []})]
+    assert one(build(drive_motors=0), 2026, "R622", circuits=wiring).outcome is UNRESOLVED
+
+
+@pytest.mark.parametrize(
+    ("season", "board", "outcome"),
+    [
+        # Page 101 of the 2026 manual names six boards, page 100 of 2025 two.
+        (2026, "WCP-1903", PARTLY),
+        (2026, "RF-4005", PARTLY),
+        (2026, "wcp-1380", PARTLY),
+        (2026, "XYZ-1", FAIL),
+        (2026, None, FAIL),
+        (2025, "WCP-1380", PARTLY),
+        (2025, "WCP-1903", FAIL),
+    ],
+)
+def test_a_sensor_may_share_a_breaker_only_behind_a_listed_adapter_board(season, board, outcome):
+    robot = build(drive_motors=1)
+    robot.add(StandIn(component_id="ctre.cancoder"), "encoder", at=Frame.at(0, 0, inch(6)))
+    feeds = {"spark_1": ["drive_motor_1"], "encoder": []}
+    wiring = [Circuit(breaker_a=40, wire_awg=12, adapter_board=board, feeds=feeds)]
+    assert one(robot, season, "R621", circuits=wiring).outcome is outcome
+
+
+def test_two_motor_controllers_behind_one_adapter_board_are_a_question_for_first():
+    """R621 excepts "devices downstream" of a board, and Table 8-3 still allows one controller per breaker."""
+    robot = build(drive_motors=2)
+    feeds = {"spark_1": ["drive_motor_1"], "spark_2": ["drive_motor_2"]}
+    wiring = [Circuit(breaker_a=40, wire_awg=12, adapter_board="WCP-1903", feeds=feeds)]
+    assert one(robot, 2026, "R621", circuits=wiring).outcome is UNRESOLVED
+
+
 def test_a_circuit_must_name_real_parts():
     with pytest.raises(KeyError, match="spark_9"):
         view_of(build(), 2026, circuits=[Circuit(feeds={"spark_9": []})])
@@ -283,7 +369,7 @@ def test_the_wrong_main_controller():
     robot = build()
     robot.add(StandIn(component_id="limelight.systemcore"), "systemcore", at=Frame.at(0, 0, inch(6)))
     assert one(robot, 2026, "R701").outcome is FAIL
-    assert one(robot, 2027, "2027-P02").outcome is PASS
+    assert one(robot, provisional(), "2027-P02").outcome is PASS
 
 
 def test_two_batteries():

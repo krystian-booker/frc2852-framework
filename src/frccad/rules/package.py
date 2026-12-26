@@ -162,9 +162,19 @@ def parse_season(files: dict[str, str], origin: str) -> Season:
     return Season(info, rules, field, amendments, origin)
 
 
+class _Loader(yaml.SafeLoader):
+    """Reads only true and false as booleans. YAML 1.1 also takes yes, no and the ``on:`` of a review."""
+
+
+_Loader.yaml_implicit_resolvers = {
+    first: [(tag, pattern) for tag, pattern in found if first in "tTfF" or not tag.endswith(":bool")]
+    for first, found in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+
+
 def _yaml(files: dict[str, str], name: str, origin: str) -> Any:
     try:
-        return yaml.safe_load(files[name])
+        return yaml.load(files[name], _Loader)
     except KeyError:
         raise SeasonDataError(f"{origin} has no {name}") from None
     except yaml.YAMLError as problem:

@@ -7,7 +7,7 @@ import math
 
 import numpy as np
 import pytest
-from test_rules_robots import Block, Pin, build, circuits
+from test_rules_robots import Block, Pin, build, circuits, provisional
 
 from frccad.checks import load_all
 from frccad.checks.context import Context
@@ -16,7 +16,7 @@ from frccad.checks.interference import find_overlaps
 from frccad.core.assembly import Assembly, Joint
 from frccad.core.frames import Frame
 from frccad.core.part import Origin
-from frccad.rules import Outcome, judge, judge_rule, load_season, view_of
+from frccad.rules import Outcome, available_seasons, judge, judge_rule, load_season, view_of
 from frccad.rules import field as fields
 from frccad.rules.field import (
     FieldFileError,
@@ -48,16 +48,17 @@ def test_fuel_is_a_ball_of_the_size_and_weight_in_the_manual():
     assert "216" in str(fuel.value("mass_average").value * 1000)  # grams, from FIRST's whitepaper
 
 
-def test_coral_is_a_pipe_and_the_weight_of_algae_is_not_known():
+def test_coral_is_a_pipe_and_the_weight_of_algae_is_not_known(monkeypatch):
     coral = game_piece(2025, "CORAL")
     assert size(coral) == pytest.approx([4.5, 4.5, 11.875], abs=0.02)
     # A pipe 4.5 in outside and 4.0 in inside: pi/4 x (4.5^2 - 4^2) x 11.875 = 39.64 in3.
     assert coral.shape().volume / 25.4**3 == pytest.approx(39.64, abs=0.02)
     assert not game_piece(2025, "ALGAE").mass_properties().mass.known
-    with pytest.raises(MissingDataError, match="shape"):
-        game_piece(2027, "UNNAMED").bounds()
     with pytest.raises(KeyError, match="there are: FUEL"):
         game_piece(2026, "CORAL")
+    monkeypatch.setattr(fields, "load_season", lambda year: provisional())
+    with pytest.raises(MissingDataError, match="shape"):
+        game_piece(2027, "UNNAMED").bounds()
 
 
 def test_a_ball_on_the_robot_is_not_part_of_the_robot():
@@ -140,12 +141,13 @@ def test_field_cad_is_turned_into_the_field_frame(small_field):
         field_cad(2025, "reef", folder=small_field).bounds()
 
 
-def test_missing_or_changed_field_cad_says_what_to_do(tmp_path):
+def test_missing_or_changed_field_cad_says_what_to_do(tmp_path, monkeypatch):
     with pytest.raises(FieldFileError, match=r"Download https://firstfrc\S+STEP\.zip and save it there"):
         field_cad(2025, folder=tmp_path)
     (tmp_path / "FE-2025.STEP").write_text("another file")
     with pytest.raises(FieldFileError, match="is not the file that"):
         field_cad(2025, folder=tmp_path)
+    monkeypatch.setattr(fields, "load_season", lambda year: provisional())
     with pytest.raises(FieldFileError, match="none may be published yet"):
         field_cad(2027, folder=tmp_path)
 
@@ -204,6 +206,7 @@ def test_a_missing_layout_names_the_official_file(monkeypatch, tmp_path):
     monkeypatch.setattr(fields, "field_folder", lambda: tmp_path)
     with pytest.raises(FieldFileError, match=r"Download https://\S+2026-rebuilt-welded\.json"):
         apriltag_frames(2026)
+    monkeypatch.setattr(fields, "load_season", lambda year: provisional())
     with pytest.raises(FieldFileError, match="None is published yet"):
         apriltag_frames(2027)
 
@@ -244,8 +247,8 @@ def test_overlays_sit_where_the_limits_are():
 def test_a_season_without_a_limit_gets_no_box_and_an_estimate_is_labelled():
     robot = build()
     assert season_overlays(robot, 2025, only="height") == []
-    assert season_overlays(robot, 2027, only="height") == []  # nobody knows yet
-    names = [o.name for o in season_overlays(robot, 2027)]
+    assert season_overlays(robot, provisional(), only="height") == []  # nobody knows yet
+    names = [o.name for o in season_overlays(robot, provisional())]
     assert all("PLANNING ESTIMATE, NOT A RULE" in n for n in names if n.startswith("EST-"))
     assert sum(n.startswith("EST-") for n in names) == 6
     with pytest.raises(ValueError, match="there are: perimeter, start"):
@@ -279,7 +282,7 @@ def test_the_suite_reports_rules_by_topic_and_never_passes_a_manual_rule():
     listed = {id for f in people.findings for id in f.data}
     assert listed == {r.id for r in season.rules.values() if r.how != "automatic"}
     assert all(f.message.startswith("a person must check this") for f in people.findings)
-    assert found["rules.package"].outcome == "warn"
+    assert found["rules.package"].outcome == "unresolved"  # nobody has compared it with the manual
     # Topics with only manual rules are not looked at, so they are not a pass either.
     assert found["rules.pneumatics"].outcome == "not_applicable"
     assert found["rules.safety"].outcome == "not_applicable"
@@ -291,7 +294,7 @@ def test_a_person_can_settle_a_manual_rule_in_the_suite():
     after = results(build(), season=2026, options={"confirmed": note})["rules.person"].findings
     left = [{id for f in found for id in f.data} for found in (before, after)]
     assert left[0] - left[1] == {"R202"}
-    everything = dict.fromkeys(left[0], "Ana, 2026-02-14: checked")
+    everything = dict.fromkeys(left[0], "Ana, 2026-05-20: checked")
     assert results(build(), season=2026, options={"confirmed": everything})["rules.person"].outcome == "pass"
 
 
@@ -300,7 +303,7 @@ def test_without_a_season_no_rule_check_claims_anything():
 
 
 def test_a_provisional_season_leaves_the_suite_unresolved():
-    package = results(build(), season=2027)["rules.package"]
+    package = results(build(), season=provisional())["rules.package"]
     assert package.outcome == "unresolved"
     assert any("cannot show that a robot is legal in 2027" in f.message for f in package.findings)
 
@@ -308,7 +311,7 @@ def test_a_provisional_season_leaves_the_suite_unresolved():
 def test_every_topic_in_the_data_has_a_check():
     from frccad.checks.season import TOPICS
 
-    for year in (2025, 2026, 2027):
+    for year in available_seasons():
         assert {r.topic for r in load_season(year).rules.values()} <= set(TOPICS)
 
 

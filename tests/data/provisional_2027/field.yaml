@@ -1,0 +1,5 @@
+game_pieces:
+- id: UNNAMED
+  values:
+    size: {unit: in, status: unknown, note: not published before Kickoff}
+    mass: {unit: lb, status: unknown, note: not published before Kickoff}

@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,10 +18,15 @@ from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Interface, Profile, Shaft
 from frccad.core.part import LOD, MassProperties, Origin, Part
 from frccad.parts.bought import BoughtPart
-from frccad.rules import CannotJudgeError, Circuit, view_of
+from frccad.rules import CannotJudgeError, Circuit, Season, load_season, view_of
 from frccad.rules.perimeter import Perimeter, convex_outline
 from frccad.units import inch, lb
 from frccad.values import Sourced, Status
+
+
+def provisional() -> Season:
+    """A season before its manual exists. seasons/2027 is one only until Kickoff."""
+    return load_season(Path(__file__).parent / "data" / "provisional_2027")
 
 
 @dataclass(eq=False, kw_only=True)

@@ -1,0 +1,34 @@
+rules:
+- id: 2027-P01
+  title: At most 18 motors
+  topic: motors
+  standing: announced
+  source: preview
+  quote: Teams will be limited to a maximum of 18 motors
+  interpretation: It is not known whether servos count.
+  parameters:
+    motor_count_max: {value: 18, unit: count}
+  how: automatic
+  checks: [{evaluator: motor_count, limit: motor_count_max}]
+- id: 2027-P02
+  title: Systemcore is the only main controller
+  topic: control
+  standing: announced
+  source: preview
+  quote: Systemcore is the only legal main robot controller
+  interpretation: A roboRIO may not control a 2027 robot.
+  parameters:
+    controllers: {items: [limelight.systemcore]}
+    controllers_not_allowed: {items: [am3000, am3000a]}
+    one: {value: 1, unit: count}
+  how: automatic
+  checks: [{evaluator: required_part, what: Systemcore, allowed: controllers, count: one, instead: controllers_not_allowed}]
+- id: 2027-P10
+  title: No heating or cooling for an advantage
+  topic: safety
+  standing: announced
+  source: preview
+  quote: Don’t heat or cool ROBOT components to gain an advantage
+  interpretation: New.
+  how: manual
+  person: check that nothing is cooled below room temperature or heated on purpose
