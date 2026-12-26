@@ -798,8 +798,8 @@ def _leaf_path(ref: Ref) -> str:
     return path
 
 
-def _gather(assembly: Assembly, pattern: Ref, through: Sequence[Node]) -> list[Placed]:
-    """The pattern's own part first, then every part of the other nodes."""
+def _gather(assembly: Assembly, pattern: Ref, through: Sequence[Node | Ref]) -> list[Placed]:
+    """The pattern's own part first, then every part of the other nodes, or the one part that a ref is on."""
     if pattern.node.parent is not assembly:
         raise FastenError(
             f"{pattern} is inside {pattern.node.parent.name}, not {assembly.name}. Expose it there and use "
@@ -808,13 +808,20 @@ def _gather(assembly: Assembly, pattern: Ref, through: Sequence[Node]) -> list[P
     own_path = _leaf_path(pattern)
     own = next(p for p in _leaves(assembly, pattern.node) if p.path == own_path)
     out = [own]
-    for node in through:
+    for item in through:
+        node = item.node if isinstance(item, Ref) else item
         if node.parent is not assembly:
             raise FastenError(
                 f"{node.name} is inside {node.parent.name}, not {assembly.name}. Pass the node that holds "
                 f"it, or fasten inside {node.parent.name}"
             )
-        out += [p for p in _leaves(assembly, node) if p.path != own_path and not isinstance(p.part, HARDWARE)]
+        out += [
+            p
+            for p in _leaves(assembly, node)
+            if p.path != own_path
+            and not isinstance(p.part, HARDWARE)
+            and not (isinstance(item, Ref) and p.path != _leaf_path(item))
+        ]
     return out
 
 
@@ -1014,7 +1021,7 @@ def _material(part: Part) -> str:
 def fasten(
     assembly: Assembly,
     pattern: Ref,
-    through: Sequence[Node],
+    through: Sequence[Node | Ref],
     *,
     points: Sequence[tuple[float, float]] | HolePattern | None = None,
     only: Iterable[int] | None = None,
@@ -1037,6 +1044,7 @@ def fasten(
 
     ``pattern`` is a hole pattern (``gearbox["mount"]``) or a face with ``points`` in the face's own x and y.
     A face without ``points`` gives one hole at the ref. ``through`` names every **other** part in the stack.
+    An exposed face, such as ``stage["left"]``, names one part of an assembly, and not what lies behind it.
     With ``head="shaft_end"`` the pattern is a tapped shaft end, and ``through`` names the hubs and spacers
     that the wide head holds on, if any.
 
@@ -1072,8 +1080,9 @@ def fasten(
 
 
 @contextmanager
-def _all_or_nothing(assembly: Assembly, nodes: Sequence[Node]) -> Iterator[None]:
+def _all_or_nothing(assembly: Assembly, used: Sequence[Node | Ref]) -> Iterator[None]:
     """Put the assembly, the parts and their holes back as they were when anything inside fails."""
+    nodes = [item.node if isinstance(item, Ref) else item for item in used]
     kept, joins = dict(assembly.nodes), list(assembly.joins)
     placed = [(node, node.placed_by) for node in nodes]
     leaves = [leaf for node in nodes for leaf in _part_nodes(node)]
@@ -1101,8 +1110,8 @@ def _part_nodes(node: Node) -> Iterator[Node]:
 
 
 def _survey(
-    assembly: Assembly, pattern: Ref, through: list[Node], holes: HolePattern, only: Iterable[int] | None,
-    clearance: float, notes: list[str], rim: float | None = None,
+    assembly: Assembly, pattern: Ref, through: list[Node | Ref], holes: HolePattern,
+    only: Iterable[int] | None, clearance: float, notes: list[str], rim: float | None = None,
 ) -> list[tuple[int, Frame, list[_Crossing]]]:  # fmt: skip
     """What lies on the axis of each hole. Only a gusset may have holes that nothing uses.
 
@@ -1148,10 +1157,11 @@ def _survey(
                     f"{f.name} moves relative to {own.name} (joint {moving}), so a screw cannot join them"
                 )
         out.append((i, axis, found))
-    for node in through:
-        if not any(h == node.name or h.startswith(node.name + "/") for h in hit):
+    for item in through:
+        path = _leaf_path(item) if isinstance(item, Ref) else item.name
+        if not any(h == path or h.startswith(path + "/") for h in hit):
             raise FastenError(
-                f"no hole of {pattern} passes through {node.name}. Check where it is mounted, or drop it "
+                f"no hole of {pattern} passes through {path}. Check where it is mounted, or drop it "
                 f"from through"
             )
     if empty and not spare_allowed:
@@ -1166,9 +1176,9 @@ def _survey(
 
 
 def _fasten(
-    assembly: Assembly, pattern: Ref, through: list[Node], holes: HolePattern, only: Iterable[int] | None,
-    asked_thread: str | None, head: Head, into: Into, head_on: Node | None, near_wall: bool, fit: str,
-    washers: Washers, nut_style: NutStyle, crush: str | None, length: float | None,
+    assembly: Assembly, pattern: Ref, through: list[Node | Ref], holes: HolePattern,
+    only: Iterable[int] | None, asked_thread: str | None, head: Head, into: Into, head_on: Node | None,
+    near_wall: bool, fit: str, washers: Washers, nut_style: NutStyle, crush: str | None, length: float | None,
     threadlocker: bool | None, only_here: bool, reason: str, name: str | None,
 ) -> Fastening:  # fmt: skip
     result = Fastening()
@@ -1327,6 +1337,14 @@ def _choose_threaded(
                 gain = longer.length - extra.thickness
                 if isinstance(found, NoFastenerError) or gain > found.length + 0.1:
                     found, top, grip = longer, extra, grip + extra.thickness
+        if isinstance(found, NoFastenerError) and top is not None and washers == "auto":
+            # A wide washer is thinner than a standard one, and that may be all that is missing.
+            hole = plan.clamped[0][0].hole
+            other = Washer(thread=screw_thread)
+            longer = pick(plan.grip + other.thickness)
+            covers = (hole.diameter if hole else 0.0) + OVERLAP <= other.outer_diameter <= room
+            if covers and isinstance(longer, Screw):
+                found, top, grip = longer, other, plan.grip + other.thickness
         if isinstance(found, NoFastenerError):
             raise found
         screw = found
@@ -1752,7 +1770,7 @@ def _clusters(places: list[float], gap: float) -> list[list[float]]:
 def rivet(
     assembly: Assembly,
     pattern: Ref,
-    through: Sequence[Node],
+    through: Sequence[Node | Ref],
     *,
     points: Sequence[tuple[float, float]] | HolePattern | None = None,
     only: Iterable[int] | None = None,
@@ -1833,7 +1851,7 @@ def mount_and_fasten(
     moving: Ref,
     onto: Ref,
     *,
-    also_through: Sequence[Node] = (),
+    also_through: Sequence[Node | Ref] = (),
     gap: float = 0.0,
     turn: float = 0.0,
     **options: Any,
