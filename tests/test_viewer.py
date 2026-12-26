@@ -1264,12 +1264,15 @@ def test_measure_gives_the_middle_and_the_depth_of_a_floor_that_is_not_round(ben
         for (const pixels of [8, 30, 120]) for (const from of [[0, 0, 1], [0.05, 0.02, 1]]) {
           probe.aim([x, y, z], from, 5, pixels, false);
           const place = probe.beside([[x, y, z], [0, 0, 1]], 0, 0);
-          out.push([[Math.round(x / 30) * 30, 0, z], pixels, probe.click(place).at]);
+          const { at, wide } = probe.click(place);
+          out.push([[Math.round(x / 30) * 30, 0, z], pixels, at, wide]);
         }
       }
       return out;
     })()"""
-    assert not [c for c in bench.run(look) if c[2] != pytest.approx(c[0], abs=0.02)]
+    clicks = bench.run(look)
+    assert not [c for c in clicks if c[2] != pytest.approx(c[0], abs=0.02)]
+    assert {c[3] for c in clicks} == {None}  # the page does not know how wide the hole is there
 
 
 @pytest.mark.browser

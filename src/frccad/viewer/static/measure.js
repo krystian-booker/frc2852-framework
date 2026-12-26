@@ -35,10 +35,11 @@ export function snap(stage, x, y) {
   const isSeen = (c) => c.seen.some((p) => isDrawn(stage, p));
   const parts = hit ? [hit.part] : stage.visibleParts().filter((p) => isNear(view, p));
   const found = parts.flatMap((p) => [...edgePoints(view, p), ...roundEdges(view, p)]).filter(counts);
-  if (inside && hit.part === hole.part && isSquare(face, hole)) found.push(middleOf(view, hole)); // a floor may have no round edge
+  const middle = inside && hit.part === hole.part && isSquare(face, hole) ? middleOf(view, hole) : null;
+  if (middle) found.push(middle); // for a floor that has no round edge
   found.sort((a, b) => a.away - b.away);
   // The floor was clicked, so it is in sight, although its edge can lie exactly behind the edge of the hole.
-  const floors = found.filter((c) => inside && c.diameter && isInLine(c.point, hole));
+  const floors = found.filter((c) => inside && (c.diameter || c === middle) && isInLine(c.point, hole));
   const floor = floors.find(isSeen) ?? floors[0];
   const near = found.filter((c) => c === floor || (c.away <= REACH && isSeen(c)));
   if (near.length) {
@@ -143,7 +144,7 @@ function isInside(part, { corners }, hole) {
   });
 }
 
-const isBehindOpening = (hole, front) => hole.radius * WIDE < front.radius;
+const isBehindOpening = (hole, front) => hole.radius * WIDE < front.radius - TOUCH;
 /** Whether what was clicked is a flat face within a hole. */
 const isClicked = ({ hit, face }, hole) => Boolean(face?.normal) && isInside(hit.part, face, hole);
 const fromAxis = (point, hole) => point.clone().sub(hole.point).projectOnPlane(hole.inward).length();
@@ -151,10 +152,10 @@ const isInLine = (point, hole) => fromAxis(point, hole) < LOOSE;
 const isSquare = ({ normal }, hole) => Math.abs(normal.clone().transformDirection(hole.part.drawn()).dot(hole.inward)) > PARALLEL;
 const atDepth = (hole, point) => hole.point.clone().addScaledVector(hole.inward, point.clone().sub(hole.point).dot(hole.inward));
 
-/** The middle of a hole in the flat face that was clicked in it. */
+/** The middle of a hole in the flat face that was clicked in it. How wide the hole is there is not known. */
 function middleOf(view, hole) {
   const point = atDepth(hole, view.hit.point);
-  return { ...hole, point, face: view.face.normal, away: awayFrom(view, point), seen: [] };
+  return { ...hole, point, face: view.face.normal, diameter: null, away: awayFrom(view, point), seen: [] };
 }
 
 /** Whether another part sits in a hole in line with it, as a screw, a bearing or a shaft does. */
