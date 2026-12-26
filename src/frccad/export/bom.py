@@ -1039,9 +1039,6 @@ def _nest(
     if tight:
         words = ", ".join(dict.fromkeys(b.pieces[0][0] for b in tight))
         notes = [*notes, f"measure the bar first, because hardly anything is left over: {words}"]
-    if any(p.estimate for p in pieces):
-        n = sum(p.quantity for p in pieces if p.estimate)
-        notes = [*notes, f"{n} more of these are only an estimate, so they are not counted"]
     if too_long:
         notes = [*notes, f"longer than the bar: {', '.join(too_long)}"]
     return StockCuts(

@@ -31,6 +31,7 @@ from frccad.export.bom import (
     stock_id,
     supply_warning,
 )
+from frccad.export.reports import procurement_report
 from frccad.fab.steps import plan_work
 from frccad.generators.winch import DrumHub
 from frccad.parts.bought import BoughtPart
@@ -495,6 +496,9 @@ def test_what_is_only_an_estimate_is_on_no_bar_and_has_no_size(team, tmp_path):
     assert row["bar"] == "do not cut yet"
     assert row["length_in"] == row["length_mm"] == row["finished_in"] == ""
     assert "settle it first" in row["notes"]
+    [stock] = procurement_report(assembly("robot", a=board), team=team).lines
+    assert stock.missing is None
+    assert "for 0 pieces, and 1 more whose size is only an estimate, so do not order" in stock.why
 
 
 def test_the_lists_say_which_settings_were_changed(team, tmp_path):

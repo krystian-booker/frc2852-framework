@@ -505,8 +505,11 @@ def _raw_stock(
     assumptions += cuts.assumptions
     for s in cuts.stock:
         places = Counter(subsystem(path) for p in s.pieces for path in p.used_in)
-        count = sum(p.quantity for p in s.pieces)
+        count = sum(p.quantity for p in s.pieces if not p.estimate)
+        guesses = sum(p.quantity for p in s.pieces if p.estimate)
         pieces = f"{count} piece{'s' if count != 1 else ''}"
+        if guesses:
+            pieces += f", and {guesses} more whose size is only an estimate, so do not order for those yet"
         if s.bars and s.bar_length and not s.too_long:
             needed = len(s.bars)
             notes = [f"bars of {s.bar_length / 25.4:g} in, for {pieces}"]
