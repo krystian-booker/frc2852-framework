@@ -11,6 +11,7 @@ import typer.main
 from frccad.checks import suite
 from frccad.core.assembly import Assembly
 from frccad.reference import documents
+from frccad.viewer import BrowserNotFoundError
 
 ROOT = Path(__file__).parents[1]
 PAGES = sorted([*ROOT.glob("*.md"), *(ROOT / "docs/guides").glob("*.md")])
@@ -44,7 +45,10 @@ def test_python_examples_run(where, code, monkeypatch):
         code = "\n".join(
             ast.unparse(n) for n in ast.parse(code).body if isinstance(n, ast.Import | ast.ImportFrom)
         )
-    exec(compile(code, where, "exec"), names)
+    try:
+        exec(compile(code, where, "exec"), names)
+    except BrowserNotFoundError as missing:
+        pytest.skip(str(missing))
     built = names["design"]() if callable(names.get("design")) else None
     if isinstance(built, Assembly):
         assert suite.validate(built).counts()["error"] == 0
