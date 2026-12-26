@@ -1,6 +1,7 @@
 """The electrical checks, each on a good design and on the same design with one fault planted in it."""
 
 from collections.abc import Sequence
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -172,6 +173,26 @@ def test_a_limit_nobody_knows_yet_stays_unknown(monkeypatch):
     nobody = SimpleNamespace(none=False, unknown=True)
     monkeypatch.setattr(electrical, "_season_motor_limit", lambda season: ("X1", nobody))
     assert outcome(run(bench([NEO]), "motor-count", season=2030)) == "unresolved"
+
+
+def test_circuits_without_a_season_say_that_the_wires_were_not_checked():
+    asm = bench([], controllers=2)
+    wires = [Circuit(breaker_a=40, wire_awg=14, feeds={f"spark_{n}": []}) for n in range(2)]
+    result = run(asm, "wire-sizes", circuits=wires)
+    [found] = result.findings
+    assert (outcome(result), result.examined, found.parts) == ("unresolved", 2, ("spark_0", "spark_1"))
+    assert "not checked for 2 circuits, because no season is named" in found.message
+    assert "season=2026" in found.fix
+
+
+def test_a_season_with_a_table_of_wire_sizes_judges_the_wires_itself():
+    asm, wires = bench([], controllers=1), [Circuit(breaker_a=40, wire_awg=14, feeds={"spark_0": []})]
+    assert run(asm, "wire-sizes", circuits=wires, season=2026).findings == ()
+    assert run(asm, "wire-sizes").findings == ()  # no circuits, so there is nothing to judge
+    bare = copy(load_season(2026))
+    bare.rules = {id: rule for id, rule in bare.rules.items() if id != "R622"}
+    told = texts(run(asm, "wire-sizes", circuits=wires, season=bare), Severity.UNRESOLVED)
+    assert "no table of wire sizes" in told
 
 
 def test_a_21st_controller_does_not_fit_a_hub_with_20_channels():

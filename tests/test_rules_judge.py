@@ -6,6 +6,7 @@ import pytest
 from test_rules_robots import Block, Pin, StandIn, build, circuits, provisional, put
 
 from frccad.checks.findings import Severity
+from frccad.checks.suite import validate
 from frccad.core.assembly import Joint
 from frccad.core.frames import Frame
 from frccad.rules import Circuit, Outcome, judge, judge_rule, load_season, view_of
@@ -211,6 +212,62 @@ def test_joint_limits_that_go_too_far_are_a_warning_when_poses_are_named():
     assert one(robot, 2026, "R105").outcome is FAIL  # nothing says that the robot would stop earlier
 
 
+def swinging(*named: float, limits: tuple[float, float] = (0, 130), sliding: bool = False):
+    """An arm on a pin 20 in up and 5 in behind the front. Level (90) it is 13 in out, at 45 it is 7.7."""
+    robot = build(arm=0)
+    base = robot.add(Pin(), "pin", at=Frame.at(inch(9), 0, inch(20)))
+    if sliding:  # the arm hangs on a second pin, which slides along the first
+        tube = robot.add(Block(size=(1, 1, 1)), "slide")
+        robot.on_shaft(tube["pivot"], base["axis"], joint=Joint("slide", "prismatic", 0, 200))
+        base = tube
+    arm = robot.add(Block(size=(1, 1, 18)), "arm")
+    way = "pivot" if sliding else "axis"
+    robot.on_shaft(arm["pivot"], base[way], joint=Joint("arm", "revolute", *limits))
+    for name, angle in zip(("starting", "low", "high"), named, strict=False):
+        robot.configure(name, arm=angle)
+    return robot
+
+
+def test_a_place_that_the_arm_must_pass_between_two_named_poses_is_an_error():
+    """Both poses are inside the limit of 12 in. Level, between them, the arm is 13 in out."""
+    result = one(swinging(45, 120), 2026, "R105")
+    [found] = errors(result)
+    assert result.outcome is FAIL
+    assert found.measured == pytest.approx(inch(13), abs=1)
+    assert found.pose["arm"] == pytest.approx(90, abs=3)
+    assert "It has to pass here between 'starting' and 'low'" in found.message
+    assert "Software cannot" in found.fix
+
+
+@pytest.mark.parametrize(
+    "robot",
+    [
+        lambda: swinging(45, 60),  # no named pose is beyond the bad place
+        lambda: swinging(45, 45),  # it never moves
+        lambda: swinging(45, 120, limits=(-180, 180)),  # it can turn the other way round
+        lambda: swinging(45, 120, sliding=True),  # a second joint moves it as well
+    ],
+    ids=["short of it", "one pose", "full circle", "two joints"],
+)
+def test_a_place_that_the_arm_need_not_pass_stays_a_warning(robot):
+    result = one(robot(), 2026, "R105")
+    assert result.outcome is WARN
+    assert "only software prevents it" in result.first(Severity.WARNING).message
+
+
+def test_an_arm_that_dips_into_the_floor_between_two_named_poses_is_an_error():
+    robot = build(arm=0)
+    pin = robot.add(Pin(), "pin", at=Frame.at(inch(12), 0, inch(8)))
+    arm = robot.add(Block(size=(1, 1, 11)), "arm")
+    robot.on_shaft(arm["pivot"], pin["axis"], joint=Joint("arm", "revolute", 0, 300))
+    robot.configure("starting", arm=0)
+    robot.configure("out", arm=110)
+    assert one(robot, 2026, "R108").outcome is WARN
+    robot.configure("back", arm=250)
+    [found] = errors(one(robot, 2026, "R108"))
+    assert "between 'out' and 'back'" in found.message
+
+
 def test_an_arm_that_can_dig_into_the_floor():
     robot = build(arm=0)
     pin = robot.add(Pin(), "pin", at=Frame.at(inch(12), 0, inch(8)))
@@ -260,6 +317,21 @@ def test_an_unknown_mass_is_unresolved_unless_the_rest_is_already_too_heavy():
     assert result.first(Severity.UNRESOLVED).parts == ("mystery",)
     put(robot, "anvil", (1, 1, 1), (0, 2, 5), pounds=100)
     assert one(robot, 2026, "R103").outcome is FAIL
+
+
+def test_a_missing_mass_is_reported_once_and_still_leaves_every_weight_rule_open():
+    robot = build()
+    put(robot, "mystery", (1, 1, 1), (0, 0, 5), pounds=None)
+    season = load_season(2026)
+    whole = validate(robot, season=season, only=["robot.mass", "rules.weight"])
+    [told] = [f for f in whole.findings(Severity.UNRESOLVED) if "mystery" in f.parts]
+    assert told.check == "robot.mass"
+    alone = validate(robot, season=season, only=["rules.weight"]).findings(Severity.UNRESOLVED)
+    named = [f.data["rule"] for f in alone if f.parts == ("mystery",)]
+    assert sorted(named) == ["I103", "R103", "R408"]
+    for rule in named:
+        assert one(robot, season, rule).outcome in (UNRESOLVED, PARTLY)
+    assert all("only the" in f.message for f in whole.findings(Severity.INFO) if f.check == "rules.weight")
 
 
 # Motors and wiring ------------------------------------------------------------------------------------

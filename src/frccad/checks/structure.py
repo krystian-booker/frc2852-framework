@@ -39,7 +39,7 @@ from frccad.checks.interference import near_pairs
 from frccad.core.assembly import Assembly, Join, Placed
 from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame, Vec3
-from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Profile, Shaft
+from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Profile, Shaft, Zone
 from frccad.core.part import LOD, Mirrored, Origin, Part, Representation
 from frccad.parts.fasteners import Screw, ShoulderScrew, Thread, Washer, thread
 from frccad.parts.rollers import TubeSpacer
@@ -172,7 +172,7 @@ FLAT = 0.02  # mm: flat faces are exact in a mesh, so this only absorbs rounding
 
 def _lines_up(end: End) -> bool:
     """Whether an interface only puts two faces in one plane, such as the end of a plug and of its tube."""
-    return end.interface.name in getattr(_plain(end.part), "lines_up", ())
+    return end.interface.name in getattr(plain(end.part), "lines_up", ())
 
 
 def _off_surface(model: Model, end: End) -> float | None:
@@ -346,7 +346,7 @@ def _rim(part: Part, shaft: Part) -> float | None:
     A washer is pressed only as far out as the head of its screw. What is beside a spacer is taken to be as
     wide as the spacer.
     """
-    part = _plain(part)
+    part = plain(part)
     if isinstance(part, Washer):
         outside, inside = part.outer_diameter, part.inner_diameter
         if isinstance(shaft, (Screw, ShoulderScrew)):
@@ -401,7 +401,7 @@ class WorldHole:
         return x, y, z
 
 
-def _plain(part: Part) -> Part:
+def plain(part: Part) -> Part:
     """The part itself, or what a mirrored part is the mirror image of."""
     while isinstance(part, Mirrored):
         part = part.base
@@ -414,7 +414,7 @@ def _drilled(part: Part) -> MadePart | None:
     Raises ``MissingDataError`` when the holes of a mirrored part cannot be told.
     """
     found = made(part)
-    if found is None and isinstance(_plain(part), MadePart):
+    if found is None and isinstance(plain(part), MadePart):
         raise MissingDataError("the holes (it is mirrored twice; use the part itself)", part.description)
     return found
 
@@ -924,6 +924,7 @@ def _filled(model: Model, holes: list[WorldHole], other: Placed) -> NDArray[np.b
     assumes=[
         f"a hole whose reason starts with {OPEN!r} is meant to stay empty",
         "a bought part's holes matter only when a join uses that hole pattern",
+        "a part with one mounting hole and room kept behind the panel, such as a light, fills that hole",
     ],
     limits=[
         "any material in the hole counts, so a screw that is too short or the wrong size is not noticed",
@@ -938,9 +939,10 @@ def empty_holes(ctx: Context) -> Iterator[Finding]:
     unmeasured: list[str] = []
     empty: list[WorldHole] = []
     in_use: set[tuple[str, str]] = set()  # patterns of bought parts that hold at least one screw
+    necks = _necks(ctx)
     for placed, found in _all_holes(ctx):
         holes = []
-        if getattr(_plain(placed.part), "included_in", ""):
+        if getattr(plain(placed.part), "included_in", ""):
             continue  # it comes ready fitted to a bought assembly, screws and all
         for h in ctx.examine(found):
             if h.reason.lower().startswith(OPEN):
@@ -953,6 +955,7 @@ def empty_holes(ctx: Context) -> Iterator[Finding]:
         for other in near[placed.path]:
             if not full.all() and other.part.origin is not Origin.REFERENCE:
                 full |= _filled(model, holes, other)
+        full |= np.array([(h.owner, h.label) in necks for h in holes], dtype=bool)
         empty += [h for h, is_full in zip(holes, full, strict=True) if not is_full]
         in_use |= {(h.owner, h.pattern) for h, is_full in zip(holes, full, strict=True) if is_full}
     yield from _hidden_holes(ctx)
@@ -966,6 +969,36 @@ def empty_holes(ctx: Context) -> Iterator[Finding]:
     if left_open:
         total = sum(left_open.values())
         yield info(f"{total} holes are declared open: {listed([f'{k} ({n})' for k, n in left_open.items()])}")
+
+
+def _necks(ctx: Context) -> set[tuple[str, str]]:
+    """Holes that a panel-mounted part fills with its own neck, which is not in its model: owner and label.
+
+    Such a part has one mounting hole, and claims room behind the panel at the same place. A hole of another
+    size does not count, because the part would fall through it or not go in.
+    """
+    holes, out = [h for _, found in _all_holes(ctx) for h in found], set()
+    for placed, own in _all_holes(ctx):
+        ends = placed.part.interfaces()
+        for name, interface in ends.items():
+            one_hole = isinstance(interface.spec, HolePattern) and len(interface.spec.points) == 1
+            mine = [h for h in own if not h.drilled and h.pattern == name]
+            behind = [
+                i.spec.size[2]
+                for i in ends.values()
+                if isinstance(i.spec, Zone) and i.frame.is_close(interface.frame)
+            ]
+            if not (one_hole and mine and behind):
+                continue
+            back = (placed.frame @ interface.frame).inverse()
+            for h in holes:
+                near, far = back.point(h.mouth), back.point(h.exit)
+                on_line = all(math.hypot(x, y) <= SAME_PLACE for x, y, _ in (near, far))
+                in_reach = -SAME_PLACE <= min(near[2], far[2]) and max(near[2], far[2]) <= behind[0]
+                fits = abs(h.hole.diameter - mine[0].hole.diameter) <= LOOSE
+                if h.owner != placed.path and on_line and in_reach and fits:
+                    out |= {(h.owner, h.label), (placed.path, mine[0].label)}
+    return out
 
 
 def _empty_findings(empty: list[WorldHole], in_use: set[tuple[str, str]]) -> Iterator[Finding]:

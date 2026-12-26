@@ -23,6 +23,7 @@ from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Face, Hole, Interface, Profile
 from frccad.core.part import LOD, Part
 from frccad.parts.bearings import half_hex_bearing
+from frccad.parts.elevator import BLOCK
 from frccad.parts.planetary import MaxPlanetary
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.team.profile import load_profile
@@ -434,3 +435,136 @@ def test_nearest_approach_in_the_middle_of_travel_is_reported() -> None:
     number = re.search(r"closest approach is ([\d.]+) mm", said)
     assert number is not None
     assert float(number[1]) == pytest.approx(340 - 20 - 290, abs=0.2)  # the middle of the tip faces the post
+
+
+# Parts that run side by side ------------------------------------------------------------------------------
+
+
+def beside(gap: float, wall: Part | None = None) -> Assembly:
+    """The cube of ``slider`` rises 300 mm along a wall 400 mm high that is ``gap`` mm from it."""
+    a = slider(Block(size=(5, 5, 5)), Frame.at(z=320), upper=300)
+    a.add(wall or Block(size=(20, 20, 400)), "rail", at=Frame.at(20 + gap, 0, 0))
+    return a
+
+
+@pytest.mark.parametrize(("gap", "says"), [(0.0, "touching it"), (0.8, "only 0.8 mm from it")])
+def test_a_part_that_rubs_along_another_all_the_way_is_reported(gap: float, says: str) -> None:
+    design = beside(gap)
+    [found] = tight(design)
+    assert {*found.parts} == {"cube", "rail"}
+    assert "through the whole travel of up" in found.message
+    assert says in found.message
+    assert found.measured == pytest.approx(gap, abs=0.02)
+
+
+def test_a_part_that_keeps_its_distance_all_the_way_is_quiet() -> None:
+    assert tight(beside(3.0)) == []
+
+
+def test_two_parts_that_a_join_puts_together_are_meant_to_run_along_each_other() -> None:
+    design = beside(0.8)
+    design.mount(design.nodes["rail"]["bottom"], design.nodes["cube"]["bottom"], contact="clear")
+    assert tight(design) == []
+
+
+@dataclass(eq=False, kw_only=True)
+class Slide(Block):
+    """A block that the catalog knows as something that runs along a tube."""
+
+    @property
+    def catalog_id(self) -> str:
+        return BLOCK
+
+
+def test_a_bearing_block_is_made_to_run_along_another_part() -> None:
+    assert tight(beside(0.4, Slide(size=(20, 20, 400)))) == []
+
+
+def test_every_part_that_rubs_is_in_one_finding() -> None:
+    design = beside(0.5)
+    design.add(Block(size=(20, 20, 400)), "guard", at=Frame.at(-20.2, 0, 0))
+    [found] = tight(design)
+    assert {*found.parts} == {"cube", "rail", "guard"}
+    assert found.measured == pytest.approx(0.2, abs=0.02)  # the nearest comes first
+    assert "So does cube along rail (0.5 mm)" in found.message
+
+
+@pytest.mark.parametrize("on_axis", [True, False])
+def test_neighbours_on_one_pivot_may_be_close_but_a_plate_under_the_arm_may_not(on_axis: bool) -> None:
+    """The arm turns on a post, 0.6 mm over a second arm on the same post, or over a wide plate."""
+    a = Assembly("pivot")
+    post = a.add(Rod(length=60), "post", at=Frame.identity())
+    arm = a.add(Arm(length=300), "arm")
+    a.on_shaft(arm["bore"], post["axis"], at=30, joint=Joint("turn", "revolute", 0, 90))
+    low = float(Model(Context(a)).boxes([p for p in a.parts() if p.path == "arm"])[0, 2])
+    if on_axis:
+        under = a.add(Arm(length=300), "under", at=Frame.at(z=30))
+        high = float(Model(Context(a)).boxes([p for p in a.parts() if p.path == "under"])[0, 5])
+        under.fixed_at = Frame.at(z=30 + low - 0.6 - high)
+    else:
+        a.add(Block(size=(900, 900, 5)), "under", at=Frame.at(400, 0, low - 5.6))
+    assert [{*f.parts} for f in tight(a)] == ([] if on_axis else [{"arm", "under"}])
+
+
+# Two joints that must not meet ----------------------------------------------------------------------------
+
+
+def keep_out(design: Assembly) -> list[Finding]:
+    return [f for f in run(design, "motion.two-joints").findings if f.severity is WARNING]
+
+
+def test_the_warning_for_two_joints_is_a_rule_that_a_programmer_can_write() -> None:
+    """The wrist hangs 140 mm below its pivot when it points straight down, and the base is 110 mm lower."""
+    [found] = keep_out(lift(wrist=True))
+    (low, high), (down, up) = found.data["keep_out"]
+    assert found.data["joints"] == ["height", "wrist"]
+    assert (low, down) == (0, -90)
+    assert high == pytest.approx(110, abs=2)
+    assert (
+        f"height is from 0 to {np.ceil(high):g} mm and wrist is from -90 to {np.ceil(up):g} deg"
+        in found.message
+    )
+    assert f"while height is from 0 to {np.ceil(high):g} mm, keep wrist above {np.ceil(up):g}" in found.fix
+
+
+@pytest.mark.parametrize("design", [lambda: lift(wrist=True), lambda: turret(-170, 170)])
+def test_nothing_collides_outside_the_ranges_that_are_given(design: Any) -> None:
+    """Every pose of a fine grid, compared with the boxes."""
+    a = design()
+    model = Model(Context(a, team=load_profile()))
+    searcher = Searcher(model, 2.5)
+    found = keep_out(a)
+    names, parts = found[0].data["joints"], {p.path: p for p in searcher.parts}
+    values = [np.linspace(searcher.moves.joints[n].lower, searcher.moves.joints[n].upper, 46) for n in names]
+    inside, hits = 0, 0
+    for x in values[0]:
+        for y in values[1]:
+            pose = searcher.moves.values({names[0]: float(x), names[1]: float(y)})
+            one, two = (searcher.moves.place(parts[p], pose) for p in found[0].parts[:2])
+            boxes = [f.data["keep_out"] for f in found]
+            safe = not any(lo[0] <= x <= lo[1] and hi[0] <= y <= hi[1] for lo, hi in boxes)
+            if model.overlap(one, two, exact=False) is not None:
+                hits += 1
+                inside += not safe
+    assert hits > 10
+    assert inside == hits
+
+
+def test_two_separate_places_are_two_warnings() -> None:
+    """A second mast on the other side is met at the other end of the turret's travel."""
+    a = turret(-120, 120)
+    a.nodes["mast"].fixed_at = Frame.looking((-100, 173, 112.7), "+X", "+Z")
+    other = RectTube(length=120)
+    a.add(other, "other_mast", at=Frame.looking((-100, -173, 112.7), "+X", "+Z"))
+    found = keep_out(a)
+    assert sorted(({*f.parts} - {"launcher"}).pop() for f in found) == ["mast", "other_mast"]
+    spans = sorted(f.data["keep_out"][0] for f in found)
+    assert spans[0][1] < 0 < spans[1][0]
+
+
+def test_a_missing_hard_stop_names_the_parts_that_the_joint_moves() -> None:
+    """So the viewer has something to show."""
+    [found] = [
+        f for f in run(slider(Block(), Frame.at(300)), "motion.hard-stops").findings if f.severity is ERROR
+    ]
+    assert found.parts == ("cube",)

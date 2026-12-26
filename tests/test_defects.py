@@ -13,8 +13,8 @@ from frccad.design import Design, available, load_design, project_root
 from frccad.export.reports import procurement_report
 from frccad.units import inch
 
-# frc-cad validate does not report these. Each has its own test below that says so.
-MISSED = {"discontinued_part", "not_fastened"}
+# These give no error, so they are not in the table. Each has its own test below that says what is reported.
+NO_ERROR = {"discontinued_part", "not_fastened"}
 
 
 @dataclass(frozen=True)
@@ -59,7 +59,7 @@ FAULTS = [
     Fault("hole_near_edge", "manufacturing.hole-edge", "0.150 in (3.81 mm) from its centre to the edge",
           "move it to at least 0.492 in", "plate"),
     Fault("missing_hard_stop", "motion.hard-stops", "nothing stops deploy at its upper limit",
-          "add a hard stop on the frame", ""),
+          "add a hard stop on the frame", "arm/"),
     Fault("thin_wire", "rules.power", "uses 14 AWG wire on a 40 A breaker, which needs 12 AWG",
           "use 12 AWG wire", "drive_gearbox/motor/controller"),
     Fault("too_many_motors", "rules.motors", "the number of motors is 19; the maximum is 18",
@@ -103,7 +103,7 @@ def places(design: Design) -> list[tuple]:
 
 def test_every_fault_is_in_the_table_and_in_the_guide() -> None:
     files = {name.removeprefix("defects/") for name in available() if name.startswith("defects/")}
-    assert files == {f.name for f in FAULTS} | MISSED
+    assert files == {f.name for f in FAULTS} | NO_ERROR
     assert sorted(n for names in SAME for n in names) == sorted(f.name for f in FAULTS)
     guide = (project_root() / "docs/guides/defective-designs.md").read_text()
     assert [name for name in sorted(files) if f"`{name}`" not in guide] == []
@@ -174,22 +174,17 @@ def test_the_good_arm_does_its_job() -> None:
     assert z > bumper_top + inch(1)
 
 
-# Faults that are not caught -------------------------------------------------------------------------------
+# Faults that are questions, or that are not caught --------------------------------------------------------
 
 
-def test_the_buying_list_knows_that_a_part_is_discontinued() -> None:
+def test_a_discontinued_part_is_a_question_in_the_report_and_in_the_buying_list() -> None:
+    """It is no error, because the shop may still have one."""
     design = spoiled("discontinued_part")
     assert "discontinued; replaced by NEO 2.0" in procurement_report(design.assembly).to_text()
-
-
-@pytest.mark.xfail(strict=True, reason="no check reads the lifecycle or in_stock values of a bought part")
-def test_a_discontinued_part_is_reported() -> None:
-    found = (
-        spoiled("discontinued_part")
-        .validate()
-        .findings(Severity.ERROR, Severity.UNRESOLVED, Severity.WARNING)
-    )
-    assert [f.message for f in found if "discontinued" in f.message]
+    [found] = [f for f in design.validate().findings() if "discontinued" in f.message]
+    assert (found.check, found.severity) == ("procurement.supply", Severity.UNRESOLVED)
+    assert found.parts == ("drive_gearbox/motor",)
+    assert "discontinued" not in " ".join(f.message for f in good("discontinued_part").validate().findings())
 
 
 def test_a_part_that_nothing_fastens_is_reported() -> None:
@@ -197,15 +192,17 @@ def test_a_part_that_nothing_fastens_is_reported() -> None:
     assert [f.message for f in found if "plate" in f.parts]
 
 
-@pytest.mark.xfail(strict=True, reason="only a season's rules look at wires, and this design names no season")
 def test_a_thin_wire_is_reported_without_a_season() -> None:
     design = spoiled("thin_wire")
     design.season = None
-    found = [f.message for f in design.validate().findings() if f.severity is not Severity.INFO]
-    assert [m for m in found if "wire" in m.lower()]
+    [found] = [f for f in design.validate().findings() if f.check == "electrical.wire-sizes"]
+    assert found.severity is Severity.UNRESOLVED
+    assert "not checked for 1 circuit, because no season is named" in found.message
 
 
-@pytest.mark.xfail(strict=True, reason="a place between two named poses counts as one that software prevents")
 def test_an_arm_may_not_pass_the_limit_between_two_named_poses() -> None:
     """Level, this arm reaches 11.99 in. A few degrees higher its corner is 12.05 in out, on the way there."""
-    assert errors(spoiled("over_extension", reach="438.9"), "rules.extension")
+    [found] = errors(spoiled("over_extension", reach="438.9"), "rules.extension")
+    assert "is 12.05 in; the maximum is 12.00 in" in found
+    assert "It has to pass here between 'starting' and 'extended'" in found
+    assert errors(spoiled("over_extension", reach="430"), "rules.extension") == []

@@ -141,6 +141,14 @@ class Arm(Weighed):
         return bar - Pos(0, 0, 5) * Cylinder(6.35, 20)
 
 
+class Mast(Block):
+    """A block that a carriage slides on."""
+
+    def interfaces(self) -> Mapping[str, Interface]:
+        shaft = Shaft(Profile.ROUND, self.size[0], self.size[2])
+        return {**super().interfaces(), "axis": Interface("axis", Frame.identity(), shaft)}
+
+
 @dataclass(eq=False, kw_only=True)
 class Carriage(Weighed):
     """A square sleeve around a 40 mm mast, sliding along Z, with a lug on its +X side for a wrist."""
@@ -150,6 +158,7 @@ class Carriage(Weighed):
             "slide": Interface("slide", Frame.looking((0, 0, 0), "-Z"), Face(20, 20)),
             "ride": Interface("ride", Frame.at(-40, 0, 0), Face(20, 20)),
             "pivot": Interface("pivot", Frame.looking((50, -10, 30), "-Y", "+X"), Face(20, 20)),
+            "bore": Interface("bore", Frame.identity(), Bore(Profile.ROUND, 40, 60)),
         }
 
     def build(self, lod: LOD) -> Any:
@@ -326,10 +335,11 @@ def lift(*, reach_ratio: float = 0.1, wrist: bool = False) -> Assembly:
     """
     a = Assembly("lift")
     base = a.add(Block(size=(400, 200, 10), kg=5), "base", at=Frame.at(z=100))
-    a.add(Block(size=(40, 40, 600), kg=2), "mast", at=Frame.at(z=110))
+    mast = a.add(Mast(size=(40, 40, 600), kg=2), "mast", at=Frame.at(z=110))
     a.add(Block(size=(50, 50, 10)), "cap", at=Frame.at(z=710))
     carriage = a.add(Carriage(), "carriage")
     a.mount(carriage["slide"], base["top"], joint=Joint("height", "prismatic", 0, 540, home=300))
+    a.on_shaft(carriage["bore"], mast["axis"], note="it slides on the mast")
     slide = a.add(Block(size=(20, 20, 200)), "slide")
     follow = Joint("reach", "prismatic", 0, 54, follows="height", ratio=reach_ratio)
     a.mount(slide["bottom"], carriage["ride"], joint=follow)
