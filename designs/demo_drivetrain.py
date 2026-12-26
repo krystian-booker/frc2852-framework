@@ -39,6 +39,7 @@ PLUG = (2.64, 4.55)
 SYSTEMCORE = (-0.6, -8.2)
 MAST_Y = -5.5
 MAIN_Y = (5.36, 5.95)  # where the negative and the positive battery cable turn into the hub
+LUG = (2.6, 0.9)  # X and Y of the battery's terminals from its middle (assumed: no drawing gives them)
 CONTACT = 0.345  # from the middle of an SB50 to each contact: a quarter of its width (estimated)
 CAPTIVE = 450.0  # mm of power wire that comes on a SPARK Flex: power_wire in the catalog, from REV
 PLUG_TOP = 5.5  # mm from a Systemcore socket to the top of its rim. How far a plug stands above is unknown
@@ -71,8 +72,8 @@ def design(
     brain = _systemcore(base)
     rail = base.nodes["crossmember_front"]
     assert isinstance(rail.item, RectTube)
-    # The radio starts 12 in above the modules, which are the nearest things in front of it.
-    radio_mast(base, rail, at=rail.item.length / 2 - inch(MAST_Y), radio_from=inch(14.6), front="+X")
+    # The radio's maker wants 12 in between it and other things. The top of a module is the nearest.
+    radio_mast(base, rail, at=rail.item.length / 2 - inch(MAST_Y), radio_from=inch(15.1), front="+X")
 
     _battery_cables(base, panel, back)
     _motor_leads(base, panel, front, back)
@@ -166,17 +167,22 @@ def _battery_cables(base: SwerveDrivetrain, panel: Node, back: float) -> None:
         via=[_at(past, y, z), _at(back - 1.2, minus, z), _at(x_minus, minus, z)],
     )  # fmt: skip
 
-    # The battery's own two leads come off with its half of the plug. They loop up and over to its terminals.
-    size, high = component("anderson.sb50").get("mated_length"), 10.6
+    # The battery's own two leads come off with its half of the plug. WPILib allows 12 in each.
+    size = component("anderson.sb50").get("mated_length")
     for name, side in (("positive", 1), ("negative", -1)):
         far = replace(pair, local=Frame.at(side * inch(CONTACT), 0, -size).flipped())
-        lug = base.nodes["battery"]["terminals"].shifted(inch(2.6), side * inch(0.9))
-        x, y, low = _where(base, far)
-        out = x + 1.95  # one bend beyond the plug
-        cable(
-            base, far, lug, gauge_awg=6, name=f"battery_{name}", tags={"battery_lead", "removable"},
-            via=[_at(out, y, low), _at(out, y, high), _at(2.6, side * 0.9, high)],
+        place = _at(LUG[0], side * LUG[1], 0.5)
+        lug = replace(base.nodes["battery"]["terminals"], local=Frame.looking(place, "+X"))
+        x, y, z = _where(base, far)
+        lead = cable(
+            base, far, lug, gauge_awg=6, straight=inch(1.5), name=f"battery_{name}",
+            via=[_at(x + 3.25, y, z)], tags={"battery_lead", "removable"},
         )  # fmt: skip
+        assert isinstance(lead.item, Wire)
+        base.notes.append(
+            f"Battery {name} lead: {to_inch(lead.item.length()):.1f} in of 6 AWG, and 12 in is the most. The "
+            "place of the terminals on the battery is assumed. Measure it before you cut the lead."
+        )
 
 
 def _channel(base: SwerveDrivetrain, panel: Node, side: str, y: float) -> Ref:
@@ -193,7 +199,7 @@ def _motor_leads(base: SwerveDrivetrain, panel: Node, front: float, back: float)
     routes: dict[str, tuple[str, float, list[tuple[float, float, float]]]] = {
         # lead: (side of the hub, Y of its channel, the way there)
         "fl_drive": ("left", 2.2, [(10.7, 2.2, 4.3)]),
-        "fl_steer": ("left", 2.55, [(ahead, 9.6, 4.1), (ahead, 2.55, 4.3)]),
+        "fl_steer": ("left", 2.55, [(ahead, 8.5, 2.5), (ahead, 2.55, 2.5), (ahead, 2.55, 4.35)]),
         "fr_steer": ("left", -2.2, [(10.7, -2.2, 4.3)]),
         "fr_drive": ("left", -2.55, [(ahead, -9.6, 4.1), (ahead, -2.55, 4.3)]),
         "bl_drive": ("left", 2.9, [(over, 9.6, 4.1), (over, 6.4, 5), (over, 4, 5), (over, 2.9, level)]),

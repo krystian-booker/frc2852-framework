@@ -8,6 +8,7 @@ import math
 from dataclasses import replace
 from typing import Any
 
+import numpy as np
 import pytest
 
 from frccad.checks.findings import Severity
@@ -15,11 +16,24 @@ from frccad.checks.interference import find_overlaps, intended_contacts
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
+from frccad.core.geometry import mesh
 from frccad.core.part import Mirrored
+from frccad.design import load_design
 from frccad.generators.bumpers import BumperRules, TeeNut, bumpers
 from frccad.generators.drivetrain import SwerveDrivetrain, swerve_drivetrain
+from frccad.generators.electronics import (
+    Spot,
+    cable,
+    electronics_plate,
+    electronics_tray,
+    fasten_devices,
+    radio_mast,
+)
 from frccad.generators.fastening import rivet
-from frccad.parts.fasteners import BlindRivet, Screw
+from frccad.generators.sensor_mounts import sensor_bracket
+from frccad.parts.electrical import PDH, BatteryConnector, MainBreaker, Wire, device
+from frccad.parts.fasteners import BlindRivet, Nut, Screw
+from frccad.parts.sensors import LimitSwitch
 from frccad.parts.spacers import Spacer
 from frccad.parts.stock import Plate, RectTube
 from frccad.rules import judge, load_season
@@ -414,3 +428,219 @@ def test_the_whole_check_suite_finds_only_what_is_known(drive):
     # battery is out of the robot when its tray is bolted down.
     known = {"manufacturing.hole-edge", "fastening.edge-distance", "fastening.access"}
     assert {check for check, _ in errors} <= known
+
+
+# The complete drivetrain: demonstration D ------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def demo() -> Assembly:
+    return load_design("demo_drivetrain", {}).assembly
+
+
+def _moved(design, group: str, by, *, without=()) -> list:
+    """Clashes when ``group`` is moved, after ``without`` came off."""
+    out = []
+    for p in design.parts():
+        if p.path.startswith(tuple(without)):
+            continue
+        moves = p.path == group or p.path.startswith(group + "/")
+        out.append(replace(p, frame=Frame.at(*by) @ p.frame) if moves else p)
+    return [o for o in find_overlaps(out, intended=intended_contacts(design)) if not o.intended]
+
+
+@pytest.mark.parametrize("settings", [{}, {"length": "27in", "width": "28in"}])
+def test_the_complete_drivetrain_has_no_errors(settings):
+    report = load_design("demo_drivetrain", settings).validate()
+    errors = [f"{f.check}: {f.message}" for f in report.findings() if f.severity is Severity.ERROR]
+    assert errors == []
+    done = {r.id: r.outcome for r in report.results}
+    for check in (
+        "electrical.battery-removal",
+        "electrical.bend-radius",
+        "electrical.channels",
+        "robot.access",
+    ):
+        assert done[check] == "pass", check
+
+
+def test_the_battery_lifts_out_past_every_wire(demo):
+    """The check suite leaves wires out of this. Here only the battery's leads and strap come off first."""
+    loose = ("battery_positive", "battery_negative", "battery_strap")
+    for up in (5, 50, 120, 200, 400):
+        assert _moved(demo, "battery", (0, 0, up), without=loose) == [], up
+    held = _moved(demo, "battery", (0, 0, 50), without=loose[:2])
+    assert any("battery_strap" in o.a + o.b for o in held)
+
+
+def test_the_battery_plug_has_room_to_be_pulled_apart(demo):
+    """Each SB50 half is 1.89 in long and a pair is 3.2 in, so one half moves 0.58 in before it is free."""
+    plug = next(p for p in demo.parts() if p.path == "power/plug")
+    leads = ("battery_positive", "battery_negative")
+    assert _moved(demo, "power/plug", (inch(0.6), 0, 0), without=leads) == []
+    low, high = _world_box(plug)
+    assert to_inch(high[0] - low[0]) == pytest.approx(3.2, abs=0.01)
+
+
+def test_the_bumpers_still_come_off_the_complete_robot(demo):
+    for half, way in (("front", 1), ("back", -1)):
+        for distance in (3, 30, 300):
+            assert [o for o in _slid(demo, half, way, distance) if not o.intended] == [], (half, distance)
+
+
+def test_the_radio_has_the_free_space_its_maker_asks_for(demo):
+    """VH-109: keep other objects 12 in away, except behind it. Behind is the mast's side of its back face."""
+    parts = {p.path: p for p in demo.parts()}
+    low, high = _world_box(parts["mast_radio"])
+    near = {}
+    for path, p in parts.items():
+        points = p.frame.points(mesh(p.part).vertices)
+        in_front = points[points[:, 0] > low[0] + 0.1]
+        if len(in_front) and path not in {"mast_radio", "radio_power"}:
+            out = np.maximum(np.maximum(np.array(low) - in_front, in_front - np.array(high)), 0)
+            near[path] = np.linalg.norm(out, axis=1).min()
+    path = min(near, key=lambda n: near[n])
+    assert near[path] > inch(12), path
+
+
+def test_the_signal_light_is_above_everything_else(demo):
+    """So it is seen from every side. In 2026 a robot could be 30 in tall at the start."""
+    boxes = {p.path: _world_box(p) for p in demo.parts()}
+    bottom, top = boxes["mast_light"][0][2], boxes["mast_light"][1][2]
+    assert [n for n, (_, b) in boxes.items() if b[2] > bottom + 0.1 and n != "mast_light"] == []
+    assert to_inch(top) < 30
+
+
+def test_the_battery_leads_are_no_longer_than_wpilib_allows(demo):
+    """WPILib's battery page: at least 6 AWG, and at most 12 in long."""
+    for name in ("battery_positive", "battery_negative"):
+        wire = demo.nodes[name].item
+        assert isinstance(wire, Wire)
+        assert wire.gauge_awg <= 6
+        assert to_inch(wire.length()) <= 12
+
+
+def test_power_flows_from_the_battery_through_the_breaker_to_the_hub(demo):
+    """Each cable's ends are where the next device begins, and the positive side goes through the breaker."""
+    ends = {}
+    for name in ("plug_to_breaker", "breaker_to_hub", "negative_to_hub", "battery_positive"):
+        node = demo.nodes[name]
+        wire = next(j for j in demo.joins if j.moving.node is node and j.moving.name == "start")
+        stop = next(j for j in demo.joins if j.moving.node is node and j.moving.name == "end")
+        ends[name] = (wire.fixed.name, stop.fixed.name)
+    assert ends["plug_to_breaker"] == ("plug_cable", "breaker_battery_stud")
+    assert ends["breaker_to_hub"] == ("breaker_load_stud", "pdh_battery_input")
+    assert ends["negative_to_hub"] == ("plug_cable", "pdh_battery_input")
+    assert ends["battery_positive"][1] == "terminals"
+    plus, minus = (demo.nodes[n].item.path[-1] for n in ("breaker_to_hub", "negative_to_hub"))
+    assert math.dist(plus, minus) == pytest.approx(15, abs=0.01)  # REV: the hub's terminals are 15 mm apart
+
+
+def test_the_notes_say_which_motor_leads_are_too_short(demo):
+    [note] = [n for n in demo.notes if "SPARK Flex comes with" in n]
+    assert all(f"{name} (" in note for name in ("fl_drive", "fl_steer", "fr_drive", "fr_steer"))
+    assert "bl_" not in note
+    assert "br_" not in note
+
+
+def test_something_over_the_breaker_or_the_battery_is_reported():
+    """The planted faults: a shelf over each of the two things a person must reach."""
+    design = load_design("demo_drivetrain", {})
+    robot = design.assembly
+    x, y, _ = robot.locate(robot.nodes["power"]).point((inch(-2.45), inch(5.42), 0))
+    robot.add(Plate(thickness=3, size=(60, 60), name="lid"), "lid", at=Frame.at(x, y, inch(7)))
+    robot.add(Plate(thickness=3, size=(60, 60), name="shelf"), "shelf", at=Frame.at(0, 0, inch(12)))
+    report = validate(robot, season=2027, only=["robot.access", "electrical.battery-removal"])
+    errors = [f.message for f in report.findings() if f.severity is Severity.ERROR]
+    assert any("reaching the main breaker" in m and "lid" in m for m in errors)
+    assert any("shelf" in m and "cannot be lifted out" in m for m in errors)
+
+
+def test_a_frame_too_small_for_the_layout_is_refused():
+    with pytest.raises(ValueError, match="at least 27"):
+        load_design("demo_drivetrain", {"length": "26in"})
+
+
+# Power panel, device screws and cables ---------------------------------------------------------------------
+
+
+def test_device_screws_go_through_the_device_and_the_plate_to_a_nut():
+    """By hand: a 1/4 in ear, a 1/8 in plate, a #10 washer and a locknut need between 5/8 and 1 in."""
+    plate = electronics_plate({"pdh": Spot(PDH(), 0, 0)}, size=(260, 140))
+    assert fasten_devices(plate) == ["pdh"]
+    screws = [p.part for p in plate.parts() if isinstance(p.part, Screw)]
+    assert [s.thread for s in screws] == ["10-32"] * 4
+    assert all(inch(0.625) < s.length < inch(1) for s in screws)
+    assert _clashes(plate) == []
+    below = [p for p in plate.parts() if isinstance(p.part, Nut)]
+    assert len(below) == 4
+    assert all(p.frame.origin[2] < 0 for p in below)
+
+
+def test_a_device_nobody_measured_gets_a_note_and_no_screws():
+    plate = electronics_plate({"plug": Spot(BatteryConnector(), 0, 0)}, size=(80, 80))
+    assert fasten_devices(plate) == []
+    assert not any(isinstance(p.part, Screw) for p in plate.parts())
+    assert any("screw_seat_height" in n for n in plate.notes)
+
+
+def test_two_devices_in_one_place_on_a_plate_are_refused():
+    spots = {"a": Spot(PDH(), 0, 0), "b": Spot(MainBreaker(), 60, 0)}
+    with pytest.raises(ValueError, match="same place"):
+        electronics_plate(spots, size=(260, 140))
+
+
+@pytest.mark.parametrize("turn", [0, 37, 90])
+def test_a_nut_goes_straight_up_into_its_pocket_in_the_tray(turn):
+    """Move the nut out of the tray in steps. It may touch nothing on the way."""
+    from build123d import Pos
+
+    unit = electronics_tray(
+        {"power": Spot(device("rev.mini-power-module"), 0, 0, turn=turn)}, size=(200, 190)
+    )
+    assert fasten_devices(unit) == ["power"]
+    assert _clashes(unit) == []
+    parts = {p.path: p for p in unit.parts()}
+    tray, nut = parts["tray"].part.shape(), parts["power_nut_1"]
+    for down in (0, 2, 4, 8, 12):
+        inside = (Pos(0, 0, -down) * nut.frame.to_location() * nut.part.shape()) & tray
+        assert inside is None or inside.volume < 0.01, down
+    tip = min(p.frame.point((0, 0, p.part.length))[2] for p in unit.parts() if isinstance(p.part, Screw))
+    assert tip >= 0  # the screws do not reach what the tray stands on
+
+
+def test_a_touch_sensor_is_screwed_to_its_bracket():
+    unit = sensor_bracket(LimitSwitch(component_id="rev.touch-sensor"), height=40)
+    assert fasten_devices(unit) == ["sensor"]
+    assert [p.part.thread for p in unit.parts() if isinstance(p.part, Screw)] == ["M3", "M3"]
+    assert _clashes(unit) == []
+
+
+def _two_boxes(second: Frame) -> tuple[Assembly, Any, Any]:
+    robot = Assembly("two boxes")
+    a = robot.add(Plate(thickness=6, size=(40, 40), name="a"), "a", at=Frame.identity())
+    b = robot.add(Plate(thickness=6, size=(40, 40), name="b"), "b", at=second)
+    return robot, a["top"], b["top"]
+
+
+def test_a_cable_is_as_long_as_two_straights_and_a_bend():
+    """Up 200 mm from z=6 and across 300 mm. A 90 degree bend of radius r saves 2r - pi r / 2."""
+    robot, start, end = _two_boxes(Frame.looking((-306, 0, 206), "+X"))
+    node = cable(robot, start, end, gauge_awg=6, via=[(0, 0, 206)], name="lead")
+    wire = node.item
+    assert isinstance(wire, Wire)
+    r = wire.radius_wanted
+    assert r >= 6 * 8  # six times the outside diameter, and 6 AWG is at least 8 mm thick
+    assert wire.length() == pytest.approx(200 + 300 - 2 * r + math.pi * r / 2, abs=0.5)
+
+
+def test_a_cable_without_room_to_bend_is_refused():
+    robot, start, end = _two_boxes(Frame.looking((-306, 0, 36), "+X"))
+    with pytest.raises(ValueError, match="lead: the 90 degree corner"):
+        cable(robot, start, end, gauge_awg=6, via=[(0, 0, 36)], straight=10, name="lead")
+
+
+def test_a_radio_mast_needs_its_wide_side_forward():
+    robot = swerve_drivetrain(length=SIDE, width=SIDE, ratio="L2", motor=VORTEX)
+    with pytest.raises(ValueError, match="cannot be \\+Y"):
+        radio_mast(robot, robot.nodes["crossmember_front"], at=200, radio_from=300, front="+Y")

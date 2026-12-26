@@ -50,14 +50,14 @@ from frccad.core.assembly import Assembly, Node, Ref
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Face, Hole, HolePattern, Interface, Zone
 from frccad.core.part import LOD, Part
-from frccad.generators.fastening import fasten, screw_seat
+from frccad.generators.fastening import fasten, rivet, screw_seat
 from frccad.generators.structure import gusset_joint
 from frccad.parts.battery import PrintedPart
 from frccad.parts.bought import BoughtPart
 from frccad.parts.electrical import Radio, SignalLight, Wire, tie_notches
 from frccad.parts.fasteners import Nut, Screw, thread
-from frccad.parts.spacers import printed_slip
 from frccad.parts.stock import Plate, RectTube
+from frccad.select.fasteners import choose_rivet
 from frccad.units import inch, to_inch
 
 if TYPE_CHECKING:
@@ -437,14 +437,14 @@ def _wire_zones(ref: Ref) -> list[Ref]:
 class LightBracket(PrintedPart):
     """A printed shelf that holds a robot signal light beside a post, with room for its terminals under it.
 
-    Its back lies on the plane x=0, against the post, and the light stands on top at z=0. Two 10-32 screws
+    Its back lies on the plane x=0, against the post, and the light stands on top at z=0. Two 3/16 in rivets
     hold it, at the height ``-drop``.
     """
 
     light: SignalLight
     drop: float = 13.0
     wall: float = 5.0
-    apart: float = 24.0  # between the two screws
+    apart: float = 24.0  # between the two rivets
 
     def __post_init__(self) -> None:
         self.color = self.color or "#4a90a4"
@@ -458,11 +458,11 @@ class LightBracket(PrintedPart):
 
     @property
     def reach(self) -> float:
-        """From the post to the middle of the light: clear of the screw heads and the washers under them."""
+        """From the post to the middle of the light, which leaves room for a rivet tool."""
         return self.wall + 8.0 + self._body[0] / 2
 
     def interfaces(self) -> Mapping[str, Interface]:
-        hole = Hole(thread("10-32").hole("close").diameter + printed_slip(), for_fastener="10-32")
+        hole = Hole(choose_rivet(self.wall + inch(0.0625)).hole_range[1], for_fastener="3/16 in rivet")
         panel = self.light.interface("mount").spec
         assert isinstance(panel, HolePattern)
         back = Frame.looking((0, 0, -self.drop), "-X", "+Y")
@@ -513,8 +513,8 @@ def radio_mast(
     """
     radio, light = radio or Radio(), light or SignalLight()
     size = radio.size()
-    bolts = 13.0  # mm from the top of the tube to the light's screws
-    top = radio_from + size[0] + 2 * bolts + 4
+    down = 13.0  # mm from the top of the tube to the rivets of the light's bracket
+    top = radio_from + size[0] + 2 * down + 4
     tube = RectTube(length=round(top, 1), width=inch(1), height=inch(2), wall=inch(0.0625), name=name)
     mast = assembly.add(tube, name)
     gusset_joint(assembly, rail, mast, at=at, face="top", turn=90)
@@ -528,10 +528,10 @@ def radio_mast(
     box = assembly.add(radio, f"{name}_radio")
     spot = mast[face].shifted(x=radio_from + size[0] / 2)
     assembly.mount(box["mount"], spot, turn=0 if _points_down(assembly, spot) else 180)
-    bracket = assembly.add(LightBracket(light=light, drop=bolts, material="PETG"), f"{name}_light_bracket")
-    high = mast[back].shifted(x=tube.length - bolts)
+    bracket = assembly.add(LightBracket(light=light, drop=down, material="PETG"), f"{name}_light_bracket")
+    high = mast[back].shifted(x=tube.length - down)
     assembly.mount(bracket["mount"], high, turn=_upright(assembly, bracket, high))
-    fasten(assembly, bracket["mount"], [mast], head_on=bracket, crush="sleeve")
+    rivet(assembly, bracket["mount"], [mast], head_on=bracket)
     lamp = assembly.add(light, f"{name}_light")
     assembly.mount(lamp["mount"], bracket["light"])
     assembly.mount(lamp["behind"], bracket["light"], contact="clear", note="the panel it is mounted in")
