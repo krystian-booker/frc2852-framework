@@ -812,7 +812,9 @@ def test_two_balls_of_an_arch_do_not_excuse_each_other() -> None:
 
 
 def test_a_motor_that_is_too_weak_is_named() -> None:
-    step = Step(2, 3, True, (-0.2, 0, 0), 1, 4, touching={"wall": 40.0, "roller1": 38.0}, stalled=("roller1",))
+    step = Step(
+        2, 3, True, (-0.2, 0, 0), 1, 4, touching={"wall": 40.0, "roller1": 38.0}, stalled=("roller1",)
+    )
     assert (
         "piece 2 stood still for 3.0 s, with its middle at x=0, y=0, z=0. No moving part touched it; the "
         "motor could not turn roller1 (38 N); it pressed on wall (40 N)"
