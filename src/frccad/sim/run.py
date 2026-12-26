@@ -56,7 +56,7 @@ class SimulationError(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class Lost:
     """A piece that fell or flew out somewhere else than the exit. It was taken away ``at_s``, when it was
-    outside everything and could not come back.
+    outside everything and could not come back, nor fly to the exit.
 
     ``touched`` is the last thing that it touched, ``touched_s`` when, and ``where`` its middle was then. That
     is the place to look for a gap or a low wall. ``speed_m_s`` is how it went off, along X, Y and Z.
@@ -412,7 +412,8 @@ class _Runner:
     def _lose(self) -> None:
         """Take away every piece that is outside everything, with a piece of room, and cannot come back.
 
-        Outside there is nothing to touch, so a piece comes back only when gravity turns it round.
+        Outside there is nothing to touch, so a piece comes back only when gravity turns it round. One that
+        flies to an exit which stands clear of the parts stays.
         """
         d, m = self.data, self.model
         there = [i for i in range(len(self.at)) if i not in self.parked]
@@ -430,12 +431,31 @@ class _Runner:
             room, pull = self.sizes[i] / 1000, m.opt.gravity
             below = (at < low - room) & (speed <= 0) & (pull <= 0)
             above = (at > high + room) & (speed >= 0) & (pull >= 0)
-            if (below | above).any():
+            if (below | above).any() and not self._flies_out(i, low, high):
                 touched, when, where = self.last.get(
                     i, ("", float(self.released[i]), self.scene.pieces[i].at)
                 )
                 self.lost.append(Lost(i, float(d.time), touched, when, where, _vec(speed)))
                 self.parked.add(i)
+
+    def _flies_out(self, i: int, low: Series, high: Series) -> bool:
+        """Whether a piece in free flight will go through the exit.
+
+        An exit without edges reaches as far from its middle as the furthest part does. Otherwise a piece that
+        fell beside the robot would go through it some day, far below.
+        """
+        gate = self.scene.exit
+        if gate is None:
+            return False
+        middle, way = np.array(gate.origin) / 1000, np.array(gate.z_axis)
+        edge = self.scene.exit_radius / 1000
+        if math.isinf(edge):
+            edge = float(np.linalg.norm(np.maximum(np.abs(low - middle), np.abs(high - middle))))
+        at, speed, pull = self._middle(i) - middle, self.data.qvel[self.way[i] :][:3], self.model.opt.gravity
+        for t in np.roots([pull @ way / 2, speed @ way, at @ way]):
+            if np.isreal(t) and t.real > 0 and (speed + pull * t.real) @ way > 0:
+                return bool(np.linalg.norm(at + speed * t.real + pull * t.real**2 / 2) <= edge)
+        return False
 
     # Results that must not be believed ----------------------------------------------------------------------
 
