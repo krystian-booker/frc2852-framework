@@ -13,6 +13,7 @@ from frccad.design import Design, load_design
 from frccad.generators import elevator as made
 from frccad.generators.elevator import Lift, bearing_blocks, elevator, slide, stage
 from frccad.parts.elevator import ChainTab, ConnectingLink, ElevatorBlock, StopPuck, Turnbuckle
+from frccad.parts.stock import RectTube
 from frccad.units import inch
 
 PITCH = inch(0.25)  # of #25 chain
@@ -26,6 +27,12 @@ def build(travel: float = 800, width: float = inch(20), **options) -> tuple[Asse
     robot.configure("starting", elevator=0)
     robot.configure("extended", elevator=lift.joint.upper)
     return robot, lift
+
+
+def inside(robot: Assembly, name: str) -> Assembly:
+    item = robot.nodes[name].item
+    assert isinstance(item, Assembly)
+    return item
 
 
 def errors(robot: Assembly, *only: str) -> list[str]:
@@ -68,8 +75,12 @@ def test_a_chain_tab_takes_the_place_of_whole_links() -> None:
     tab = ChainTab(pitches=8)
     pins = [h.y for h in tab.holes if h.hole.diameter < 3]
     assert max(pins) - min(pins) == pytest.approx(8 * PITCH)
-    # By hand: two shear planes, 0.577... the catalog gives the shear strength, so only the area is ours.
-    assert tab.strength_n().value > 3 * 623  # three times the working load of #25 chain, 140 lbf
+    # By hand: the 0.091 in pin shears out two strips, from its hole to the plate's edge. 6061-T6 breaks at
+    # 262 MPa at least, and at 0.6 of that in shear.
+    strip = (PITCH - inch(0.237) / 2 - 0.2 - inch(0.091) / 2) * inch(0.125)
+    strength = tab.strength_n().require("strength", "chain tab")
+    assert strength == pytest.approx(2 * strip * 0.6 * 262, rel=0.03)
+    assert strength > 3 * 623  # three times the working load of #25 chain, 140 lbf
     with pytest.raises(ValueError, match="at least 7"):
         ChainTab(pitches=6)
 
@@ -136,6 +147,27 @@ def test_the_bearing_blocks_stay_eight_inches_apart(two, share) -> None:
         assert min(fixed) - max(moving) >= inch(8) - 1e-6
 
 
+@pytest.mark.parametrize("stages", [1, 2])
+def test_only_the_rollers_touch_the_tubes_of_the_next_stage(stages) -> None:
+    """No screw, stop or link comes within 2 mm of an upright that moves past it, at any height."""
+    robot, lift = build(stages=stages)
+    names = [lift.fixed.name, *(s.name for s in lift.stages)]
+    for pose in np.linspace(0, lift.joint.upper, 9):
+        parts = [p for p in robot.parts({"elevator": pose}) if not isinstance(p.part, ElevatorBlock)]
+        tubes = [p for p in parts if p.path.split("/")[1] in {"right", "left"}]
+        for tube in tubes:
+            assert isinstance(tube.part, RectTube)
+            into = tube.frame.inverse()
+            size = np.array([tube.part.length, tube.part.width, tube.part.height]) / 2
+            for p in parts:
+                mine, other = names.index(tube.path.split("/")[0]), names.index(p.path.split("/")[0])
+                if mine == other or abs(tube.frame.origin[1] - p.frame.origin[1]) > 120:
+                    continue
+                points = (into @ p.frame).points(mesh(p.part).vertices) - [size[0], 0, 0]
+                gap = np.linalg.norm(np.maximum(np.abs(points) - size, 0), axis=1).min()
+                assert gap > 2, (tube.path, p.path, pose)
+
+
 def on_strand(robot: Assembly, rider: tuple[str, str], strand: tuple[str, str], pose: float) -> tuple:
     """How far a tab, link or turnbuckle is from a strand, and how much chain is left beyond its two ends."""
     values = robot.pose({"elevator": pose})
@@ -162,7 +194,7 @@ def test_everything_pinned_to_a_chain_stays_on_its_straight_run(travel) -> None:
         ("elevator_fixed", "anchor_"): ("elevator_stage", "cascade_chain_down"),
     }
     for (node, start), strand in runs.items():
-        riders = [n for n in robot.nodes[node].item.exposed if n.startswith(start) and "chain" not in n]
+        riders = [n for n in inside(robot, node).exposed if n.startswith(start) and "chain" not in n]
         assert len(riders) == (3 if start == "lift_" else 5)
         for pose in np.linspace(0, lift.joint.upper, 5):
             for name in riders:
@@ -177,12 +209,12 @@ def test_the_chain_is_cut_to_whole_links_that_a_connecting_link_can_join(travel)
     robot, lift = build(travel)
 
     def pin(node: str, tab: str, name: str) -> float:
-        frame: Assembly = robot.nodes[node].item
+        frame = inside(robot, node)
         part = frame.nodes[tab]
         return (robot.locate(robot.nodes[node]) @ frame.locate(part) @ part[name].frame).origin[2]
 
     def wheel(node: str, name: str) -> float:
-        frame: Assembly = robot.nodes[node].item
+        frame = inside(robot, node)
         return (robot.locate(robot.nodes[node]) @ frame.locate(frame.nodes[name])).origin[2]
 
     top, low = wheel("elevator_stage", "high_idler_sprocket"), wheel("elevator_stage", "low_idler_sprocket")
@@ -206,7 +238,15 @@ def test_the_chain_is_cut_to_whole_links_that_a_connecting_link_can_join(travel)
 # The whole thing, and faults that must be found -----------------------------------------------------------
 
 
-@pytest.mark.parametrize("options", [{}, {"stages": 1, "travel": 700, "width": inch(24)}])
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"width": inch(15), "travel": 400, "motors": None, "hold_unpowered": True},
+        {"stages": 1, "width": inch(14), "travel": 700},
+        {"stages": 1, "width": inch(24), "legs": 100},
+    ],
+)
 def test_a_bare_elevator_has_no_errors(options) -> None:
     robot, _ = build(**options)
     assert errors(robot) == []
@@ -255,6 +295,7 @@ def test_a_stage_that_does_not_fit_is_refused() -> None:
     ("change", "says"),
     [
         ({"stages": 3}, "1 or 2 moving stages"),
+        ({"width": inch(14)}, "use 381 mm or more"),
         ({"width": 300}, "too narrow for the chains"),
         ({"travel": 0}, "more than zero"),
         ({"carried_kg": 0}, "more than zero"),

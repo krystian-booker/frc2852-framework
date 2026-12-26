@@ -87,7 +87,7 @@ CHAIN_ROOM = THICK + HEAD_ROOM  # from the rear bar to the near side of the spro
 REAR = inch(2.4)  # the rear bars' front face behind the middle of the tubes: clears the blocks behind them
 PLATE_BELOW = 60.0  # mm of side plate below the middle of a rear bar
 FROM_MIDDLE = 18.0  # mm from the robot's middle to the strands that lift, one on each side
-NARROWEST = inch(14)
+NARROWEST = {1: inch(14), 2: inch(15)}  # by moving stages: room for the chains between the blocks
 
 
 # Stages ---------------------------------------------------------------------------------------------------
@@ -192,13 +192,15 @@ def stop_pucks(frame: Stage, at: float, *, inward: bool, over_end: bool = False)
     ``over_end`` makes them long enough to stop the end of the next stage's uprights instead.
     """
     stop = StopPuck(length=ElevatorBlock.gap() + inch(0.5)) if over_end else StopPuck()
+    screw = None if over_end else WIDE + inch(0.25)  # a longer one would rub along the next tube
     for upright, _ in frame.uprights:
         puck = frame.add(stop, f"{upright.name}_stop")
         spot = upright["right" if inward else "left"].shifted(x=at)
         frame.mount(puck["start"], spot)
         fasten(
-            frame, puck["end"], [upright], into="tapped", head_on=upright, crush="sleeve", reason="hard stop"
-        )
+            frame, puck["end"], [upright], into="tapped", head_on=upright, crush="sleeve", length=screw,
+            reason="hard stop",
+        )  # fmt: skip
 
 
 def slide(assembly: Assembly, moving: Node, landing: Ref, *, joint: Joint, gap: float = REST) -> None:
@@ -437,8 +439,8 @@ def elevator(
     """
     if stages not in (1, 2):
         raise ValueError("this builds 1 or 2 moving stages; for more, put the pieces together yourself")
-    if width < NARROWEST:
-        raise ValueError(f"width={width:.0f} mm is too narrow for the chains: use {NARROWEST:.0f} mm or more")
+    if width < (least := NARROWEST[stages]):
+        raise ValueError(f"width={width:.0f} mm is too narrow for the chains: use {least:.0f} mm or more")
     if travel <= 0 or carried_kg <= 0 or legs < 0:
         raise ValueError("travel and carried_kg must be more than zero, and legs not less")
     made = _Layout(width=width, travel=travel, stages=stages, legs=legs)
