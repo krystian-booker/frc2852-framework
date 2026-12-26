@@ -10,7 +10,7 @@ framework has been made.** Drill scrap with the first drill guide and measure it
 printing ten. Compare the first assembled mechanism with its report, and write the differences here.
 
 Everything has run on one computer, a Mac. GitHub is set up to run the tests on Linux, macOS and Windows, but nobody
-has looked at those results yet.
+has seen a result yet, so take Windows and Linux as not tried. Look at the first run on the repository's Actions page.
 
 ## Season rules
 
