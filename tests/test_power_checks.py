@@ -28,6 +28,7 @@ from frccad.checks.interference import find_overlaps, intended_contacts
 from frccad.core.assembly import Assembly, Node
 from frccad.core.frames import Frame
 from frccad.core.part import Part
+from frccad.generators import elevator as elevators
 from frccad.parts.bearings import Bearing, half_hex_bearing
 from frccad.parts.belts import Belt, belt_around
 from frccad.parts.chain import Chain, chain_around
@@ -684,6 +685,69 @@ def test_a_motor_that_drives_nothing_and_a_roller_that_nothing_drives():
     found = text(run(a)["power.torque-path"])
     assert "motor does not turn any load" in found
     assert "no motor turns roller" in found
+
+
+# Chain that pulls ---------------------------------------------------------------------------------------
+
+
+def hoist(monkeypatch: pytest.MonkeyPatch, *loads: str, without: str = "", stages: int = 2) -> Assembly:
+    """A chain-driven elevator. Its top sprocket is an idler, and the parts named in ``loads`` are the load.
+
+    ``without`` leaves out the claims that hold these tabs to their chain: drive, lift or anchor.
+    """
+    real = elevators.ride
+
+    def ride(assembly, node, riders, strand):
+        if not (without and riders[0].startswith(without)):
+            real(assembly, node, riders, strand)
+
+    monkeypatch.setattr(elevators, "ride", ride)
+    robot = Assembly("hoist")
+    elevators.elevator(
+        robot, width=inch(20), travel=800, at=Frame.at(z=inch(2)), carried_kg=5, seconds=1.3,
+        motors=["rev.neo-vortex"], stages=stages,
+    )  # fmt: skip
+    _node(robot, "elevator_fixed/drive_idler_sprocket").tags = frozenset({"idle"})
+    for path in loads:
+        _node(robot, path).tags |= {"load"}
+    return robot
+
+
+def _node(robot: Assembly, path: str) -> Node:
+    outer, inner = path.split("/")
+    item = robot.nodes[outer].item
+    assert isinstance(item, Assembly)
+    return item.nodes[inner]
+
+
+@pytest.mark.parametrize("stages", [1, 2])
+def test_torque_goes_along_a_chain_to_the_carriage_that_is_clamped_to_it(stages, monkeypatch):
+    robot = hoist(monkeypatch, "elevator_carriage/top", stages=stages)
+    result = run(robot)["power.torque-path"]
+    assert result.outcome == "pass", text(result)
+
+
+@pytest.mark.parametrize("without", ["drive", "lift", "anchor"])
+def test_a_carriage_is_not_pulled_when_one_end_of_a_chain_is_loose(without, monkeypatch):
+    """Without the drive's tab nothing rises. Without an end of the second chain only the first stage does."""
+    result = run(hoist(monkeypatch, "elevator_carriage/top", without=without))["power.torque-path"]
+    assert "no motor turns elevator_carriage/top" in text(result)
+    assert "does not turn any load" in text(result)
+
+
+def test_a_chain_does_not_pull_the_frame_that_it_is_anchored_to(monkeypatch):
+    """The bearing blocks and the anchor touch the fixed frame, but it stands still."""
+    result = run(hoist(monkeypatch, "elevator_carriage/top", "elevator_fixed/base"))["power.torque-path"]
+    assert [f.parts for f in result.findings if f.severity is Severity.ERROR] == [("elevator_fixed/base",)]
+
+
+def test_a_roller_that_runs_free_on_the_carriage_still_needs_a_motor(monkeypatch):
+    robot = hoist(monkeypatch, "elevator_carriage/top")
+    bearing = robot.add(half_hex_bearing(), "bearing")
+    robot.mount(bearing["mount"], robot.nodes["elevator_carriage"]["top_front"])
+    robot.on_shaft(robot.add(HexShaft(length=60), "roller", tags={"load"})["axis"], bearing["bore"])
+    result = run(robot)["power.torque-path"]
+    assert [f.parts for f in result.findings if f.severity is Severity.ERROR] == [("roller",)]
 
 
 def test_an_empty_design_is_not_applicable_and_not_a_pass():

@@ -382,10 +382,47 @@ class PowerModel:
             for end in run.ends:
                 if isinstance(end.interface.spec, Shaft) and end.interface.spec.standard == kind:
                     connect(run.path, end.path)
+            for path in self._pulled(run):
+                connect(run.path, path)
         for link in self.links:
             if self._carries_torque(link, riders):
                 connect(link.a.path, link.b.path)
         return out
+
+    def _pulled(self, run: LoopRun) -> Iterator[str]:
+        """What a belt or chain pulls along: the parts clamped to it that move past its wheels.
+
+        A part that is clamped to it and stays behind anchors it. Then the wheels climb along it, so it pulls
+        what they are mounted on: the middle stage of a cascade elevator.
+        """
+        own, anchored = {*run.placed.moves_with}, False
+        for link in self.by_part[run.path]:
+            clamped = link.other(run.path)
+            if link.join.contact != "mesh" or link.end(run.path).interface.name.startswith("wheel"):
+                continue
+            if {*clamped.placed.moves_with} - own:
+                yield clamped.path
+            anchored |= bool(own - {*clamped.placed.moves_with})
+        if anchored:
+            yield from self._mounts(run)
+
+    def _mounts(self, run: LoopRun) -> Iterator[str]:
+        """What the wheels of a belt or chain are mounted on, past their shafts, bearings and screws."""
+        seen, todo = {run.path}, [e.path for e in run.ends]
+        while todo:
+            path = todo.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            for link in self.by_part[path]:
+                other = link.other(path)
+                if link.join.contact in ("clear", "mesh"):
+                    continue
+                seated = is_bearing(self.parts[path].part) and link.end(path).interface.name != "bore"
+                if isinstance(other.part, HARDWARE) or (link.join.style == "axis" and not seated):
+                    todo.append(other.path)
+                elif other.path not in seen:
+                    yield other.path
 
     def _carries_torque(self, link: Link, riders: set[str]) -> bool:
         """For joins that are not a part on a shaft, or a belt on a pulley."""
@@ -396,6 +433,8 @@ class PowerModel:
             is_bearing(e.part) or isinstance(e.part, (LoopPart, *HARDWARE)) for e in ends
         ):
             return False
+        if {*link.a.placed.moves_with} != {*link.b.placed.moves_with}:
+            return False  # they turn or slide past each other
         powered = [self.is_powered(e.path) for e in ends]
         if link.join.style == "axis":
             return not any(powered) and _fastened(link)
@@ -1277,6 +1316,7 @@ def _fastened(link: Link) -> bool:
         "wheels, rollers and flywheels are loads, and so is anything tagged 'load'; tag idlers 'idle'",
         "hex, spline, keyed and pressed bores carry torque; plain round bores and bearings do not",
         "a part bolted to a driven hub turns with it",
+        "a part joined to a strand of a chain is pulled along when a joint moves it past the wheels",
     ],
     limits=[
         "does not check direction, ratio or strength",
