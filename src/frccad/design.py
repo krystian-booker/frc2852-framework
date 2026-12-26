@@ -319,12 +319,12 @@ def _value(name: str, text: str, kind: Any) -> Any:
         wanted = kind.__name__ if isinstance(kind, type) else kind
         raise DesignError(f"{name} cannot be given with --set, because the design wants {wanted} there")
     m = re.fullmatch(r"([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mm|in|\")?", known)
+    if m is None and kind is None:
+        return text
+    if kind is int and (m is None or m[2] or not float(m[1]).is_integer()):
+        more = f". For a length, write {name}: float in the design" if m and m[2] else ""
+        raise DesignError(f"{name} is a whole number, not {text!r}{more}")
     if m is None:
-        if kind is None:
-            return text
         raise DesignError(f"{name} is a number: 400 is mm, and 16in is inches. {text!r} is neither")
     number = inch(float(m[1])) if m[2] in ("in", '"') else float(m[1])
-    if kind is int and (m[2] or not number.is_integer()):
-        more = f". For a length, write {name}: float in the design" if m[2] else ""
-        raise DesignError(f"{name} is a whole number, not {text!r}{more}")
     return int(number) if kind is int or (kind is None and re.fullmatch(r"[-+]?\d+", known)) else number

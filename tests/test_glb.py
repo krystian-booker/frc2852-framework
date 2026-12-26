@@ -1,5 +1,9 @@
 """The GLB is read back with an independent library and compared with the assembly."""
 
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+
 import numpy as np
 import pytest
 import trimesh
@@ -41,6 +45,29 @@ def test_file_opens_elsewhere_with_the_same_volumes_and_places(tmp_path) -> None
         want = np.array(p.frame.point((c.X, c.Y, c.Z))) / 1000
         got = trimesh.transform_points([mesh.center_mass], transform)[0]
         assert got == pytest.approx((want[0], want[2], -want[1]), abs=1e-5)
+
+
+def test_the_file_stands_in_the_pose_that_was_asked_for(tmp_path) -> None:
+    a = lift()
+    scene = trimesh.load(write_glb(a, tmp_path / "up.glb", pose="up"))
+    for p in a.parts("up"):
+        x, y, z = p.frame.origin
+        assert scene.graph.get(p.path)[0][:3, 3] == pytest.approx((x / 1000, z / 1000, -y / 1000), abs=1e-6)
+
+
+def test_two_programs_can_write_one_file_at_the_same_moment(tmp_path, monkeypatch) -> None:
+    a, both_have_written, replace = lift(), Barrier(2, timeout=20), Path.replace
+    write_glb(a, tmp_path / "first.glb")
+
+    def late(self, target):
+        both_have_written.wait()
+        return replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", late)
+    with ThreadPoolExecutor(2) as pool:
+        done = list(pool.map(lambda _: write_glb(a, tmp_path / "a.glb"), range(2)))
+    assert done[0].read_bytes() == (tmp_path / "first.glb").read_bytes()
+    assert {f.name for f in tmp_path.iterdir()} == {"a.glb", "first.glb"}
 
 
 def test_identical_parts_are_stored_once(tmp_path) -> None:

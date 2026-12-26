@@ -39,7 +39,8 @@ def watch(server: ViewerServer, target: str, settings: Sequence[str], *, check: 
     """
     own, root = source_folder(target), project_root()
     folders = [f for f in {own, root / "designs", root / "team", root / "seasons"} if f and f.is_dir()]
-    what = described(target, settings)
+    building = f"Building {described(target, settings)}."
+    server.status = "building", building
 
     def loop() -> None:
         seen: dict[Path, int] = {}
@@ -52,7 +53,7 @@ def watch(server: ViewerServer, target: str, settings: Sequence[str], *, check: 
                     why = f"{', '.join(changed[:3])} changed. "
                     print(f"\n{why.strip()}", flush=True)
                 seen = now
-                server.status = "building", f"{why}Building {what}."
+                server.status = "building", why + building
                 try:
                     said = _build(server, target, settings, check)
                     server.status = "ready", ""
@@ -97,7 +98,7 @@ def _build(server: ViewerServer, target: str, settings: Sequence[str], check: bo
         raise RuntimeError(error["message"] + (f"\n  at {error['where']}" if error["where"] else ""))
     Path(next(f for f in answer["files"] if f.endswith(".glb"))).replace(server.model)
     if not check:
-        return f"{answer['design']}: {answer['parts']} parts. No checks were run"
+        return f"{answer['design']}: {counted(answer['parts'], 'part')}. No checks were run"
     n = answer["counts"]
     errors, warnings = counted(n["error"], "error"), counted(n["warning"], "warning")
     return f"{answer['subject']}: {errors}, {counted(n['unresolved'], 'thing')} not checked, {warnings}"
