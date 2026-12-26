@@ -7,7 +7,9 @@ import pytest
 from test_pivots import hung
 
 from frccad.calc.transmission import Wheel, wrap_loop
+from frccad.checks.context import Context
 from frccad.checks.findings import Severity
+from frccad.checks.power import power_model
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Node
 from frccad.generators.pivots import NEARER, PivotDrive, plan_pivot_drive, stop_block
@@ -69,11 +71,25 @@ def test_the_gearbox_moves_closer_and_the_cam_makes_up_for_what_its_note_says(dr
     square = (y0 - y1) / long, (x1 - x0) / long
     if (disc.x - x0) * square[0] + (disc.y - y0) * square[1] < 0:
         square = -square[0], -square[1]
-    for pressed, moved in ((ChainCam.OFF, -near), (-ChainCam.OFF, far)):
+    reach = ChainCam.OFF - 0.8  # the hole for its screw may be off by a mark made by hand
+    for pressed, moved in ((reach, -near), (-reach, far)):
         cam = Wheel(disc.x - pressed * square[0], disc.y - pressed * square[1], disc.radius, outside=True)
         share = moved / apart
         away = Wheel(a.x + share * (a.x - b.x), a.y + share * (a.y - b.y), a.radius, False, a.length_radius)
         assert wrap_loop((away, cam, b)).length == pytest.approx(chain.nominal_length, abs=0.12)
+
+
+def test_the_check_and_the_card_read_how_far_the_cam_reaches(drive: PivotDrive) -> None:
+    robot, _ = driven(drive, 1)
+    model = power_model(Context(robot))
+    (run,) = model.loops
+    give = model.give(run)
+    (note,) = [n for n in robot.notes if "printed cam" in n]
+    near, far = map(float, re.findall(r"([\d.]+) mm too", note))
+    assert give.by == "arm_drive_chain_cam"
+    # The note lets the gearbox move, and the check lets the arm: that is nearly the same.
+    assert near - 0.05 <= give.closer <= near + 0.3
+    assert far - 0.05 <= give.apart <= far + 0.3
 
 
 def test_the_screw_of_the_cam_is_off_its_centre_and_its_head_is_outside(drive: PivotDrive) -> None:

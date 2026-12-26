@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from functools import cached_property
@@ -45,7 +45,7 @@ from frccad.calc.transmission import (
 )
 from frccad.catalog.registry import catalog
 from frccad.checks.context import Context
-from frccad.checks.fastening import _grips, _study
+from frccad.checks.fastening import _grips, _made, _study
 from frccad.checks.findings import Finding, Method, check, error, info, unresolved, warning
 from frccad.checks.geometry import RETAINED, end_of, kept_by_tags
 from frccad.core.assembly import Assembly, Join, Placed, Ref
@@ -329,21 +329,22 @@ class PowerModel:
         if len(ends) != 2 or len(guides) > 1:
             raise MissingDataError(f"what tightens {run.path}, which runs over {len(run.ends)} wheels")
         length = run.part.nominal_length
+        distance = math.dist(*((run.wheels[i].x, run.wheels[i].y) for i in ends))
         if guides:
             guide = run.ends[guides[0]]
             pressed, released = self._reach(run, guides[0])
-            low, high = take_up(run.wheels, guides[0], length, pressed, released)
-            return Give(ends[0], ends[1], low, high, guide.path)
+            low, high = take_up(run.wheels, guides[0], length, pressed, released, run.room)
+            return Give(ends[0], ends[1], distance, low, high, guide.path)
         a, b = run.wheels
         way = (b.x - a.x, b.y - a.y)
         joined = (k.other(run.path) for k in self.by_part[run.path])
         for end in joined:
             if isinstance(end.part, Turnbuckle):
                 low, high = (fit_loop(run.wheels, length + d * end.part.adjust, 1, way) for d in (-1, 1))
-                return Give(0, 1, -low, high, end.path)
+                return Give(0, 1, distance, -low, high, end.path)
         shift = fit_loop(run.wheels, length, 1, way)
         tight, slack = (BELT_TIGHT, BELT_SLACK) if isinstance(run.part, Belt) else (CHAIN_TIGHT, CHAIN_SLACK)
-        return Give(0, 1, slack - shift, tight + shift)
+        return Give(0, 1, distance, slack - shift, tight + shift)
 
     def _can_guide(self, end: End) -> bool:
         return isinstance(end.part, ChainCam) or end.path in self.travel or self.is_idler(end)
@@ -368,6 +369,41 @@ class PowerModel:
             raise MissingDataError(f"how far {end.path} can be moved to tighten {run.path}", end.path)
         far = max(0.0, self.travel[end.path] - lost)
         return (wheel.x + far * x, wheel.y + far * y), (wheel.x - far * x, wheel.y - far * y)
+
+    def holders(self, wheel: End) -> dict[str, str]:
+        """The plates and tubes that hold the axis of a wheel, each with the part on it that does so.
+
+        It follows the joins from the wheel, past what it turns in: a bearing, a gearbox, or a joint of the
+        design. A bearing on the same line may be for another shaft. A hood turns round its shooter's wheels,
+        on a printed journal with screws of its own.
+        """
+        out: dict[str, str] = {}
+        todo, seen = deque([(wheel.path, False)]), set[str]()
+        while todo:
+            path, turns = todo.popleft()
+            if path in seen:
+                continue
+            seen.add(path)
+            for link in self.by_part[path]:
+                here, other = link.end(path), link.other(path)
+                if other.path in seen or isinstance(other.part, (LoopPart, *HARDWARE)):
+                    continue
+                base = _made(other.part)
+                plate = base is not None and base.stock().get("form") in ("sheet", "rectangular tube")
+                free = link.join.contact == "clear"  # touches nothing, or a journal with play in its hole
+                if link.join.contact == "mesh" or (
+                    free and (plate or not on_one_axis(other.frame, wheel.frame))
+                ):
+                    continue
+                inside = isinstance(here.part, Bearing) or self.is_powered(path)
+                turned = turns or free or inside or link.join.joint is not None
+                if turned and plate:
+                    out.setdefault(other.path, path)  # and what is bolted to that holds nothing of this
+                elif turned:
+                    todo.append((other.path, True))
+                else:
+                    todo.appendleft((other.path, False))  # first all that turns with the wheel
+        return out
 
     def is_idler(self, end: End) -> bool:
         """Whether a wheel only guides its belt: tagged 'idle', or free to turn and fastened to nothing."""
@@ -531,10 +567,11 @@ class PowerModel:
 
 @dataclass(frozen=True, slots=True)
 class Give:
-    """How far two shafts may be from their drawn distance, so that a belt or a chain still fits them, in mm."""
+    """How far two shafts may be from their drawn distance, in mm, so that a belt or a chain still fits."""
 
     first: int  # which wheels of the loop sit on the two shafts
     second: int
+    distance: float  # mm between them as drawn
     closer: float
     apart: float
     by: str = ""  # the path of the idler, cam or turnbuckle that takes it up. "" when nothing does
@@ -542,6 +579,11 @@ class Give:
     @property
     def least(self) -> float:
         return min(self.closer, self.apart)
+
+
+def on_one_axis(a: Frame, b: Frame) -> bool:
+    offset, tilt = a.axis_offset(b)
+    return offset < 0.3 and min(tilt, 180 - tilt) < 1
 
 
 def _both(link: Link, kind: type) -> bool:
@@ -839,6 +881,76 @@ def _length(run: LoopRun, tight: float, slack: float, what: str) -> Iterator[Fin
         fix=move or f"move the idler until the path is {have:.2f} mm; it now needs {better}",
         measured=excess, limit=tight if excess > 0 else -slack, unit="mm", data={"path_needs": better},
     )  # fmt: skip
+
+
+@check(
+    "power.loop-fit",
+    "Belts and chains fit although their holes are drilled by hand",
+    Method.CALCULATION,
+    assumes=[
+        "each hole that one printed guide drills, and each hole that is marked by hand, is off by as much as "
+        "team/profile.yaml says, and both shafts of a belt or a chain can be off in opposite directions",
+        "a belt or a chain without an adjuster fits within the limits of `power.belt-length` and "
+        "`power.chain-length`",
+        "an idler moves as far as `Adjuster` declares. The hole of its own screw, or of a cam's, may be as "
+        "far off as a mark made by hand",
+    ],
+    limits=[
+        "does not try whether one guide can drill the holes for both shafts. `frc-cad package` does",
+        "does not count the room of a gearbox's screws in their holes, in which it can be pushed",
+        "does not move the idler or the cam, so another part may be in its way before it has gone that far",
+        "a chain gets longer as it wears",
+    ],
+)
+def loop_fit(ctx: Context) -> Iterator[Finding]:
+    model = power_model(ctx)
+    guide, hand = (2 * model.team.accuracy[how].value for how in (Accuracy.GUIDE, Accuracy.HAND))
+    longest = max(max(p.build_mm[:2]) for p in model.team.printers)
+    for run in ctx.examine([r for r in model.loops if r.route is not None]):
+        kind = "belt" if isinstance(run.part, Belt) else "chain"
+        try:
+            give = model.give(run)
+        except LoopError:
+            continue  # the check on its length says so
+        except MissingDataError as missing:
+            yield unresolved(
+                f"{run.path}: nobody said how far its shafts may be from their places, because this is not "
+                f"known: {missing}",
+                run.path,
+                fix="hand declare(...) an Adjuster(wheel, travel=...) for its idler",
+            )
+            continue
+        if give.least < -EXACTLY and not give.by:
+            continue  # the check on its length says so
+        least, shafts = give.least + EXACTLY, [run.ends[i] for i in (give.first, give.second)]
+        a, b = (model.holders(end) for end in shafts)
+        why = ""
+        if least < guide:
+            why = f"even one printed guide for both only puts them within {_in(guide)}"
+        elif least < hand and give.distance > longest:
+            why = "that is too far apart for one printed guide"
+        elif not give.by and a and b and not a.keys() & b.keys():
+            why = "no one part holds both shafts, so no printed guide drills the holes of both"
+        by = f"{give.by} takes up no more" if give.by else "nothing drawn tightens it"
+        said = (
+            f"{run.path}: its shafts may be {_in(max(give.closer, 0.0))} closer together than drawn, or "
+            f"{_in(max(give.apart, 0.0))} further apart, and {by}"
+        )
+        fix = (
+            "give it an idler that can move (plan_drive(..., idler=1), or frccad.generators.idlers.Tightened)"
+        )
+        if kind == "chain":
+            fix = "put both shafts in one plate, nearer together, or give the chain a cam or a turnbuckle"
+        more = {"measured": give.least, "limit": guide if least < guide else hand, "unit": "mm"}
+        paths = run.path, *(end.path for end in shafts)
+        if why:
+            yield warning(f"{said}. {why[:1].upper()}{why[1:]}", *paths, fix=fix, **more)
+        elif least < hand:
+            yield info(
+                f"{said}. It fits if one printed guide drills the holes of both shafts: `frc-cad package` "
+                "says whether one can",
+                *paths, **more,
+            )  # fmt: skip
 
 
 @check(

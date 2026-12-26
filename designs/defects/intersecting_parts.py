@@ -11,6 +11,6 @@ def design(fault: bool = True) -> Design:
     """The powered roller of demonstration B, with one more brace low down between wheels and gearbox."""
     good = demo_roller.design()
     right, left = (good.assembly.nodes[n] for n in ("right_plate", "left_plate"))
-    spot = right["top"].shifted(x=BAD if fault else GOOD, y=-37)
-    brace(good.assembly, spot, left["bottom"], name="front_brace")
+    spot = right["top"].shifted(x=BAD if fault else GOOD, y=-32)
+    brace(good.assembly, spot, left["bottom"], turn=90, name="front_brace")  # flat, under the belt's idler
     return good

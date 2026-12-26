@@ -67,7 +67,8 @@ def design(
     robot = Assembly("shooter demo")
     right, left = _stand(robot, room, -middle)
     drive = plan_belt(
-        speed_rpm=3500, ratio=1.5, motor_at=MOTOR, motors=["rev.neo-vortex"], idler=-1, availability=availability,
+        speed_rpm=3500, ratio=1.5, motor_at=MOTOR, motors=["rev.neo-vortex"], idler=-1,
+        availability=availability,
     )  # fmt: skip
     beside = path.clear_beyond(brass.diameter) + BULGE + brass.length / 2  # the ball stays off the brass
     carries = [brass, wheel, wheel, brass] if flywheels else [wheel, wheel]

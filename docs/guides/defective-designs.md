@@ -20,8 +20,8 @@ cure it, no other check reports an unrelated error, and the design without the f
 |---|---|---|
 | `misaligned_bearings` | One bearing hole of a roller is 0.8 mm out of place | `structure.bearing-holes`: "the centre of roller/end_bearing is 0.80 mm from the centre of its hole in left_plate" |
 | `unsupported_shaft` | A gearbox shaft carries a belt with no plate or bearing at its outer end | `power.shaft-support`: "drive_gearbox/output_shaft is held by 1 fixed bearing". `power.retention` adds what can slide off the open end |
-| `impossible_belt` | A 125 tooth belt on shafts that were placed for 130 | `power.belt-length`: "drive_belt is too short", and the centre distance that would fit |
-| `not_sold` | A 130 tooth belt from a maker whose list has no 130 | `power.belt-length`: "rev.gt2-3mm-belt is not sold with 130 teeth. Use one of 85, 105, 120, 145" |
+| `impossible_belt` | A 140 tooth belt round pulleys and an idler that were placed for 150 | `power.belt-length`: "drive_belt is too short", and how long the path has to be |
+| `not_sold` | A 150 tooth belt from a maker whose list has no 150 | `power.belt-length`: "rev.gt2-3mm-belt is not sold with 150 teeth. Use one of 105, 120, 145, 184" |
 | `wrong_bolt_circle` | Gearbox holes on a 1.875 in circle, where the gearbox has 2 in | `structure.hole-alignment`: "1.59 mm out of line". `fastening.holes` says the same of each screw: move the holes, do not drill them larger |
 | `not_fastened` | A plate that was put on a tube, and never screwed down | `fastening.held`: "nothing holds plate to middle_cross: no screw, rivet, press fit or shaft joins them" |
 | `intersecting_parts` | A brace runs through the edge of the roller's wheels | `geometry.interference`: "roller/wheel1 and front_brace share space", and how deep |

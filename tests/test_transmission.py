@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -26,9 +27,11 @@ from frccad.calc.transmission import (
     gear_outside_diameter,
     in_range,
     pulley_pitch_diameter,
+    pushes,
     rate_belt,
     sprocket_outside_diameter,
     sprocket_pitch_diameter,
+    take_up,
     teeth_in_mesh,
     wrap_angle,
     wrap_loop,
@@ -230,6 +233,56 @@ def test_an_idler_is_never_pushed_through_the_other_side_of_the_belt():
     ]
     with pytest.raises(LoopError, match="does not give a 460"):
         fit_loop(wheels, 460, 1, (0, -1))
+
+
+def test_an_idler_takes_up_what_its_travel_gives():
+    """An 89T belt, and an idler that goes 3 mm either way from where the belt is tight."""
+    a, b = Wheel.pulley(0, 0, 24, HTD), Wheel.pulley(160, 0, 24, HTD)
+    idler = Wheel(80, 20, 28.575 / 2 + 1.4, outside=True)
+    y = 20 - fit_loop([a, idler, b], 445, 1, (0, -1))
+    closer, apart = take_up([a, replace(idler, y=y), b], 1, 445, (80, y - 3), (80, y + 3))
+    for moved, at in ((-closer, y - 3), (apart, y + 3)):
+        away = replace(b, x=160 + moved)
+        assert wrap_loop([a, replace(idler, y=at), away], 445).length == pytest.approx(445, abs=1e-3)
+    assert closer > apart > 0  # the deeper it is, the more each mm of it takes up
+
+
+def test_an_idler_is_of_no_use_past_where_it_pinches_its_belt():
+    """It also moves sideways here, until it presses the belt against the second pulley."""
+    a, b = Wheel.pulley(0, 0, 24, HTD), Wheel.pulley(80, 0, 24, HTD)
+    idler = Wheel(40, 25, 12.0, outside=True)
+    y = 25 - fit_loop([a, idler, b], 290, 1, (0, -1))
+    wheels = [a, replace(idler, y=y), b]
+    free = take_up(wheels, 1, 290, (40, y - 6), (40, y + 1))[0]
+    pinched = take_up(wheels, 1, 290, (70, y - 6), (40, y + 1))[0]
+    assert 0 < pinched < free
+
+
+def test_an_idler_that_lets_go_of_its_belt_changes_nothing_more():
+    a, b = Wheel.pulley(0, 0, 24, HTD), Wheel.pulley(160, 0, 24, HTD)
+    idler = Wheel(80, 20, 28.575 / 2 + 1.4, outside=True)
+    y = 20 - fit_loop([a, idler, b], 445, 1, (0, -1))
+    alone = belt_center_distance(24, 24, 89, HTD) - 160
+    for back in (20, 60):
+        far = take_up([a, replace(idler, y=y), b], 1, 445, (80, y), (80, y + back))[1]
+        assert far == pytest.approx(alone)
+
+
+def test_an_idler_may_take_up_more_than_the_two_wheels_could_alone():
+    """It pulls the belt out by 300 mm. Without it the wheels would have to be 230 mm further apart."""
+    a, b, idler = Wheel(0, 0, 20), Wheel(160, 0, 20), Wheel(80, 300, 20)
+    length = wrap_loop([a, b, idler]).length
+    closer, apart = take_up([a, b, idler], 2, length, (80, 303), (80, 297))
+    assert 0 < apart < 30
+    assert 0 < closer < 30
+
+
+def test_a_wheel_pushes_away_from_the_middle_of_what_it_touches():
+    a, b = Wheel(0, 0, 20), Wheel(200, 0, 20)
+    assert pushes(wrap_loop([a, b]), 0) == pytest.approx((-1, 0))
+    assert pushes(wrap_loop([a, b]), 1) == pytest.approx((1, 0))
+    loop = wrap_loop([a, Wheel(100, 30, 15, outside=True), b])  # on the back of the upper run
+    assert pushes(loop, 1) == pytest.approx((0, -1))
 
 
 def test_fit_loop_finds_where_the_tensioner_goes():

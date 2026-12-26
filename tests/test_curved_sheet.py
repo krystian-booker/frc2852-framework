@@ -190,10 +190,10 @@ def test_the_bent_and_the_flat_solid_have_the_same_volume() -> None:
 
 
 # What the demonstrations had before the two classes became one, measured on the old solids in the robot.
-# The indexer's rollers have since moved closer together, from 92.075 to 69.85 mm: X is 2 x 22.225 mm less.
+# The indexer's rollers have since moved closer together, from 92.075 to 69.3166 mm: X is 2 x 22.7584 mm less.
 OLD = {
-    "demo_indexer": (128694.62375, (243.17399, 0, 185.07001), (140.2, -159.864, 125.11694),
-                     (303.12706, 159.864, 288.044)),
+    "demo_indexer": (128694.62375, (242.10719, 0, 185.07001), (139.1332, -159.864, 125.11694),
+                     (302.06026, 159.864, 288.044)),
     "demo_shooter": (118445.21909, (-114.07122, 0, 255.83672), (-191.33216, -82.05, 160.1985),
                      (60, 82.05, 442.90189)),
 }  # fmt: skip

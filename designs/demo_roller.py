@@ -25,7 +25,7 @@ def design(
         torque_nm=grip_n * wheel.diameter / 2000,
         motor_at=(-120, 0),
         kinds=["belt"],
-        idler=1,
+        idler=-1,
         availability=availability,
     )
 

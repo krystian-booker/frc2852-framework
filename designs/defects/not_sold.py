@@ -1,4 +1,4 @@
-"""A belt that nobody sells: 130 teeth fits, but it is to come from a maker whose list has no 130."""
+"""A belt that nobody sells: 150 teeth fits, but it is to come from a maker whose list has no 150."""
 
 from designs import demo_roller
 from designs.defects._plant import change

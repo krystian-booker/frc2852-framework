@@ -162,7 +162,8 @@ def test_a_powered_roller_has_no_errors(motor_at, ratio, kind) -> None:
         assert isinstance(node.item, Part)
         middles.append(a.locate(node).point((0, 0, node.item.length / 2)))  # type: ignore[attr-defined]
     assert middles[0][2] == pytest.approx(middles[1][2])
-    assert math.dist(middles[0], middles[1]) == pytest.approx(drive.link.center_distance, abs=1e-6)
+    closer = 0.533 if kind == "chain" else 0  # halfway between too tight and too loose
+    assert math.dist(middles[0], middles[1]) == pytest.approx(drive.link.center_distance - closer, abs=1e-3)
     assert math.dist(motor_at, drive.motor_at) <= 6 + 1e-6
 
 

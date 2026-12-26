@@ -39,7 +39,8 @@ FAULTS = [
     Fault("unsupported_shaft", "power.shaft-support", "output_shaft is held by 1 fixed bearing",
           "put a bearing in a plate near each end", "drive_gearbox/output_shaft", ("power.retention",)),
     Fault("impossible_belt", "power.belt-length",
-          "too short: the path is 390.00 mm and the belt is 375.00 mm", "97.50 mm (3.839 in) apart",
+          "too short: the path is 450.00 mm and the belt is 420.00 mm",
+          "move the idler until the path is 420.00 mm",
           "drive_belt"),
     Fault("wrong_bolt_circle", "structure.hole-alignment", "1.59 mm out of line",
           "drill both holes from the same reference", "left_plate",
@@ -72,7 +73,7 @@ FAULTS = [
           "set the current limit to 53 A", "deploy_drive_gearbox", ("power.belt-load",)),
     Fault("not_in_stock", "manufacturing.stock", "this sheet is not on the rack",
           "use one of: 0.0625, 0.125, 0.25 in polycarbonate", "shelf"),
-    Fault("not_sold", "power.belt-length", "is not sold with 130 teeth", "use one of 85, 105, 120, 145",
+    Fault("not_sold", "power.belt-length", "is not sold with 150 teeth", "use one of 105, 120, 145, 184",
           "drive_belt"),
 ]  # fmt: skip
 

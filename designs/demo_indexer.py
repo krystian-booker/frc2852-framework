@@ -51,7 +51,7 @@ PER_LANE = 3  # wheels for each ball's width, evenly spread, so a ball between t
 HEADINGS = (0.0, 0.0, 90.0)
 # From a driven roller to its gearbox, in mm forward and up: the channel's second, and the floor's last.
 MOTOR_AT = (0.0, 104.0)
-FLOOR_MOTOR_AT = (-64.0, -82.0)
+FLOOR_MOTOR_AT = (-58.0, -88.0)
 
 
 def design(
@@ -139,7 +139,7 @@ def indexer(
         "wrong way",
         "two lanes, in simulation: all 40 heaps of 16 balls emptied. The hopper holds about 16, or about 26 "
         "when it is 28 in high. Higher heaps stood between walls that only the simulation has, as a harder "
-        "test: all 120 of 24 balls emptied, and 118 of 120 of 32. In the hopper 28 in high, 77 of 80 heaps "
+        "test: 119 of 120 of 24 balls emptied, and all 120 of 32. In the hopper 28 in high, 79 of 80 heaps "
         "of 32 or 40 did. The grip and squash were made up, and nobody has built it: see "
         "docs/guides/simulation.md",
     ]

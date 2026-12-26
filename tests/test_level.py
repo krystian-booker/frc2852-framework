@@ -9,7 +9,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from frccad.checks.context import Context
 from frccad.checks.findings import Severity
+from frccad.checks.power import power_model
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Joint, Node
 from frccad.core.frames import Frame
@@ -88,6 +90,16 @@ def leveled(
 @pytest.fixture(scope="module")
 def robot() -> Assembly:
     return leveled()[0]
+
+
+def test_its_turnbuckles_make_up_for_holes_that_are_off(robot: Assembly) -> None:
+    """Holes that are both marked by hand may put the two sprockets 1.6 mm from their distance."""
+    model = power_model(Context(robot))
+    assert model.loops
+    for run in model.loops:
+        give = model.give(run)
+        assert "turnbuckle" in give.by.lower()
+        assert give.least > 1.6
 
 
 def at(robot: Assembly, path: str, swing: float) -> Frame:

@@ -60,7 +60,7 @@ from frccad.generators.drives import (
     pick_link,
 )
 from frccad.generators.fastening import fasten
-from frccad.generators.idlers import Side, Tightened
+from frccad.generators.idlers import Side, Tightened, with_room
 from frccad.generators.pivots import CHAIN_ROOM, PLAY, SPROCKET_GAP, Pivot, stop_block
 from frccad.generators.rollers import Roller
 from frccad.generators.structure import brace
@@ -465,7 +465,11 @@ def _journal(assembly: Assembly, face: Ref, stand_off: float, name: str) -> Node
     node = assembly.add(part, name)
     assembly.mount(node["base"], face)
     outside = crossing(assembly, face, face.node[{"top": "bottom", "bottom": "top"}[face.name]])
-    fasten(assembly, outside, [node], points=part.screws(), into="insert", reason=name.replace("_", " "))
+    # One printed guide drills these holes with those for the shaft and for the gearbox, if they are roomy.
+    fasten(
+        assembly, outside, [node], points=part.screws(), into="insert", fit="roomy",
+        reason=name.replace("_", " "),
+    )  # fmt: skip
     return node
 
 
@@ -500,7 +504,8 @@ END_HELD = f"retained: end screw {END_SCREW} in the motor's shaft"
 class BeltDrive:
     """A motor with a pulley on its own shaft, and a belt to the wheels. There is no gearbox.
 
-    ``motor_at`` is the exact place for the motor, from the wheels' axis, where the belt runs tight.
+    ``motor_at`` is the exact place for the motor, from the wheels' axis, where the belt runs tight. With an
+    ``idler`` the next longer belt runs there.
     """
 
     motor: str
@@ -634,7 +639,9 @@ def plan_belt(
         sticks_out = _shaft_length(name) - plate - HEAD_ROOM
         fits = [o for o in links.options if along_shaft(o.driver.part()) <= sticks_out]
         try:
-            link = pick_link(links, fits, f"belt on the shaft of {name}")
+            link = pick_link(
+                links, with_room(fits, motor_at) if idler else fits, f"belt on the shaft of {name}"
+            )
         except LookupError as problem:
             no.append(str(problem.args[0]))
             continue

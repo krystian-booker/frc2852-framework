@@ -45,7 +45,7 @@ from frccad.generators.drives import (
     peak_torque_nm,
     pick_together,
 )
-from frccad.generators.idlers import Side, Tightened
+from frccad.generators.idlers import Side, Tightened, with_room
 from frccad.parts.bearings import half_hex_bearing
 from frccad.parts.collars import HALF_HEX, Collar, read_bore
 from frccad.parts.rollers import RollerHub, RollerTube, SiliconeSleeve
@@ -382,8 +382,8 @@ def plan_drive(
     ``idler`` makes a belt one size longer and adds an idler that tightens it, because holes that are drilled
     by hand are not good enough for a belt alone. It presses on the run on the left of the way from the
     gearbox to the roller, seen from the belt's side of the plate, for 1, and on the right for -1. Choose the
-    run that the motor does not pull: 1 when it turns clockwise, seen from there. It goes on the back of a
-    belt only, so a chain is drawn without it.
+    run that the motor does not pull: 1 when it turns clockwise, seen from there. The gearbox may then stand
+    up to 4 mm further away, so that the idler has room. A chain is drawn without one.
 
     The belt is sized for the motor stalled at its current limit, because a jammed game piece does that. The
     limit is cut to what the strongest belt or chain survives, so read it from the result.
@@ -396,7 +396,7 @@ def plan_drive(
             # A wheel on an adapter hub is left out: one that fits the shaft has fewer parts to go wrong.
             driver_ok=lambda w: w.adapter is None, driven_ok=lambda w: w.adapter is None,
         )  # fmt: skip
-        return found, list(found.options)
+        return found, with_room(found.options, motor_at) if idler else list(found.options)
 
     best, link = pick_together(
         links, f"{' or '.join(kinds)} on 1/2 in hex shaft", torque_nm=torque_nm / ratio,
