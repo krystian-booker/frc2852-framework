@@ -58,11 +58,12 @@ class Spinner:
 
 @dataclass(frozen=True, slots=True)
 class On:
-    """A wheel of a chain or belt. ``lever`` is its radius in mm, negative when it turns the other way."""
+    """A wheel of a chain or belt. ``lever`` is mm of it for each radian, negative for one that turns back."""
 
     spinner: Spinner
     end: End
     lever: float
+    radius: float  # of the pitch circle, always positive
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,17 +123,11 @@ class Drive:
 
 @dataclass(frozen=True, slots=True)
 class Clash:
-    """Two things that want one belt, chain or pair of gears to run at different speeds, in mm per unit."""
+    """Two things that want one belt, chain or pair of gears to run at different speeds."""
 
     path: str
     first: str
-    first_speed: float
     second: str
-    second_speed: float
-
-    @property
-    def off(self) -> float:
-        return self.second_speed - self.first_speed
 
 
 @dataclass
@@ -143,6 +138,14 @@ class Rates:
     bands: dict[str, float] = field(default_factory=dict)  # mm
     motors: dict[str, float] = field(default_factory=dict)  # radians
     clashes: list[Clash] = field(default_factory=list)
+    # What each wheel and clamp says about the speed of a belt or chain, or each gear about its mesh, in mm.
+    said: dict[str, list[tuple[str, float]]] = field(default_factory=dict)
+
+
+def apart(rates: Rates, path: str, first: str, second: str) -> float:
+    """How far two of the things on one belt, chain or mesh disagree, in mm for each unit."""
+    said = dict(rates.said.get(path, ()))
+    return said.get(second, 0.0) - said.get(first, 0.0)
 
 
 class Step:
@@ -182,10 +185,14 @@ class Step:
         x, y, z = (np.array(after.point(point)) - before.point(point)) / self.by
         return float(x), float(y), float(z)
 
+    def flows(self, body: Body, points: NDArray[np.float64]) -> NDArray[np.float64]:
+        """The same for many points, as the robot sees it."""
+        before, after = self.ends(body)
+        return (after.points(points) - before.points(points)) / self.by
+
     def climbs(self, body: Body, points: NDArray[np.float64]) -> NDArray[np.float64]:
         """mm that each point of a body rises, for each unit."""
-        before, after = self.ends(body)
-        return (after.points(points) - before.points(points))[:, 2] / self.by
+        return self.flows(body, points)[:, 2]
 
 
 class Drives:
@@ -202,7 +209,7 @@ class Drives:
         self._units = {m: self._unit(m) for m in self.parts if self.model.categories[m] == "motor"}
         self._solid = self._solid_links()
         self._spinners: dict[str, Spinner] = {}
-        self._trial = [self.step({}, j) for j in self.moves.free if self._can_move(j)]
+        self._trial = [self.step({}, j) for j in self.moves.free if self.can_move(j)]
         self.bands = [b for b in (self._band(run) for run in self._loops()) if b is not None]
         self.ropes = [
             r for r in (self._rope(p) for p in self.parts.values() if isinstance(p.part, WoundRope)) if r
@@ -212,7 +219,8 @@ class Drives:
 
     # Moving ---------------------------------------------------------------------------------------------
 
-    def _can_move(self, joint: str) -> bool:
+    def can_move(self, joint: str) -> bool:
+        """Whether its limits leave a joint any travel."""
         j = self.moves.joints[joint]
         return j.upper > j.lower
 
@@ -230,10 +238,20 @@ class Drives:
         low, high = {**values, joint: values[joint] - LITTLE}, {**values, joint: values[joint] + LITTLE}
         return Step(self.moves, low, high, 2 * LITTLE)
 
+    def outline_of(self, joints: Iterable[str]) -> dict[Body, NDArray[np.float64]]:
+        """The corners, at home, of every body that one of these joints moves."""
+        out: dict[Body, list[NDArray[np.float64]]] = defaultdict(list)
+        wanted = {*joints}
+        for p in self.parts.values():
+            if wanted & {*p.moves_with} and self.outlines.usable(p.part):
+                out[p.moves_with].append(p.frame.points(self.outlines.outline(p.part)))
+        return {body: np.vstack(points) for body, points in out.items()}
+
     def spread(self, step: Step | None, *, motor: str = "", rope: str = "") -> Rates:
         """The speeds of everything that is tied to what moves.
 
-        Without a ``step`` nothing moves but one ``motor``, by a radian, or one ``rope``, by a mm.
+        Without a ``step``, one ``motor`` turns by a radian, or one ``rope`` runs in by a mm, and that goes as
+        far as what it turns: past an arm or a clamp, other things decide what moves.
         """
         out = Rates()
         if step is not None:
@@ -278,14 +296,13 @@ class Drives:
     def _said(self, band: Band, rates: Rates, step: Step | None) -> Iterator[tuple[str, float]]:
         """What each wheel and clamp says about the speed of a belt, chain or rope."""
         for on in band.wheels:
-            if on.spinner in rates.spinners:
+            if on.spinner in rates.spinners and not (step is None and on.spinner.fixed):
                 yield on.end.path, self._rim(on, band, rates, step)
         for clamp in band.clamps:
             if step is None:
-                yield clamp.path, 0.0
-            else:
-                speed = step.speed(clamp.body, band.carrier, clamp.point)
-                yield clamp.path, float(np.dot(speed, clamp.along))
+                return
+            speed = step.speed(clamp.body, band.carrier, clamp.point)
+            yield clamp.path, float(np.dot(speed, clamp.along))
 
     def _rim(self, on: On, at: Band | Pair, rates: Rates, step: Step | None) -> float:
         """mm of belt that a wheel moves."""
@@ -295,16 +312,17 @@ class Drives:
     def _judge(self, out: Rates, step: Step | None) -> None:
         """Compare all that is said about each speed, and work out the motors."""
         for band in (*self.bands, *self.ropes):
-            said = list(self._said(band, out, step))
+            said = out.said[band.path] = list(self._said(band, out, step))
             for path, speed in said[1:]:
                 if not _alike(said[0][1], speed, band):
-                    out.clashes.append(Clash(band.path, said[0][0], said[0][1], path, speed))
+                    out.clashes.append(Clash(band.path, said[0][0], path))
                     break
         for pair in self.pairs:
             if pair.a.spinner in out.spinners and pair.b.spinner in out.spinners:
                 a, b = self._rim(pair.a, pair, out, step), -self._rim(pair.b, pair, out, step)
+                out.said[pair.a.end.path] = [(pair.a.end.path, a), (pair.b.end.path, b)]
                 if not _alike(a, b, pair):
-                    out.clashes.append(Clash(pair.a.end.path, pair.a.end.path, a, pair.b.end.path, b))
+                    out.clashes.append(Clash(pair.a.end.path, pair.a.end.path, pair.b.end.path))
         for drive in self.motors:
             if drive.output in out.spinners:
                 out.motors[drive.motor] = drive.ratio * self._output(drive, out, step)
@@ -392,7 +410,7 @@ class Drives:
             end = run.ends[i]
             spinner = self._spinner(end.path, self._axis_of(end))
             lever = wheel.length_radius or wheel.radius  # a chain moves whole pitches, one for each tooth
-            wheels.append(On(spinner, end, math.copysign(lever, turn)))
+            wheels.append(On(spinner, end, math.copysign(lever, turn), wheel.radius))
         clamps = []
         for link in self.model.by_part[run.path]:
             mine, other = link.end(run.path), link.other(run.path)
@@ -429,7 +447,7 @@ class Drives:
         way = placed.frame.z_axis
         lever = part.drum.diameter_at(part.layer) / 2 * (1 if part.wound == "ccw" else -1)
         end = drum.other(placed.path)
-        on = On(self._spinner(end.path, self._axis_of(end)), end, lever)
+        on = On(self._spinner(end.path, self._axis_of(end)), end, lever, abs(lever))
         clamps = []
         for link in links:
             mine, other = link.end(placed.path), link.other(placed.path)
@@ -450,7 +468,10 @@ class Drives:
             return None
         way = a.own_frame.z_axis
         # Teeth say more than sizes here: a small pinion is spaced as if it had one tooth more.
-        on = [On(self._spinner(e.path, self._axis_of(e)), e, float(e.part.count)) for e in (a, b)]  # type: ignore[union-attr]
+        on = [
+            On(self._spinner(e.path, self._axis_of(e)), e, float(n), float(n))
+            for e, n in ((a, a.part.count), (b, b.part.count))
+        ]
         return Pair(link, carrier, way, *on)
 
     def _drive(self, motor: str) -> Drive | None:
@@ -533,4 +554,4 @@ def drives_of(ctx: Context) -> Drives:
     return _drives[ctx]
 
 
-__all__ = ["Drive", "Drives", "Step", "drives_of", "gearboxes"]
+__all__ = ["Drive", "Drives", "Step", "apart", "drives_of", "gearboxes"]

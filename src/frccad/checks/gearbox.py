@@ -385,11 +385,13 @@ def _output_shafts(ctx: Context, path: str, box: PlanetaryGearbox) -> list[tuple
     limits=[
         "reads the limit written in the design; it cannot see what the robot code sets",
         "a limit within REV's range does not prove that the motor stays cool in long use",
+        "power.planetary-torque and power.belt-load say what each limit protects",
     ],
 )
 def current_limit(ctx: Context) -> Iterator[Finding]:
     default = component("rev.spark-max").value("default_current_limit").value
     motors = [p for p in ctx.parts if isinstance(p.part, (Motor, VortexMotor))]
+    yield from _to_set(ctx)
     for placed in ctx.examine(motors):
         part = placed.part
         assert isinstance(part, (Motor, VortexMotor))
@@ -441,6 +443,23 @@ def current_limit(ctx: Context) -> Iterator[Finding]:
                 placed.path,
                 fix="pass current_limit_a so torque can be checked",
             )
+
+
+def _to_set(ctx: Context) -> Iterator[Finding]:
+    """The limits that the design counts on. A gearbox or chain is safe only if the robot code sets them."""
+    given: dict[str, float] = {}
+    by_amps: dict[float, list[str]] = {}
+    for p in ctx.parts:
+        amps = p.part.current_limit_a if isinstance(p.part, (Motor, VortexMotor)) else None
+        if amps is not None:
+            given[p.path] = amps
+            by_amps.setdefault(amps, []).append(p.path)
+    if given:
+        says = "; ".join(f"{amps:g} A on {', '.join(paths)}" for amps, paths in sorted(by_amps.items()))
+        yield info(
+            f"the robot code has to set these current limits, because the design counts on them: {says}",
+            *given, data={"limits_a": given},
+        )  # fmt: skip
 
 
 def _too_much(path: str, part: Motor | VortexMotor, limit: float, high: float, said: str) -> Finding:

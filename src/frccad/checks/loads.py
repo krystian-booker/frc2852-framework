@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from weakref import WeakKeyDictionary
@@ -185,43 +185,49 @@ class Loads:
     # The worst pose ---------------------------------------------------------------------------------------
 
     def worst(self, joint: str, group: list[str]) -> Need | None:
-        """The pose that asks the most, found one joint at a time from every pose that has a name."""
-        near = {j for body in self._bodies if self._leads(body) & {*group} for j in self._leads(body)}
-        moving = [j for j in self.moves.free if j in near and self.drives._can_move(j)]
-        free = {*self.moves.free}
-        seen: dict[tuple[float, ...], Need | None] = {}
+        """The pose that asks the most of the motors of a joint."""
+        found: dict[tuple[float, ...], Need | None] = {}
 
-        def at(pose: Mapping[str, float]) -> Need | None:
-            key = tuple(round(pose[j], 6) for j in moving)
-            if key not in seen:
-                seen[key] = self.need(joint, group, pose)
-            return seen[key]
+        def asks(pose: Mapping[str, float]) -> float:
+            key = tuple(pose.values())
+            if key not in found:
+                found[key] = self.need(joint, group, pose)
+            here = found[key]
+            return -1.0 if here is None else here.share
 
-        best: Need | None = None
+        pose = self.search(group, asks)
+        asks(pose)
+        return found[tuple(pose.values())]
+
+    def search(self, joints: Iterable[str], asks: Callable[[Mapping[str, float]], float]) -> dict[str, float]:
+        """The pose where ``asks`` is most, found one joint at a time from every pose that has a name.
+
+        Only the joints that move something together with ``joints`` are tried.
+        """
+        near = {j for body in self._bodies if self._leads(body) & {*joints} for j in self._leads(body)}
+        moving = [j for j in self.moves.free if j in near and self.drives.can_move(j)]
+        best: dict[str, float] = {}
         for start in self.ctx.poses.values():
-            pose = {j: v for j, v in start.items() if j in free}
+            pose = self._free(start)
             for _ in range(2 if len(moving) > 1 else 1):
                 for j in moving:
-                    pose = self._along(at, pose, j)
-            here = at(pose)
-            if here is not None and (best is None or here.share > best.share):
-                best = here
+                    pose = self._along(asks, pose, j)
+            if not best or asks(pose) > asks(best):
+                best = pose
         return best
 
-    def _along(self, at: Callable[..., Need | None], pose: dict[str, float], joint: str) -> dict[str, float]:
+    def _along(
+        self, asks: Callable[[Mapping[str, float]], float], pose: dict[str, float], joint: str
+    ) -> dict[str, float]:
         """The same pose with one joint where it asks the most."""
         j = self.moves.joints[joint]
         step = (j.upper - j.lower) / (PLACES - 1)
         tries = [pose[joint], *(j.lower + i * step for i in range(PLACES))]
-
-        def asks(value: float) -> float:
-            found = at({**pose, joint: value})
-            return -1.0 if found is None else found.share
-
-        value = max(tries, key=asks)
+        value = max(tries, key=lambda v: asks({**pose, joint: v}))
         for _ in range(CLOSER):
             step /= 2
-            value = max((v for v in (value, value - step, value + step) if j.lower <= v <= j.upper), key=asks)
+            near = [v for v in (value, value - step, value + step) if j.lower <= v <= j.upper]
+            value = max(near, key=lambda v: asks({**pose, joint: v}))
         return {**pose, joint: value}
 
     def leads_with(self, one: str, two: str) -> bool:
@@ -237,7 +243,7 @@ class Loads:
     @cached_property
     def lifted(self) -> tuple[list[Lifted], list[tuple[str, float]]]:
         """What motors hold up, and the joints with a load that no motor was found for."""
-        free = [j for j in self.moves.free if self.drives._can_move(j)]
+        free = [j for j in self.moves.free if self.drives.can_move(j)]
         tied = {
             j: {m for m, t in self.turns(j, self.drives.step({}, j)).items() if abs(t) > 1e-9} for j in free
         }
