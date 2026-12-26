@@ -6,11 +6,11 @@ They travel in the GLB beside the parts. Write them with ``write_glb(..., extras
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from frccad.checks.findings import Finding
+from frccad.checks.findings import REGISTRY, Finding, Report, Severity
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Zone
@@ -56,15 +56,31 @@ def zones(assembly: Assembly) -> list[Overlay]:
     ]
 
 
-def viewer_extras(findings: Iterable[Finding] = (), overlays: Iterable[Overlay] = ()) -> dict[str, Any]:
-    """The ``extras`` argument for :func:`frccad.export.glb.write_glb`."""
-    return {
-        "findings": [
-            {
-                "severity": f.severity.value, "message": f.message, "parts": list(f.parts), "fix": f.fix,
-                "at": f.at, "pose": f.pose, "check": f.check,
-            }
-            for f in findings
-        ],
-        "overlays": [o.to_dict() for o in overlays],
-    }  # fmt: skip
+def viewer_extras(
+    findings: Report | Iterable[Finding] | None = None,
+    overlays: Iterable[Overlay] = (),
+    *,
+    settings: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """The ``extras`` argument for :func:`frccad.export.glb.write_glb`.
+
+    Pass the whole :class:`Report`, so that the page can say which checks ran. Without ``findings`` the page
+    says that the design was not checked. ``settings`` are the parameters that somebody changed.
+    """
+    out: dict[str, Any] = {"overlays": [o.to_dict() for o in overlays]}
+    if settings is not None:
+        out["settings"] = dict(settings)
+    if findings is None:
+        return out
+    if isinstance(findings, Report):
+        ran = {r.id: r.examined for r in findings.results}
+        out["checks"] = {"ran": ran, "not_run": sorted(set(REGISTRY) - set(ran))}
+        findings = [f for f in findings.findings() if f.severity is not Severity.INFO]
+    out["findings"] = [
+        {
+            "severity": f.severity.value, "message": f.message, "parts": list(f.parts), "fix": f.fix,
+            "at": f.at, "pose": f.pose, "check": f.check,
+        }
+        for f in findings
+    ]  # fmt: skip
+    return out

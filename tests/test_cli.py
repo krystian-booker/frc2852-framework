@@ -3,15 +3,20 @@
 import importlib
 import json
 import os
+import struct
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
+from frccad.checks.findings import Finding
 from frccad.cli.main import app
+from frccad.cli.output import Answer, respond
 from frccad.design import DesignError, arguments, available, load_design, output_folder
+from frccad.values import MissingDataError
 
 SHELF = '''
 """A shelf."""
@@ -350,6 +355,208 @@ def test_components_can_be_searched_shown_and_verified(project) -> None:
     assert "motor" in answer("components", "search")["categories"]
 
 
+PAIR = """
+from frccad.core.assembly import Assembly
+from frccad.core.frames import Frame
+from frccad.core.part import Mirrored
+from frccad.parts.stock import Plate
+
+
+def design():
+    a = Assembly("pair")
+    side = Plate(thickness=6.35, size=(100, 60), material="6061-T6", name="side plate", part_id="P-001")
+    side.drill("top", 40, 20, 12, reason="open: big")
+    side.drill("top", -40, 20, 6, reason="open: small")
+    a.add(side, "left", at=Frame.at(0, 50, 0))
+    a.add(Mirrored(base=side), "right", at=Frame.at(0, -50, 0))
+    return a
+"""
+
+
+def test_inspect_measures_a_plate_from_the_edges_that_the_job_card_uses(project) -> None:
+    (project / "designs" / "pair.py").write_text(PAIR)
+    left = answer("inspect", "pair", "left")["holes"]
+    assert [(h["hole"], h["from_end_mm"], h["end"], h["from_side_mm"], h["side"]) for h in left] == [
+        ("A1", 10, "left edge", 50, "lower edge"),
+        ("B1", 90, "left edge", 50, "lower edge"),
+    ]
+    said = run("inspect", "pair", "left").stdout
+    assert "From left edge" in said
+    assert "3.543 in (90.00 mm)  1.969 in (50.00 mm), lower edge" in said
+    assert "start end" not in said
+
+
+def test_inspect_gives_a_mirrored_part_its_own_number_and_holes(project) -> None:
+    (project / "designs" / "pair.py").write_text(PAIR)
+    right = answer("inspect", "pair", "right")
+    assert right["parameters"]["part_id"] == "P-001-M"
+    assert [(h["x_mm"], h["y_mm"], h["from_side_mm"], h["side"]) for h in right["holes"]] == [
+        (-40, -20, 10, "lower edge"),
+        (40, -20, 10, "lower edge"),
+    ]
+
+
+def test_inspect_says_when_the_holes_of_a_mirrored_part_are_not_known(project, monkeypatch) -> None:
+    (project / "designs" / "pair.py").write_text(PAIR)
+
+    def unknown(part):
+        raise MissingDataError("the mirror image of Plate", part.description)
+
+    monkeypatch.setattr("frccad.cli.inspecting.made", unknown)
+    right = answer("inspect", "pair", "right")
+    assert right["holes"] is None
+    assert "of the other hand" in right["parameters_note"]
+    assert "Holes: NOT KNOWN" in run("inspect", "pair", "right").stdout
+
+
+def stored(path: str | Path) -> dict:
+    """What a GLB file says about its design."""
+    data = Path(path).read_bytes()
+    return json.loads(data[20 : 20 + struct.unpack_from("<I", data, 12)[0]])["scenes"][0]["extras"]["frccad"]
+
+
+def model_in(files: list[str]) -> dict:
+    return stored(next(f for f in files if f.endswith(".glb")))
+
+
+def test_a_model_says_which_settings_it_has_and_which_checks_ran(project) -> None:
+    built = model_in(answer("build", "test-shelf", "--set", "gap=-20")["files"])
+    assert "findings" not in built  # not checked is not the same as nothing found
+    assert built["settings"] == {"gap": "-20"}
+    assert "findings" not in model_in(answer("export", "test-shelf", "--to", "glb")["files"])
+    one = model_in(answer("validate", "test-shelf", "--only", "procurement")["files"])
+    assert list(one["checks"]["ran"]) == ["procurement.supply"]
+    assert "geometry.interference" in one["checks"]["not_run"]
+    assert one["settings"] == {}
+    every = answer("validate", "test-shelf", "--set", "gap=-20")
+    assert every["settings"] == {"gap": "-20"}
+    assert model_in(every["files"])["checks"]["not_run"] == []
+    assert run("validate", "test-shelf", "--set", "gap=-20").stdout.startswith("With gap=-20\n")
+
+
+def test_every_command_takes_home_and_warns_about_a_pose_beyond_the_limits(project) -> None:
+    (project / "designs" / "turntable.py").write_text(TURNTABLE)
+    for words in (["inspect"], ["export", "--to", "glb,step"], ["simulate"]):
+        command, *more = words
+        assert "warnings" not in answer(command, "turntable", *more, "--pose", "home")
+        far = answer(command, "turntable", *more, "--pose", "turn=980")
+        assert far["exit_code"] == 0
+        assert far["warnings"] == ["turn is at 980 deg, but its limits are -720 to 720 deg"]
+    assert "WARNING: turn is at 980 deg" in run("inspect", "turntable", "--pose", "turn=980").stdout
+    assert "known: home" in run("inspect", "turntable", "--pose", "hoem").stderr
+
+
+def test_export_writes_the_model_in_the_pose_that_was_asked_for(project) -> None:
+    (project / "designs" / "turntable.py").write_text(TURNTABLE)
+    files = answer("export", "turntable", "--to", "glb", "--pose", "turn=90")["files"]
+    assert model_in(files)["pose"] == {"turn": 90}
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["validate", "test-shelf", "--most", "abc"],
+        ["render", "test-shelf", "--explode", "abc"],
+        ["viewer", "test-shelf"],
+        ["viewer", "test-shelf", "--port", "99999"],
+        ["nosuch"],
+        ["rules", "show", "abc"],
+        ["rules", "show", "1999"],
+    ],
+)
+def test_a_mistyped_command_is_answered_in_json_too(project, words) -> None:
+    done = run(*words, "--json")
+    assert done.exit_code == 2
+    assert json.loads(done.stdout)["error"]["message"]
+
+
+def test_a_port_that_does_not_exist_is_a_bad_request(project) -> None:
+    done = run("viewer", "test-shelf", "--no-browser", "--port", "99999")
+    assert done.exit_code == 2
+    assert "less than or equal to 65535" in " ".join(done.stderr.split())
+
+
+def test_an_answer_that_json_cannot_hold_is_an_error_and_not_a_crash(capsys) -> None:
+    with pytest.raises(typer.Exit) as done:
+        respond(True, lambda: Answer({"limit": float("inf")}, "x"))
+    assert done.value.exit_code == 2
+    assert "error" in json.loads(capsys.readouterr().out)
+
+
+def test_a_benchmark_without_saved_times_says_that_it_compared_nothing(tmp_path, monkeypatch) -> None:
+    now = {"a": 1.0, "b": 2.0}
+    monkeypatch.setattr("frccad.cli.benchmarks.measure", lambda: now)
+    monkeypatch.setattr("frccad.cli.benchmarks.geometry.cache_dir", lambda: tmp_path)
+    first = run("benchmark")
+    assert first.exit_code == 3
+    assert "NOT COMPARED: no times are saved on this computer. Run it once with --save" in first.stdout
+    assert run("benchmark", "--save").exit_code == 0
+    assert run("benchmark").exit_code == 0
+    now["b"], now["c"] = 9.0, 1.0
+    slower = run("benchmark")
+    assert slower.exit_code == 1
+    assert "SLOWER: b" in slower.stdout
+    assert "NOT COMPARED: no time is saved for c" in slower.stdout
+
+
+def test_maker_cad_that_is_not_here_is_said(project, monkeypatch) -> None:
+    monkeypatch.setenv("FRCCAD_VENDOR_CAD", str(project / "vendor_cad"))
+    root = Path(__file__).resolve().parents[1]
+    (project / "designs" / "demo_structure.py").write_text((root / "designs/demo_structure.py").read_text())
+    said = answer("export", "demo_structure", "--to", "glb", "--maker-cad")["warnings"]
+    assert "maker CAD is here for 0 of 128 bought parts" in said[0]
+    assert "frc-cad components download --design demo_structure" in said[0]
+    assert "warnings" not in answer("export", "demo_structure", "--to", "glb")
+
+
+def test_the_view_also_counts_for_the_travel_of_a_joint(project, monkeypatch) -> None:
+    (project / "designs" / "turntable.py").write_text(TURNTABLE)
+    asked = []
+
+    def travel(assembly, joint, out, *, view=None, **look):
+        asked.append((view, Path(out).name))
+        return Path(out)
+
+    monkeypatch.setattr("frccad.viewer.headless.travel", travel)
+    assert run("render", "turntable", "--travel", "turn").exit_code == 0
+    assert run("render", "turntable", "--travel", "turn", "--view", "bottom").exit_code == 0
+    assert run("render", "turntable", "--travel", "turn", "--view", "top", "--view", "iso").exit_code == 0
+    assert asked == [
+        (None, "travel-turn.png"), ("bottom", "travel-turn.png"),
+        ("top", "travel-turn-top.png"), ("iso", "travel-turn-iso.png"),
+    ]  # fmt: skip
+
+
+def test_pictures_name_the_settings_and_a_close_up_keeps_the_pose_of_its_finding(
+    project, monkeypatch
+) -> None:
+    looks = {}
+
+    def draw(source, *rest, **look):
+        looks["close-up" if isinstance(rest[0], Finding) else "sheet"] = look
+        return project / "x.png"
+
+    monkeypatch.setattr("frccad.viewer.headless.contact_sheet", draw)
+    monkeypatch.setattr("frccad.viewer.headless.close_up", draw)
+    assert run("render", "test-shelf", "--set", "gap=-20", "--section", "y").exit_code == 0
+    assert (looks["sheet"]["about"], looks["sheet"]["section"]) == ("gap=-20", "y")
+    done = run(
+        "render", "test-shelf", "--set", "gap=-20", "--problems", "1", "--pose", "home", "--hide", "low"
+    )
+    assert done.exit_code == 0
+    assert looks["close-up"] == {"about": "gap=-20", "hide": ["low"]}
+
+
+def test_designs_with_one_name_in_different_folders_never_share_a_folder(project) -> None:
+    for folder in ("mech", "mech2", "designs/mech"):
+        (project / folder).mkdir()
+        (project / folder / "arm.py").write_text(SHELF)
+    names = [output_folder(t).name for t in ("mech/arm.py", "mech2/arm.py", "designs/mech/arm.py")]
+    assert len(set(names)) == 3
+    assert output_folder("mech/arm.py") == output_folder(str(project / "mech" / "arm.py"))
+    assert output_folder("test-shelf").name == "test-shelf"  # the usual place keeps its short name
+
+
 def test_typed_values_follow_the_parameter() -> None:
     def f(
         width: float = 1.0,
@@ -373,6 +580,38 @@ def test_typed_values_follow_the_parameter() -> None:
     assert arguments(f, {"width": '1.5"', "size": "3"}) == pytest.approx({"width": 38.1, "size": 3.0})
     with pytest.raises(DesignError, match="true or false"):
         arguments(f, {"on": "maybe"})
+
+
+def test_a_value_that_may_be_none_is_read_like_the_plain_type() -> None:
+    def f(guard: bool | None = None, count: int | None = None, x: float | None = None, wheels=4):
+        pass
+
+    given = arguments(f, {"guard": "false", "count": "4", "x": "1in", "wheels": "6"})
+    assert given == {"guard": False, "count": 4, "x": 25.4, "wheels": 6}
+    assert type(given["count"]) is type(given["wheels"]) is int
+    assert arguments(f, {"guard": "none"}) == {"guard": None}
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "says"),
+    [
+        ("count", "4.9", "count is a whole number, not '4.9'"),
+        ("count", "2in", "count is a whole number, not '2in'. For a length, write count: float"),
+        ("count", "none", "count is a whole number"),
+        ("maybe", "6.7", "maybe is a whole number"),
+        ("x", "abc", "x is a number"),
+        ("size", "3,4", "size cannot be given with --set"),
+    ],
+)
+def test_a_value_of_the_wrong_kind_is_refused_and_not_changed(name, text, says) -> None:
+    def f(
+        count: int = 4, maybe: int | None = None, x: float | None = None, size: tuple[float, float] = (1, 2)
+    ):
+        pass
+
+    with pytest.raises(DesignError) as refused:
+        arguments(f, {name: text})
+    assert says in str(refused.value)
 
 
 def test_every_design_in_this_repository_builds() -> None:

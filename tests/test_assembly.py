@@ -169,6 +169,38 @@ def test_following_joint_uses_its_ratio() -> None:
         a.pose({"stage2": 5})
 
 
+def lift() -> Assembly:
+    a = Assembly("lift")
+    base, top = a.add(Block(), "base", at=Frame.identity()), a.add(Block(), "top")
+    a.mount(top["bottom"], base["top"], joint=Joint("raise", "prismatic", 0, 600, home=50))
+    a.configure("up", **{"raise": 600})
+    return a
+
+
+def test_home_is_a_pose_like_any_other() -> None:
+    a = lift()
+    assert a.pose("home") == a.pose() == {"raise": 50}
+    assert a.parts("home")[1].frame.is_close(a.parts()[1].frame)
+    with pytest.raises(KeyError, match="known: home, up"):
+        a.pose("down")
+
+
+def test_a_pose_beyond_the_limits_is_said() -> None:
+    a = lift()
+    assert a.beyond_limits() == a.beyond_limits("up") == a.beyond_limits({"raise": 0}) == []
+    assert a.beyond_limits({"raise": 980}) == ["raise is at 980 mm, but its limits are 0 to 600 mm"]
+    assert a.beyond_limits({"raise": -1}) == ["raise is at -1 mm, but its limits are 0 to 600 mm"]
+
+
+@pytest.mark.parametrize(
+    "limits", [(-float("inf"), float("inf"), 0), (0, float("inf"), 0), (0, 90, float("nan"))]
+)
+def test_a_joint_needs_finite_limits_and_says_what_to_write(limits) -> None:
+    lower, upper, home = limits
+    with pytest.raises(AssemblyError, match=r"joint spin: give finite limits.* write 0, 360"):
+        Joint("spin", "revolute", lower, upper, home=home)
+
+
 def test_mistakes_give_useful_errors() -> None:
     a = Assembly("mistakes")
     base = a.add(Block(), "base", at=Frame.identity())

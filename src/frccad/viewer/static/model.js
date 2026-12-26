@@ -48,7 +48,10 @@ export class Model {
     this.name = extras.name;
     this.joints = extras.joints ?? {};
     this.configurations = extras.configurations ?? {};
+    this.start = extras.pose ?? {}; // the pose that the file was written at
+    this.settings = extras.settings ?? null; // parameters that somebody changed; null: the file does not say
     this.findings = extras.findings ?? null; // null: the checks were not run
+    this.checks = extras.checks ?? null; // {ran: {id: things looked at}, not_run: [id]}; null: the file does not say
     this.overlays = extras.overlays ?? [];
 
     this.shapes = new Map(); // part key -> Shape
@@ -94,6 +97,12 @@ export class Model {
 
   freeOnly(values) {
     return Object.fromEntries(Object.entries(values).filter(([path]) => this.joints[path] && !this.joints[path].follows));
+  }
+
+  /** The parts that move when this joint does, also through a joint that follows it. */
+  movedBy(joint) {
+    const leader = (path) => (this.joints[path].follows ? leader(this.joints[path].follows) : path);
+    return this.parts.filter((p) => p.data.moves_with.some((path) => path === joint || leader(path) === joint));
   }
 
   /** Move every part. Each joint contributes J M(q) J^-1, as described in `frccad.export.glb`. */

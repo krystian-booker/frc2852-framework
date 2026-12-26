@@ -9,9 +9,10 @@
   <script type="importmap">{"imports": {"three": "./vendor/three/three.module.js"}}</script>
 </head>
 <body>
-  <header>
-    <h1 id="name">Loading…</h1>
-    <span id="live" class="live" title="The page reloads by itself when the model file changes">Connecting</span>
+  <header inert>
+    <h1 id="name">No model yet</h1>
+    <span id="settings" hidden></span>
+    <span id="live" class="live" title="The page shows each new version by itself">Connecting</span>
     <div class="group" id="views" role="group" aria-label="Standard views"></div>
     <button id="fit" title="Fit everything, or the selection, in view (F)">Fit</button>
     <button id="perspective" aria-pressed="false" title="Switch between perspective and orthographic (P)">Perspective</button>
@@ -38,7 +39,9 @@
     <button id="theme" title="Switch between light and dark">Dark</button>
   </header>
 
-  <aside id="parts" aria-label="Parts">
+  <p id="message" role="status" hidden></p>
+
+  <aside id="parts" aria-label="Parts" inert>
     <input id="search" type="search" placeholder="Search parts, IDs and materials" aria-label="Search parts">
     <div class="actions">
       <button id="hide" title="Hide the selection (H)">Hide</button>
@@ -53,10 +56,9 @@
   <main id="stage">
     <canvas id="gl"></canvas>
     <canvas id="ink"></canvas>
-    <p id="message" role="status" hidden></p>
   </main>
 
-  <aside id="panel" aria-label="Details and controls">
+  <aside id="panel" aria-label="Details and controls" inert>
     <section id="measurement" hidden>
       <h2>Measure</h2>
       <div id="measured"></div>
@@ -85,7 +87,7 @@
         <input id="explode" type="range" min="0" max="2" step="0.02" value="0"></label>
     </section>
     <section id="problems">
-      <h2>Findings</h2>
+      <h2 id="findingshead">Findings</h2>
       <div id="findings"></div>
     </section>
   </aside>

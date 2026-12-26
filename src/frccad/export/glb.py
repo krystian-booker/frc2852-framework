@@ -15,7 +15,9 @@ where ``J`` is a joint's frame with every joint at zero and ``M`` turns or slide
 from __future__ import annotations
 
 import json
+import os
 import struct
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -82,13 +84,13 @@ def _joint_frames(
     return out
 
 
-def scene_data(assembly: Assembly) -> dict[str, Any]:
+def scene_data(assembly: Assembly, lod: LOD = LOD.MECHANICAL) -> dict[str, Any]:
     """Everything about the assembly except its triangles."""
     joints = assembly.joints()
     at_zero = dict.fromkeys(joints, 0.0)
     frames = _joint_frames(assembly, at_zero)
     placed = list(assembly._walk(at_zero, Frame.identity(), "", (), frozenset()))
-    parts = [_part_data(p) for p in placed]
+    parts = [_part_data(p, lod) for p in placed]
     _verify_motion(assembly, frames, placed)
     return {
         "version": 1,
@@ -107,7 +109,7 @@ def scene_data(assembly: Assembly) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def _part_data(p: Placed) -> dict[str, Any]:
+def _part_data(p: Placed, lod: LOD) -> dict[str, Any]:
     mass = p.part.mass_properties()
     return {
         "path": p.path,
@@ -118,7 +120,7 @@ def _part_data(p: Placed) -> dict[str, Any]:
         "catalog_id": p.part.catalog_id,
         "part_id": shop_number(p.part) or None,
         "material": _material(p.part),
-        "representation": p.part.representation(LOD.MECHANICAL).value,
+        "representation": p.part.representation(lod).value,
         "mass_kg": mass.mass.value,
         "mass_status": mass.mass.status.value,
         "center_of_mass": list(mass.center),
@@ -163,12 +165,13 @@ def write_glb(
     assembly: Assembly,
     path: Path,
     *,
+    pose: str | Mapping[str, float] | None = None,
     lod: LOD = LOD.MECHANICAL,
     tolerance: float = 0.1,
     extras: Mapping[str, Any] | None = None,
 ) -> Path:
-    """Write the assembly at its home pose. ``extras`` adds more viewer data, such as findings."""
-    data = scene_data(assembly)
+    """Write the assembly at one pose. ``extras`` adds more viewer data, such as findings."""
+    data = {**scene_data(assembly, lod), "pose": assembly.pose(pose)}
     buffer, views, accessors, meshes, materials, nodes = _Buffer(), [], [], [], [], []
     mesh_index: dict[tuple[str, tuple[float, ...]], int] = {}
     material_index: dict[tuple[float, ...], int] = {}
@@ -183,7 +186,7 @@ def write_glb(
         accessors.append(entry)
         return len(accessors) - 1
 
-    for p in assembly.parts():
+    for p in assembly.parts(pose):
         look = appearance(p)
         if look not in material_index:
             material_index[look] = len(materials)
@@ -219,10 +222,18 @@ def write_glb(
         "meshes": meshes, "materials": materials, "accessors": accessors, "bufferViews": views,
         "buffers": [{"byteLength": len(buffer.data)}],
     }  # fmt: skip
+    return write_whole(path, _pack(document, bytes(buffer.data)))
+
+
+def write_whole(path: Path, data: bytes) -> Path:
+    """Write a file so that nobody ever reads half of it, also when two programs write it at once."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_bytes(_pack(document, bytes(buffer.data)))
-    temporary.replace(path)  # a watching viewer never loads half a file
+    temporary = path.with_name(f".{path.name}.{os.getpid()}-{threading.get_ident()}")
+    try:
+        temporary.write_bytes(data)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
     return path
 
 

@@ -7,7 +7,7 @@
     frc-cad render roller --view iso --view right
     frc-cad inspect roller rail_left         # one part: sizes, interfaces, holes, joins
 
-Every command takes ``--json``. ``docs/guides/command-line.md`` explains them all.
+Every command except ``viewer`` takes ``--json``. ``docs/guides/command-line.md`` explains them all.
 """
 
 from __future__ import annotations
@@ -15,8 +15,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Sequence
@@ -25,9 +27,10 @@ from typing import Annotated, Any
 
 import typer
 
-from frccad.cli.output import Answer, note_data, note_lines, plain, respond, table
+from frccad.cli.output import Answer, Commands, Json, note_data, note_lines, plain, respond, table
 
 app = typer.Typer(
+    cls=Commands,
     help="Design, check and build FRC robots from code. Add --json to any command for JSON output.",
     no_args_is_help=True, pretty_exceptions_enable=False, add_completion=False,
 )  # fmt: skip
@@ -37,13 +40,13 @@ app.add_typer(components, name="components")
 Target = Annotated[
     str, typer.Argument(help="a design: its name, file.py, file.py:function or module:function")
 ]
-Json = Annotated[bool, typer.Option("--json", help="print one JSON object")]
 Settings = Annotated[
     list[str] | None,
     typer.Option("--set", metavar="NAME=VALUE", help="a design parameter, such as width=16in"),
 ]
 Out = Annotated[Path | None, typer.Option("--out", help="folder for the files; default out/<design>")]
-Pose = Annotated[str | None, typer.Option("--pose", help="a configuration, or joint=value,joint=value")]
+Pose = Annotated[str | None, typer.Option("--pose", help="home, a configuration, or joint=value,joint=value")]
+MakerCad = Annotated[bool, typer.Option("--maker-cad", help="use downloaded maker CAD")]
 Year = Annotated[int | None, typer.Option("--season", help="judge by this season's rules, such as 2026")]
 
 
@@ -76,6 +79,25 @@ def _numbers(option: str, pairs: Sequence[str] | None, how: str) -> dict[str, fl
         except ValueError:
             raise DesignError(f"cannot read {option} {name}={value}; write {option} {how}") from None
     return out
+
+
+def _about(d: Any) -> dict[str, Any]:
+    """Which design an answer is about, and what was changed in it."""
+    return {"design": d.name, "settings": d.settings}
+
+
+def _without_maker_cad(d: Any, target: str) -> list[str]:
+    """What to say after ``--maker-cad`` when some bought parts still have the simplified shape."""
+    from frccad.core.part import LOD, Origin, Representation
+
+    bought = [p.part for p in d.assembly.parts() if p.part.origin is Origin.BOUGHT]
+    used = sum(part.representation(LOD.DETAILED) is Representation.VENDOR_CAD for part in bought)
+    if used == len(bought):
+        return []
+    return [
+        f"maker CAD is here for {used} of {len(bought)} bought parts. The others keep their simplified "
+        f"shapes. To get what the makers offer: frc-cad components download --design {target}"
+    ]
 
 
 def _folder(out: Path | None, target: str) -> Path:
@@ -170,12 +192,12 @@ def build(target: Target = "", settings: Settings = None, out: Out = None, as_js
         path = write_glb(
             d.assembly,
             _folder(out, target) / f"{d.name}.glb",
-            extras=viewer_extras(overlays=zones(d.assembly)),
+            extras=viewer_extras(overlays=zones(d.assembly), settings=d.settings),
         )
         shapes = Counter(p.part.representation(LOD.MECHANICAL).value for p in parts)
         guesses = {p.part.description: g for p in parts if (g := list(getattr(p.part, "guesses", list)()))}
         data = {
-            "design": d.name, "parts": len(parts), "different_parts": len({p.part.key for p in parts}),
+            **_about(d), "parts": len(parts), "different_parts": len({p.part.key for p in parts}),
             "shapes": dict(shapes), "estimated_dimensions": guesses, "built_now": geometry.stats["built"],
             "seconds": round(time.perf_counter() - start, 2), "notes": note_data(d.assembly),
         }  # fmt: skip
@@ -207,21 +229,18 @@ def validate(
     """Run every check. Exit code 0: clear, 1: problems, 2: bad request, 3: something was not checked."""
 
     def work() -> Answer:
-        from frccad.checks.findings import Severity
         from frccad.checks.suite import exit_code, summary, to_dict
-        from frccad.export.glb import write_glb
+        from frccad.export.glb import write_glb, write_whole
         from frccad.viewer.overlays import viewer_extras, zones
 
         d = _design(target, settings)
         report = d.validate(only=only or (), season=season)
-        data = {**to_dict(report), "design_notes": note_data(d.assembly)}
+        data = {**to_dict(report), "settings": d.settings, "design_notes": note_data(d.assembly)}
         folder = _folder(out, target)
-        saved = folder / "validation.json"
-        saved.write_text(json.dumps(data, indent=2, default=plain, allow_nan=False) + "\n", "utf-8")
-        shown = [f for f in report.findings() if f.severity is not Severity.INFO]
-        model = write_glb(
-            d.assembly, folder / f"{d.name}.glb", extras=viewer_extras(shown, zones(d.assembly))
-        )
+        words = json.dumps(data, indent=2, default=plain, allow_nan=False) + "\n"
+        saved = write_whole(folder / "validation.json", words.encode())
+        extras = viewer_extras(report, zones(d.assembly), settings=d.settings)
+        model = write_glb(d.assembly, folder / f"{d.name}.glb", extras=extras)
         text = summary(report, most=most)
         if said := note_lines(d.assembly):
             text = "\n".join([text, "", "What the design itself says", *said])
@@ -235,20 +254,24 @@ def render(
     target: Target = "",
     settings: Settings = None,
     view: Annotated[
-        list[str] | None, typer.Option("--view", help="iso, iso_back, front, back, left, right, top, bottom")
+        list[str] | None,
+        typer.Option("--view", help="iso, iso_back, front, back, left, right, top, bottom; repeatable"),
     ] = None,
     pose: Pose = None,
     section: Annotated[str | None, typer.Option("--section", help="cut open, such as y=25 or x")] = None,
     isolate: Annotated[list[str] | None, typer.Option("--isolate", help="show only these parts")] = None,
     hide: Annotated[list[str] | None, typer.Option("--hide", help="leave these parts out")] = None,
     explode: Annotated[float, typer.Option("--explode", help="0 is assembled, 1 is far apart")] = 0.0,
-    travel: Annotated[str | None, typer.Option("--travel", help="show this joint through its range")] = None,
+    travel: Annotated[str | None, typer.Option("--travel", help="show this joint in six places")] = None,
     problems: Annotated[int, typer.Option("--problems", help="close-ups of the N worst findings")] = 0,
-    maker_cad: Annotated[bool, typer.Option("--maker-cad", help="use downloaded maker CAD")] = False,
+    maker_cad: MakerCad = False,
     out: Out = None,
     as_json: Json = False,
 ) -> None:
-    """Write pictures without opening a window: one sheet of views, or --view for separate files."""
+    """Write pictures without opening a window: one sheet of views, or --view for separate files.
+
+    With --travel, --view says from which side to look at the joint. Otherwise its axis decides.
+    """
 
     def work() -> Answer:
         from frccad.checks.findings import Severity
@@ -257,30 +280,34 @@ def render(
         from frccad.viewer import headless
 
         d = _design(target, settings)
-        folder = _folder(out, target)
-        look: Any = {"pose": _pose(pose), "section": section, "explode": explode}
+        folder, at = _folder(out, target), _pose(pose)
+        warnings = d.assembly.beyond_limits(at)
+        look: Any = {"pose": at, "section": section, "explode": explode, "about": d.changed}
         if isolate:
             look["isolate"] = isolate
         if hide:
             look["hide"] = hide
         if maker_cad:
             look["lod"] = LOD.DETAILED
+            warnings += _without_maker_cad(d, target)
         files = []
         if travel:
-            files.append(
-                headless.travel(d.assembly, travel, folder / f"travel-{travel.replace('/', '-')}.png", **look)
-            )
+            name = f"travel-{travel.replace('/', '-')}"
+            for side in view or [None]:
+                file = folder / (f"{name}-{side}.png" if len(view or ()) > 1 else f"{name}.png")
+                files.append(headless.travel(d.assembly, travel, file, view=side, **look))
         if problems:
             found = [f for f in ranked(d.validate()) if f.severity is not Severity.INFO and f.parts]
+            # The finding decides the pose and the cuts of its own pictures.
+            near = {k: v for k, v in look.items() if k not in {"pose", "section", "explode"}}
             for n, f in enumerate(found[:problems], 1):
-                files.append(headless.close_up(d.assembly, f, folder / f"problem-{n}-{f.check}.png"))
-        if view:
+                files.append(headless.close_up(d.assembly, f, folder / f"problem-{n}-{f.check}.png", **near))
+        if view and not travel:
             files += headless.render(d.assembly, view, folder, **look)
         elif not files:
             files.append(headless.contact_sheet(d.assembly, folder / f"{d.name}.png", **look))
-        return Answer(
-            {"design": d.name}, f"{d.name}: {len(files)} pictures" if len(files) > 1 else d.name, files=files
-        )
+        text = f"{d.name}: {len(files)} pictures" if len(files) > 1 else d.name
+        return Answer(_about(d), text, files=files, warnings=warnings)
 
     respond(as_json, work)
 
@@ -301,8 +328,12 @@ def inspect(
 
         d, at = _design(target, settings), _pose(pose)
         if part is None:
-            return whole(d, at)
-        return one_part(d, part, at) if to is None else between(d, part, to, at)
+            answer = whole(d, at)
+        else:
+            answer = one_part(d, part, at) if to is None else between(d, part, to, at)
+        answer.data = {**_about(d), **answer.data}
+        answer.warnings += d.assembly.beyond_limits(at)
+        return answer
 
     respond(as_json, work)
 
@@ -311,30 +342,26 @@ def inspect(
 def viewer(
     target: Target = "",
     settings: Settings = None,
-    port: Annotated[int, typer.Option("--port")] = 2852,
+    port: Annotated[int, typer.Option("--port", min=0, max=65535, help="0 takes any free one")] = 2852,
     browser: Annotated[bool, typer.Option("--browser/--no-browser", help="open a browser window")] = True,
     check: Annotated[bool, typer.Option("--check/--no-check", help="show the findings in the model")] = True,
 ) -> None:
     """Open the design in a browser. The page follows the files: save a change and it updates."""
-    from frccad.cli.watching import watch
-    from frccad.viewer.server import serve
-
-    command = [sys.executable, "-m", "frccad.cli.main", "validate" if check else "build", target]
-    command += [f"--set={s}" for s in settings or ()]
-    made: dict[str, Path] = {}
-
-    def work() -> Answer:
-        d = _design(target, settings)
-        made["glb"] = _folder(None, target) / f"{d.name}.glb"
-        return Answer({}, f"{d.name}: preparing the model")
+    from frccad.cli.watching import described, watch
+    from frccad.viewer.server import keep_open, start
 
     try:
-        respond(False, work)
+        respond(False, lambda: Answer({}, f"{_design(target, settings).name}: preparing the model"))
     except typer.Exit as done:
         if done.exit_code:
             raise
-    watch(target, command)
-    serve(made["glb"], port=port, open_browser=browser)
+    with tempfile.TemporaryDirectory(prefix="frccad-viewer-") as folder:
+        server = start(Path(folder) / "model.glb", port)
+        # A program stops it with a signal of its own. It ends in the same way as with Ctrl+C.
+        signal.signal(signal.SIGTERM, lambda *_: server.stopping.set())
+        building = watch(server, target, settings or (), check=check)
+        keep_open(server, described(target, settings or ()), open_browser=browser)
+        building.join()
 
 
 @app.command()
@@ -366,7 +393,11 @@ def simulate(
             _pose(pose), _numbers("--speed", speed, "joint=rpm"), _numbers("--volts", volts, "joint=volts"),
             _numbers("--mass", mass, "part=kg"), seconds,
         )  # fmt: skip
-        return simulated(_design(target, settings), want, _folder(out, target) / "simulation")
+        d = _design(target, settings)
+        answer = simulated(d, want, _folder(out, target) / "simulation")
+        answer.data = {**_about(d), **answer.data}
+        answer.warnings += d.assembly.beyond_limits(want.pose)
+        return answer
 
     respond(as_json, work)
 
@@ -380,7 +411,7 @@ def export(
     to: Annotated[str, typer.Option("--to", help="any of step, glb, parts, stl, 3mf, dxf")] = "step",
     settings: Settings = None,
     pose: Pose = None,
-    maker_cad: Annotated[bool, typer.Option("--maker-cad", help="use downloaded maker CAD")] = False,
+    maker_cad: MakerCad = False,
     out: Out = None,
     as_json: Json = False,
 ) -> None:
@@ -391,20 +422,24 @@ def export(
         from frccad.design import DesignError
         from frccad.export.glb import write_glb
         from frccad.export.reports import write_part_files
-        from frccad.export.step import write_step
+        from frccad.export.step import shape_notes, write_step
+        from frccad.viewer.overlays import viewer_extras, zones
 
         wanted = {w.strip().lower() for w in to.split(",") if w.strip()}
         if wrong := wanted - {"step", "glb", "parts", "stl", "3mf", "dxf"}:
             raise DesignError(f"no format {', '.join(sorted(wrong))}; use step, glb, parts, stl, 3mf or dxf")
         d = _design(target, settings)
         folder, lod = _folder(out, target), LOD.DETAILED if maker_cad else LOD.MECHANICAL
-        files, notes = [], []
+        files, notes, at = [], [], _pose(pose)
+        warnings = d.assembly.beyond_limits(at) + (_without_maker_cad(d, target) if maker_cad else [])
         if "step" in wanted:
-            done = write_step(d.assembly, folder / f"{d.name}.step", pose=_pose(pose), lod=lod)
+            done = write_step(d.assembly, folder / f"{d.name}.step", pose=at, lod=lod)
             files.append(done.path)
             notes += [*done.lost, *done.notes]
         if "glb" in wanted:
-            files.append(write_glb(d.assembly, folder / f"{d.name}.glb", lod=lod))
+            extras = viewer_extras(overlays=zones(d.assembly), settings=d.settings)
+            files.append(write_glb(d.assembly, folder / f"{d.name}.glb", pose=at, lod=lod, extras=extras))
+            notes += shape_notes((p.part for p in d.assembly.parts()), lod)
         if per_part := {"parts": "step"}.keys() & wanted | wanted & {"stl", "3mf", "dxf"}:
             formats = {"step" if w == "parts" else w for w in per_part}
             for done in write_part_files(d.assembly, folder / "parts", formats=formats):
@@ -412,9 +447,10 @@ def export(
                 notes += done.notes
         notes = list(dict.fromkeys(notes))
         return Answer(
-            {"design": d.name, "notes": notes},
+            {**_about(d), "notes": notes},
             "\n".join([d.name, *(f"  note: {n}" for n in notes)]),
             files=files,
+            warnings=warnings,
         )
 
     respond(as_json, work)
@@ -437,7 +473,7 @@ def bom(
         d = _design(target, settings)
         report = procurement_report(d.assembly, robots=robots)
         files = write_reports(d.assembly, _folder(out, target) / "lists", robots=robots)
-        data = {"bom": build_bom(d.assembly).to_dict(), "procurement": report.to_dict()}
+        data = {**_about(d), "bom": build_bom(d.assembly).to_dict(), "procurement": report.to_dict()}
         return Answer(data, report.to_text(), files=files)
 
     respond(as_json, work)
@@ -480,7 +516,7 @@ def package(
         lines += [f"  NOT MADE {name}: {reason}" for name, reason in failed.items()]
         if printed:
             lines.append(f"  {printed} printed parts: frc-cad export {target} --to stl")
-        data = {"design": d.name, "packages": rows, "failed": failed, "printed_parts": printed,
+        data = {**_about(d), "packages": rows, "failed": failed, "printed_parts": printed,
                 "notes": note_data(d.assembly)}  # fmt: skip
         return Answer(data, "\n".join([*lines, *note_lines(d.assembly)]), 1 if failed else 0)
 
@@ -517,7 +553,7 @@ def benchmark(
     save: Annotated[bool, typer.Option("--save", help="keep these times to compare with later")] = False,
     as_json: Json = False,
 ) -> None:
-    """Time the work that matters, and compare with the saved times from the same computer."""
+    """Time the work that matters, and compare with the times that --save kept on this computer."""
 
     def work() -> Answer:
         from frccad.cli.benchmarks import run

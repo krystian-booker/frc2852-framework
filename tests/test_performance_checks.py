@@ -10,7 +10,7 @@ from frccad.calc.stability import Stance
 from frccad.checks import performance  # noqa: F401 - registers the checks
 from frccad.checks.context import Context
 from frccad.checks.findings import CheckResult, Severity, run_checks
-from frccad.core.assembly import Assembly, Joint
+from frccad.core.assembly import Assembly, AssemblyError, Joint
 from frccad.core.features import MadePart
 from frccad.core.frames import Frame
 from frccad.core.part import Mirrored
@@ -450,8 +450,9 @@ def test_the_worst_place_lies_inside_the_limits_of_a_joint_with_more_than_a_turn
     assert min(abs(warned.pose["pivot"] - level) for level in (360, 540)) < 30
 
 
-def test_a_joint_without_an_end_leaves_tipping_unresolved():
-    assert "no end: lift" in said(run(lifted_arm(math.inf), "tipping"), Severity.UNRESOLVED)
+def test_a_joint_without_an_end_is_refused_before_anybody_asks_about_tipping():
+    with pytest.raises(AssemblyError, match="joint lift: give finite limits"):
+        lifted_arm(math.inf)
 
 
 def test_a_stance_that_lists_poses_is_judged_in_those_only():

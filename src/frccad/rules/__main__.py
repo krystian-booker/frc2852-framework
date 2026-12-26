@@ -8,17 +8,19 @@
     uv run python -m frccad.rules compare build/old.pdf build/new.pdf
     uv run python -m frccad.rules reviews 2026         # exit code 1 while a person has rules to review
 
+Each is also a command of ``frc-cad rules``, and takes ``--json``.
 ``docs/guides/season-updates.md`` says when to use which. To judge a robot, call ``frccad.rules.judge``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
+from frccad.cli.output import Answer, Commands, Json, respond
 from frccad.rules import evaluators as _registered  # noqa: F401  (importing it fills EVALUATORS)
 from frccad.rules import updates
 from frccad.rules.package import Season, load_season, seasons_dir
@@ -26,7 +28,9 @@ from frccad.rules.registry import EVALUATORS
 from frccad.rules.schema import Parameter, RuleRecord
 
 app = typer.Typer(
-    help="Season rules: show, compare and review the packages in seasons/.", no_args_is_help=True
+    cls=Commands,
+    help="Season rules: show, compare and review the packages in seasons/.",
+    no_args_is_help=True,
 )
 
 Year = Annotated[int, typer.Argument(help="the season, such as 2026")]
@@ -36,22 +40,9 @@ Which = Annotated[str, typer.Argument(help="a season such as 2026, or 2026@main 
 
 def _season(which: str | int) -> Season:
     year, at, revision = str(which).partition("@")
-    try:
-        if not year.isdigit():
-            raise ValueError(f"{which!r} is not a season; write 2026, or 2026@main for a git revision")
-        return updates.season_at(int(year), revision, seasons_dir().parent) if at else load_season(int(year))
-    except (ValueError, FileNotFoundError) as problem:
-        typer.echo(str(problem), err=True)
-        raise typer.Exit(2) from None
-
-
-def _reading[T](work: Callable[[], T]) -> T:
-    """Read a manual, or say in words why it cannot be read."""
-    try:
-        return work()
-    except (ValueError, RuntimeError) as problem:
-        typer.echo(str(problem), err=True)
-        raise typer.Exit(2) from None
+    if not year.isdigit():
+        raise ValueError(f"{which!r} is not a season; write 2026, or 2026@main for a git revision")
+    return updates.season_at(int(year), revision, seasons_dir().parent) if at else load_season(int(year))
 
 
 def _number(p: Parameter) -> str:
@@ -59,25 +50,37 @@ def _number(p: Parameter) -> str:
 
 
 @app.command()
-def show(year: Year, rule: Annotated[str, typer.Argument(help="a rule such as R104")] = "") -> None:
+def show(
+    year: Year,
+    rule: Annotated[str, typer.Argument(help="a rule such as R104")] = "",
+    as_json: Json = False,
+) -> None:
     """The limits of a season, or everything about one rule."""
-    season = _season(year)
-    if rule:
-        try:
-            typer.echo(_in_full(season, season.rule(rule)))
-        except KeyError as problem:
-            typer.echo(str(problem.args[0]), err=True)
-            raise typer.Exit(2) from None
-        return
-    typer.echo(season.label)
-    if season.info.warning:
-        typer.echo(season.info.warning.strip())
-    for r in season.rules.values():
-        page = f", page {r.page}" if r.page else ""
-        mark = "" if r.standing == "official" else f" [{r.standing}]"
-        typer.echo(f"\n{r.id} {r.title}{mark} ({r.how}{page})")
-        for name, p in r.parameters.items():
-            typer.echo(f"  {name}: {updates.show_parameter(p)}")
+
+    def work() -> Answer:
+        season = _season(year)
+        if rule:
+            r = season.rule(rule)
+            return Answer(_as_data(season, r), _in_full(season, r))
+        lines = [season.label, *([season.info.warning.strip()] if season.info.warning else [])]
+        for r in season.rules.values():
+            page = f", page {r.page}" if r.page else ""
+            mark = "" if r.standing == "official" else f" [{r.standing}]"
+            lines.append(f"\n{r.id} {r.title}{mark} ({r.how}{page})")
+            lines += [f"  {name}: {updates.show_parameter(p)}" for name, p in r.parameters.items()]
+        rules = [_as_data(season, r) for r in season.rules.values()]
+        data = {"season": season.label, "warning": season.info.warning, "rules": rules}
+        return Answer(data, "\n".join(lines))
+
+    respond(as_json, work)
+
+
+def _as_data(season: Season, r: RuleRecord) -> dict[str, Any]:
+    return {
+        **r.model_dump(mode="json", exclude_defaults=True),
+        "standing": r.standing,
+        "cite": season.cite(r),
+    }
 
 
 def _in_full(season: Season, r: RuleRecord) -> str:
@@ -99,52 +102,72 @@ def _in_full(season: Season, r: RuleRecord) -> str:
 
 
 @app.command()
-def diff(old: Which, new: Which) -> None:
+def diff(old: Which, new: Which, as_json: Json = False) -> None:
     """What changed between two seasons, or two revisions of one. Exits with 1 if it finds a PROBLEM."""
-    a, b = _season(old), _season(new)
-    typer.echo(updates.diff_text(a, b), nl=False)
-    problems = updates.package_problems(a, b) if a.year == b.year else []
-    for problem in problems:
-        typer.echo(f"PROBLEM: {problem}")
-    raise typer.Exit(1 if problems else 0)
+
+    def work() -> Answer:
+        a, b = _season(old), _season(new)
+        problems = updates.package_problems(a, b) if a.year == b.year else []
+        changes = [asdict(c) for c in updates.diff_seasons(a, b)]
+        text = updates.diff_text(a, b) + "\n".join(f"PROBLEM: {p}" for p in problems)
+        data = {"old": a.label, "new": b.label, "changes": changes, "problems": problems}
+        return Answer(data, text, 1 if problems else 0)
+
+    respond(as_json, work)
 
 
 @app.command()
-def manual(year: Year, pdf: Pdf) -> None:
+def manual(year: Year, pdf: Pdf, as_json: Json = False) -> None:
     """Check that a manual is the one the package was written from, and that every quote is on its page."""
-    season = _season(year)
-    found = _reading(lambda: updates.check_manual(season, pdf))
-    typer.echo(found.text(), nl=False)
-    raise typer.Exit(0 if found.ok else 1)
+
+    def work() -> Answer:
+        found = updates.check_manual(_season(year), pdf)
+        return Answer(asdict(found), found.text(), 0 if found.ok else 1)
+
+    respond(as_json, work)
 
 
 @app.command()
-def compare(old: Pdf, new: Pdf) -> None:
+def compare(old: Pdf, new: Pdf, as_json: Json = False) -> None:
     """Every rule whose text differs between two manual files, with the changed words."""
-    changes = _reading(lambda: updates.compare_manuals(old, new))
-    for id, text in changes.items():
-        typer.echo(f"{id}: {text}\n")
-    typer.echo(f"{len(changes)} rule{'' if len(changes) == 1 else 's'} changed")
+
+    def work() -> Answer:
+        changes = updates.compare_manuals(old, new)
+        count = f"{len(changes)} rule{'' if len(changes) == 1 else 's'} changed"
+        text = "\n".join([*(f"{id}: {text}\n" for id, text in changes.items()), count])
+        return Answer({"changes": changes}, text)
+
+    respond(as_json, work)
 
 
 @app.command()
-def reviews(year: Year) -> None:
+def reviews(year: Year, as_json: Json = False) -> None:
     """What a person still has to compare with the manual or a Team Update."""
-    season = _season(year)
-    waiting = updates.review_problems(season)
-    typer.echo("\n".join([season.label, *waiting]) if waiting else f"{season.label}: everything is reviewed")
-    raise typer.Exit(1 if waiting else 0)
+
+    def work() -> Answer:
+        season = _season(year)
+        waiting = updates.review_problems(season)
+        text = "\n".join([season.label, *waiting]) if waiting else f"{season.label}: everything is reviewed"
+        return Answer({"season": season.label, "to_review": waiting}, text, 1 if waiting else 0)
+
+    respond(as_json, work)
 
 
 @app.command()
-def evaluators() -> None:
+def evaluators(as_json: Json = False) -> None:
     """The checks that a rule in rules.yaml can name, with their arguments."""
     import inspect
 
-    for name, e in sorted(EVALUATORS.items()):
-        arguments = list(inspect.signature(e.run).parameters.values())[1:]
-        given = ", ".join(a.name + ("" if a.default is a.empty else " (optional)") for a in arguments)
-        typer.echo(f"{name}({given})\n    {e.summary}")
+    def work() -> Answer:
+        lines, data = [], []
+        for name, e in sorted(EVALUATORS.items()):
+            arguments = list(inspect.signature(e.run).parameters.values())[1:]
+            given = [a.name + ("" if a.default is a.empty else " (optional)") for a in arguments]
+            lines.append(f"{name}({', '.join(given)})\n    {e.summary}")
+            data.append({"name": name, "arguments": given, "summary": e.summary})
+        return Answer({"evaluators": data}, "\n".join(lines))
+
+    respond(as_json, work)
 
 
 if __name__ == "__main__":

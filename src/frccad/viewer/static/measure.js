@@ -45,6 +45,7 @@ function isHidden(stage, point) {
   return front.distance < point.distanceTo(ray.origin) - Math.max(0.3, stage.pixelSize);
 }
 
+/** Where a pick is drawn. In the exploded view that is not where it is on the robot. */
 export const worldPoint = (pick) => pick.local.clone().applyMatrix4(pick.part.drawn());
 const worldNormal = (pick) => pick.face.clone().transformDirection(pick.part.drawn());
 
@@ -53,14 +54,17 @@ export function describePick(pick) {
   return `${pick.kind}${hole} on ${pick.part.path}`;
 }
 
-/** Distances between two picks. `faces` is null unless both are on flat faces that are parallel. */
+/**
+ * Distances between two picks on the assembled robot, also while the parts are drawn pulled apart. `faces` is
+ * null unless both are on flat faces that are parallel. `ends` is where to draw the line.
+ */
 export function measure(a, b) {
-  const [p, q] = [worldPoint(a), worldPoint(b)];
+  const [p, q] = [a, b].map((pick) => pick.local.clone().applyMatrix4(pick.part.matrix));
   const delta = q.clone().sub(p);
   let faces = null;
   if (a.face && b.face) {
     const n = worldNormal(a);
     if (Math.abs(n.dot(worldNormal(b))) > Math.cos((0.1 * Math.PI) / 180)) faces = Math.abs(delta.dot(n));
   }
-  return { ends: [p, q], distance: delta.length(), delta: new Vector3(Math.abs(delta.x), Math.abs(delta.y), Math.abs(delta.z)), faces };
+  return { ends: [worldPoint(a), worldPoint(b)], distance: delta.length(), delta: new Vector3(Math.abs(delta.x), Math.abs(delta.y), Math.abs(delta.z)), faces };
 }

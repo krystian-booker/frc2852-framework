@@ -1,0 +1,140 @@
+"""The viewer of one design: it follows the files, and always says which version it shows."""
+
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from frccad.cli.watching import watch
+from frccad.viewer.server import ViewerServer
+
+RAIL = '''
+from frccad.core.assembly import Assembly
+from frccad.core.frames import Frame
+from frccad.parts.stock import RectTube
+
+
+def design(length: float = 300.0):
+    """One tube."""
+    a = Assembly("rail")
+    a.add(RectTube(length=length), "rail", at=Frame.identity())
+    return a
+'''
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch) -> Path:
+    (tmp_path / "designs").mkdir()
+    (tmp_path / "designs" / "rail.py").write_text(RAIL)
+    (tmp_path / "team").symlink_to(Path(__file__).resolve().parents[1] / "team")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+class Viewer:
+    """``frc-cad viewer`` without its page."""
+
+    def __init__(self, folder: Path, *settings: str, check: bool = False) -> None:
+        folder.mkdir()
+        self.server = ViewerServer(folder / "model.glb")
+        self.thread = watch(self.server, "rail", settings, check=check)
+
+    def wait(self, seen: Callable[[], bool], what: str) -> None:
+        end = time.monotonic() + 60
+        while not seen():
+            assert time.monotonic() < end, f"never {what}: {self.server.status}"
+            time.sleep(0.02)
+
+    def until(self, phase: str) -> str:
+        self.wait(lambda: self.server.status[0] == phase, phase)
+        return self.server.status[1]
+
+    def model(self) -> dict:
+        assert self.server.model
+        data = self.server.model.read_bytes()
+        start = 20 + struct.unpack_from("<I", data, 12)[0]
+        return json.loads(data[20:start])["scenes"][0]["extras"]["frccad"]
+
+    def close(self) -> None:
+        self.server.close()
+        self.thread.join(20)
+        assert not self.thread.is_alive()
+
+
+def test_the_viewer_says_what_it_is_doing_and_never_passes_an_old_model_off_as_new(project, capsys) -> None:
+    viewer, file = Viewer(project / "one"), project / "designs" / "rail.py"
+    try:
+        assert viewer.until("building") == "Building rail."
+        assert viewer.server.version() == ""  # nothing is shown before this run has built it
+        viewer.until("ready")
+        first = viewer.server.state()
+        assert viewer.model()["name"] == "rail"
+        assert first["built"] == pytest.approx(time.time(), abs=60)
+
+        file.write_text(RAIL.replace("Assembly(", "Asembly("))
+        assert viewer.until("building") == "rail.py changed. Building rail."
+        said = viewer.until("failed")
+        assert re.search(r"does not build: NameError: name 'Asembly' .*\n  at .*rail\.py:9$", said, re.S)
+        assert viewer.server.version() == first["version"]
+
+        file.write_text(RAIL.replace('Assembly("rail")', 'Assembly("long rail")'))
+        viewer.until("ready")
+        assert viewer.model()["name"] == "long rail"  # the name of the assembly may change
+        assert viewer.server.version() != first["version"]
+    finally:
+        viewer.close()
+    assert "long rail: 1 part. No checks were run" in capsys.readouterr().out
+
+
+def test_two_viewers_of_one_design_keep_their_own_settings(project) -> None:
+    short, long = Viewer(project / "a", "length=12in"), Viewer(project / "b", "length=30in", check=True)
+    try:
+        assert short.server.status[1] == "Building rail with length=12in."
+        for viewer in (short, long):
+            viewer.until("ready")
+        assert short.model()["settings"] == {"length": "12in"}
+        assert "findings" not in short.model()
+        assert long.model()["settings"] == {"length": "30in"}
+        assert long.model()["checks"]["not_run"] == []
+        assert not (project / "out").exists()  # nothing that another command writes or reads
+    finally:
+        short.close()
+        long.close()
+
+
+def test_a_viewer_that_is_closed_stops_its_build(project) -> None:
+    viewer = Viewer(project / "one")
+    viewer.until("building")
+    viewer.close()
+    assert not (project / "one" / "model.glb").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a program without asking it")
+def test_a_viewer_that_another_program_stops_leaves_nothing_behind(project) -> None:
+    (project / "temporary").mkdir()
+    command = [sys.executable, "-m", "frccad.cli.main", "viewer", "rail", "--no-browser", "--port", "0"]
+    own = {**os.environ, "TMPDIR": str(project / "temporary")}
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, env=own) as viewer:
+        assert viewer.stdout
+        while "Viewer: http://127.0.0.1:" not in (line := viewer.stdout.readline()):
+            assert line, "it stopped by itself"
+        assert list((project / "temporary").glob("frccad-viewer-*"))
+        viewer.terminate()
+        assert viewer.wait(30) == 0
+    assert not list((project / "temporary").glob("frccad-viewer-*"))
+
+
+def test_a_build_that_breaks_down_is_a_failure_and_not_an_endless_wait(project, monkeypatch) -> None:
+    monkeypatch.setattr("frccad.cli.watching.sys.executable", "/no/such/python")
+    viewer = Viewer(project / "one")
+    try:
+        assert "/no/such/python" in viewer.until("failed")
+    finally:
+        viewer.close()

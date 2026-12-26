@@ -18,7 +18,7 @@ from frccad.checks.geometry import Model, parts_at
 from frccad.checks.interference import find_overlaps
 from frccad.checks.motion import Kinematics, Searcher
 from frccad.checks.suite import validate
-from frccad.core.assembly import Assembly, Joint
+from frccad.core.assembly import Assembly, AssemblyError, Joint
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Face, Hole, Interface, Profile
 from frccad.core.part import LOD, Part
@@ -167,8 +167,9 @@ def test_a_roller_needs_no_hard_stop_but_a_slide_does() -> None:
 
 
 def test_joint_with_no_end_is_not_passed_over() -> None:
-    endless = slider(Block(), Frame.at(300, 0, 0), upper=float("inf"))
-    assert [f.severity for f in run(endless).findings] == [Severity.UNRESOLVED]
+    """Nothing could search it, draw it or put it in a file, so the joint itself refuses it."""
+    with pytest.raises(AssemblyError, match="give finite limits"):
+        slider(Block(), Frame.at(300, 0, 0), upper=float("inf"))
 
 
 def test_positions_agree_with_the_assembly_at_random_poses() -> None:

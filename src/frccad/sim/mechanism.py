@@ -30,7 +30,7 @@ from numpy.typing import NDArray
 from frccad.calc.motors import MotorCurve
 from frccad.checks.context import Context
 from frccad.checks.geometry import end_of
-from frccad.core.assembly import Assembly, Placed
+from frccad.core.assembly import HOME, Assembly, Placed
 from frccad.core.frames import Frame, Vec3
 from frccad.core.part import Origin, Part
 from frccad.parts.fasteners import HARDWARE
@@ -166,8 +166,10 @@ class Mechanism:
 
     def pose(self, values: str | Mapping[str, float] | None = None) -> dict[str, float]:
         """The value of every joint, with followers worked out. A roller's value is its angle."""
+        if values == HOME:
+            values = None
         if isinstance(values, str) and values not in self.poses:
-            raise KeyError(f"no pose {values!r}; known: {', '.join(self.poses) or 'none'}")
+            raise KeyError(f"no pose {values!r}; known: {', '.join([HOME, *self.poses])}")
         given = dict(self.poses[values] if isinstance(values, str) else values or {})
         if unknown := set(given) - set(self.moving):
             raise KeyError(f"no joint {', '.join(sorted(unknown))}; known: {', '.join(self.moving)}")

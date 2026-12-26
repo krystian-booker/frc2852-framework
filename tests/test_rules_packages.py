@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import date
 from pathlib import Path
@@ -352,6 +353,25 @@ def test_diff_fails_when_an_edit_would_escape_review(monkeypatch):
     found = run("diff", "2026", "2026")
     assert found.exit_code == 1
     assert "PROBLEM: R104 changed" in found.output
+
+
+def test_every_command_answers_in_json_too():
+    def data(*words):
+        done = run(*words, "--json")
+        return json.loads(done.stdout), done.exit_code
+
+    shown, code = data("show", "2026", "R104")
+    assert (shown["id"], shown["parameters"]["perimeter_max"]["value"], code) == ("R104", 110, 0)
+    assert "R104" in [r["id"] for r in data("show", "2026")[0]["rules"]]
+    changes = data("diff", "2025", "2026")[0]["changes"]
+    assert any("starting_height_max" in c["message"] for c in changes)
+    waiting, code = data("reviews", "2026")
+    assert (len(waiting["to_review"]) > 0, code) == (True, 1)
+    assert "one_direction" in [e["name"] for e in data("evaluators")[0]["evaluators"]]
+    for words in (["show", "2026", "R999"], ["show", "1999"], ["manual", "2026", "no.pdf"], ["show"]):
+        wrong, code = data(*words)
+        assert wrong["error"]["message"]
+        assert code == 2
 
 
 def test_the_commands_answer_in_words_and_exit_codes():

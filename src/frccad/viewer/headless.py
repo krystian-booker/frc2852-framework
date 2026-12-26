@@ -27,7 +27,7 @@ from frccad.checks.interference import Overlap
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Vec3
 from frccad.core.part import LOD
-from frccad.export.glb import write_glb
+from frccad.export.glb import write_glb, write_whole
 from frccad.viewer.browser import Browser
 from frccad.viewer.overlays import Overlay
 from frccad.viewer.server import ViewerServer
@@ -87,6 +87,7 @@ class Look(TypedDict, total=False):
     show: Sequence[Literal["axes", "boxes", "interfaces", "mass"]]
     perspective: bool  # off by default, because the scale bar is exact only without it
     dark: bool
+    about: str  # more for the first line of the heading, such as the settings of the design
     lod: LOD  # MECHANICAL, or DETAILED for the maker's own CAD; only when ``source`` is an assembly
 
 
@@ -136,9 +137,7 @@ class _Studio:
     def draw(self, tiles: list[dict[str, Any]], out: Path, size: tuple[int, int], columns: int = 1) -> Path:
         job = {"width": size[0], "height": size[1], "columns": columns, "tiles": tiles}
         data = self.browser.evaluate(f"frccad.draw({json.dumps(job)})")
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(base64.b64decode(data))
-        return out
+        return write_whole(out, base64.b64decode(data))
 
 
 _studio: _Studio | None = None
@@ -196,7 +195,9 @@ def _tile(view: str | View, look: Look, **more: Any) -> dict[str, Any]:
         "show": list(look.get("show", ())),
         "perspective": look.get("perspective", False),
         "dark": look.get("dark", False),
+        "about": look.get("about", ""),
         "focus": None,
+        "moving": None,
         "frame_poses": [],
         "title": None,
         "note": "",
@@ -241,10 +242,14 @@ def travel(
     out: Path,
     *,
     steps: int = 6,
-    view: str | View = "right",
+    view: str | View | None = None,
     **look: Unpack[Look],
 ) -> Path:
-    """Write one PNG that shows a joint at evenly spaced positions, all at the same scale."""
+    """Write one PNG that shows a joint at evenly spaced positions, all at the same scale.
+
+    Without a ``view`` it looks along the axis of a joint that turns, and from the side of one that slides.
+    What does not move fades, unless ``highlight`` says otherwise.
+    """
     studio = _shared_studio()
     with studio.lock:
         info = studio.load(source, look)
@@ -252,6 +257,7 @@ def travel(
             raise KeyError(f"no joint named {joint!r}; known: {', '.join(info['joints']) or 'none'}")
         limits, pose = info["joints"][joint], look.get("pose")
         base = info["configurations"].get(pose, {}) if isinstance(pose, str) else dict(pose or {})
+        view = view or _side_to_see(limits)
         count = max(steps, 2)
         values = [
             limits["lower"] + (limits["upper"] - limits["lower"]) * i / (count - 1) for i in range(count)
@@ -259,11 +265,21 @@ def travel(
         poses = [{**_free(info, base), joint: v} for v in values]
         unit = "°" if limits["kind"] == "revolute" else " mm"
         tiles = [
-            _tile(view, {**look, "pose": p}, title=f"{joint} = {v:.1f}{unit}", frame_poses=poses)
+            _tile(
+                view, {**look, "pose": p}, title=f"{joint} = {v:.1f}{unit}", frame_poses=poses, moving=joint
+            )
             for p, v in zip(poses, values, strict=True)
         ]
         size, _ = _sheet_size(look, count)
         return studio.draw(tiles, Path(out), size, min(count, 3))
+
+
+def _side_to_see(joint: Mapping[str, Any]) -> str:
+    """The standard view that shows most of a joint's motion."""
+    axis = [abs(joint["frame"][i]) for i in (2, 6, 10)]  # the joint's Z in the robot's frame
+    nearest = axis.index(max(axis))
+    sides = ("front", "right", "top") if joint["kind"] == "revolute" else ("right", "front", "right")
+    return sides[nearest]
 
 
 def close_up(source: Source, problem: Finding | Overlap, out: Path, **look: Unpack[Look]) -> Path:

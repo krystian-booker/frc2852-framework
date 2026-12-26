@@ -28,6 +28,29 @@ is outside its limits.
 
 ## The viewer
 
+```sh
+uv run frc-cad viewer demo_elevator                    # opens the page; Ctrl+C stops it
+uv run frc-cad viewer demo_elevator --set travel=800   # another size, beside the first one
+```
+
+Leave it running while you work. When you save a file of the design, it builds and checks the design again, and
+the page shows the result. Your camera, hidden parts and joint positions stay.
+
+**Read the top line before you trust the picture.** It names the design, the settings that were changed, and the
+state of the model:
+
+| The page says | Meaning |
+|---|---|
+| `Built 14:32:05` | You see the newest version, made at that time |
+| `Building…` | You changed something. Until it is ready, you see the version before, and its findings |
+| `Build failed` | The newest version has a mistake. The page shows the message, and you see the version before |
+| `Viewer stopped` | The program was closed, so the page no longer follows your changes |
+
+Each viewer keeps its model to itself. So two of them can show two sizes of one design, and another `frc-cad`
+command never changes what you see.
+
+From Python, show any GLB file:
+
 ```python
 from pathlib import Path
 from frccad.export.glb import write_glb
@@ -37,8 +60,8 @@ glb = write_glb(robot, Path("out/robot.glb"))
 serve(glb)  # opens the page; Ctrl+C stops it
 ```
 
-Leave it running while you work. When the file is written again the page loads the new model and keeps your
-camera, hidden parts and joint positions. If the new file is broken, the page says so and keeps the old model.
+The page follows the file when it is written again. If the new file is broken, the page says so and keeps the old
+model. A GLB file remembers its pose, `write_glb(robot, path, pose="raised")`, and the page opens in it.
 
 The server answers only this computer, and the page needs no internet.
 
@@ -55,13 +78,18 @@ The server answers only this computer, and the page needs no internet.
 | Clear the selection, or stop measuring | `Esc` |
 
 **Measuring** snaps to corners and hole centres. Click two parallel flat faces to get the distance between them.
+Distances are those of the assembled robot, also while the exploded view draws the parts apart.
 
-**Section** cuts the model on X, Y or Z and hatches the cut faces. **Yellow means two parts occupy the same
+**Section** cuts the model on X, Y or Z and hatches the cut faces. In the exploded view the position of the cut
+belongs to the picture and not to the robot. **Yellow means two parts occupy the same
 space.** Parts that only touch show no yellow. An overlap thinner than about two pixels hides under the
 outline, so zoom in, or use `close_up`. No yellow in a picture does not prove that parts are clear of each other:
 the interference check does that.
 
-**Findings** lists the check results stored in the file. Click one to colour its parts and fly to it.
+**Findings** lists the check results stored in the file, and says how many of the checks ran. Click one to colour
+its parts and fly to it. "Not checked" means that no check ran, as with `viewer --no-check` or after `build`.
+
+**Keep-out zones** of a part are hidden together with the part.
 
 **Centre of mass** appears only when every part has a mass. Otherwise the page says how many are missing.
 
@@ -73,13 +101,14 @@ from frccad.viewer import close_up, contact_sheet, render, travel
 
 render(robot, ["iso", "front"], Path("out"))  # out/iso.png and out/front.png
 contact_sheet(robot, Path("out/sheet.png"))  # iso, front, right and top in one picture
-travel(robot, "arm/pivot", Path("out/pivot.png"))  # six positions of one joint, at one scale
+travel(robot, "arm/pivot", Path("out/pivot.png"))  # six positions of one joint; what stands still is pale
 close_up(robot, finding, Path("out/clash.png"))  # outside, then cut on X, Y and Z at the problem
 ```
 
 The first argument is an `Assembly` or the path of a GLB file. `close_up` takes a `Finding` or an `Overlap`.
 
-Start with a contact sheet. Then use `close_up` for each finding and `travel` for each joint.
+Start with a contact sheet. Then use `close_up` for each finding and `travel` for each joint. `travel` looks along
+the axis of a joint that turns, and from the side of one that slides. Pass `view="bottom"` for another side.
 
 All four accept these options:
 
@@ -96,6 +125,8 @@ All four accept these options:
 | `show` | any of `"axes"`, `"boxes"`, `"interfaces"`, `"mass"` |
 | `perspective` | off by default, because the scale bar is exact only without it |
 | `dark` | dark background |
+| `about` | more words for the heading. `frc-cad render` puts the changed settings there |
+| `lod` | `LOD.DETAILED` uses the makers' CAD that you downloaded |
 
 Name parts by path (`"arm/motor"`), by subassembly (`"arm"`) or by pattern (`"frame/rail_*"`). A name that
 matches nothing is an error, so a typing mistake cannot give you a misleading picture.
@@ -113,19 +144,31 @@ A Linux container also needs a font package, or labels are blank.
 
 ## Findings and overlays in the file
 
-`write_glb` stores whatever you pass as `extras` beside the parts. `viewer_extras` builds the two lists that the
-viewer reads:
+`write_glb` stores whatever you pass as `extras` beside the parts. `viewer_extras` builds what the viewer reads:
 
 ```python
 from frccad.viewer import Overlay, viewer_extras, zones
 
 limit = Overlay("starting size", (-400, -400, 0), (400, 400, 1000))
-write_glb(robot, path, extras=viewer_extras(findings, [limit, *zones(robot)]))
+report = design.validate()  # a frccad.design.Design; or frccad.checks.suite.validate(robot)
+extras = viewer_extras(report, [limit, *zones(robot)], settings=design.settings)
+write_glb(robot, path, extras=extras)
 ```
+
+Pass the whole report, because the page then says which checks ran. A list of findings works too, and the page
+says that it does not know. Without findings it says "Not checked".
 
 `zones(robot)` makes a keep-out box for every `Zone` interface that a part declares.
 
 They are stored in `scenes[0].extras.frccad`. Lengths are in mm.
+
+| Key | Value |
+|---|---|
+| `pose` | the joint values that the file was written at |
+| `settings` | the parameters that were changed, as text; missing when nobody said |
+| `findings` | see below; missing when no check ran |
+| `checks` | `ran`: the number of things that each check looked at. `not_run`: the names of the others |
+| `overlays` | see below |
 
 `overlays` is a list of:
 
@@ -173,7 +216,8 @@ Everything is in `src/frccad/viewer/`. There is no build step: edit a file in `s
 |---|---|
 | `headless.py` | the rendering functions |
 | `browser.py`, `keeper.py` | start and control the hidden browser, and clean up after it |
-| `server.py` | the local web server and `serve` |
+| `server.py` | the local web server and `serve`; it tells the page the state of the model |
+| `../cli/watching.py` | builds the design again after a change, and tells the server how that goes |
 | `overlays.py` | overlays and stored findings |
 | `static/model.js` | reads the GLB and calculates poses and masses |
 | `static/stage.js`, `shaders.js` | draw the parts, edges and sections |
@@ -182,5 +226,5 @@ Everything is in `src/frccad/viewer/`. There is no build step: edit a file in `s
 | `static/app.js`, `tree.js`, `measure.js` | the viewer's page |
 | `static/vendor/three/` | three.js; see `src/frccad/viewer/static/vendor/three/VENDORED.md` before updating it |
 
-Run the tests with `uv run pytest tests/test_viewer.py`. After changing how something looks, also render a real
+Run the tests with `uv run pytest tests/test_viewer.py tests/test_watching.py`. After changing how something looks, also render a real
 assembly and look at the pictures.
