@@ -1662,6 +1662,8 @@ Building, caching and meshing part geometry.
 - `GeometryError`: A part produced no solid, or an invalid one.
 - `Mesh(vertices, faces)`: Triangles in part coordinates, outward facing.
 - `cache_dir()`: `$FRCCAD_CACHE`, or `.frccad-cache` in the working directory.
+- `version_for(part)`: Of the code and the data that this part's shape can depend on.
+- `cache_name(part, lod)`: Changes with the parameters of a part and with every file that its shape can depend on.
 - `shape(part, lod=)`: The part's geometry in its own coordinates.
 - `mesh(part, lod=, tolerance=, angle_deg=)`: Triangles for display and collision.
 - `forget()`: Drop the in-memory cache.
@@ -1809,7 +1811,8 @@ What each made part is for on the robot: where it goes, and what goes into each 
 
 - `HoleUse(words, within=)`: One hole of a part.
 - `Seat(side=, tags=)`: How a part with a card of its own lies on this one.
-- `Through(how, other, groups, then=, hole=, seats=, behind=, loops=)`: Holes that are drilled through another part, or tried on it, as indexes into `part.holes`.
+- `Through(how, other, groups, then=, hole=, seats=, behind=, outer=)`: Holes that are drilled through another part, or tried on it, as indexes into `part.holes`.
+- `Loop(name, belt, low, high, needs, shafts)`: A belt or a chain between two shafts that nothing can move, so only the holes set how tight it is.
 - `Marked(words, hole)`: Holes that the drawing does not have, because only the part that goes in there shows where they are.
 - `tags_of(part, rows, holes)`: The labels in the hole table of `part`, for indexes into its holes, in the order of the table.
 - `part_key(part)`: Equal for parts that are one package.
@@ -1899,7 +1902,7 @@ In which order an assembly goes together, found by taking it apart.
 
 Everything needed to make one part, in one folder.
 
-- `PartPackage(folder, index, revision, version, rebuilt, files, notes=, was=)`: What was written, or found up to date.
+- `PartPackage(folder, index, revision, version, rebuilt, files, notes=, was=, stop=)`: What was written, or found up to date.
 - `OnRobot(use, where, settings=)`: What a job card can say only when the design is known that the part is in.
 - `PackagesError`: Some parts have no package.
 - `part_package(part, folder, *, name=, quantity=, team=, style=, base_url=, pictures=, force=, about=)`: Write the package of one part into `folder/<part id>`, or keep it when nothing has changed.
@@ -1936,6 +1939,7 @@ Working out which guides a part needs: which faces, how many pieces, and which b
 - `error_stack(guide, setup, team)`: What adds to the error of a hole's distance from the start end, in mm, worst case.
 - `place_error(guide, setup, team)`: How far a hole may be from its place, measured from the end or edges that the guide is pushed against.
 - `group_error(part, guides, tags, team)`: How far holes may be from their places among each other, in mm, worst case: what a bolt pattern needs.
+- `shafts_error(part, guides, first, second, team)`: How far the distance between two shafts may be off, in mm, worst case, from the holes that hold each.
 - `turned_error(part, guide, team)`: How far the last hole of a guide with a LINE may be from its place, in mm: the first hole's error, and what turns with a line whose ends are each as far off as a mark made by hand.
 - `far_wall_error(guide, station, depth)`: How far a drill can lean by the far wall: clearance x (1/2 + distance / bushing length).
 - `Point(wall, x, y, hole, tag, pin=)`: A hole on a wall of the guide.
@@ -1944,7 +1948,9 @@ Working out which guides a part needs: which faces, how many pieces, and which b
 - `split(items, length, room, moves)`: Stretches no longer than `room` from stop to last bushing, for as many of the shots as they reach.
 - `Drilled(bore, chain)`: What is known about a hole once a guide has made it: the next guide may be pinned there.
 - `tube_variation(size)`: How far the outside of extruded tube may be from its nominal size, away from the corners.
+- `clamps_reach(part, guide)`: How far from the nearest edge of the blank its farthest CLAMP mark is, in mm.
 - `group_guides(part, groups, *, skip=, team=, material=)`: Guides for groups of holes in a plate that must fit something bought, wherever they are on the plate.
+- `why_no_guide(part, tags, team)`: Why no printed guide holds these holes, and what the designer can do.
 
 ### `frccad.fab.printed`
 
@@ -1992,7 +1998,7 @@ How a part is measured and named in the shop: datum edges, hole labels and drill
 - `HoleWithoutBushingError`: One hole cannot have a bushing.
 - `HolesTooCloseError`: Two holes, `first` and `tag`, leave no room for two bushings.
 - `refuse_to_make(assembly)`: Stop when a design says that nobody may build it, in a note that starts with `DO NOT MAKE`.
-- `code_version()`: Changes when the code that writes papers, the shapes or the catalog change.
+- `code_version()`: Changes when the code that writes papers, the shapes, the catalog or the team's numbers change.
 - `stamp(part)`: The six characters that tie a printed guide or a sheet to one exact version of a part.
 - `tag_list(tags)`: Hole labels for a sentence, with three or more in a row in short: `A1, A2, B1 to B14, C3`.
 - `place_list(places)`: The same for (hole, wall) pairs.
