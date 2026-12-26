@@ -13,13 +13,14 @@ on the 1 in face of the next stage's tube and two small ones on its 2 in side, s
 :class:`ChainTab` on the moving stage. :class:`LiftChain` is still drawn as a whole loop, because the tab
 slides along it when the stage moves and a drawing cannot cut it anew at each height. So the tab, its
 connecting links and the turnbuckle overlap the chain in the model; in the shop those links are left out.
+:attr:`LiftChain.pieces` says what is really cut, and that is what the lists show.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from frccad.calc.fasteners import bearing_strength
@@ -32,7 +33,7 @@ from frccad.parts.bought import BoughtPart
 from frccad.parts.chain import Chain
 from frccad.parts.fasteners import thread
 from frccad.parts.stock import Plate, drill_all
-from frccad.units import inch
+from frccad.units import inch, to_inch
 from frccad.values import Sourced
 
 if TYPE_CHECKING:
@@ -142,7 +143,7 @@ class StopPuck(MadePart):
 
     @property
     def description(self) -> str:
-        return self.name or "Turned stop puck"
+        return self.name or f"Turned stop puck, {to_inch(self.length):.3f} in long"
 
     def faces(self) -> Mapping[str, Frame]:
         return {"end": Frame.at(z=self.length), "start": Frame.looking((0, 0, 0), "-Z")}
@@ -171,7 +172,34 @@ class StopPuck(MadePart):
 
 @dataclass(eq=False, kw_only=True)
 class LiftChain(Chain):
-    """A chain whose straight runs are places for a tab. ``strand1`` is the one that leaves ``wheel1``."""
+    """A chain whose straight runs are places for a tab. ``strand1`` is the one that leaves ``wheel1``.
+
+    It is drawn as a loop of ``links``. ``pieces`` is how many links each piece of it is cut to. That is less,
+    because tabs, connecting links and turnbuckles take the place of the others.
+    """
+
+    pieces: tuple[int, ...] = ()
+
+    @property
+    def cut_to(self) -> str:
+        """Every piece, in links and from the middle of its first hole to the middle of its last."""
+        long = [(n, n * self.pitch) for n in self.pieces]
+        return " and ".join(f"{n} links ({to_inch(mm):g} in, {mm:.0f} mm)" for n, mm in long)
+
+    @property
+    def description(self) -> str:
+        cut = f"cut to {self.cut_to}" if self.pieces else f"loop of {self.links} links, length to cut unknown"
+        return self.name or f"{self.component.name}, {cut}"
+
+    def length(self) -> float:
+        """How much chain it takes, all pieces together. Without ``pieces`` that is the whole loop."""
+        return self.pitch * (sum(self.pieces) or self.links)
+
+    def mass(self) -> Sourced:
+        loop = super().mass()
+        if loop.value is None:
+            return loop
+        return replace(loop, value=loop.value * self.length() / self.nominal_length)
 
     def interfaces(self) -> Mapping[str, Interface]:
         out = dict(super().interfaces())

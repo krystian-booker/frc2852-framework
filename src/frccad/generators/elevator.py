@@ -2,7 +2,7 @@
 
     from frccad.generators.elevator import elevator
 
-    lift = elevator(robot, width=inch(20), travel=1200, carried_kg=5, seconds=1.3)
+    lift = elevator(robot, width=inch(20), travel=1200, carried_kg=5, seconds=1.3, name="lift")
     robot.mount(gripper["back"], lift.carriage["top_front"])      # it moves with the carriage
 
 The front of the carriage's two cross tubes, ``bottom_front`` and ``top_front``, is for what it carries. Leave
@@ -13,15 +13,18 @@ second chain on that frame then lifts the carriage as far again as the frame its
 drives both: this is a cascade.
 
 **Coordinates.** Each stage is an assembly of its own. X is forward, Y left, and z=0 the lower end of its
-uprights. The tubes stand with their 2 in side fore and aft. The cross tubes are 1 in deep, so they leave half
-an inch free behind them inside the frame, and the chains run in a layer behind that.
+uprights. That is not the lowest point when ``legs`` is short: the plate of the gearbox reaches down to
+``legs`` less about 15 mm, behind the uprights. The tubes stand with their 2 in side fore and aft. The cross
+tubes are 1 in deep, so they leave half an inch free behind them inside the frame, and the chains run in a
+layer behind that.
 
 **Bearings.** Blocks at the top of the outer stage and at the bottom of the inner one, so they are furthest
 apart when the elevator is down. ``OVERLAP`` is what is left between them at the top. The carriage never
 leaves its frame, so it carries all of its own.
 
 **Chain.** A chain pulls both ways and cannot go slack, unlike a single lifting rope. Its ends are pinned to a
-plate on the stage it moves, with a turnbuckle to set the tension. ``Lift.strands`` says how long to cut it.
+plate on the stage it moves, with a turnbuckle to set the tension. The notes of the design and the parts list
+say how long to cut each piece. ``Lift.strands`` has the same numbers.
 
 To build something else, use the pieces: :func:`stage`, :func:`bearing_blocks`, :func:`stop_pucks`,
 :func:`rear_bar`, :func:`idler`, :func:`chain_loop`, :func:`chain_tab` and :func:`slide`.
@@ -30,7 +33,7 @@ To build something else, use the pieces: :func:`stage`, :func:`bearing_blocks`, 
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from frccad.calc.elevator import Elevator, travel_time
@@ -39,6 +42,7 @@ from frccad.calc.flywheel import Drive
 from frccad.calc.motors import MotorCurve
 from frccad.calc.shafts import PartLoad, ShaftDuty, declare
 from frccad.core.assembly import Assembly, Joint, Node, Ref
+from frccad.core.features import MadePart
 from frccad.core.frames import Frame, Vec3
 from frccad.core.interfaces import Bore, Shaft
 from frccad.core.part import Part
@@ -289,11 +293,15 @@ def idler(frame: Stage, tube: Node, face: str, y: float, *, out: float, name: st
     return node
 
 
-def chain_loop(frame: Stage, links: int, on: Sequence[Node], name: str) -> Node:
-    """A chain round two sprockets, with an interface for each straight run."""
+def chain_loop(frame: Stage, links: int, on: Sequence[Node], name: str, pieces: tuple[int, ...] = ()) -> Node:
+    """A chain round two sprockets, with an interface for each straight run.
+
+    ``links`` is the whole loop. ``pieces`` is what the shop cuts: the links left between the tabs, connecting
+    links and turnbuckles.
+    """
     node = chain_around(frame, CHAIN, links=links, on=on, name=name)
     assert isinstance(node.item, Chain)
-    node.item = LiftChain(component_id=CHAIN, links=links, wheels=node.item.wheels)
+    node.item = LiftChain(component_id=CHAIN, links=links, wheels=node.item.wheels, pieces=pieces)
     return node
 
 
@@ -415,7 +423,7 @@ def elevator(
     carried_kg: float,
     seconds: float,
     stages: int = 2,
-    legs: float = 0.0,
+    legs: float = inch(1),
     motors: Sequence[str] | None = None,
     current_limit_a: float = 40,
     hold_unpowered: bool = False,
@@ -429,10 +437,14 @@ def elevator(
     ``carried_kg`` is everything that will be bolted to the carriage, with the game piece; the weight of the
     moving frames is worked out from their parts. ``seconds`` is the time wanted for the whole travel.
     ``legs`` is how far the fixed uprights go on below the lowest cross tube, to bolt them to a robot frame by
-    their ``right_side`` and ``left_side``. Rollers run along their front and rear, so hold the top with props
-    on ``right_prop`` and ``left_prop``: the outside of the high side plates, with X forward.
+    their ``right_side`` and ``left_side``. With less than about 20 mm, the plate of the gearbox hangs lower
+    than the uprights, and a note says how far. Rollers run along the front and rear of the uprights, so hold
+    the top with props on ``right_prop`` and ``left_prop``: the outside of the high side plates, X forward.
     ``at`` is where the lower end of the fixed uprights stands: the origin when not given.
     ``hold_unpowered`` adds a brake to the gearbox.
+
+    ``name`` starts the name of every part, node and joint. Give each elevator in one robot its own. The part
+    numbers of one called ``climber`` start with CLIMBER, and those of an ``elevator`` with ELV.
 
     ``current_limit_a`` decides how hard the chain is pulled when the elevator jams. At 80 A a NEO Vortex can
     dent the bearings of the top sprocket, so go above 40 A only when validation still passes.
@@ -452,6 +464,8 @@ def elevator(
         drum_diameter=made.wheel.pitch_diameter, pulls_down=True,
     )  # fmt: skip
     drive = _drive(made, fixed, model, seconds, motors, current_limit_a, hold_unpowered, availability)
+    chains = _cut_chains(fixed, moving)
+    _name_parts(name, (fixed, *moving))
 
     base = assembly.add(fixed, f"{name}_fixed", at=at or Frame.identity())
     top = Joint(name, "prismatic", 0.0, made.each)
@@ -466,9 +480,10 @@ def elevator(
     if stages == 2:
         ride(assembly, nodes[1], made.riders["carriage"], nodes[0]["cascade_chain_up"])
         ride(assembly, base, made.riders["anchor"], nodes[0]["cascade_chain_down"])
-    strands = made.strands(drive)
-    lift = Lift(base, tuple(nodes), top, travel, drive, model, strands)
-    return replace(lift, notes=(*travel_time(model, lift.motion()).notes, *_notes(strands, drive)))
+    lift = Lift(base, tuple(nodes), top, travel, drive, model, {n: c.pieces for n, c in chains.items()})
+    notes = (*travel_time(model, lift.motion()).notes, *_notes(chains, drive), *_hangs_low(fixed))
+    assembly.notes += [f"{name}: {note}" for note in notes]
+    return replace(lift, notes=notes)
 
 
 @dataclass
@@ -557,16 +572,15 @@ class _Layout:
         anchor = fixed_length - DEEP / 2 + TAB / 2 * pitch
         return (2 * sprocket - carriage - anchor) / pitch + self.wheel.count / 2
 
-    def strands(self, drive: GearedDrive) -> dict[str, tuple[int, ...]]:
-        """How many links each piece of chain is cut to, between its connecting links."""
-        assert drive.link.loop_teeth is not None
-        ends = TAB + TURNBUCKLE + 3  # a tab, a turnbuckle and three connecting links
-        out: dict[str, tuple[int, ...]] = {"drive_chain": (drive.link.loop_teeth - ends,)}
-        if self.stages > 1:
-            loop = 2 * self.middle_links + self.wheel.count
-            lifts = round(self._lifting_links(self.fixed_length)) - 2
-            out["cascade_chain"] = (lifts, loop - ends - LIFT_TAB - 2 - lifts)
-        return out
+    @property
+    def cascade_loop(self) -> int:
+        return 2 * self.middle_links + self.wheel.count
+
+    @property
+    def cascade_pieces(self) -> tuple[int, int]:
+        """Links between the connecting links: over the top sprocket, and under the lower one."""
+        lifts = round(self._lifting_links(self.fixed_length)) - 2
+        return lifts, self.cascade_loop - ENDS - LIFT_TAB - 2 - lifts
 
     def fixed_frame(self) -> Stage:
         frame = stage(
@@ -639,7 +653,7 @@ class _Layout:
             idler(frame, tube, "left", -self.loop, out=self.out, name=f"{which}_idler", tags={"idle"})
             for which, tube in (("low", low), ("high", high))
         ]
-        chain = chain_loop(frame, 2 * self.middle_links + self.wheel.count, on, "cascade_chain")
+        chain = chain_loop(frame, self.cascade_loop, on, "cascade_chain", self.cascade_pieces)
         _name_strands(frame, chain, "cascade_chain", -FROM_MIDDLE)
         return frame
 
@@ -653,6 +667,7 @@ TAB, LIFT_TAB = (
     7,
 )  # links that a chain tab replaces. One is odd, or the cascade's two strands cannot both be
 TURNBUCKLE = 8  # links that a turnbuckle replaces in the middle of its range
+ENDS = TAB + TURNBUCKLE + 3  # links that a tab, a turnbuckle and three connecting links replace together
 GEARBOX_AT = 45.0  # height of the gearbox's shaft: below the lowest place of the drive's chain tab
 
 
@@ -717,15 +732,58 @@ def _drive(
     return drive
 
 
-def _notes(strands: Mapping[str, tuple[int, ...]], drive: GearedDrive) -> Iterator[str]:
+def _cut_chains(fixed: Stage, moving: Sequence[Stage]) -> dict[str, LiftChain]:
+    """The chains by name. The drive's gets its cut length here, now that its loop is chosen."""
+    node = fixed.nodes["drive_chain"]
+    assert isinstance(node.item, LiftChain)
+    node.item = replace(node.item, pieces=(node.item.links - ENDS,))
+    out = {"drive_chain": node.item}
+    if len(moving) > 1:
+        chain = moving[0].nodes["cascade_chain"].item
+        assert isinstance(chain, LiftChain)
+        out["cascade_chain"] = chain
+    return out
+
+
+def _name_parts(name: str, stages: Iterable[Stage]) -> None:
+    """Start the names and part numbers of what the team makes with the elevator's own name.
+
+    Two elevators in one robot can then differ, and nobody makes a part of one in place of the other's. A
+    part without a name is called after its size, so it is the same part in both.
+    """
+    number = "ELV" if name == "elevator" else name.upper()
+    parts = {id(n.item): n.item for s in stages for n in s.nodes.values() if isinstance(n.item, MadePart)}
+    for part in parts.values():
+        part.part_id = part.part_id.replace("ELV", number, 1)
+        if part.name:
+            part.name = f"{name} {part.name}".replace("_", " ").capitalize()
+
+
+def _notes(chains: Mapping[str, LiftChain], drive: GearedDrive) -> Iterator[str]:
     yield from drive.gearbox.warnings
     yield from drive.gearbox.reasons
-    for name, pieces in strands.items():
-        lengths = " and ".join(map(str, pieces))
-        yield f"cut {name.replace('_', ' ')} to {lengths} links, with an inner link at both ends of a piece"
-    if len(strands) > 1:
-        yield "the longer cascade piece goes over the top sprocket, and sets the height of the carriage"
+    for name, chain in chains.items():
+        yield f"cut the {name.replace('_', ' ')} to {chain.cut_to}"
+    yield (
+        "when you cut a chain, count every link, and leave an inner link at both ends of a piece. Its length "
+        "is from the middle of the first hole to the middle of the last"
+    )
+    if len(chains) > 1:
+        over = chains["cascade_chain"].pieces[0]
+        yield f"the cascade piece of {over} links goes over the top sprocket, and sets the carriage's height"
     yield "raise the first stage to reach the screws that it hides at the bottom"
+
+
+def _hangs_low(fixed: Stage) -> Iterator[str]:
+    node = fixed.nodes["gearbox_plate"]
+    assert isinstance(node.item, Plate)
+    assert node.item.size is not None
+    low = fixed.locate(node).origin[2] - node.item.size[1] / 2
+    if low < 0:
+        yield (
+            f"the gearbox plate reaches {-low:.0f} mm below the lower end of the uprights: keep that place "
+            "clear, or make legs that much longer"
+        )
 
 
 def _loads(fixed: Stage, moving: Sequence[Stage], drive: GearedDrive) -> None:
