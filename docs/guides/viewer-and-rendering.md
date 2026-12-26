@@ -87,18 +87,26 @@ The server answers only this computer, and the page needs no internet.
 
 **Measuring** takes what you see, on the face that you click:
 
-- Click on a face, and it snaps to a corner or a hole centre **in that face**. Click inside a hole, and it takes
-  the centre of the hole's near edge.
+- Click on a face, and it snaps to a corner or a hole centre **in that face**.
+- Click inside a hole whose middle is in the picture, and it takes the centre of the hole's near edge, at any zoom.
+- That is so for a wide opening too. To measure what you see through it, hide the part with the opening, or zoom in
+  until the middle is outside the picture. A see-through part still takes the click.
+- Click on the flat floor of a hole, and it takes the centre of the floor. So for the depth of a counterbore, a
+  bearing seat or a hole that does not go through, click beside the hole, then on its floor, and read
+  `Between faces`. A smaller hole in the floor is a hole of its own.
 - **Read the lines under the number.** They name both places, such as `hole centre, Ø 0.201 in (5.11 mm), in the
   top face of front_rail (faces up, at Z = 3.750 in (95.25 mm))`. If a line names another hole or face than you
   meant, zoom in and click again.
-- Two places in different faces give a slanted distance. When the faces are parallel, the page says so, and
-  gives the distance between the faces and the distance along them.
+- Two places in different faces usually give a slanted distance, and then the page says so. When the faces are
+  parallel, it also gives the distance between the faces and the distance along them.
+- Click just outside a part, and it takes the nearest corner or round edge. No face was clicked then, so the line of
+  a corner gives its X, Y and Z. When the page cannot tell whether the distance is slanted, it says that too.
+- A click where nothing is within 12 pixels takes nothing, and the page says so.
 - `about` means that one place is on a curved face, where the picture can be 0.1 mm off. Do not drill to it.
 - In a section, only what is still drawn counts, and you can click the corners of the cut face.
 - Distances are those of the assembled robot, also while the exploded view draws the parts apart.
-- The number follows a joint that moves. It is cleared, and the page says why, when a measured part changes, is
-  hidden or is cut away.
+- The number follows a joint that moves. It is cleared, and the page says why, when the shape of a measured part
+  changes, or when the part is hidden or cut away.
 
 A measurement checks a drawing and does not replace it. Drill from the drill guide.
 
@@ -252,6 +260,7 @@ Without a graphics processor the browser draws in software. Sixteen parts still 
 - Exploding moves parts straight out from the middle. It does not follow the assembly order.
 - Measuring uses the display mesh. Corners and the edges of holes are exact, and curved faces can be 0.1 mm off.
 - Measuring gives distances and no angles.
+- The colour of a part does not tell its material. Click the part, and the page lists the material if it is known.
 - The page cannot load the field. Game pieces appear only when the design contains them.
 - If another file changes than the design and the files that it names, a build that runs goes on to its end
   first.

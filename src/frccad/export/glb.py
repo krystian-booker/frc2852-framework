@@ -14,6 +14,7 @@ where ``J`` is a joint's frame with every joint at zero and ``M`` turns or slide
 
 from __future__ import annotations
 
+import hashlib
 import json
 import struct
 from collections.abc import Mapping
@@ -175,6 +176,7 @@ def write_glb(
     mesh_index: dict[tuple[str, tuple[float, ...]], int] = {}
     material_index: dict[tuple[float, ...], int] = {}
     geometry_index: dict[str, dict[str, Any]] = {}
+    mesh_name: dict[str, str] = {}
 
     def accessor(array: NDArray[Any], component: int, shape: str, target: int, bounds: bool = False) -> int:
         views.append({"buffer": 0, **buffer.add(array), "target": target})
@@ -197,6 +199,7 @@ def write_glb(
         key = p.part.key
         if key not in geometry_index:
             m = geometry.mesh(p.part, lod, tolerance)
+            mesh_name[key] = f"{key}-{_digest(m)}"
             geometry_index[key] = {
                 "attributes": {
                     "POSITION": accessor(m.vertices.astype("<f4"), 5126, "VEC3", 34962, bounds=True),
@@ -207,7 +210,10 @@ def write_glb(
         if (key, look) not in mesh_index:
             mesh_index[key, look] = len(meshes)
             meshes.append(
-                {"name": key, "primitives": [{**geometry_index[key], "material": material_index[look]}]}
+                {
+                    "name": mesh_name[key],
+                    "primitives": [{**geometry_index[key], "material": material_index[look]}],
+                }
             )
         matrix = p.frame.matrix.T.ravel().tolist()
         nodes.append({"name": p.path, "mesh": mesh_index[key, look], "matrix": matrix})
@@ -222,6 +228,12 @@ def write_glb(
         "buffers": [{"byteLength": len(buffer.data)}],
     }  # fmt: skip
     return write_whole(path, _pack(document, bytes(buffer.data)))
+
+
+def _digest(m: geometry.Mesh) -> str:
+    """Tells the viewer whether a part still has the shape that somebody measured. The key of a part stays the
+    same when only the code that builds it changes."""
+    return hashlib.sha256(m.vertices.tobytes() + m.faces.tobytes()).hexdigest()[:16]
 
 
 def vertex_normals(m: geometry.Mesh) -> NDArray[np.float64]:
