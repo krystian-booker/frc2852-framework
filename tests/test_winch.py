@@ -1,0 +1,241 @@
+"""The winch, against sums worked by hand, and with faults put in on purpose."""
+
+import math
+
+import pytest
+
+from frccad.calc.rope import Rope
+from frccad.checks.suite import validate
+from frccad.core.assembly import Assembly, Node
+from frccad.core.frames import Frame
+from frccad.core.geometry import mesh
+from frccad.generators.winch import WinchPlan, WoundRope, plan_winch
+from frccad.parts.stock import Plate, RectTube
+from frccad.units import inch
+from frccad.values import Sourced, Status
+
+THICK = inch(0.25)
+
+
+@pytest.fixture(scope="module")
+def climb() -> WinchPlan:
+    """A 55 kg robot, half a metre up in three seconds."""
+    return plan_winch(mass_kg=55, travel=500, seconds=3)
+
+
+def between_plates(plan: WinchPlan, spare: float = 0.0, **settings) -> tuple[Assembly, Node, Node, Node]:
+    """The winch between two plates that stand along X and look along Y."""
+    robot = Assembly("two plates")
+    plates = []
+    for name, y in (("near", 0.0), ("far", plan.gap + spare + THICK)):
+        part = Plate(thickness=THICK, size=(150, 120), material="6061-T6", name=name)
+        plates.append(robot.add(part, name, at=Frame.looking((0, y, 200), "-Y", "+X")))
+    near, far = plates
+    rope = plan.install(
+        robot, near=near["top"], far=far["top"], **{"to": (plan.drum.diameter_at(1) / 2, 400.0), **settings}
+    )
+    return robot, near, far, rope
+
+
+# The sums -------------------------------------------------------------------------------------------------
+
+
+def test_the_forces_are_what_a_sum_by_hand_gives(climb: WinchPlan) -> None:
+    assert climb.load_n == pytest.approx(55 * 9.80665)
+    box = climb.gearbox.gearbox
+    assert (box.motor, box.stages, climb.gearbox.current_limit_a) == ("rev.neo-v1-1", (4, 4), 40)
+    # REV: 2.6 N-m at 105 A and 1.8 A with no load. 90 % is left after each set of gears and after the brake.
+    motor = 2.6 * (40 - 1.8) / (105 - 1.8)
+    pull = motor * 16 * 0.9**3 / ((31.75 + 3) / 2000)
+    assert climb.pull_at_limit_n == pytest.approx(pull, rel=0.01)
+    # Each 3 mm of tube, 1.5875 mm thick, holds the pull of one turn on either side of the drum.
+    assert climb.crush_mpa == pytest.approx(pull / (3 * 1.5875), rel=0.01)
+
+
+def test_the_rope_is_judged_with_its_knot(climb: WinchPlan) -> None:
+    # REV sells the cord as "1500 lb+"; a knot leaves 40 % of it.
+    assert climb.breaks_at_n.value == pytest.approx(0.4 * 1500 * 4.44822, rel=0.001)
+    assert not climb.breaks_at_n.status.is_firm
+
+
+def test_the_turns_and_the_length_add_up(climb: WinchPlan) -> None:
+    around = math.pi * 34.75
+    assert climb.turns_at(0) == pytest.approx(8)
+    assert climb.turns_at(500) == pytest.approx(8 + 500 / around)
+    assert climb.on_drum == pytest.approx(8 * around + 500)
+    assert climb.wrap_deg == 8 * 360
+    assert climb.turns_at(500) <= 0.8 * climb.drum.turns_per_layer  # rope guided by hand lies loosely
+
+
+def test_a_second_layer_takes_the_rest_on_a_bigger_circle() -> None:
+    plan = plan_winch(mass_kg=20, travel=2500, seconds=5, layers=2)
+    per_layer, first, second = plan.drum.turns_per_layer, math.pi * 34.75, math.pi * 40.75
+    left = 8 * first + 2500 - per_layer * first
+    assert left > 0
+    assert plan.turns_at(2500) == pytest.approx(per_layer + left / second)
+    assert any("dig in" in p for p in plan.problems)
+    one = plan_winch(mass_kg=20, travel=2500, seconds=5)
+    assert plan.drum.width < one.drum.width
+    # The gearbox has to lift from the outer layer, where the rope pulls on a longer lever.
+    assert plan.gearbox.gearbox.load_torque_nm == pytest.approx(plan.load_n * 0.04075 / 2)
+
+
+def test_the_brake_holds_more_than_the_load(climb: WinchPlan) -> None:
+    assert climb.gearbox.gearbox.brake != "none"
+    assert climb.gearbox.gearbox.load_torque_nm == pytest.approx(climb.load_n * 0.03475 / 2)
+    assert "no brake" not in climb.text()
+
+
+# The rope as a part ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("wound", ["ccw", "cw"])
+@pytest.mark.parametrize("turns", [3.0, 12.5, 20.0])
+def test_the_rope_leaves_the_drum_along_a_tangent_and_reaches_the_hook(climb, wound, turns) -> None:
+    drum = plan_winch(mass_kg=20, travel=2500, seconds=5, layers=2).drum if turns > 16 else climb.drum
+    rope = WoundRope(drum=drum, turns=turns, to=(-120, 250), wound=wound)
+    (x, y), z = rope.leaves
+    dx, dy = rope.run
+    assert math.hypot(x, y) == pytest.approx(drum.diameter_at(rope.layer) / 2)
+    assert x * dx + y * dy == pytest.approx(0, abs=1e-6)  # square to the radius
+    assert (x + dx, y + dy) == pytest.approx((-120, 250))
+    turning = x * dy - y * dx  # above zero when the rope goes on round to the left
+    assert (turning > 0) is (wound == "ccw")
+    assert 0 < z < drum.width
+
+
+def test_rope_that_does_not_fit_is_refused(climb: WinchPlan) -> None:
+    with pytest.raises(ValueError, match="do not fit"):
+        WoundRope(drum=climb.drum, turns=climb.drum.layers * climb.drum.turns_per_layer + 1, to=(0, 200))
+    with pytest.raises(ValueError, match="outside the drum's flanges"):
+        WoundRope(drum=climb.drum, turns=8, to=(0, 20))
+
+
+# Building it ----------------------------------------------------------------------------------------------
+
+
+def errors(robot: Assembly, *only: str) -> list[str]:
+    found = validate(robot, only=only).findings()
+    return [f.message for f in found if f.severity.value == "error"]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("job", "settings"),
+    [
+        ({"mass_kg": 55, "travel": 500, "seconds": 3}, {}),
+        ({"mass_kg": 55, "travel": 500, "seconds": 3}, {"wound": "ccw", "to": (0, -300), "drawn_in": 500}),
+        ({"mass_kg": 20, "travel": 2500, "seconds": 5, "layers": 2}, {"drawn_in": 2500, "turn": 90}),
+    ],
+)
+def test_it_fits_between_two_plates_at_their_least_distance(job, settings) -> None:
+    robot, *_ = between_plates(plan_winch(**job), **settings)
+    # The two plates hang in the air here, so what holds the whole thing together is not judged.
+    assert errors(robot, "geometry", "power", "performance", "fastening", "manufacturing") == []
+
+
+@pytest.mark.parametrize("drawn_in", [0.0, 500.0])
+def test_the_rope_stays_between_the_flanges(climb: WinchPlan, drawn_in: float) -> None:
+    robot, *_ = between_plates(climb, drawn_in=drawn_in)
+    placed = {p.path: p for p in robot.parts()}
+
+    def along(name: str) -> tuple[float, float]:
+        part = placed[name]
+        ys = [part.frame.point(tuple(v))[1] for v in mesh(part.part).vertices]
+        return min(ys), max(ys)
+
+    near, far, rope = along("winch_near_flange"), along("winch_far_flange"), along("winch_rope")
+    assert near[1] - 0.01 <= rope[0]
+    assert rope[1] <= far[0] + 0.01
+    assert rope[1] - rope[0] == pytest.approx(climb.turns_at(drawn_in) * 3, abs=0.01)
+
+
+@pytest.mark.parametrize("drawn_in", [0.0, 500.0])
+def test_it_says_how_much_rope_to_cut(climb: WinchPlan, drawn_in: float) -> None:
+    """The same rope whichever moment is drawn: eight turns, half a metre, and 100 mm up to the hook."""
+    height = 100 + 500 - drawn_in
+    robot, *_ = between_plates(climb, to=(34.75 / 2, height), drawn_in=drawn_in)
+    length = 8 * math.pi * 34.75 + 500 + 100
+    assert any(f"cut the rope {length:.0f} mm long" in note for note in robot.notes)
+
+
+@pytest.mark.parametrize("wound", ["ccw", "cw"])
+def test_the_rope_goes_where_it_was_sent(climb: WinchPlan, wound) -> None:
+    """``to`` and ``wound`` are as seen from outside the near plate, which here looks along -Y."""
+    robot, _, _, rope = between_plates(climb, to=(-60, 300), wound=wound)
+    end = robot.locate(rope) @ rope["load"].frame
+    assert (end.origin[0], end.origin[2]) == pytest.approx((-60, 200 + 300))
+    cord = rope.item
+    assert isinstance(cord, WoundRope)
+    (x, y), z = cord.leaves
+    left = robot.locate(rope).point((x, y, z))
+    dx, dz = end.origin[0] - left[0], end.origin[2] - left[2]
+    # From -Y, x runs to the right and z up, so a turn from x to z is counter-clockwise.
+    assert (left[0] * dz - (left[2] - 200) * dx > 0) is (wound == "ccw")
+
+
+def test_the_shaft_is_loaded_with_the_whole_pull(climb: WinchPlan) -> None:
+    """Between the gearbox and the bearing, the far hub's push splits by the lever rule."""
+    robot, *_ = between_plates(climb)
+    found = validate(robot, only=["performance.shaft-strength"]).findings()
+    judged = [f for f in found if "stress_mpa" in f.data]
+    assert len(judged) == 2  # all of it at one hub, and then all at the other
+    for f in judged:
+        assert sum(s["load_n"] for s in f.data["supports"].values()) == pytest.approx(
+            climb.pull_at_limit_n, rel=0.01
+        )
+
+
+# Faults ---------------------------------------------------------------------------------------------------
+
+
+def test_a_load_too_heavy_for_the_rope_is_refused() -> None:
+    with pytest.raises(ValueError, match=r"may carry 890 N .* load is 981 N: use thicker rope"):
+        plan_winch(mass_kg=100, travel=500, seconds=5)
+
+
+def test_a_motor_that_could_break_the_rope_is_refused(monkeypatch) -> None:
+    thin = Rope("thin cord", 3.0, Sourced(2000.0, Status.ESTIMATED))  # 800 N with a knot in it
+    monkeypatch.setattr(Rope, "of", lambda *_: thin)
+    job = {"mass_kg": 45, "travel": 500, "seconds": 5, "motors": ["rev.neo-v1-1"], "safety_factor": 1.5}
+    with pytest.raises(ValueError, match=r"break the rope at 800 N: give current_limit_a=\d+") as caught:
+        plan_winch(**job)
+    limit = int(str(caught.value).split("current_limit_a=")[1].split()[0])
+    assert plan_winch(**job, current_limit_a=limit).pull_at_limit_n < 800
+
+
+def test_rope_with_unknown_strength_is_not_trusted() -> None:
+    with pytest.raises(Exception, match="working load"):
+        plan_winch(mass_kg=20, travel=500, seconds=3, rope=("ttb.dyneema-rope", None))
+
+
+def test_too_few_turns_on_the_drum_are_refused() -> None:
+    with pytest.raises(ValueError, match="at least 3 turns"):
+        plan_winch(mass_kg=55, travel=500, seconds=3, spare_turns=1)
+
+
+def test_a_winch_without_a_brake_says_that_it_lets_go() -> None:
+    plan = plan_winch(mass_kg=55, travel=500, seconds=3, hold_unpowered=False, motors=["rev.neo-v1-1"])
+    assert plan.gearbox.gearbox.brake == "none"
+    assert "comes down when the power goes off" in plan.text()
+
+
+def test_a_drum_that_the_rope_would_crush_is_named(climb: WinchPlan) -> None:
+    assert climb.problems == []
+    job = {"mass_kg": 60, "travel": 500, "seconds": 5, "motors": ["rev.neo-vortex"]}
+    said = next(p for p in plan_winch(**job).problems if "squeezes the drum's wall" in p)
+    limit = int(said.split("current_limit_a=")[1])
+    assert plan_winch(**job, current_limit_a=limit).problems == []
+
+
+def test_plates_too_close_together_are_refused(climb: WinchPlan) -> None:
+    with pytest.raises(ValueError, match=r"are 66\.\d mm apart inside, and this winch needs 7\d\.\d mm"):
+        between_plates(climb, spare=-5)
+
+
+def test_a_tube_cannot_be_the_near_plate(climb: WinchPlan) -> None:
+    robot = Assembly("tube")
+    tube = robot.add(RectTube(length=200), "tube")
+    far = robot.add(Plate(thickness=THICK, size=(150, 120), material="6061-T6"), "far", at=Frame.at(z=100))
+    with pytest.raises(TypeError, match="face of a Plate"):
+        climb.install(robot, near=tube["top"].shifted(x=100), far=far["bottom"], to=(0, 300))
