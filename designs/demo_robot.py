@@ -68,11 +68,11 @@ def design(season: int = 2027) -> Design:
     for corner in CORNERS:
         robot.mount(hopper[f"foot_{corner}"], base[f"hopper_{corner}"], gap=FLANGE)
     for side in ("right", "left"):
-        with _only(base.item, f"{side}_rail"):
+        with only(base.item, f"{side}_rail"):
             demo_intake.bolt_on(robot, {intake[f"mount_{side}"]: base})
     # Long screws through the hopper's floor and its posts. Their heads stand on the floor, but no higher than
     # the bumper that a ball has just crossed.
-    with _only(base.item, "front_rail", "crossmember_front"):
+    with only(base.item, "front_rail", "crossmember_front"):
         points = _hopper_screws(contract)
         fasten(robot, hopper["floor"], [hopper, base], points=points, into="rivet_nut", reason="hopper")
 
@@ -92,7 +92,7 @@ def design(season: int = 2027) -> Design:
 
 
 @contextmanager
-def _only(assembly: Assembly, *names: str) -> Iterator[None]:
+def only(assembly: Assembly, *names: str) -> Iterator[None]:
     """Hide all other parts of a subsystem, so that a screw goes into these and not on through the robot."""
     everything = assembly.nodes
     assembly.nodes = {name: everything[name] for name in names}
@@ -102,7 +102,7 @@ def _only(assembly: Assembly, *names: str) -> Iterator[None]:
         assembly.nodes = everything
 
 
-def _agreed(assembly: Assembly, face: Ref, contract: Contract, name: str) -> None:
+def agreed(assembly: Assembly, face: Ref, contract: Contract, name: str) -> None:
     """Expose the place on ``face`` where the contract puts this mount. A guest's looks at its host."""
     mount, here = contract.mount(name), assembly.locate(face.node) @ face.interface.frame
     frame = mount.frame.flipped() if mount.guest == assembly.name else mount.frame
@@ -129,10 +129,10 @@ def drivetrain(contract: Contract, season: int) -> SwerveDrivetrain:
     _small_wires(base, panel, brain)
 
     for side in ("right", "left"):
-        _agreed(base, base.exposed[f"{side}_inside"], contract, f"intake_{side}")
+        agreed(base, base.exposed[f"{side}_inside"], contract, f"intake_{side}")
     for corner in CORNERS:
         rail = "front" if corner.startswith("front") else "crossmember_front"
-        _agreed(base, base.exposed[f"{rail}_top"], contract, f"hopper_{corner}")
+        agreed(base, base.exposed[f"{rail}_top"], contract, f"hopper_{corner}")
     base.notes.append(
         "Not drawn, and not in the lists: the wires of the intake's two motors, the network cable from the "
         "radio to Systemcore, the CAN wires, the wires of the CANcoders, and the fuses. The wires to the "
@@ -228,7 +228,7 @@ def _hopper(contract: Contract) -> Assembly:
         node = hopper.add(post, f"post_{corner}")
         hopper.mount(node["top"].shifted(x=post.length / 2), floor["bottom"].shifted(x, -y), turn=-90)
         hopper.expose(f"foot_{corner}", node["bottom"].shifted(x=post.length / 2))
-        _agreed(hopper, node["bottom"], contract, f"hopper_{corner}")
+        agreed(hopper, node["bottom"], contract, f"hopper_{corner}")
 
     hopper.expose("floor", floor["top"])
 
