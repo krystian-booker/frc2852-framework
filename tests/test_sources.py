@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -301,6 +302,35 @@ def test_classes_that_a_function_makes_do_not_share_a_shape(saved_long_ago: None
 
     heights = [round(boss(tall).shape().bounding_box().size.Z, 3) for tall in (10, 24)]
     assert heights == [10, 24]
+
+
+class Traced(Plate):
+    """A part that is drawn from a file, and says so as :meth:`geometry_inputs` asks."""
+
+    drawing: ClassVar[Path]
+
+    def geometry_inputs(self) -> str:
+        return self.drawing.read_text()
+
+    def build(self, lod: LOD):
+        from build123d import Box
+
+        tall = float(self.drawing.read_text())
+        self.drawing.write_text("24")  # somebody replaces the file at this moment
+        return Box(60, 40, tall)
+
+
+def test_a_file_that_is_replaced_during_the_work_leaves_no_old_shape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved_long_ago: None
+) -> None:
+    monkeypatch.setenv("FRCCAD_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(Traced, "drawing", tmp_path / "drawing.txt", raising=False)
+    for text in ("10", "24", "10"):
+        Traced.drawing.write_text(text)
+        geometry.forget()
+        assert Traced(thickness=10, size=(60, 40)).shape().volume == pytest.approx(60 * 40 * float(text))
+    kept = list((tmp_path / "cache/brep").iterdir())
+    assert len(kept) == 1  # the one of 24, during which the file stayed as it was
 
 
 def test_a_part_inside_the_fields_of_another_counts(saved_long_ago: None) -> None:

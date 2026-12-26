@@ -80,6 +80,11 @@ def cache_name(part: Part, lod: LOD) -> str:
     return f"{part.key}-{version_for(part).name}{extra}-{int(lod)}"
 
 
+def _may_be_kept(part: Part, lod: LOD, name: str) -> bool:
+    """Whether everything that a shape was made from is still what its name says."""
+    return version_for(part).holds() and cache_name(part, lod) == name
+
+
 def shape(part: Part, lod: LOD = LOD.MECHANICAL) -> Body:
     """The part's geometry in its own coordinates. Treat it as read-only: it is shared."""
     entry = cache_name(part, lod)
@@ -91,7 +96,7 @@ def shape(part: Part, lod: LOD = LOD.MECHANICAL) -> Body:
     if built is None:
         built = _envelope(part) if lod is LOD.ENVELOPE else part.build(lod)
         _require_solid(built, part)
-        if version_for(part).holds():
+        if _may_be_kept(part, lod, entry):
             _write_brep(built, path)
         stats["built"] += 1
     else:
@@ -125,7 +130,8 @@ def bounds(part: Part) -> tuple[Vec3, Vec3]:
 
 def mesh(part: Part, lod: LOD = LOD.MECHANICAL, tolerance: float = 0.1, angle_deg: float = 15) -> Mesh:
     """Triangles for display and collision. ``tolerance`` is the largest gap from the true surface."""
-    entry = f"{cache_name(part, lod)}-{tolerance:g}-{angle_deg:g}"
+    name = cache_name(part, lod)
+    entry = f"{name}-{tolerance:g}-{angle_deg:g}"
     if entry in _meshes:
         return _meshes[entry]
     path = cache_dir() / "mesh" / f"{entry}.npz"
@@ -133,7 +139,7 @@ def mesh(part: Part, lod: LOD = LOD.MECHANICAL, tolerance: float = 0.1, angle_de
     if result is None:
         points, triangles = _triangles(shape(part, lod), tolerance, float(np.radians(angle_deg)))
         result = Mesh(np.array([tuple(p) for p in points], dtype=float), np.array(triangles, dtype=np.int64))
-        if version_for(part).holds():
+        if _may_be_kept(part, lod, name):
             _write_mesh(result, path)
     _meshes[entry] = result
     return result
