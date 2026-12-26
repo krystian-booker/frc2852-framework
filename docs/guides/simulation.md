@@ -246,34 +246,88 @@ below the edge.
 Then change one thing at a time in the *mechanism*, and run all the starts again. Do not change the grip until it
 works: the real balls will not follow.
 
-### Slow, stopping or jammed?
+### Slow or jammed?
 
-These are three different faults, and each needs another repair. So the result starts with one of these words, and then
-says why:
+A ball that stands still and a ball between slow rollers need different repairs. Both cost the same thing, which is
+time: the next ball in the row can come only when the one before it has got on by its own size. So the simulation
+measures one time for every ball at every place: **how long it needed there to get on by its own size, while no other
+ball was in its way**. It then lists the places that took the most time.
+
+The result starts with one of these:
 
 | First words | What happened | What to look at |
 |---|---|---|
-| `JAMMED` | A ball stood still until the end, and nothing else got on | What holds that ball: an arch, a still wall, or a roller that slips on it |
-| `STOPS AND STARTS` | Balls stood still with nothing before them, and then went on. Or the ball behind pushed them on | The place where they stood. On a robot they may not come loose |
-| `SLOW BUT STEADY` | No ball stood still like that, but each needed more than 1 s to get on by its own size | The speed and the grip of the rollers. There is no arch |
-| `NOT CLEAR` | More than one of these, or a wait at the exit that none of them explains | Each line of the list below it |
+| `JAMMED` | A ball got nowhere until the end, and nothing else got on | What holds that ball: an arch, a still wall, or a roller that slips on it |
+| `SLOW IN PLACES` | At some place a ball needed 1 s or more | The list of places |
 | `NOT FINISHED` | Balls were still coming when the time was over | Give `simulate` more seconds |
-| Only `16 of 16 pieces came through` | They all came, with no stop | The rate, against that of another layout |
+| Only `16 of 16 pieces came through` | They all came, and no ball needed 1 s anywhere | The rate, against that of another layout |
 
-**How it decides.** It follows every ball over its whole way, and asks at each moment whether the ball gets on, and
-whether its way is free of the balls that go out before it. A ball *stood* when it got nowhere for 1 s or longer although
-its way was free, and it was *slow* when it needed more than 1 s for its own size with its way free: a ball that waits
-behind another one is never blamed, nor is one that stood still but caught up again. When only one of these cost time,
-or when stops cost more than three times as much as the rest, you get that one word, and in every other case you get
-`NOT CLEAR` and a list of what it saw.
+**How it chooses them.** It says `JAMMED` when a ball with nothing before it got nowhere until the end, and no other ball
+got on or came out. It says `SLOW IN PLACES` when any ball needed 1 s or more at any place, whether it stood there or
+only crept. Otherwise it says `NOT FINISHED` or no word at all, and still tells you how long the slowest place took.
+
+**Slow in places** looks like this. In this lane one roller is missing in the middle, so each ball stands there until the
+next one pushes it on:
+
+```text
+SLOW IN PLACES: 5 of 7 pieces came through when the 17 s were over. 5 in 17 s is 0.3 a second. Run it for longer
+left behind: 2 inside
+where pieces needed the longest to get on by their own size with nothing before them. First all that time, shared by the pieces that came so far:
+  2.3 s a piece: 5 of 6 stood at x=97, y=0, z=115 and needed 3.0 s each. Piece 5, from 13.4 to 15.4 s: roller2 (under 1 N) moved against it; it pressed on wall (4 N)
+  0.21 s a piece: 1 of 5 crept from x=-74, y=0, z=53 to x=392, y=0, z=216 and needed 1.1 s. Piece 0, from 1.3 to 2.3 s at x=164, y=0, z=132: roller3 (38 N) moved against it; it pressed on wall (61 N)
+longest wait for the next one: 3.00 s, from 8.5 to 11.5 s
+look at the first place: contact_sheet(run.picture(robot, at=15.3), Path("out/jam.png"), section="y")
+```
+
+Read each line of the list from the left:
+
+1. **`2.3 s a piece`** is all the time that balls needed at this place, shared by the balls that came this far. The list
+   is in the order of this number. One ball that stands for 8 s while 15 others roll past costs 0.5 s a piece. Slow
+   rollers that hold up every ball for 1.1 s cost 1.1 s a piece.
+2. **`5 of 6 stood`**: they spent most of that time on one spot. `crept` means that they kept moving, and `went` that at
+   least half of them needed less than 1 s.
+3. **Where.** `x`, `y` and `z` are robot coordinates in mm. For balls that kept moving, it is the whole stretch on which
+   they were so slow.
+4. **`needed 3.0 s each`**: while it is so, each row of balls gives at most one ball in that time.
+5. **What the slowest of them touched.** `No moving part touched it` means that no roller reaches this place.
+
+In the next lane no ball stands still anywhere, so looking for a jam would waste your time:
+
+```text
+SLOW IN PLACES: 3 of 12 pieces came through when the 10.5 s were over. 3 in 10.5 s is 0.3 a second. Run it for longer
+left behind: 2 inside, and 7 never found room to start
+where pieces needed the longest to get on by their own size with nothing before them. First all that time, shared by the pieces that came so far:
+  2.1 s a piece: 3 of 3 crept from x=-21, y=1, z=76 to x=303, y=1, z=75 and needed 2.1 s each. Piece 0, from 1.3 to 3.4 s at x=143, y=1, z=70: roller3 (14 N) moved against it; it pressed on wall (28 N)
+longest wait for the next one: 2.14 s, from 4.7 to 6.8 s
+look at the first place: contact_sheet(run.picture(robot, at=3.3), Path("out/jam.png"), section="y")
+```
+
+Compare the time with what the rollers should give. A ball between a roller and a still wall gets on at half the speed of
+the roller's surface, so it needs `120 x ball diameter / (3.14 x wheel diameter x rpm)` seconds for its own size:
+
+- **About the same**: the rollers turn too slowly. This is the case above: a 150 mm ball on 50.8 mm wheels at 60 rpm needs
+  1.9 s.
+- **Much longer**: the rollers slip. Give them more grip or squeeze, or put them closer together.
+
+Then compare it with the `longest wait for the next one`. If that is much longer than any time in the list, the balls had
+to wait for something that is not one place. They may go round and round before the entrance, or come too late from
+the feeder. Look at pictures of that time.
+
+**To find out what your real robot does**, film it from the side in slow motion. Look along the whole way for a ball that
+stands or creeps with nothing before it, and not only at the one that is next to come out. A counter of balls per second
+cannot tell you where the time goes.
 
 What it cannot tell:
 
-- An even flow of less than one ball in 10 s counts as standing still.
-- A ball that still stands when the time is over may come loose later. It counts as jammed only when it stood more than
-  1.5 times as long as the balls that came loose at the same place before it. In doubt, give `simulate` more seconds.
-- Read how many balls it names. One ball of 32 that hung for 1 s is a warning about that place. It is not the reason why
-  an indexer gives one ball every 2 s.
+- **How much you gain.** The list says where time goes. A slow place in the hopper costs nothing while the balls before it
+  still queue at a slower one. Change one thing, and run it again.
+- **Which slow place matters.** Read how many balls it names. One ball of 32 that needed 1.1 s is a warning about that
+  place. It is not the reason why an indexer gives one ball every 2 s, and its first number is small.
+- **What happens after the end.** A ball that then gets on by less than a tenth of its size in a second looks the same as
+  one that is stuck, and a stuck one may come loose later. It counts as jammed only when it needed at least 1.5 times as
+  long as the others did at the same place. In doubt, give `simulate` more seconds.
+- The limit of 1 s is our choice. A place where every ball needs 0.9 s gives no word, but it is in the list.
+- Of two slow places less than a ball and a quarter apart, it may name only the slower one.
 - It was tried with balls only. Long pieces that lie side by side may count as being in each other's way.
 
 **A jam** looks like this, in the indexer below. Three balls are wedged between its two side plates:
@@ -281,9 +335,9 @@ What it cannot tell:
 ```text
 JAMMED: 20 of 32 pieces came through, and then nothing for the last 6.6 s. 20 in 9.8 s is 2.0 a second
 left behind: 12 inside (12 of them got nowhere)
-piece 15 stood still for 6.7 s, with its middle at x=-88, y=92, z=311. roller1/wheel2 (18 N), front1/drum1_sleeve (5 N), roller1/wheel1 (2 N) moved against it; it pressed on piece 22 (32 N), left_side (21 N), piece 23 (3 N)
-piece 22 stood still for 6.7 s, with its middle at x=-193, y=28, z=273. floor3/drum1_sleeve (9 N) moved against it; it pressed on piece 15 (32 N), piece 24 (19 N), piece 18 (6 N)
-piece 24 stood still for 6.7 s, with its middle at x=-256, y=-90, z=306. floor5/drum1_sleeve (8 N), floor4/drum1_sleeve (8 N) moved against it; it pressed on piece 22 (19 N), right_side (14 N), piece 29 (5 N)
+piece 15 stood still for 7.9 s, with its middle at x=-88, y=92, z=311. roller1/wheel2 (18 N), front1/drum1_sleeve (5 N), roller1/wheel1 (2 N) moved against it; it pressed on piece 22 (32 N), left_side (21 N), piece 23 (3 N)
+piece 22 stood still for 7.7 s, with its middle at x=-193, y=28, z=273. floor3/drum1_sleeve (9 N) moved against it; it pressed on piece 15 (32 N), piece 24 (19 N), piece 18 (6 N)
+piece 24 stood still for 7.5 s, with its middle at x=-256, y=-90, z=306. floor5/drum1_sleeve (9 N), floor4/drum1_sleeve (8 N) moved against it; it pressed on piece 22 (19 N), right_side (14 N), piece 29 (5 N)
 the hardest row: left_side > piece 15 > piece 22 > piece 24 > right_side, each pressing with 14 N or more. Its two ends stand still. Where it lies across the way it is an arch: make one end move, or the way wider
 look where they stopped: contact_sheet(run.picture(robot, at=9.8), Path("out/jam.png"), section="y")
 ```
@@ -301,58 +355,25 @@ Read it from the top:
 
 The newtons hold only for the grip and squash that went in. With made-up numbers, use the places and the order.
 
-**Stops and starts** looks like this. In this lane one roller is missing in the middle, so each ball stands there until
-the next one pushes it on:
-
-```text
-STOPS AND STARTS: 5 of 7 pieces came through when the 17 s were over. 5 in 17 s is 0.3 a second. Run it for longer
-left behind: 2 inside
-5 of the 7 pieces stood still with nothing before them, for 9.0 s in all. Where, the longest first:
-  from 10.3 to 12.3 s, piece 4 stood still for 2.0 s, with its middle at x=98, y=-0, z=115. roller2 (under 1 N) moved against it; it pressed on wall (2 N). And 4 times more within 75 mm of there
-6 pieces were slow with nothing before them, at 0.14 m/s. So each row of them gives at most one every 1.1 s. Look at the speed and the grip of the rollers. But the stops cost far more time, so start there
-```
-
-The number of times at one place matters most. An arch above the entrance that breaks by itself every 2 s shows up here
-as well, with its place, even when a long channel after it hides the stop from the exit.
-
-**Slow but steady** looks like this. No ball stands still anywhere, so looking for a jam would waste your time:
-
-```text
-SLOW BUT STEADY: 3 of 12 pieces came through when the 10.5 s were over. 3 in 10.5 s is 0.3 a second. Run it for longer
-left behind: 2 inside, and 7 never found room to start
-4 pieces were slow with nothing before them, at 0.07 m/s. So each row of them gives at most one every 2.2 s. Look at the speed and the grip of the rollers, not for an arch: none stood still for 1 s with nothing before it
-```
-
-Compare that speed with what the rollers should give. A ball between a roller and a still wall gets on at half the speed
-of the roller's surface, so at `3.14 x diameter in mm x rpm / 120000` metres a second:
-
-- **About the same**: the rollers turn too slowly. This is the case above: 50.8 mm wheels at 60 rpm give 0.08 m/s.
-  Balls that touch each other then come out at that speed divided by the size of the ball, so one every 1.9 s.
-- **Much less**: the rollers slip. Give them more grip or squeeze, or put them closer together.
-- **The balls come with wide gaps between them**: the place where they enter is slow, not the channel. Look at the
-  pictures there.
-
-**To find out which of the three your real robot does**, film it from the side in slow motion. Look along the whole way
-for a ball that stands still with nothing before it, and not only at the one that is next to come out. A counter of balls
-per second cannot tell you: one ball every 2 s can be any of them.
-
 Other words to look for:
 
 | It says | It means |
 |---|---|
 | `nothing ever came out` | Look at the direction of the rollers and of `exit` first. If those are right, go to the places in the list |
 | `15 of 16` | The last ball has nothing behind it to push it. Look for a place where no roller touches it |
-| `once a piece stood still for 1 s or longer, but caught up` | It hung somewhere, mostly in the hopper, but the balls before it were still there when it came. Look at that place if you make the rest quicker |
-| `from 3.0 to 5.1 s nothing came out, and the next one ... does not show why` | The balls moved, but did not get on. They may go round and round before the entrance. Look at pictures of that time |
+| `That was at the end, while others still got on` | A ball was stuck, but in another row or behind it balls still moved. A longer run shows whether they stop too |
+| `nothing came out for the last 5.1 s, but the pieces still moved` | They may go round and round, and then a longer run does not help. Look at the pictures |
 | `the motor could not turn roller2` | With `volts`, the load was too much for the motor and its current limit |
 | `THE FEEDER SET THIS PACE` | The balls did not arrive any faster. The mechanism may do more: use `heap` |
 | `fell or flew out somewhere else: piece 4 was gone at 1.0 s` | A ball left through a gap or over a wall. It says what the ball touched last, when, and where. The ball is taken away at once, and the run goes on without it |
 | `a piece was squashed 23 mm on one side` | Real foam gets stiffer than that, so such a ball may slip through a gap here that would hold it on a robot |
 | `TRIAL` | The grip and squash were made up. The rate is not a promise |
 
-In your own code, `count(run)` gives the same as data: `verdict`, `jammed`, `stops`, `stuck`, `arch`, `lost`,
-`slow`, `step_s`, `unexplained`. `journeys(run)` in `frccad.sim.journey` gives what each ball did, moment by moment.
-`run.touching(4, 2.0, 3.0)` says what piece 4 pressed on from 2 to 3 s, and how hard.
+In your own code, `count(run)` gives the same as data: `verdict`, `jammed`, `places`, `stuck`, `arch`, `lost`,
+`longest_wait_s`. `slow` holds only those `places` where a ball needed 1 s or more. Each place has a `share_s`, a
+`usual_s` and its `steps`, one for each ball: `needed_s`, `stood`, `at`, `touching`. `journeys(run)` in
+`frccad.sim.journey` gives what each ball did, moment by moment. `run.touching(4, 2.0, 3.0)` says what piece 4 pressed on
+from 2 to 3 s, and how hard.
 
 ### What helps against an arch
 

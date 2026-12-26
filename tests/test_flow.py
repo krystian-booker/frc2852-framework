@@ -624,6 +624,13 @@ def test_balls_that_wait_because_the_queue_before_them_is_full_are_not_blamed() 
     assert place.ends[0][0] == pytest.approx(500, abs=R / 2 + 5)
 
 
+def test_a_slow_entrance_before_a_quick_channel_is_slow() -> None:
+    found = count(driven(lambda x: SLOW if x < 200 else QUICK, each=8, seconds=30))
+    assert found.verdict == "SLOW IN PLACES", str(found)
+    (place,) = found.places
+    assert (len(place.steps), place.usual_s) == (8, pytest.approx(2, abs=0.1))
+
+
 @pytest.mark.parametrize("rows", [1, 2])
 def test_slow_balls_of_which_one_stands_make_two_places_in_the_order_of_their_time(rows: int) -> None:
     """The stand is the longest of all, but each of the others costs 2 s as well."""
@@ -805,7 +812,7 @@ def test_two_balls_of_an_arch_do_not_excuse_each_other() -> None:
 
 
 def test_a_motor_that_is_too_weak_is_named() -> None:
-    step = Step(2, 3, True, (0, 0, 0), 1, 4, touching={"wall": 40.0, "roller1": 38.0}, stalled=("roller1",))
+    step = Step(2, 3, True, (-0.2, 0, 0), 1, 4, touching={"wall": 40.0, "roller1": 38.0}, stalled=("roller1",))
     assert (
         "piece 2 stood still for 3.0 s, with its middle at x=0, y=0, z=0. No moving part touched it; the "
         "motor could not turn roller1 (38 N); it pressed on wall (40 N)"

@@ -214,7 +214,7 @@ def _main(words: Sequence[str] | None = None) -> None:
     p.add_argument("--balls", type=int, default=12)
     p.add_argument("--seconds", type=float, default=6.0)
     p.add_argument("--picture", type=Path, default=SUPPRESS, metavar="FILE.png",
-                   help="draw the balls at the end of each start, or at the longest stop")  # fmt: skip
+                   help="draw the balls at the end of each start, or at the slowest place")  # fmt: skip
     # No defaults: the answer depends on these, and nobody but the team can measure them.
     measured = p.add_argument_group("measured by you, with a luggage scale", "See docs/guides/simulation.md.")
     needed: dict[str, Any] = {"type": float, "required": True, "default": SUPPRESS}
