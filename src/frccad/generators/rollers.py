@@ -207,7 +207,7 @@ def _middles(gap: float, seat: float, sizes: Sequence[float], at: Sequence[float
     first, last = seat + END_ROOM, gap - seat - END_ROOM
     if at is None:
         spare = last - first - sum(sizes)
-        if spare < 0:
+        if spare < -1e-6:
             raise ValueError(
                 f"the wheels are {sum(sizes):.1f} mm long together, and a {gap:.1f} mm gap has room for "
                 f"{last - first:.1f} mm"

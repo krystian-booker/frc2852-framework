@@ -8,7 +8,8 @@ from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Joint, Node
 from frccad.core.frames import Frame
 from frccad.core.part import Part
-from frccad.generators.rollers import Drum, RollerDrive, hang, plan_drive, roller
+from frccad.generators.drives import flange_thickness
+from frccad.generators.rollers import END_ROOM, Drum, RollerDrive, hang, plan_drive, roller
 from frccad.parts.stock import Plate, RectTube
 from frccad.parts.wheels import Wheel, WheelHub, find_wheels
 from frccad.units import inch
@@ -209,3 +210,12 @@ def test_speed_at_the_surface() -> None:
     assert fast == pytest.approx(math.pi * 0.0508 * 20)  # 2 in wheel, 20 turns a second
     assert slow == pytest.approx(math.pi * 0.03175 * 20)  # 1-1/4 in tube
     assert unit.rpm_for(fast) == pytest.approx(1200)
+
+
+def test_a_drum_may_be_just_as_long_as_the_gap_allows() -> None:
+    """Its length comes out of a subtraction, so it can be a hair over."""
+    for gap in (596.0, 600.1, 634.1):
+        long = gap - 2 * (flange_thickness() + END_ROOM)
+        assert roller(gap=gap, carries=[Drum(length=long)]).touch_diameters
+    with pytest.raises(ValueError, match="room for"):
+        roller(gap=596.0, carries=[Drum(length=596.0 - 2 * (flange_thickness() + END_ROOM) + 0.1)])
