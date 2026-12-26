@@ -196,3 +196,11 @@ def test_cancoder_holes_are_on_a_tilted_line_centred_on_the_magnet():
     assert (ay + by) / 2 == pytest.approx(0, abs=0.01)
     assert part.interface("magnet").frame.origin[0] == pytest.approx(part.sensing_x)
     assert abs(math.degrees(math.atan2(by - ay, bx - ax))) % 90 == pytest.approx(60, abs=0.5)
+
+
+def test_cancoder_wires_leave_the_straight_edge_away_from_the_magnet():
+    part = CANcoder()
+    leads = part.interface("leads").frame
+    assert leads.z_axis == pytest.approx((-1, 0, 0))
+    # The CTRE drawing gives 0.655 in from the magnet to this edge.
+    assert part.sensing_x - leads.origin[0] == pytest.approx(inch(0.655), abs=0.01)

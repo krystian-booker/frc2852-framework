@@ -499,7 +499,7 @@ def test_the_radio_has_the_free_space_its_maker_asks_for(demo):
     for path, p in parts.items():
         points = p.frame.points(mesh(p.part).vertices)
         in_front = points[points[:, 0] > low[0] + 0.1]
-        if len(in_front) and path not in {"mast_radio", "radio_power"}:
+        if len(in_front) and path not in {"mast_radio", "radio_power", "network_cable"}:
             out = np.maximum(np.maximum(np.array(low) - in_front, in_front - np.array(high)), 0)
             near[path] = np.linalg.norm(out, axis=1).min()
     path = min(near, key=lambda n: near[n])
@@ -537,6 +537,47 @@ def test_power_flows_from_the_battery_through_the_breaker_to_the_hub(demo):
     assert ends["battery_positive"][1] == "terminals"
     plus, minus = (demo.nodes[n].item.path[-1] for n in ("breaker_to_hub", "negative_to_hub"))
     assert math.dist(plus, minus) == pytest.approx(15, abs=0.01)  # REV: the hub's terminals are 15 mm apart
+
+
+def test_each_can_bus_passes_through_every_device_of_its_two_modules(demo):
+    """Follow the wires from Systemcore: 4 controllers and 2 CANcoders on each bus, and none twice."""
+    wires = [(n, demo.nodes[n]) for n in demo.nodes if n.startswith("can_")]
+    ends = []
+    for name, node in wires:
+        a, b = (node.item.interface(e).frame.origin for e in ("start", "end"))
+        ends.append((name, demo.locate(node).point(a), demo.locate(node).point(b)))
+    devices = {
+        f"{c}_{d}": demo.interface(f"{c}_{d}_leads").frame.origin
+        for c in ("fl", "fr", "bl", "br") for d in ("drive", "steer", "encoder")
+    }  # fmt: skip
+
+    def nearest(point) -> str:
+        name = min(devices, key=lambda n: math.dist(devices[n], point))
+        return name if math.dist(devices[name], point) < 12 else "systemcore"
+
+    links = [(nearest(a), nearest(b)) for _, a, b in ends]
+    for first in ("fr", "br"):
+        bus, at, last = [], "", "systemcore"
+        start = next(link for link in links if link[0] == last and link[1].startswith(first))
+        left, at = [link for link in links if link != start], start[1]
+        while at:
+            bus.append(at)
+            step = next((link for link in left if at in link), None)
+            if step:
+                left.remove(step)
+            at = "" if step is None else step[0] if step[1] == at else step[1]
+        other = {"fr": "fl", "br": "bl"}[first]
+        assert set(bus) == {f"{c}_{d}" for c in (first, other) for d in ("drive", "steer", "encoder")}
+        assert len(bus) == 6
+
+
+def test_the_network_cable_goes_from_the_rio_socket_to_systemcore(demo):
+    net = demo.nodes["network_cable"].item
+    assert isinstance(net, Wire)
+    assert net.part_number == "CG01100"  # the 600 mm one: the run is about 510 mm
+    ends = {(j.fixed.node.name, j.fixed.name) for j in demo.joins if j.moving.node.name == "network_cable"}
+    assert {("mast_radio", "rio"), ("systemcore", "ethernet")} <= ends
+    assert any("Network cable" in n and "Measure" in n for n in demo.notes)
 
 
 def test_the_notes_say_which_motor_leads_are_too_short(demo):
@@ -641,6 +682,16 @@ def test_a_cable_without_room_to_bend_is_refused():
     robot, start, end = _two_boxes(Frame.looking((-306, 0, 36), "+X"))
     with pytest.raises(ValueError, match="lead: the 90 degree corner"):
         cable(robot, start, end, gauge_awg=6, via=[(0, 0, 36)], straight=10, name="lead")
+
+
+def test_a_ready_made_cable_needs_the_length_of_its_plug():
+    robot, start, end = _two_boxes(Frame.looking((-306, 0, 206), "+X"))
+    lead: dict[str, Any] = {"ready_made": "c2g.cat6-slim-patch-cable", "via": [(0, 0, 206)], "name": "lead"}
+    with pytest.raises(ValueError, match="Measure a real one"):
+        cable(robot, start, end, **lead)
+    wire = cable(robot, start, end, straight=40, **lead).item
+    assert isinstance(wire, Wire)
+    assert wire.length() == pytest.approx(500 - 2 * 15.2 + math.pi * 15.2 / 2, abs=0.5)
 
 
 def test_a_radio_mast_needs_its_wide_side_forward():

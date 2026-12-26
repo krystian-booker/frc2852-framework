@@ -198,12 +198,13 @@ def swerve_drivetrain(
         at = Frame.at(sx * unit.wheelbase / 2, sy * unit.track / 2).turned(turn)
         modules[corner] = unit.add(item, corner, at=at)
         unit.expose(f"{corner}_axis", modules[corner]["axis"])
+        item.expose("encoder_leads", item.nodes["encoder"]["leads"])
+        unit.expose(f"{corner}_encoder_leads", modules[corner]["encoder_leads"])
         for job in ("drive", "steer"):
             motor_node = item.nodes[job]
             if isinstance(motor_node.item, Assembly) and "leads" in motor_node.item.exposed:
                 item.expose(f"{job}_leads", motor_node["leads"])
                 unit.expose(f"{corner}_{job}_leads", modules[corner][f"{job}_leads"])
-    unit.notes.extend(dict.fromkeys(note for m in modules.values() for note in _notes(m)))
 
     rails = _rails(unit, modules, layout, wall)
     cross = _crossmembers(unit, rails, layout, wall)
@@ -219,10 +220,6 @@ def swerve_drivetrain(
     for area, a in unit.areas.items():
         unit.expose(f"area_{area}", pan["top"].shifted(*a.centre))
     return unit
-
-
-def _notes(node: Node) -> list[str]:
-    return node.item.notes if isinstance(node.item, Assembly) else []
 
 
 class _Layout:
@@ -530,7 +527,6 @@ def _bumpers(
         bolt_height=height,
     )  # fmt: skip
     node = unit.add(pair, "bumpers", at=Frame.identity())
-    unit.notes.extend(pair.notes)
     unit.bumper_screws = tuple(_bumper_screw(unit, rails, node, name) for name in pair.exposed)
 
 

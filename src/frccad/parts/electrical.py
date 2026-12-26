@@ -8,6 +8,7 @@ Every device lies flat: length along X, width along Y, its mounting face at z=0 
     hub = PDH()                       # hub.channels -> {"high": 20, "low": 3, "switched": 1}
     imu = device("ctre.pigeon-2")     # any other boxed part in the catalog, by id
     feed = Wire(gauge_awg=12, path=((0, 0, 0), (100, 0, 0), (100, 80, 0)))
+    net = Wire(ready_made="c2g.cat6-slim-patch-cable", path=((0, 0, 0), (100, 0, 0), (100, 80, 0)))
 
 Catalog numbers are read when they are needed. A part whose size nobody has published raises
 ``MissingDataError`` when its shape is asked for, and says what to measure.
@@ -102,8 +103,13 @@ def wire_component(gauge_awg: int) -> Component:
     return component(welding)
 
 
-def bend_radius_min(gauge_awg: int) -> Sourced:
-    """The tightest bend for a wire size, measured to the middle of the wire. Estimated: see the catalog."""
+def bend_radius_min(gauge_awg: int | None) -> Sourced:
+    """The tightest bend for a wire size, measured to the middle of the wire. Estimated: see the catalog.
+
+    A ready-made cable has no wire size: use ``Wire.smallest_bend``, which knows both.
+    """
+    if gauge_awg is None:
+        return Sourced.unknown()
     return wire_component(gauge_awg).value("bend_radius_min")
 
 
@@ -490,9 +496,9 @@ class Radio(Device):
     pin_colour: ClassVar[str] = "#1f3a5f"
 
     def ports(self) -> Iterable[Interface]:
-        """One port for all the sockets of an end."""
+        """One port for all the sockets of an end, and then the two that a robot uses, which are in end B."""
         length, _, height = self.size()
-        for name, side in (("ports_end_a", -1), ("ports_end_b", 1)):
+        for name, side in (("ports_end_a", -1), ("ports_end_b", 1), ("rio", 1), ("power_in", 1)):
             y, z = (interface_value(self.component, name, n) for n in ("offset_y", "offset_z"))
             at = (
                 side * length / 2,
@@ -666,16 +672,23 @@ class Wire(BoughtPart):
     """A run of wire along straight lines through ``path``, with a round bend at each corner.
 
     ``gauge_awg`` is 22, 18, 14, 12, 10 or 6. ``conductors`` lays that many side by side as one bundle.
+    Instead of a gauge, ``ready_made`` is the catalog id of a ready-made cable, such as a network cable. The
+    shortest listed one that is long enough is then chosen. How long its plugs are is not counted.
     ``bend_radius`` is to the middle of the wire; leave it out to use the smallest the catalog allows.
     """
 
     component_id: str = ""
-    gauge_awg: int
+    gauge_awg: int | None = None
+    ready_made: str = ""
     path: tuple[Vec3, ...]
     bend_radius: float | None = None
     conductors: int = 1
 
     def __post_init__(self) -> None:
+        if (self.gauge_awg is None) == (not self.ready_made):
+            raise ValueError(
+                "give a wire either gauge_awg, such as 12, or ready_made, the catalog id of a cable"
+            )
         if len(self.path) < 2:
             raise ValueError("a wire needs a path of at least two points")
         for a, b in pairwise(self.path):
@@ -683,11 +696,34 @@ class Wire(BoughtPart):
                 raise ValueError(f"two points in a row are the same: {a}")
         if self.conductors < 1:
             raise ValueError("conductors must be 1 or more")
-        self.component_id = wire_component(self.gauge_awg).id
-        self.color = self.color or "#c0392b"
+        self.color = self.color or ("#2c6fbb" if self.ready_made else "#c0392b")
+        if self.gauge_awg is not None:
+            self.component_id = wire_component(self.gauge_awg).id
+            return
+        self.component_id = self.ready_made
+        if self.conductors != 1:
+            raise ValueError("draw each cable by itself: conductors is for single wires")
+        if self.part_number is None:
+            self.part_number = self._long_enough()
+
+    def _long_enough(self) -> str | None:
+        """The shortest listed cable that covers the run. None when the catalog lists no lengths."""
+        sold = {
+            o["part_number"]: to_internal(o["length"]["value"], o["length"]["unit"])
+            for o in self.component.record.options if "length" in o
+        }  # fmt: skip
+        fits = [(length, number) for number, length in sold.items() if length >= self.length()]
+        if sold and not fits:
+            raise ValueError(
+                f"this run is {self.length():.0f} mm and the longest listed {self.component.name} is "
+                f"{max(sold.values()):.0f} mm. Move the devices closer, or add a longer one to the catalog"
+            )
+        return min(fits)[1] if fits else None
 
     @property
     def description(self) -> str:
+        if self.ready_made:
+            return self.name or f"{self.component.name}, {self.option.get('name', 'length not listed')}"
         count = f"{self.conductors} x " if self.conductors > 1 else ""
         return self.name or f"{count}{self.gauge_awg} AWG wire, {self.length():.0f} mm"
 
@@ -705,7 +741,12 @@ class Wire(BoughtPart):
     def radius_wanted(self) -> float:
         if self.bend_radius is not None:
             return self.bend_radius
-        return bend_radius_min(self.gauge_awg).require("bend_radius_min", self.component_id)
+        return self.smallest_bend.require("bend_radius_min", self.component_id)
+
+    @property
+    def smallest_bend(self) -> Sourced:
+        """The tightest bend that the catalog allows, to the middle of the wire."""
+        return self.component.value("bend_radius_min")
 
     def turning_points(self) -> list[Vec3]:
         """The path without the points that lie on a straight run, such as a clip or a grommet."""
@@ -752,7 +793,7 @@ class Wire(BoughtPart):
         first, last = self.path[0], self.path[-1]
         back = [a - b for a, b in zip(first, self.path[1], strict=True)]
         on = [b - a for a, b in zip(self.path[-2], last, strict=True)]
-        spec = Port(f"{self.gauge_awg} AWG wire end")
+        spec = Port("plug" if self.ready_made else f"{self.gauge_awg} AWG wire end")
         return {
             "start": Interface("start", Frame.looking(first, back), spec),
             "end": Interface("end", Frame.looking(last, on), spec),

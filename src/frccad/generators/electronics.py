@@ -373,7 +373,8 @@ def cable(
     start: Ref,
     end: Ref,
     *,
-    gauge_awg: int,
+    gauge_awg: int | None = None,
+    ready_made: str = "",
     via: Sequence[Vec3] = (),
     conductors: int = 1,
     straight: float | None = None,
@@ -385,21 +386,30 @@ def cable(
     ``start`` and ``end`` are ports, or places on one: ``pdh["wires_left"].shifted(40)``. The cable leaves
     each of them square to its face for ``straight`` mm, or one bend radius when that is not given. A corner
     that is too tight raises ``ValueError`` and names the point to move. ``conductors=2`` is a red and black
-    pair.
+    pair. Give ``gauge_awg`` for wire, or ``ready_made`` for a cable from the catalog, such as
+    ``"c2g.cat6-slim-patch-cable"``. A plug is stiff, so a ready-made cable needs ``straight`` for its length:
+    measure it.
     """
+    if ready_made and straight is None:
+        raise ValueError(
+            f"{name}: give straight=, the length of the cable's plug and boot. Measure a real one: nobody "
+            "publishes it"
+        )
     ends = [assembly.locate(r.node) @ r.frame for r in (start, end)]
-    probe = Wire(gauge_awg=gauge_awg, path=(ends[0].origin, ends[1].origin), conductors=conductors)
-    out = probe.radius_wanted if straight is None else straight
+    kind: dict[str, Any] = {"gauge_awg": gauge_awg, "ready_made": ready_made, "conductors": conductors}
+    out = straight
+    if out is None:
+        out = Wire(path=(ends[0].origin, ends[1].origin), **kind).radius_wanted
     first, last = (f.point((0.0, 0.0, out)) for f in ends)
     path = (ends[0].origin, first, *via, last, ends[1].origin)
-    wire = Wire(gauge_awg=gauge_awg, path=path, conductors=conductors)
+    wire = Wire(path=path, **kind)
     for (x, y, z), turn, room in wire.corners():
         if room < wire.radius_wanted - 1e-6:
             raise ValueError(
                 f"{name}: the {turn:.0f} degree corner at ({to_inch(x):.2f}, {to_inch(y):.2f}, "
-                f"{to_inch(z):.2f}) in has room for a bend of {to_inch(room):.2f} in, and {gauge_awg} AWG "
-                f"needs {to_inch(wire.radius_wanted):.2f} in. Move that point of via, or its neighbour, "
-                "further away"
+                f"{to_inch(z):.2f}) in has room for a bend of {to_inch(room):.2f} in, and "
+                f"{ready_made or f'{gauge_awg} AWG'} needs {to_inch(wire.radius_wanted):.2f} in. Move that "
+                "point of via, or its neighbour, further away"
             )
     node = assembly.add(wire, name, at=Frame.identity(), tags=tags)
     for mine, ref, frame in zip(("start", "end"), (start, end), ends, strict=True):
