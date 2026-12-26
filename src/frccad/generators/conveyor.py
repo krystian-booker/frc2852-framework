@@ -16,9 +16,11 @@ the left they turn the other way.
 
 **What is not known.** :func:`piece_flow` gives upper limits. It assumes that nothing slips and that each
 piece touches the next. Jams are not modelled: pieces that arch across a hopper, that arrive two at a time,
-or that drag on each other. Two touching balls that roll along a wall rub at the full surface speed, because
-their touching sides move opposite ways. Nobody publishes how hard FUEL pushes back when it is squeezed. So
-try the squeeze, the speed and the flow with real game pieces, and write down what you measure.
+or that drag on each other. Nor is how fast they roll down a hopper. Two touching balls that roll along a
+wall rub at the full surface speed, because their touching sides move opposite ways. Nobody publishes how
+hard FUEL pushes back when it is squeezed. So try the squeeze, the speed and the flow with real game pieces,
+and write down what you measure. :func:`walk` shows only that a piece fits all the way, and that a roller
+always touches it.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from functools import cache
 from itertools import combinations, groupby, pairwise
 from pathlib import Path
@@ -122,8 +124,9 @@ def longest_spacing(*, piece: float, squeeze: float, wheel: float, grip: float =
     """How far apart two rollers may be so that a ball never loses them both, in mm.
 
     ``wheel`` is the diameter of the rollers. Halfway between two of them, the ball must still press ``grip``
-    mm into each. Any further apart and the last ball stops there, with nothing to push it. This is plane
-    geometry of a round ball, before it changes shape.
+    mm into each. Any further apart and the last ball stops there, with nothing to push it. This is the
+    geometry of a round ball before it changes shape, under a wheel that is over its middle. A wheel 25 mm to
+    the side of a 150 mm ball presses 4 mm less, so keep one over the middle of every lane.
     """
     touching = (piece + wheel) / 2
     near = touching - squeeze
@@ -225,8 +228,8 @@ def link_rollers(
     """Put a pulley on each of two placed rollers, outside the start plate, and run a belt round them.
 
     Make the rollers with ``start_outboard=link.room(lanes)``. ``lane`` 1 is next to the plate. A roller with
-    two belts has one in lane 1 and one in lane 2, so link in that order: a lane that is still empty when you
-    use the one outside it is filled with a spacer. Returns the belt or chain.
+    two belts has one in lane 1 and one in lane 2. Link in that order, because lane 2 fills an empty lane 1
+    with a spacer. Returns the belt or chain.
     """
     axes = [assembly.locate(n) @ n["axis"].frame for n in (first, second)]
     apart, tilt = axes[0].axis_offset(axes[1])
@@ -365,16 +368,8 @@ def roller_row(
         belts[i] = link_rollers(
             assembly, nodes[i], nodes[i + 1], link, lane=lanes[i], name=f"{name}_link{i + 1}"
         )
-    return Row(
-        tuple(nodes),
-        tuple(belts[i] for i in sorted(belts)),
-        tuple(centres),
-        tuple(headings),
-        link,
-        start,
-        end,
-        gap,
-    )
+    linked = tuple(belts[i] for i in range(len(lanes)))
+    return Row(tuple(nodes), linked, tuple(centres), tuple(headings), link, start, end, gap)
 
 
 def _between(assembly: Assembly, start: Ref, end: Ref) -> float:
@@ -489,10 +484,11 @@ def _line_of(a: Point, b: Point, step: float) -> list[Point]:
 class CurvedSheet(MadePart):
     """A flat polycarbonate rectangle that its screws hold in a curve. Nothing is bent on a machine.
 
-    The curve runs round +Z from the +X axis through ``angle`` degrees, with ``radius`` on the hollow side,
-    and the sheet is ``width`` long in Z, half on each side of zero. ``stations`` are the angles where it
-    lies on something. Each one gives two faces that touch the sheet there: ``hollow1`` looks at the middle
-    of the curve and ``back1`` away from it. :meth:`as_cut` is the flat sheet to saw and drill.
+    The curve runs round +Z through ``angle`` degrees, half on each side of +X, with ``radius`` on the hollow
+    side. The sheet is ``width`` long in Z, half on each side of zero. ``stations`` are the angles from its
+    middle where it lies on something, and there it is flat for 1 in. Each one gives two faces: ``hollow1``
+    looks at the middle of the curve and ``back1`` away from it. **Make it from** :meth:`as_cut`, the flat
+    sheet to saw and drill.
     """
 
     radius: float
@@ -508,7 +504,7 @@ class CurvedSheet(MadePart):
         if not 0 < self.angle <= 180 or min(self.radius, self.width, self.thickness) <= 0:
             raise ValueError("a curved sheet needs a radius, a width, a thickness and an angle up to 180")
         end = math.degrees(FLAT / 2 / self.radius)
-        if any(not end <= s <= self.angle - end for s in self.stations):
+        if any(abs(s) > self.angle / 2 - end for s in self.stations):
             raise ValueError(f"every station must be {FLAT / 2:.1f} mm or more from the ends of the sheet")
 
     @property
@@ -548,7 +544,7 @@ class CurvedSheet(MadePart):
         for h in self.holes:
             side, station = ("top", h.face[4:]) if h.face.startswith("back") else ("bottom", h.face[6:])
             along = math.radians(self.stations[int(station) - 1]) * (self.radius + self.thickness / 2)
-            holes.append(replace(h, face=side, x=round(along - self.flat_length / 2 + h.x, 6)))
+            holes.append(replace(h, face=side, x=round(along + h.x, 6)))
         return Plate(
             thickness=self.thickness, size=(self.flat_length, self.width), material=self.material,
             name=self.description, part_id=self.part_id, holes=holes,
@@ -558,11 +554,11 @@ class CurvedSheet(MadePart):
         return _this_file()
 
     def build(self, lod: LOD) -> Body:
-        from build123d import Align, Box, Cylinder
+        from build123d import Align, Box, Cylinder, Rot
 
         place = (Align.NONE, Align.NONE, Align.CENTER)  # a part of a cylinder would be centred on its box
         full = Cylinder(self.radius + self.thickness, self.width, arc_size=self.angle, align=place)
-        ring = full - Cylinder(self.radius, self.width + 2)
+        ring = Rot(0, 0, -self.angle / 2) * full - Cylinder(self.radius, self.width + 2)
         for i in range(1, len(self.stations) + 1):  # flat where it lies on something
             at, box = self.faces()[f"hollow{i}"].to_location(), (FLAT, self.width, self.thickness)
             ring -= Box(*box, align=(Align.CENTER, Align.CENTER, Align.MIN)).moved(at)
@@ -643,16 +639,16 @@ def curved_wall(
     if arc < shortest:
         raise ValueError(f"{name} turns only {arc:.0f} degrees; it needs {shortest:.0f} for two tubes")
     n = math.ceil((arc - 2 * margin) / CURVE_STEP - 1e-9)
-    stations = tuple(margin + (arc - 2 * margin) * i / n for i in range(n + 1))
+    stations = tuple((arc - 2 * margin) * (i / n - 0.5) for i in range(n + 1))
     width = _between(assembly, start, end) - SHEET_ROOM
     sheet = CurvedSheet(
         radius=radius, angle=arc, width=width, thickness=thickness, stations=stations, name=_title(name)
     )
     seats = []
     for i, station in enumerate(stations, 1):
-        a = math.radians(angles[0] + station)
+        a = math.radians(sum(angles) / 2 + station)
         spot = centre[0] + radius * math.cos(a), centre[1] + radius * math.sin(a)
-        seats.append(_Seat(f"back{i}", 0.0, spot, angles[0] + station + 90))
+        seats.append(_Seat(f"back{i}", 0.0, spot, sum(angles) / 2 + station + 90))
     return _hold(assembly, start, end, sheet, seats, name)
 
 
@@ -799,8 +795,8 @@ class Step:
     """What a piece touches at one place: the wheels that drive it, and anything else, which is in its way."""
 
     at: Point
-    wheels: tuple[str, ...] = field(default=())
-    blocked_by: tuple[str, ...] = field(default=())
+    wheels: tuple[str, ...]
+    blocked_by: tuple[str, ...]
 
 
 def walk(assembly: Assembly, row: Row, piece: Part, path: Sequence[Point], *, across: float) -> list[Step]:
@@ -828,13 +824,11 @@ def walk(assembly: Assembly, row: Row, piece: Part, path: Sequence[Point], *, ac
 
 
 def _driving(node: Node) -> set[str]:
-    """The parts of a roller that are meant to touch a piece."""
+    """The parts of a roller that are meant to touch a piece. A drum's tube covers its hubs and the shaft."""
     assert isinstance(node.item, Roller)
-    ends = ("_tube", "_sleeve")
-    return {
-        n for n in node.item.nodes
-        if (n.startswith("wheel") and "_" not in n) or (n.startswith("drum") and n.endswith(ends))
-    }  # fmt: skip
+    drums = {n for n in node.item.nodes if n.startswith("drum")}
+    wheels = {n for n in node.item.nodes if n.startswith("wheel") and "_" not in n}
+    return drums | wheels | ({"shaft"} if drums else set())
 
 
 def trouble(steps: Sequence[Step]) -> list[str]:

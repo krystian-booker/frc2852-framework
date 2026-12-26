@@ -9,10 +9,12 @@ import math
 
 from frccad.calc.rollers import rpm_for_surface_speed
 from frccad.core.assembly import Assembly, Node
+from frccad.core.features import MadePart
 from frccad.core.frames import Frame
 from frccad.design import Design
 from frccad.generators.conveyor import (
     Channel,
+    Hopper,
     hopper,
     hopper_lead_in,
     longest_spacing,
@@ -48,6 +50,16 @@ def design(
     """``lanes`` balls fit side by side. ``most_per_second`` is the flow if nothing slips or jams, so real
     flow is lower. ``grip_n`` is the pull of all the wheels together, which nobody has measured for this
     ball."""
+    robot = indexer(lanes, most_per_second, grip_n, height)[0]
+    motor = "roller_drive_gearbox/motor"
+    wiring = [Circuit(feeds={f"{motor}/controller": [f"{motor}/motor"]}, breaker_a=40, wire_awg=12)]
+    return Design(robot, circuits=wiring)
+
+
+def indexer(
+    lanes: int, most_per_second: float, grip_n: float, height: float
+) -> tuple[Assembly, Channel, Hopper]:
+    """The indexer, and the way through it. The tests carry a ball along that way."""
     ball = game_piece(2026, "FUEL")
     piece = ball.value("diameter").require("diameter", "FUEL")
     wheel = Wheel(component_id="rev.compliant-wheels", part_number="REV-21-2029-PK4")
@@ -77,8 +89,11 @@ def design(
     channel = Channel(
         row, piece=piece, squeeze=SQUEEZE, lead_in=hopper_lead_in(**sizes, slope=SLOPE), lead_out=45
     )
-    wall(robot, channel)
+    sheets = wall(robot, channel)
     feed = hopper(robot, channel, slope=SLOPE, height=height)
+    for number, sheet in enumerate([*sheets, feed.floor, feed.front], 3):
+        assert isinstance(sheet.item, MadePart)
+        sheet.item.part_id = f"DMD-{number:03}"
     for i in range(lanes):
         spot = row.spot(*feed.path[-1]).frame.shifted(z=(i + 0.5) * lane)
         robot.add(ball, f"fuel{i + 1}", at=robot.locate(left) @ spot)
@@ -89,9 +104,7 @@ def design(
         "nobody publishes how hard FUEL pushes back. Halfway between tubes 6 in apart, the flat wall gives "
         f"1 mm for each {push:.0f} N",
     ]
-    motor = "roller_drive_gearbox/motor"
-    wiring = [Circuit(feeds={f"{motor}/controller": [f"{motor}/motor"]}, breaker_a=40, wire_awg=12)]
-    return Design(robot, circuits=wiring)
+    return robot, channel, feed
 
 
 def _sides(robot: Assembly, gap: float, spacing: float, height: float) -> tuple[Node, Node]:
@@ -100,8 +113,8 @@ def _sides(robot: Assembly, gap: float, spacing: float, height: float) -> tuple[
     back = -135 - height / math.tan(math.radians(SLOPE))
     front = 2 * spacing + 230
     outline = (
-        (back, high), (back, WALL + height - 90), (-140, low), (front - 90, low), (front, low + 90), (front,
-        high),
+        (back, high), (back, WALL + height - 90), (-140, low), (front - 90, low), (front, low + 90),
+        (front, high),
     )  # fmt: skip
     flat = tuple((x, -z) for x, z in outline)
     lie = Frame.looking((0, 0, 0), "+Y", "+X")
