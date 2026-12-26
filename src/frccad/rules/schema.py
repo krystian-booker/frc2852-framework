@@ -56,12 +56,52 @@ def _check_unit(unit: str) -> None:
 
 
 class SourceDoc(Strict):
+    """A document that numbers were read from: its ``url``, or the ``file`` when it has no address."""
+
     title: str
-    url: str
+    url: str = ""
+    file: str = ""  # the name of a file that the team was given and that nobody can download
     revision: str = ""
     last_modified: dt.date | None = None
     sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     retrieved: dt.date
+
+    @model_validator(mode="after")
+    def _can_be_found(self) -> SourceDoc:
+        if bool(self.url) == bool(self.file):
+            raise ValueError("give the document's url, or its file name when it has no address, and not both")
+        if self.url and not self.url.startswith("https://"):
+            raise ValueError(
+                f"url must start with https://, not {self.url[:40]!r}. For a file that has no address, "
+                "delete url and write file: its name, and its sha256"
+            )
+        if self.file and self.sha256 is None:
+            raise ValueError("a file with no address needs its sha256, to know which file it was")
+        return self
+
+    @property
+    def where(self) -> str:
+        return self.url or f"the file {self.file}"
+
+
+class Cited(Strict):
+    """Something read in a document. ``section`` is for a document that has no pages, such as a web page."""
+
+    page: str = ""
+    section: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _as_text(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            places = {k: str(data[k]) for k in ("page", "section") if type(data.get(k)) in {int, float}}
+            return {**data, **places}
+        return data
+
+    @property
+    def place(self) -> str:
+        """``"page 79"`` or ``"section 4"``, or nothing."""
+        return f"page {self.page}" if self.page else f"section {self.section}" if self.section else ""
 
 
 class Parameter(Strict):
@@ -87,7 +127,7 @@ class Parameter(Strict):
         return self
 
 
-class RuleRecord(Strict):
+class RuleRecord(Cited):
     """One rule. ``checks`` names the evaluators that judge it, and which parameters each one gets."""
 
     id: str
@@ -97,7 +137,6 @@ class RuleRecord(Strict):
     standing: Standing = Standing.OFFICIAL
     quote: str = ""
     source: str = "manual"  # a key of the season's ``sources``
-    page: str = ""
     interpretation: str
     parameters: dict[str, Parameter] = Field(default_factory=dict)
     how: How
@@ -106,13 +145,6 @@ class RuleRecord(Strict):
     limitations: list[str] = Field(default_factory=list)
     qa: list[str] = Field(default_factory=list)  # Q&A numbers that explain the rule
     stands_in_for: str = ""  # the earlier rule an announcement or estimate relates to
-
-    @model_validator(mode="before")
-    @classmethod
-    def _page_as_text(cls, data: Any) -> Any:
-        if isinstance(data, dict) and isinstance(data.get("page"), int):
-            return {**data, "page": str(data["page"])}
-        return data
 
     @model_validator(mode="after")
     def _honest(self) -> RuleRecord:
@@ -182,47 +214,84 @@ class PerimeterDefinition(Strict):
     minor_protrusion: str
 
 
-class Measure(Strict):
-    """A measured fact about the field or a game piece."""
+class Measure(Cited):
+    """A measured fact about the field or a game piece.
+
+    ``range`` is for one thing that varies between two numbers, such as a weight. A list in ``value`` is
+    several numbers, such as a width and a height.
+    """
 
     value: float | list[float] | None = None
+    range: tuple[float, float] | None = None
     unit: str = ""
-    tolerance: float | None = None
+    tolerance: float | None = Field(default=None, gt=0)  # the most that it is more or less than ``value``
     status: Status = Status.MANUFACTURER_VERIFIED
     source: str = "manual"
-    page: str = ""
     note: str = ""
-
-    @model_validator(mode="before")
-    @classmethod
-    def _page_as_text(cls, data: Any) -> Any:
-        if isinstance(data, dict) and isinstance(data.get("page"), int):
-            return {**data, "page": str(data["page"])}
-        return data
 
     @model_validator(mode="after")
     def _consistent(self) -> Measure:
-        if (self.value is None) != (self.status is Status.UNKNOWN):
+        if self.value is not None and self.range is not None:
+            raise ValueError("give a value or a range, not both")
+        if (self.value is None and self.range is None) != (self.status is Status.UNKNOWN):
             raise ValueError("a value must be empty exactly when its status is 'unknown'")
+        if self.range and self.range[0] >= self.range[1]:
+            raise ValueError("a range starts with its smaller number")
+        if self.tolerance is not None and not isinstance(self.value, float):
+            raise ValueError("a tolerance needs a single value beside it")
         if self.status in {Status.CALCULATED, Status.ESTIMATED} and not self.note:
             raise ValueError(f"a value marked {self.status} must explain its basis in 'note'")
         _check_unit(self.unit)
         return self
 
+    @property
+    def ends(self) -> tuple[float, float] | None:
+        """The smallest and the largest that it can be, when the document says."""
+        if self.tolerance is not None and isinstance(self.value, float):
+            return self.value - self.tolerance, self.value + self.tolerance
+        return self.range
+
+    @property
+    def middle(self) -> float | None:
+        """The value, or the middle of the range. None for a list, and for what is not known."""
+        if self.range:
+            return sum(self.range) / 2
+        return self.value if isinstance(self.value, float) else None
+
+    def show(self) -> str:
+        """The number as the document gives it, for people."""
+        if self.value is None and self.range is None:
+            return "unknown"
+        if isinstance(self.value, list):
+            number = " x ".join(f"{v:g}" for v in self.value)
+        else:
+            number = f"{self.range[0]:g} to {self.range[1]:g}" if self.range else f"{self.value:g}"
+        more = f" +/- {self.tolerance:g}" if self.tolerance else ""
+        return f"{number}{more} {self.unit}".strip()
+
 
 Vec = tuple[float, float, float]
+Size = float | str  # a number in ``solids_unit``, or the name of one of the ``values`` beside the solids
+
+
+SHAPES = ("box", "sphere", "cylinder", "cone", "ring", "prism")
 
 
 class SolidRecord(Strict):
-    """One simple solid. ``box`` is X, Y, Z size; a ``prism`` is a polygon extruded along its axis.
+    """One simple solid. ``at`` is its middle, and ``along`` the way that its axis points.
 
-    A prism along Z has (x, y) points. A prism along Y has (x, z) points. ``at`` is the centre.
+    A size may be the name of a value. Then nobody types it twice, and it follows the tolerance when a
+    mechanism is tried with the smallest and the largest game piece.
     """
 
-    box: Vec | None = None
-    cylinder: tuple[float, float] | None = None  # diameter, length
+    box: tuple[Size, Size, Size] | None = None  # along X, Y and Z
+    sphere: Size | None = None  # diameter
+    cylinder: tuple[Size, Size] | None = None  # diameter, length
+    cone: tuple[Size, Size, Size] | None = None  # diameter where it starts, diameter where it ends, length
+    ring: tuple[Size, Size] | None = None  # a round bar bent to a circle: outer and inner diameter
+    # A polygon and the length that it is pushed out to. Along Z it has (x, y) points, along Y (x, z) points.
     prism: list[tuple[float, float]] | None = None
-    length: float | None = None  # of a prism
+    length: Size | None = None  # of a prism
     along: Literal["X", "Y", "Z"] = "Z"
     at: Vec = (0, 0, 0)
     cut: bool = False  # removed from the solids before it
@@ -230,34 +299,61 @@ class SolidRecord(Strict):
 
     @model_validator(mode="after")
     def _one_shape(self) -> SolidRecord:
-        if sum(s is not None for s in (self.box, self.cylinder, self.prism)) != 1:
-            raise ValueError("give exactly one of: box, cylinder, prism")
+        if sum(getattr(self, name) is not None for name in SHAPES) != 1:
+            raise ValueError(f"give exactly one of: {', '.join(SHAPES)}")
         if (self.prism is None) != (self.length is None):
             raise ValueError("a prism needs a length, and only a prism has one")
         if self.prism is not None and self.along == "X":
             raise ValueError("a prism runs along Y or Z")
+        if any(isinstance(s, float) and s <= 0 for s in self.sizes):
+            raise ValueError("every size of a solid is more than 0")
         return self
 
+    @property
+    def sizes(self) -> tuple[Size, ...]:
+        """The sizes of its shape, in the order that the shape has them."""
+        if self.prism is not None:
+            assert self.length is not None
+            return (self.length,)
+        (given,) = (s for name in SHAPES if (s := getattr(self, name)) is not None)
+        return given if isinstance(given, tuple) else (given,)
 
-class ElementRecord(Strict):
-    """A field element. Origin: carpet level, middle of its footprint, X along the field's length."""
+
+class DrawnRecord(Strict):
+    """Something with measured ``values``, drawn with a few plain solids."""
 
     id: str
-    title: str
     values: dict[str, Measure]
     solids: list[SolidRecord] = Field(default_factory=list)
     solids_unit: str = "in"
     note: str = ""
 
+    @model_validator(mode="after")
+    def _sizes_are_known(self) -> DrawnRecord:
+        for name in dict.fromkeys(s for solid in self.solids for s in solid.sizes if isinstance(s, str)):
+            if name not in self.values:
+                raise ValueError(
+                    f"a solid of {self.id} uses {name!r}, which is not one of its values: "
+                    f"{', '.join(self.values) or 'it has none'}"
+                )
+            found = self.values[name]
+            if isinstance(found.value, list) or unit_dimension(found.unit) != "length":
+                raise ValueError(f"a solid of {self.id} uses {name!r}, which is not one length")
+        return self
 
-class PieceRecord(Strict):
-    id: str
-    shape: Literal["sphere", "pipe"] | None = None
+
+class ElementRecord(DrawnRecord):
+    """A field element. Origin: carpet level, middle of its footprint, X along the field's length."""
+
+    title: str
+
+
+class PieceRecord(DrawnRecord):
+    """A game piece of any shape. Origin: its middle."""
+
     part_numbers: list[str] = Field(default_factory=list)
-    values: dict[str, Measure]
     material: str = ""
     color: str = ""
-    note: str = ""
 
 
 class CadRecord(Strict):

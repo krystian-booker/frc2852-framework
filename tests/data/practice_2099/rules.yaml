@@ -1,0 +1,176 @@
+# STOCKROOM (2099) rules. INVENTED, like the whole game. seasons/2026/rules.yaml explains the fields.
+rules:
+- id: R1
+  title: Starting size
+  topic: size
+  section: 4
+  quote: must fit in its FRAME PERIMETER and may be no taller than 42.0 in
+  interpretation: >-
+    At the start, nothing but the BUMPERS may be outside the frame, seen from above. The manual gives no
+    allowance for bolt heads, so it is zero here.
+  parameters:
+    starting_height_max: {value: 42.0, unit: in}
+    minor_protrusion_max: {value: 0, unit: in, note: "the manual allows none; 2026 allowed 0.25 in"}
+  how: automatic
+  checks:
+  - {evaluator: height, limit: starting_height_max, pose: starting}
+  - {evaluator: overhang, protrusion: minor_protrusion_max}
+- id: R2
+  title: Frame perimeter
+  topic: size
+  section: 4
+  quote: may be no longer than 112.0 in
+  interpretation: The length of a taut string round the frame at bumper height. The manual does not define it, so this is the meaning of 2026.
+  parameters:
+    perimeter_max: {value: 112.0, unit: in}
+  how: partial
+  checks:
+  - {evaluator: perimeter, limit: perimeter_max}
+  - {evaluator: fixed_perimeter}
+  person: put a string round the finished frame and measure it
+- id: R3
+  title: Weight
+  topic: weight
+  section: 4
+  quote: may weigh no more than 118.0 lb
+  interpretation: Without bumpers and without the battery.
+  parameters:
+    robot_weight_max: {value: 118.0, unit: lb}
+  how: partial
+  checks: [{evaluator: weight, limit: robot_weight_max, leave_out: [bumper, battery, battery_lead]}]
+  person: weigh the finished robot, with wiring, without bumpers and battery
+- id: R4
+  title: Reach during the match
+  topic: extension
+  section: 4
+  quote: may not reach more than 16.0 in. beyond its FRAME PERIMETER, on one side at a time
+  interpretation: Counts at every moment, so also half-way through a swing. A CRATE that the robot holds is not part of the robot.
+  parameters:
+    extension_max: {value: 16.0, unit: in}
+    sides_at_once_max: {value: 1, unit: count}
+  how: automatic
+  checks:
+  - {evaluator: extension, limit: extension_max}
+  - {evaluator: one_direction, limit: sides_at_once_max}
+- id: R5
+  title: Height during the match
+  topic: extension
+  section: 4
+  quote: may be no taller than 60.0 in
+  interpretation: Counts at every moment of the match.
+  parameters:
+    total_height_max: {value: 60.0, unit: in}
+  how: automatic
+  checks: [{evaluator: height, limit: total_height_max, pose: match}]
+- id: R6
+  title: Bumpers
+  topic: bumpers
+  section: 4
+  quote: must cover the whole FRAME PERIMETER, between 2.5 in. and 5.75 in. above the carpet at the least
+  interpretation: >-
+    No opening at all, not even for an intake. The manual says nothing about foam, backing or how far bumpers
+    may stick out, so those limits are unknown. That is not the same as no limit.
+  parameters:
+    zone_bottom: {value: 2.5, unit: in}
+    zone_top: {value: 5.75, unit: in}
+    small_gap_max: {unknown: true, unit: in, note: the manual does not say how wide a joint between two halves may be}
+    large_gaps_max: {value: 0, unit: count}
+    padding_depth_min: {unknown: true, unit: in, note: the manual does not say}
+    padding_height_min: {unknown: true, unit: in, note: the manual does not say}
+    backing_height_min: {unknown: true, unit: in, note: the manual does not say}
+    bumper_extension_max: {unknown: true, unit: in, note: the manual does not say}
+    hard_part_extension_max: {unknown: true, unit: in, note: the manual does not say}
+    padding_beyond_hard_parts_min: {unknown: true, unit: in, note: the manual does not say}
+  how: partial
+  checks:
+  - {evaluator: bumper_zone, bottom: zone_bottom, top: zone_top}
+  - {evaluator: bumper_coverage, small_gap: small_gap_max, large_gaps: large_gaps_max}
+  - {evaluator: bumper_section, padding_depth: padding_depth_min, padding_height: padding_height_min, backing_height: backing_height_min}
+  - {evaluator: bumper_extension, limit: bumper_extension_max}
+  - {evaluator: bumper_hard_parts, limit: hard_part_extension_max, padding_beyond: padding_beyond_hard_parts_min}
+  person: ask the game's authors what a bumper must be made of
+- id: R7
+  title: Motors
+  topic: motors
+  section: 4
+  quote: may use at most 16 motors, of the types that FIRST allowed in 2026
+  interpretation: The list is Table 8-1 of the 2026 manual, copied from R501 of seasons/2026/rules.yaml.
+  parameters:
+    motor_count_max: {value: 16, unit: count}
+    motors:
+      note: every part number in Table 8-1 of the 2026 manual
+      items: [am-0912, am-3104, am-2161, am-2765, am-2194, am-2766, am-3775, am-3775a, am-2235, am-2235a,
+        am-3830, M5-RS550-12, M7-RS775-18, RS550VC-7527, RS775WC-8514, RS550, FR801-001,
+        PM25R-45F-1004, M4-R0062-12, PM25R-45F-1003, AM802-001A, PMR25R-45F-1003, 217-2000,
+        PMR25R-44F-1005, PM25R-44F-1005, am-0255, 24-777378, WCP-1691, 217-6515, 19-708850, am-6515,
+        am-6515_Short, AE235100-0160, 5-163800-RC1, 262100-3030, 262100-3040, 6 004 RA3 194-06,
+        JE-PLG-149, JE-PLG-410, BDC-10001, REV-41-1291, REV-21-1650, am-4258, REV-21-1653, am-4258a,
+        REV-21-1651, am-4259, REV-21-1652, am-5275, TTB-0350, 217-3351, 217-3371, WCP-0941,
+        WCP-0940, am-5274, 217-4347]
+    brushed_motor_breaker_max: {value: 20, unit: A, note: from 2026 R501}
+  how: automatic
+  checks:
+  - {evaluator: motor_count, limit: motor_count_max}
+  - {evaluator: allowed_motors, allowed: motors, brushed_breaker_max: brushed_motor_breaker_max}
+- id: R8
+  title: A breaker for each motor
+  topic: power
+  section: 4
+  quote: Each motor is protected by its own breaker of 40 A or less
+  interpretation: One controller on each breaker, and one motor on each controller. The controllers are those of 2026 R504.
+  parameters:
+    breaker_max: {value: 40, unit: A}
+    devices_per_breaker_max: {value: 1, unit: count}
+    loads_per_controller_max: {value: 1, unit: count}
+    motor_controllers:
+      note: from 2026 R504
+      items: [am-5600, REV-11-2159, am-5276, REV-11-1200, am-4260, REV-11-2158, am-4261, 217-6515,
+        19-708850, am-6515, am-6515_Short, WCP-0940, WCP-0941, 24-708883, WCP-1692, CTRE_Talon,
+        CTRE_Talon_SR, am-2195, 217-8080, am-2854, 14-838288, TTB-0100, BDC-10001, 217-9090,
+        am-2855, 14-868380, 217-9191, 17-868388, am-3748]
+  how: automatic
+  checks:
+  - {evaluator: breakers, devices: motor_controllers, breaker_max: breaker_max, per_breaker: devices_per_breaker_max}
+  - {evaluator: one_load, limit: loads_per_controller_max}
+- id: R9
+  title: Control system
+  topic: control
+  section: 4
+  quote: The control system is the one that is legal in the 2027 season
+  interpretation: FIRST has announced that Systemcore is the only main controller in 2027 (2027-P02 in seasons/2027/rules.yaml).
+  parameters:
+    controllers: {items: [limelight.systemcore]}
+    controllers_not_allowed: {items: [am3000, am3000a]}
+    one: {value: 1, unit: count}
+  how: partial
+  checks: [{evaluator: required_part, what: Systemcore, allowed: controllers, count: one, instead: controllers_not_allowed}]
+  person: compare the rest of the control system with the 2027 manual
+# Rules of play that limit the design ----------------------------------------------------------------------
+- id: G1
+  title: One CRATE at a time
+  topic: play
+  section: 5
+  quote: A ROBOT may hold one CRATE at a time
+  interpretation: The mechanism has room for one.
+  how: manual
+  person: see that the robot cannot take a second CRATE while it holds one
+- id: G2
+  title: Push on a SHELF
+  topic: play
+  section: 5
+  quote: may not push down on a SHELF with more than 20 lb
+  interpretation: Counts for a mechanism that is driven down on to the shelf, so its motor needs a current limit or a stop above the shelf.
+  parameters:
+    shelf_push_max: {value: 20, unit: lbf}
+  how: manual
+  person: lower the mechanism on to a bathroom scale with the limits that the robot code uses
+- id: G3
+  title: Dented CRATES
+  topic: play
+  section: 5
+  quote: A CRATE that is dented so that a side is bent by more than 0.5 in. is taken off the FIELD
+  interpretation: The grip must not press a side in by more than that. The stiffness of a CRATE is not published.
+  parameters:
+    dent_max: {value: 0.5, unit: in}
+  how: manual
+  person: hold a CRATE in the finished mechanism for a minute and measure its sides

@@ -1,0 +1,39 @@
+# The STOCKROOM field and its CRATE. INVENTED, like the whole game. seasons/2026/field.yaml explains the fields.
+# The manual has no pages, so every number names its section.
+values:
+  length: {value: 648, unit: in, section: 3, note: 54 ft 0 in}
+  width: {value: 312, unit: in, section: 3, note: 26 ft 0 in}
+surface: low pile carpet (section 3)
+elements:
+- id: RACK
+  title: Rack
+  values:
+    width: {value: 96, unit: in, section: 3}
+    low_shelf_height: {value: 12.0, unit: in, section: 3, note: to its top surface}
+    low_shelf_depth: {value: 14.0, unit: in, section: 3}
+    high_shelf_height: {value: 30.0, unit: in, section: 3, note: to its top surface}
+    high_shelf_depth: {value: 12.0, unit: in, section: 3}
+    shelf_thickness: {value: 0.75, unit: in, section: 3}
+    free_height: {value: 16, unit: in, section: 3, note: above each shelf}
+    kick_plate_height: {value: 4, unit: in, section: 3}
+  solids:  # the origin is the middle of the footprint, 14 in deep. The front edges are at x = 7.
+  - {box: [14, 96, 0.75], at: [0, 0, 11.625], note: low shelf}
+  - {box: [12, 96, 0.75], at: [1, 0, 29.625], note: high shelf}
+  - {box: [0.75, 96, 4], at: [6.625, 0, 2], note: "kick plate. Its thickness is not given: drawn like a shelf"}
+  - {box: [0.25, 96, 46], at: [-7.125, 0, 23], note: "alliance wall behind the rack. Its height is not given: drawn to the top of the free height"}
+  note: >-
+    The manual gives no uprights or ends of the RACK. It says that a shelf has 16 in of free height above it,
+    and the low one has 17.25 in below the underside of the high one.
+possession: One CRATE at a time (G1).
+game_pieces:
+- id: CRATE
+  values:
+    side: {value: 10.0, tolerance: 0.25, unit: in, section: 2}
+    edge_radius: {value: 0.5, unit: in, section: 2, note: about}
+    mass: {value: 1.4, tolerance: 0.1, unit: lb, section: 2}
+    stiffness: {unit: N/mm, status: unknown, note: not published (section 6)}
+    friction: {status: unknown, note: not published (section 6)}
+  solids: [{box: [side, side, side]}]
+  material: corrugated plastic
+  color: "#3f86c9"
+  note: The rounded edges are not drawn, so a real CRATE has a little more room at its corners.

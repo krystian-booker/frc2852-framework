@@ -119,7 +119,7 @@ class SeasonReport:
 
     def _lines(self, r: RuleResult, details: bool) -> list[str]:
         label = f" [{_LABEL[r.rule.standing]}]" if r.rule.standing in _LABEL else ""
-        page = f", page {r.rule.page}" if r.rule.page else ""
+        page = f", {r.rule.place}" if r.rule.place else ""
         lines = [f"  {r.id} {r.rule.title}{label}{page}"]
         for f in r.findings:
             if f.severity is Severity.INFO and not details and r.outcome is not Outcome.CONFIRMED:

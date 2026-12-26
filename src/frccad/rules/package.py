@@ -17,6 +17,7 @@ from pydantic import BaseModel, ValidationError
 from frccad.rules.limits import Limit
 from frccad.rules.registry import Bound, SeasonDataError, bind, lookup
 from frccad.rules.schema import Amendments, FieldRecord, How, RuleRecord, SeasonInfo, Standing, Update
+from frccad.values import Status
 
 RULE_FILES = ("rules.yaml", "planning.yaml")  # planning.yaml holds estimates only, and is deleted at Kickoff
 
@@ -76,8 +77,7 @@ class Season:
     def cite(self, rule: RuleRecord) -> str:
         """Where a rule was read: the document, its revision and the page."""
         doc = self.info.sources[rule.source]
-        page = f", page {rule.page}" if rule.page else ""
-        return f"{doc.title}{page} ({doc.url})"
+        return f"{doc.title}{f', {rule.place}' if rule.place else ''} ({doc.where})"
 
     def _validate(self) -> None:
         where = self.origin or str(self.year)
@@ -91,14 +91,14 @@ class Season:
                 raise SeasonDataError(f"{where}: {rule.id} is marked official, but there is no manual yet")
             if not self.provisional and rule.standing is not Standing.OFFICIAL:
                 raise SeasonDataError(f"{where}: {rule.id} is only {rule.standing}, but the manual is out")
-            if not self.provisional and not rule.page:
-                raise SeasonDataError(f"{where}: {rule.id} gives no page")
+            if not self.provisional and not rule.place:
+                raise SeasonDataError(f"{where}: {rule.id} gives no page, and no section either")
             bind(rule, self.rules)
         measures = [m for e in self.field.elements for m in e.values.values()]
         measures += [m for p in self.field.game_pieces for m in p.values.values()]
         measures += [*self.field.values.values(), *self.field.apriltags.values.values()]
         for measure in measures:
-            if measure.value is not None and measure.source not in ids:
+            if measure.status is not Status.UNKNOWN and measure.source not in ids:
                 raise SeasonDataError(
                     f"{where}: field.yaml cites source {measure.source!r}, not in season.yaml"
                 )
