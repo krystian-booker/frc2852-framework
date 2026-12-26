@@ -140,6 +140,15 @@ def test_findings_with_one_fix_are_one_entry_that_names_every_part() -> None:
     assert len(json.loads(to_json(report))["findings"]) == 4
 
 
+def test_a_name_and_the_unit_of_a_number_stay_whole() -> None:
+    def thin(name: str, mm: float) -> Finding:
+        words = f"{name}: the wall beside the bearing is {mm} mm thick"
+        return Finding(Severity.WARNING, words, (name,), "make it wider", check="robot.mass")
+
+    text = summary(with_findings(thin("Arm plate right", 4.5), thin("Arm plate left", 5.5)))
+    assert "\n   Also: Arm plate left: ... 5.5 mm.\n" in text
+
+
 def test_a_long_entry_is_cut_with_a_count_unless_it_holds_errors() -> None:
     many = suite.MOST_ALSO + 5
     assert "; and 4 more." in summary(with_findings(*(edge(n) for n in range(many))))

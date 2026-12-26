@@ -221,6 +221,8 @@ class Entry:
         """The first finding in full, then the words in which each of the others differs from it."""
         said = [f.message.split(" ") for f in self.findings]
         start, end = _shared(said), _shared([words[::-1] for words in said])
+        if any(word.endswith(":") for word in said[0][start:]):
+            start = 0  # "Arm plate left:" is a name, and "left:" is not
         rest = []
         for words, more in zip(said[1:], self.more[1:], strict=True):
             stop = max(len(words) - end, start + 1)
