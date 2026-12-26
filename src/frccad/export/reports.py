@@ -15,20 +15,21 @@ reserves or changes stock.
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 from frccad.core.assembly import Assembly
-from frccad.core.features import MadePart
 from frccad.core.part import Mirrored, Origin
 from frccad.export.bom import (
     UNKNOWN,
     Bom,
+    BomLine,
     Cost,
     Price,
     build_bom,
@@ -37,15 +38,19 @@ from frccad.export.bom import (
     cut_list,
     hardware_list,
     identity,
+    pack_size,
     price_of,
     print_list,
+    robots_text,
     run_length,
     save_table,
     subsystem,
+    supply_warning,
 )
 from frccad.export.step import Exported
-from frccad.inventory import Inventory, Rank, Stock, availability, load_inventory
-from frccad.inventory.model import RAW_STOCK, plain_number
+from frccad.inventory import Inventory, Item, Rank, Stock, availability, load_inventory
+from frccad.inventory.model import plain_number
+from frccad.inventory.sizes import RAW_STOCK
 from frccad.team.profile import TeamProfile, load_profile
 
 CURRENCY = {"CA": "CAD", "US": "USD"}
@@ -91,7 +96,7 @@ class Substitute:
         same = ", ".join(self.same).replace("_mm", "").replace("_", " ")
         rank = self.rank.name.lower().replace("_", " ")
         number = self.part_number or f"{self.component_id}, order number unknown"
-        return f"{self.name} [{number}] (same {same}; availability: {rank})"
+        return f"{self.name} [{number}] (same {same}; compare strength and shape; availability: {rank})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +108,7 @@ class ProcurementLine:
     component_id: str
     order_number: str | None
     variant: str
-    needed: int | None  # None for sheet, because the cut list cannot say how many sheets
+    needed: int | None  # None for sheet and rolls, because nobody knows how many pieces that takes
     free: int | None  # counted and not reserved; None when nobody has counted
     missing: int | None  # pieces to buy if no uncounted stock turns up
     spares: int  # extra pieces to have at competition
@@ -112,6 +117,7 @@ class ProcurementLine:
     supplier: str
     lead_time_days: int | None
     why: str
+    supply: str  # why an order may fail, such as "out of stock"; empty when the catalog does not say so
     used_by: tuple[tuple[str, int], ...]
     substitutes: tuple[Substitute, ...]
 
@@ -134,6 +140,7 @@ class ProcurementLine:
             "supplier": self.supplier or UNKNOWN,
             "lead_time_days": UNKNOWN if self.lead_time_days is None else self.lead_time_days,
             "why": "; ".join(filter(None, (self.why, self.spares_reason))),
+            "supply_problem": self.supply,
             "used_by": [f"{name}: {n}" for name, n in self.used_by],
             "substitutes": [s.describe() for s in self.substitutes],
         }
@@ -214,7 +221,7 @@ class ProcurementReport:
             Need.CONFIRM: "Look for these before ordering",
             Need.AVAILABLE: "In stock",
         }
-        robots = f" for {self.robots} robots" if self.robots > 1 else ""
+        robots = f" for {robots_text(self.robots)}" if self.robots > 1 else ""
         out = [f"Procurement for {self.assembly}{robots}", "Advice only. Nothing was bought or reserved.", ""]
         for need, title in titles.items():
             lines = self.of(need)
@@ -222,12 +229,16 @@ class ProcurementReport:
                 continue
             out.append(f"{title} ({len(lines)})")
             for line in lines:
-                number = line.order_number or line.variant or "order number unknown"
+                number = ", ".join(filter(None, (line.order_number, line.variant))) or "order number unknown"
                 count = "quantity unknown" if line.needed is None else f"{line.needed} needed"
                 out.append(f"  {line.name} [{number}]: {count}; {line.why}")
                 if line.missing and line.price and need in {Need.BUY, Need.SHORT}:
                     cost = Cost.of([(line.name, line.missing, line.price)]).describe()
-                    out.append(f"      buy {line.missing} for {cost}")
+                    out.append(
+                        f"      buy {line.missing} for {cost}{', if it can be had' if line.supply else ''}"
+                    )
+                if line.supply:
+                    out.append(f"      may not be for sale, so find a source first: {line.supply}")
                 out += [f"      may be replaced by {s.describe()}" for s in line.substitutes]
             out.append("")
         if self.spares:
@@ -262,63 +273,99 @@ def procurement_report(
 
     Raw bars are included: the cut list says how many, and the inventory row is found by its stock id.
     """
-    from frccad.catalog.registry import component
-
     if robots < 1:
         raise ValueError("robots must be at least 1")
     team = team or load_profile()
     inventory = load_inventory() if inventory is None else inventory
     currency = CURRENCY.get(team.suppliers.ship_to, "USD")
     bom = build_bom(design, currency=currency) if isinstance(design, Assembly) else design
-    groups: dict[tuple[str, ...], list[Any]] = {}
-    for line in bom.bought:
-        if line.comes_with_another_part:
-            continue
-        groups.setdefault(identity(line), []).append(line)
-    out, assumptions = [], [f"inventory: {p}" for p in inventory.problems()]
-    singles = []
-    for group in groups.values():
-        first, name = group[0], group[0].name
-        needed = robots * sum(line.quantity for line in group)
-        places = Counter(subsystem(path) for line in group for path in line.used_in)
-        id = first.component_id
-        if id is None:  # a bought part outside the catalog: nothing is known about it
-            stock, category, url, notes = Stock("", None, (), False), "", "", ["not in the catalog"]
-        else:
-            found = component(id)
-            stock = inventory.look_up(id, first.order_number, variant=first.variant)
-            category, url = found.category, found.record.product_url or ""
-            notes = []
-            if by_length(first.part):
-                name = found.name  # one roll gives every length
-                total = robots * sum((run_length(line.part) or 0) * line.quantity for line in group)
-                metres = f"{total / 1000:.2f} m in all, " if total else ""
-                notes = [f"{metres}sold by length, so one roll may be enough"]
-        price = _team_price(stock) or first.price
-        if price is not None and not price.pack_known:
-            singles.append(name)
-        out.append(
-            _decide(
-                name=name, component_id=id or "", order_number=first.order_number,
-                variant=first.variant, needed=needed, stock=stock, price=price, category=category,
-                supplier=first.manufacturer or url, notes=notes,
-                used_by={place: n * robots for place, n in places.items()}, inventory=inventory,
-                row=getattr(first.part, "option", None),
-            )
-        )  # fmt: skip
-    out += _raw_stock(bom, team, inventory, robots, currency, assumptions)
-    if singles:
-        assumptions.append(f"no pack size is stated, so sold singly: {', '.join(sorted(set(singles)))}")
+    assumptions = [f"inventory: {p}" for p in inventory.problems()]
+    wanted = _bought_parts(bom, inventory, robots, assumptions)
+    wanted += _raw_stock(bom, team, inventory, robots, currency, assumptions)
+    used: Counter[int] = Counter()  # pieces that other lines have taken, by inventory row
+    out = []
+    for one in sorted(wanted, key=lambda one: not one["stock"].exact):  # whoever names its row goes first
+        one["stock"], taken = _share(one["stock"], one["needed"], used)
+        if taken:
+            one["notes"].append(f"{taken} more in stock, but other lines of this report use them")
+        out.append(_decide(**one, inventory=inventory))
     order = list(Need)
     out.sort(key=lambda p: (order.index(p.need), p.name, p.order_number or "", p.variant))
     return ProcurementReport(bom.assembly, robots, tuple(out), tuple(assumptions))
 
 
-def _team_price(stock: Stock) -> Price | None:
-    """The replacement cost the team wrote down, which is for one piece."""
-    for row in stock.rows if stock.exact else ():
-        if row.unit_cost is not None:
-            return Price(row.unit_cost, row.unit_cost, row.currency, note="from the team's inventory")
+def _bought_parts(
+    bom: Bom, inventory: Inventory, robots: int, assumptions: list[str]
+) -> list[dict[str, Any]]:
+    """What to know about each product, before the pieces on the shelf are shared out."""
+    from frccad.catalog.registry import component
+
+    groups: dict[tuple[str, ...], list[BomLine]] = {}
+    for line in bom.bought:
+        if not line.comes_with_another_part:
+            groups.setdefault(identity(line), []).append(line)
+    out, singles = [], set()
+    for group in groups.values():
+        first, name = group[0], group[0].name
+        needed: int | None = robots * sum(line.quantity for line in group)
+        places = Counter(subsystem(path) for line in group for path in line.used_in)
+        id, mirrored = first.component_id, isinstance(first.part, Mirrored)
+        row = {} if mirrored else getattr(first.part, "option", None) or {}
+        if id is None:  # a bought part outside the catalog: nothing is known about it
+            stock, price = Stock("", None, (), False), first.price
+            category, url, notes, supply = "", "", ["not in the catalog"], ""
+        else:
+            found = component(id)
+            stock = inventory.look_up(id, first.order_number, variant=first.variant)
+            category, url = "" if mirrored else found.category, found.record.product_url or ""
+            notes = [f"{first.variant}; check that this hand is sold"] if mirrored else []
+            if by_length(first.part):
+                name, needed = found.name, None  # one roll gives every length
+                total = robots * sum((run_length(line.part) or 0) * line.quantity for line in group)
+                metres = f"{total / 1000:.2f} m needed in all" if total else "the length needed is not known"
+                notes = [f"{metres}; sold by length, so measure what is left"]
+            price = _team_price(stock, id, first.order_number, row) or first.price
+            supply = supply_warning(id, row or chosen_row(id, first.order_number), price)
+        if price is not None and price.note:
+            notes.append(f"price: {price.note}")
+        if price is not None and not price.pack_known:
+            singles.add(name)
+        out.append(
+            {
+                "name": name, "component_id": id or "", "order_number": first.order_number,
+                "variant": first.variant, "needed": needed, "stock": stock, "price": price,
+                "category": category, "supplier": first.manufacturer or url, "notes": notes,
+                "supply": supply, "used_by": {place: n * robots for place, n in places.items()}, "row": row,
+            }
+        )  # fmt: skip
+    if singles:
+        assumptions.append(f"no pack size is stated, so sold singly: {', '.join(sorted(singles))}")
+    return out
+
+
+def _share(stock: Stock, needed: int | None, used: Counter[int]) -> tuple[Stock, int]:
+    """(what other lines leave on the shelf for this one, pieces they took), so none is promised twice."""
+    left: list[Item] = []
+    still, before = needed or 0, sum(used[id(row)] for row in stock.rows)
+    for row in stock.rows:
+        left.append(row.model_copy(update={"reserved": row.reserved + used[id(row)]}))
+        taken = min(still, left[-1].free or 0)
+        used[id(row)] += taken
+        still -= taken
+    return replace(stock, rows=tuple(left)), before
+
+
+def _team_price(
+    stock: Stock, component_id: str, order_number: str | None, row: Mapping[str, Any] | None = None
+) -> Price | None:
+    """The replacement cost the team wrote down. That is for one piece, and the supplier may sell packs."""
+    for item in stock.rows if stock.exact else ():
+        if item.unit_cost is not None:
+            raw = component_id.startswith(RAW_STOCK)
+            pack = 1 if raw else pack_size(component_id, order_number, row=row)
+            cost = round(item.unit_cost * (pack or 1), 2)
+            note = "from the team's inventory"
+            return Price(cost, cost, item.currency, pack or 1, pack is not None, note)
     return None
 
 
@@ -334,18 +381,21 @@ def _decide(
     category: str,
     supplier: str,
     notes: list[str],
+    supply: str,
     used_by: Mapping[str, int],
     inventory: Inventory,
     row: Mapping[str, Any] | None = None,
 ) -> ProcurementLine:
     asked = needed or 1  # with no count, ask for one and never call it available
-    rank, free = stock.rank(asked), stock.counted
-    need = _NEEDS[rank]
+    need, free = _NEEDS[stock.rank(asked)], stock.counted
     if needed is None and need is Need.AVAILABLE:
         need = Need.CONFIRM
-    if need is Need.BUY and free:
+    have = free
+    if need is Need.BUY and not stock.exact:
+        have = stock.at_most  # even if every piece of the family is the right one, the rest is missing
+    if need is Need.BUY and have:
         need = Need.SHORT
-    missing = 0 if need is Need.AVAILABLE else None if needed is None else needed - (free or 0)
+    missing = 0 if need is Need.AVAILABLE else None if needed is None else needed - (have or 0)
     spares, reason = _spares(stock, category, asked)
     record = stock.rows[0] if stock.rows else None
     return ProcurementLine(
@@ -362,7 +412,8 @@ def _decide(
         price=price,
         supplier=(record.supplier if record else "") or supplier,
         lead_time_days=record.lead_time_days if record else None,
-        why="; ".join([stock.explain(asked), *notes]),
+        why="; ".join([stock.explain(needed), *notes]),
+        supply=supply,
         used_by=tuple(sorted(used_by.items())),
         substitutes=()
         if need is Need.AVAILABLE or category not in _MUST_MATCH
@@ -382,12 +433,13 @@ def _spares(stock: Stock, category: str, needed: int) -> tuple[int, str]:
 
 def _raw_stock(
     bom: Bom, team: TeamProfile, inventory: Inventory, robots: int, currency: str, assumptions: list[str]
-) -> list[ProcurementLine]:
+) -> list[dict[str, Any]]:
     """Bars to take from the rack. Sheet and unlisted stock is named, but not counted."""
+    from frccad.catalog.registry import component
+
     cuts, out = cut_list(bom, team=team, robots=robots), []
     assumptions += cuts.assumptions
     for s in cuts.stock:
-        stock = inventory.look_up(s.stock_id)
         places = Counter(subsystem(path) for p in s.pieces for path in p.used_in)
         count = sum(p.quantity for p in s.pieces)
         pieces = f"{count} piece{'s' if count != 1 else ''}"
@@ -396,15 +448,24 @@ def _raw_stock(
             notes = [f"bars of {s.bar_length / 25.4:g} in, for {pieces}"]
         else:
             needed, notes = None, [f"for {pieces}", *s.notes]
-        price = _team_price(stock)
-        if price is None and not s.stock_id.startswith(RAW_STOCK):
-            price = price_of(s.stock_id, currency=currency)
-        line = _decide(
-            name=s.label, component_id=s.stock_id, order_number=None, variant="raw stock", needed=needed,
-            stock=stock, price=price, category="", supplier="", notes=notes,
-            used_by={place: n * robots for place, n in places.items()}, inventory=inventory,
+        number, size, supplier, price, supply = None, "", "", None, ""
+        if not s.stock_id.startswith(RAW_STOCK):  # bought as a catalog product, such as roller tube
+            record = component(s.stock_id).record
+            number, supplier, size = record.part_number, record.manufacturer, s.size
+            if len(record.options) <= 1:
+                size = ""  # one product, so its number says it all
+            price = price_of(s.stock_id, number, currency=currency)
+            supply = supply_warning(s.stock_id, {}, price)
+        stock = inventory.look_up(s.stock_id, number, variant=size)
+        out.append(
+            {
+                "name": s.label, "component_id": s.stock_id, "order_number": number,
+                "variant": size or ("" if number else "raw stock"), "needed": needed, "stock": stock,
+                "price": _team_price(stock, s.stock_id, number) or price, "category": "",
+                "supplier": supplier, "notes": notes, "supply": supply,
+                "used_by": {place: n * robots for place, n in places.items()},
+            }
         )  # fmt: skip
-        out.append(line)
     return out
 
 
@@ -412,12 +473,12 @@ def _raw_stock(
 
 # Sizes that must all be known and equal before one part is offered in place of another.
 _MUST_MATCH = {
-    "belt": ("tooth_shape", "pitch", "width", "teeth"),
+    "belt": ("tooth_shape", "pitch", "width", "teeth", "surface"),
     "sprocket": ("chain_pitch", "teeth", "bore"),
-    "pulley": ("tooth_shape", "pitch", "teeth", "bore"),
+    "pulley": ("tooth_shape", "pitch", "teeth", "bore", "belt_width"),
     "gear": ("diametral_pitch", "pressure_angle", "teeth", "bore"),
     "bearing": ("bore", "outer_diameter_mm", "width_mm"),
-    "wheel": ("outside_diameter", "width", "bore"),
+    "wheel": ("wheel_kind", "durometer", "outside_diameter", "width", "bore"),
 }
 
 
@@ -432,7 +493,7 @@ def substitutes(
     """Catalog parts with the same key sizes, easiest to get first.
 
     Only sizes both entries state are compared, and all of the listed ones must be known. Strength,
-    coating, face width or hub shape may still differ, so check before using one. ``row`` is the option row,
+    material, face width or hub shape may still differ, so check before using one. ``row`` is the option row,
     for parts that have no part number.
     """
     from frccad.catalog.registry import component, of_category
@@ -453,7 +514,7 @@ def substitutes(
             if _sizes(other, option, names) == wanted:
                 rank = availability(other.id, number, inventory=inventory)
                 if rank < Rank.UNAVAILABLE:
-                    name = str(option.get("name") or other.name)
+                    name = ", ".join(filter(None, (option.get("name") or other.name, option.get("material"))))
                     out.append(Substitute(other.id, number, name, names, rank))
     out.sort(key=lambda s: (s.rank, s.component_id, s.part_number or ""))
     return out[:limit]
@@ -464,8 +525,12 @@ def _sizes(source: Any, row: Mapping[str, Any], names: Iterable[str]) -> tuple[A
     from frccad.units import to_internal
 
     out: list[Any] = []
+    worked_out = {
+        "tooth_shape": _tooth_shape, "wheel_kind": _wheel_kind, "belt_width": _belt_widths,
+        "surface": _belt_surface,
+    }  # fmt: skip
     for name in names:
-        value = _tooth_shape(source) if name == "tooth_shape" else row.get(name)
+        value = worked_out[name](source, row) if name in worked_out else row.get(name)
         if isinstance(value, dict):
             number = value.get("value")
             value = to_internal(number, value.get("unit", "")) if isinstance(number, (int, float)) else number
@@ -479,7 +544,26 @@ def _sizes(source: Any, row: Mapping[str, Any], names: Iterable[str]) -> tuple[A
     return tuple(out)
 
 
-def _tooth_shape(source: Any) -> str | None:
+def _wheel_kind(source: Any, row: Mapping[str, Any]) -> str | None:
+    """An omni wheel slides sideways and a grip wheel does not, so only wheels of one kind compare."""
+    from frccad.parts.wheels import KINDS
+
+    kind = KINDS.get(source.id)
+    return f"{kind} {row.get('flaps')}" if kind == "flap" else kind
+
+
+def _belt_surface(source: Any, row: Mapping[str, Any]) -> str:
+    """Rubber-coated belts carry game pieces; plain ones slip."""
+    return "coated" if "coated" in source.name.lower() else "plain"
+
+
+def _belt_widths(source: Any, row: Mapping[str, Any]) -> tuple[float, ...] | None:
+    """The belts a pulley takes. None when the catalog gives only the width of the pulley."""
+    widths = [w for w in row.get("belt_widths_mm") or [row.get("belt_width_mm")] if w is not None]
+    return tuple(sorted(float(w) for w in widths)) or None
+
+
+def _tooth_shape(source: Any, row: Mapping[str, Any]) -> str | None:
     """HTD and GT2 belts do not mix, even at the same pitch. None when the catalog does not say which."""
     from frccad.catalog.registry import CatalogError
     from frccad.parts.pulleys import belt_profile
@@ -507,17 +591,21 @@ def write_reports(
     report = procurement_report(bom, inventory=inventory, team=team, robots=robots)
     masses = [{"subsystem": name, **mass.to_dict()} for name, mass in bom.mass_by_subsystem().items()]
     masses.append({"subsystem": "TOTAL", **bom.mass().to_dict()})
+    masses = [{**row, "mass_is_for": robots_text(1)} for row in masses]
     return [
         bom.save(folder / "bom.csv"),
         bom.save(folder / "bom.json"),
-        cut_list(bom, team=team).save(folder / "cut-list.csv"),
-        print_list(bom, team=team).save(folder / "print-list.csv"),
-        hardware_list(bom).save(folder / "hardware-list.csv"),
+        cut_list(bom, team=team, robots=robots).save(folder / "cut-list.csv"),
+        print_list(bom, team=team, robots=robots).save(folder / "print-list.csv"),
+        hardware_list(bom, robots=robots).save(folder / "hardware-list.csv"),
         save_table(folder / "mass-by-subsystem.csv", masses, lambda: masses),
         report.save(folder / "procurement.csv"),
         report.save(folder / "procurement.json"),
         report.save(folder / "procurement.txt"),
     ]
+
+
+MANIFEST = "written-by-frccad.json"  # which files in a folder came from which design
 
 
 def write_part_files(
@@ -530,35 +618,90 @@ def write_part_files(
     """One file per distinct part and format, for the parts the team makes and prints.
 
     STL and 3MF are written for printed parts, and DXF for flat plates; STEP is written for all of them.
+    Files that an earlier run wrote for this design are removed when their part has changed or is gone, so
+    that nobody makes an old version.
     """
     from frccad.export.dxf import write_dxf
     from frccad.export.meshes import write_3mf, write_stl
-    from frccad.export.step import product_name, write_part_step
+    from frccad.export.step import write_part_step
 
     wanted = set(formats)
     if unknown := wanted - {"step", "stl", "3mf", "dxf"}:
         raise ValueError(f"no format {', '.join(sorted(unknown))}; use step, stl, 3mf or dxf")
     bom = build_bom(design) if isinstance(design, Assembly) else design
-    lines = bom.on_robot if include_bought else bom.section(Origin.MADE, Origin.PRINTED)
-    # Most computers treat "Hub" and "hub" as one file name.
-    names = Counter(_file_name(product_name(line.part)).lower() for line in lines)
+    names = _file_names(bom)
+    folder.mkdir(parents=True, exist_ok=True)
+    written = _drop_old_files(folder, bom.assembly, {names[line.key]: line.key for line in bom.on_robot})
     out = []
-    for line in lines:
-        name = _file_name(product_name(line.part))
-        if names[name.lower()] > 1:  # different parts with one name need different files
-            name = f"{name}-{line.key[:6]}"
-        printed = line.origin is Origin.PRINTED
-        if "step" in wanted:
-            out.append(write_part_step(line.part, folder / f"{name}.step"))
-        if printed and "stl" in wanted:
-            out.append(write_stl(line.part, folder / f"{name}.stl"))
-        if printed and "3mf" in wanted:
-            out.append(write_3mf(line.part, folder / f"{name}.3mf"))
-        base = line.part.base if isinstance(line.part, Mirrored) else line.part
-        if "dxf" in wanted and not printed and isinstance(base, MadePart) and base.stock()["form"] == "sheet":
-            out.append(write_dxf(line.part, folder / f"{name}.dxf"))
+    try:
+        for line in bom.on_robot if include_bought else bom.section(Origin.MADE, Origin.PRINTED):
+            part, path = line.part, folder / names[line.key]
+            stock = getattr(part.base if isinstance(part, Mirrored) else part, "stock", None)
+            done = [write_part_step(part, _with(path, "step"))] if "step" in wanted else []
+            if line.origin is Origin.PRINTED:
+                done += [write_stl(part, _with(path, "stl"))] if "stl" in wanted else []
+                done += [write_3mf(part, _with(path, "3mf"))] if "3mf" in wanted else []
+            elif "dxf" in wanted and stock and stock()["form"] == "sheet":
+                done.append(write_dxf(part, _with(path, "dxf")))
+            if len(line.shop_numbers) > 1:
+                note = f"{', '.join(line.shop_numbers)} are the same part, so they share this file"
+                done = [replace(e, notes=(note, *e.notes)) for e in done]
+            written |= {e.path.name: line.key for e in done}
+            out += done
+    finally:
+        _remember(folder, bom.assembly, written)
     return out
+
+
+def _with(path: Path, suffix: str) -> Path:
+    return path.with_name(f"{path.name}.{suffix}")  # with_suffix() would cut a name such as "plate 0.25"
+
+
+def _file_names(bom: Bom) -> dict[str, str]:
+    """A file name for each part key: every shop number, then the name."""
+    from frccad.export.step import product_name
+
+    names = {
+        line.key: _file_name(
+            f"{' '.join(line.shop_numbers)} {line.part.description}"
+            if line.shop_numbers
+            else product_name(line.part)
+        )
+        for line in bom.on_robot
+    }
+    # Different parts with one name need different files, and most computers treat "Hub" and "hub" as one.
+    count = Counter(name.lower() for name in names.values())
+    return {key: name if count[name.lower()] == 1 else f"{name}-{key[:6]}" for key, name in names.items()}
 
 
 def _file_name(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9.]+", "-", text).strip("-.")[:80] or "part"
+
+
+def _records(folder: Path) -> dict[str, dict[str, str]]:
+    """For each design, the files in the folder and the key of the part each one shows."""
+    try:
+        return dict(json.loads((folder / MANIFEST).read_text(encoding="utf-8")))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def _drop_old_files(folder: Path, design: str, current: Mapping[str, str]) -> dict[str, str]:
+    """Remove files of this design that no longer show one of its parts. Returns the ones that still do."""
+    kept = {}
+    for name, key in _records(folder).get(design, {}).items():
+        if current.get(name.rpartition(".")[0]) == key:
+            kept[name] = key
+        elif Path(name).name == name:  # never leave this folder, whatever the record says
+            (folder / name).unlink(missing_ok=True)
+    return kept
+
+
+def _remember(folder: Path, design: str, written: Mapping[str, str]) -> None:
+    records = {
+        other: {name: key for name, key in files.items() if name not in written}
+        for other, files in _records(folder).items()
+    }
+    records[design] = dict(written)
+    text = json.dumps({k: v for k, v in records.items() if v}, indent=2, sort_keys=True, ensure_ascii=False)
+    (folder / MANIFEST).write_text(text + "\n", encoding="utf-8", newline="")

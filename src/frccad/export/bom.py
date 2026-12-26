@@ -9,6 +9,7 @@ Example::
     bom.save(Path("out/bom.csv"))  # or .json
     cut_list(bom).save(Path("out/cuts.csv"))  # which piece comes from which bar
 
+The bill of materials is for one robot. The other lists take ``robots=`` and say how many they are for.
 Parts with the same key are one line. Made, printed, bought and reference parts are kept apart, and
 reference parts (game pieces, field elements) never count towards mass or cost. A mass, price or order
 number that nobody knows is listed as unknown. It is never counted as zero.
@@ -17,6 +18,7 @@ number that nobody knows is listed as unknown. It is never counted as zero.
 from __future__ import annotations
 
 import csv
+import dataclasses
 import io
 import json
 import math
@@ -24,13 +26,16 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, cast
 
 from frccad.core.assembly import Assembly, Placed
-from frccad.core.features import MadePart
+from frccad.core.features import EndCut, MadePart, made
 from frccad.core.part import LOD, Mirrored, Origin, Part, Representation
-from frccad.inventory.model import RAW_STOCK, plain_number
+from frccad.export.step import shop_number
+from frccad.inventory.model import plain_number
+from frccad.inventory.sizes import RAW_STOCK
 from frccad.parts.bought import BoughtPart
 from frccad.team.profile import TeamProfile, load_profile
 from frccad.units import inch, to_inch
@@ -38,8 +43,13 @@ from frccad.values import MissingDataError, Sourced, weakest
 
 SECTIONS = (Origin.MADE, Origin.PRINTED, Origin.BOUGHT, Origin.REFERENCE)
 HARDWARE = frozenset({"fastener", "nut", "washer", "insert", "spacer"})
-SOLD_BY_LENGTH = frozenset({"chain", "rope"})
+SOLD_BY_LENGTH = frozenset({"chain", "rope", "material"})  # material: bumper foam and wheel tread
 NOT_A_SIZE = frozenset({"component_id", "part_number", "included_in"})
+# Parameters that only choose the catalog entry, which is named beside the size anyway.
+SAID_BY_THE_ENTRY = {
+    "fastener": frozenset({"head", "material", "maker"}), "nut": frozenset({"style"}),
+    "spacer": frozenset({"material"}),
+}  # fmt: skip
 UNKNOWN = "unknown"
 ASSUMED_KERF_MM = 3.2  # a common mitre saw blade; every cut list that uses it says so
 
@@ -56,7 +66,7 @@ class Price:
     currency: str
     pack: int = 1  # pieces in the pack
     pack_known: bool = True  # False when no source gives a pack size, so single pieces are assumed
-    note: str = ""
+    note: str = ""  # what the catalog adds, such as "clearance price"
 
     def packs(self, pieces: int) -> int:
         return math.ceil(pieces / self.pack)
@@ -143,7 +153,8 @@ def price_of(
 ) -> Price | None:
     """The catalog price, in ``currency`` when the catalog has it, otherwise in the one it does have.
 
-    ``row`` is the option row, for parts that have no part number. None means the price is unknown.
+    A clearance or sale price will not last, so the list price is the upper end. ``row`` is the option row,
+    for parts that have no part number. None means the price is unknown.
     """
     from frccad.catalog.registry import component
 
@@ -157,15 +168,37 @@ def price_of(
     }
     for_all = {p.currency: p for p in reversed(record.prices)}
     if for_this and (currency in for_this or currency not in for_all):
-        unit = currency if currency in for_this else next(iter(for_this))
-        return Price(for_this[unit], for_this[unit], unit, pack or 1, pack is not None)
+        unit, note = currency if currency in for_this else next(iter(for_this)), str(row.get("note") or "")
+        return Price(for_this[unit], _top(for_this[unit], note), unit, pack or 1, pack is not None, note)
     if not for_all:
         return None
     p = for_all.get(currency) or record.prices[0]
     # One price for a family of sizes is the cheapest of them, not the price of this one.
     starts_at = p.high is None and (len(record.options) > 1 or p.note.lower().startswith("from"))
-    high = None if starts_at else p.value if p.high is None else p.high
+    high = None if starts_at else _top(p.value, p.note) if p.high is None else p.high
     return Price(p.value, high, p.currency, pack or 1, pack is not None, p.note)
+
+
+def _top(price: float, note: str) -> float | None:
+    """The most this may cost. A reduced price may go back up: to the list price, or to an unknown one."""
+    if listed := re.search(r"\blist(?: price)?\s+(\d+(?:\.\d+)?)", note):
+        return max(price, float(listed[1]))
+    return None if re.search(r"\b(clearance|sale)\b", note) else price
+
+
+def supply_warning(component_id: str, row: Mapping[str, Any], price: Price | None = None) -> str:
+    """Why an order may fail: the catalog says out of stock or discontinued. Empty when it does not."""
+    from frccad.catalog.registry import component
+
+    values, found = component(component_id).record.values, []
+    if (life := values.get("lifecycle")) and life.value == "discontinued":
+        found.append(f"discontinued; {life.note}" if life.note else "discontinued")
+    if (stock := values.get("in_stock")) and stock.value is False:
+        found.append(stock.note or "out of stock when the catalog was read")
+    if not found:
+        notes = (str(row.get("note") or ""), price.note if price else "")
+        found = [n for n in notes if re.search(r"out of stock|discontinued|unavailable", n)]
+    return "; ".join(dict.fromkeys(found))
 
 
 # Bill of materials ----------------------------------------------------------------------------------
@@ -219,7 +252,7 @@ class BomLine:
     shop_numbers: tuple[str, ...]  # made and printed parts
     component_id: str | None
     order_number: str | None  # None when it is not known
-    variant: str  # the size, for bought parts that have no order number
+    variant: str  # the size, for bought parts whose order number does not say it
     manufacturer: str
     material: str
     unit_mass: Sourced  # kg
@@ -246,6 +279,7 @@ class BomLine:
         return {
             "section": self.origin.value,
             "quantity": self.quantity,
+            "quantity_is_for": robots_text(1),
             "name": self.name,
             "shop_number": " / ".join(self.shop_numbers),
             "order_number": (self.order_number or UNKNOWN) if ordered else "",
@@ -329,6 +363,7 @@ class Bom:
         bought = self.bought
         return {
             "assembly": self.assembly,
+            "quantities_are_for": robots_text(1),
             "units": {"mass": "kg", "length": "mm"},
             "mass": self.mass().to_dict(),
             "mass_by_subsystem": {name: m.to_dict() for name, m in self.mass_by_subsystem().items()},
@@ -356,7 +391,7 @@ def build_bom(assembly: Assembly, *, currency: str = "CAD") -> Bom:
     for placed in assembly.parts():
         groups.setdefault((placed.part.origin, placed.part.key), []).append(placed)
     lines = [_line(group, currency) for group in groups.values()]
-    lines.sort(key=lambda b: (SECTIONS.index(b.origin), b.name, b.order_number or "", b.key))
+    lines.sort(key=lambda b: (SECTIONS.index(b.origin), b.name, b.order_number or "", b.variant, b.key))
     return Bom(assembly.name, tuple(lines))
 
 
@@ -368,10 +403,14 @@ def _line(group: list[Placed], currency: str) -> BomLine:
     order_number, variant, manufacturer, price = None, "", "", None
     if isinstance(base, BoughtPart):
         order_number, manufacturer = base.order_number, base.component.record.manufacturer
-        variant = "" if order_number else variant_of(base)
+        # A row without a number of its own shares the number of its family, so it has to name its size.
+        if not order_number or (base.option and not base.option.get("part_number")):
+            variant = variant_of(base)
         price = price_of(base.component_id, base.order_number, row=base.option, currency=currency)
-        if isinstance(part, Mirrored):
-            notes.append(f"mirror image of {order_number or base.component_id}; check that this hand is sold")
+        if isinstance(part, Mirrored) and not by_length(base):
+            same = " ".join(filter(None, (order_number or base.component_id, variant)))
+            variant = f"mirror image of {same}"
+            notes.append(f"{variant}; check that this hand is sold")
             order_number, price = None, None
         if by_length(base):
             length = run_length(base)
@@ -384,8 +423,10 @@ def _line(group: list[Placed], currency: str) -> BomLine:
             notes.append("the supplier does not list this size; choose one that is sold")
         elif price and price.note:
             notes.append(f"price: {price.note}")
+        if warning := supply_warning(base.component_id, base.option, price):
+            notes.append(f"may not be for sale: {warning}")
         notes += [f"not published: {g}" for g in base.guesses()]
-    shop = {_shop_number(p.part) for p in group} - {""}
+    shop = {shop_number(p.part) for p in group} - {""}
     if len(names) > 1:
         notes.append(f"also called {', '.join(names[1:])}")
     mass = unit_mass(part)
@@ -411,13 +452,6 @@ def _line(group: list[Placed], currency: str) -> BomLine:
     )
 
 
-def _shop_number(part: Part) -> str:
-    if isinstance(part, Mirrored):  # the other hand is a different part, so it must not share the number
-        number = _shop_number(part.base)
-        return f"{number} (mirrored)" if number else ""
-    return str(getattr(part, "part_id", ""))
-
-
 def unit_mass(part: Part) -> Sourced:
     """The mass of one part in kg, or unknown. A part that cannot be drawn yet has an unknown mass."""
     base = part.base if isinstance(part, Mirrored) else part
@@ -428,13 +462,51 @@ def unit_mass(part: Part) -> Sourced:
 
 
 def variant_of(part: BoughtPart) -> str:
-    """The size of a bought part in words, from the parameters that set it apart from its family."""
-    if run_length(part) is not None:
+    """The size of a bought part, such as ``10-32 x 1 in``, from the parameters that say what to buy.
+
+    Written like this under ``variants`` in the inventory, it names this very size. A parameter that only
+    says how a design uses the part, such as how far a sensor must see, has ``metadata={"buy": False}``.
+    """
+    if by_length(part):
         return ""  # cut from a roll, so every length is the same purchase
-    found = {k: v for k, v in part.parameters().items() if k not in NOT_A_SIZE}
-    return ", ".join(
-        f"{k}={_short(v)}" for k, v in found.items() if isinstance(v, (int, float, str)) and v != ""
-    )
+    skip = NOT_A_SIZE | SAID_BY_THE_ENTRY.get(part.component.category, frozenset())
+    found = {
+        f.name: getattr(part, f.name)
+        for f in dataclasses.fields(part)
+        if f.metadata.get("key", True) and f.metadata.get("buy", True) and f.name not in skip
+    }
+    first = str(found.get("thread") or found.get("shoulder") or "")
+    metric = first.startswith("M") or "mm" in first
+    size = [first] if first else []
+    if isinstance(length := found.get("length"), (int, float)):
+        size.append(_length_text(length, metric))
+    rest = [
+        _in_words(name, value, metric)
+        for name, value in found.items()
+        if name not in {"thread", "shoulder", "length"} and isinstance(value, (bool, int, float, str))
+    ]
+    return ", ".join(filter(None, [" x ".join(size), *rest]))
+
+
+_PLAIN = frozenset({"size", "bore", "material", "durometer", "style", "kind"})  # clear without their names
+
+
+def _in_words(name: str, value: bool | float | str, metric: bool) -> str:
+    label = name.replace("_", " ")
+    if isinstance(value, bool):
+        return label if value else f"not {label}"
+    if isinstance(value, str):
+        return value if name in _PLAIN or not value else f"{label} {value}"
+    return f"{value} {label}" if isinstance(value, int) else f"{label} {_length_text(value, metric)}"
+
+
+def _length_text(length: float, metric: bool) -> str:
+    """Inches as bags of screws are labelled, such as ``1-1/4 in``, when it is a sixty-fourth; else mm."""
+    exact = Fraction(round(to_inch(length) * 64), 64)
+    if metric or abs(inch(float(exact)) - length) > 0.01:
+        return f"{length:g} mm"
+    whole, rest = divmod(exact, 1)
+    return f"{'-'.join(str(n) for n in (whole, rest) if n) or 0} in"
 
 
 def run_length(part: Part) -> float | None:
@@ -442,7 +514,7 @@ def run_length(part: Part) -> float | None:
     length = getattr(part, "length", None)
     if callable(length):
         return float(cast(Any, length)()) * int(getattr(part, "conductors", 1))
-    along = getattr(part, "nominal_length", None)
+    along = getattr(part, "nominal_length", length)
     rolled = isinstance(part, BoughtPart) and part.component.category in SOLD_BY_LENGTH
     return float(along) if rolled and isinstance(along, (int, float)) else None
 
@@ -454,13 +526,14 @@ def by_length(part: Part) -> bool:
     return isinstance(part, BoughtPart) and part.component.category in SOLD_BY_LENGTH
 
 
-def _short(value: Any) -> str:
-    return f"{value:g}" if isinstance(value, float) else str(value)
-
-
 def identity(line: BomLine) -> tuple[str, ...]:
     """What makes two lines the same purchase, even when they are bent or stretched differently."""
-    return (line.component_id or line.key, plain_number(line.order_number or "") or line.variant)
+    return (line.component_id or line.key, plain_number(line.order_number or ""), line.variant)
+
+
+def robots_text(robots: int) -> str:
+    """What the quantities in a list are for."""
+    return "1 robot" if robots == 1 else f"{robots} robots"
 
 
 def subsystem(path: str, depth: int = 1) -> str:
@@ -484,6 +557,7 @@ class HardwareLine:
     order_number: str | None
     quantity: int
     by_subsystem: tuple[tuple[str, int], ...]
+    robots: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -495,6 +569,7 @@ class HardwareLine:
             "style": self.style,
             "order_number": self.order_number or UNKNOWN,
             "quantity": self.quantity,
+            "quantity_is_for": robots_text(self.robots),
             "used_in": [f"{name}: {n}" for name, n in self.by_subsystem],
         }
 
@@ -509,13 +584,18 @@ class HardwareList:
         return save_table(path, rows, lambda: {"assembly": self.assembly, "hardware": rows})
 
 
-def hardware_list(design: Assembly | Bom) -> HardwareList:
-    """Every fastener, sorted by diameter, thread, length and type, for one order and one parts tray."""
+def hardware_list(design: Assembly | Bom, *, robots: int = 1) -> HardwareList:
+    """Every fastener to buy, sorted by diameter, thread, length and type, for one order and one parts tray.
+
+    Screws that come fitted to a bought unit are left out.
+    """
     from frccad.catalog.registry import component
 
     groups: dict[tuple[Any, ...], tuple[BomLine, Counter[str]]] = {}
     for line in _bom(design).bought:
         if line.component_id is None or component(line.component_id).category not in HARDWARE:
+            continue
+        if line.comes_with_another_part:
             continue
         key = (*identity(line), *_thread_and_length(line))
         _, where = groups.setdefault(key, (line, Counter()))
@@ -525,10 +605,11 @@ def hardware_list(design: Assembly | Bom) -> HardwareList:
         assert line.component_id is not None
         found = component(line.component_id)
         thread, length = _thread_and_length(line)
+        places = tuple((name, n * robots) for name, n in sorted(where.items()))
         lines.append(
             HardwareLine(
                 found.category, thread, _major_diameter(thread), length, found.name, line.order_number,
-                where.total(), tuple(sorted(where.items())),
+                where.total() * robots, places, robots,
             )
         )  # fmt: skip
     lines.sort(
@@ -587,7 +668,7 @@ class Piece:
     length: float
     width: float | None  # sheet blanks only
     quantity: int
-    ends: str  # "square", or the miter at each end
+    ends: str  # "square", or the miter at each end and where its long point is
     used_in: tuple[str, ...]
 
 
@@ -610,6 +691,7 @@ class StockCuts:
     bars: tuple[Bar, ...]
     too_long: tuple[str, ...]
     notes: tuple[str, ...]
+    size: str = ""  # of the section, such as "0.75 x 0.625 in"
 
     @property
     def total_length(self) -> float:
@@ -622,6 +704,7 @@ class CutList:
     kerf_mm: float
     stock: tuple[StockCuts, ...]
     assumptions: tuple[str, ...]
+    robots: int = 1
 
     def _rows(self) -> list[dict[str, Any]]:
         rows = []
@@ -634,11 +717,14 @@ class CutList:
                 rows.append(_cut_row(s, f"{n}", i + 1, ends[label], length, 1, bar.offcut if last else None))
             loose = s.pieces if not s.bars else [p for p in s.pieces if p.label in s.too_long]
             rows += [_cut_row(s, "not nested", "", p, p.length, p.quantity, None) for p in loose]
+        for row in rows:
+            row["quantity_is_for"] = robots_text(self.robots)
         return rows
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "assembly": self.assembly,
+            "quantities_are_for": robots_text(self.robots),
             "kerf_mm": self.kerf_mm,
             "assumptions": list(self.assumptions),
             "stock": [
@@ -713,7 +799,7 @@ def cut_list(
         bar, notes = _rack(lines[0][1], team)
         assumptions += [f"{label}: {n}" for n in notes if "not confirmed" in n]
         out.append(_nest(id, lines, bar, notes, kerf_mm, robots))
-    return CutList(bom.assembly, kerf_mm, tuple(out), tuple(assumptions))
+    return CutList(bom.assembly, kerf_mm, tuple(out), tuple(assumptions), robots)
 
 
 _SHORT = {"rectangular tube": "tube", "hex shaft": "hex", "rounded hex shaft": "rounded-hex"}
@@ -733,10 +819,14 @@ def stock_id(stock: Mapping[str, Any]) -> str:
 
 def stock_label(stock: Mapping[str, Any]) -> str:
     """Raw stock in words: ``"1 x 2 x 0.125 in 6061-T6 rectangular tube"``."""
-    sizes = _section(stock)
-    size = f"{' x '.join(sizes)} in" if sizes else ""
+    size = _size_text(stock)
     product = f"({stock['catalog_id']})" if stock.get("catalog_id") else ""
     return " ".join(p for p in (size, _alloy(stock), str(stock["form"]), product) if p)
+
+
+def _size_text(stock: Mapping[str, Any]) -> str:
+    sizes = _section(stock)
+    return f"{' x '.join(sizes)} in" if sizes else ""
 
 
 def _alloy(stock: Mapping[str, Any]) -> str:
@@ -852,26 +942,56 @@ def _nest(
     if too_long:
         notes = [*notes, f"longer than the bar: {', '.join(too_long)}"]
     return StockCuts(
-        id, stock_label(lines[0][1]), bar, tuple(pieces), finished, tuple(too_long), tuple(notes)
-    )
+        id, stock_label(lines[0][1]), bar, tuple(pieces), finished, tuple(too_long), tuple(notes),
+        _size_text(lines[0][1]),
+    )  # fmt: skip
 
 
 def _piece_label(line: BomLine) -> str:
-    numbers = " / ".join(line.shop_numbers)
-    if line.name.endswith("(mirrored)"):  # said once is enough
-        numbers = numbers.replace(" (mirrored)", "")
-    return f"{numbers} {line.name}".strip()
+    return f"{' / '.join(line.shop_numbers)} {line.name}".strip()
+
+
+# For a miter seen on the first face: the sides its long point can be on, for a positive and a negative angle.
+_LONG_POINT = {"top": ("right", "left"), "left": ("bottom", "top")}
 
 
 def _ends(part: Part) -> str:
-    base = part.base if isinstance(part, Mirrored) else part
-    out = []
-    for end in ("start", "end"):
-        cut = getattr(base, f"{end}_cut", None)
-        if cut is not None and cut.angle:
-            out.append(f"{end} {abs(cut.angle):g} deg miter across the {cut.face} face")
-    text = "; ".join(out) or "square"
-    return f"{text} (mirrored)" if out and isinstance(part, Mirrored) else text
+    """How to cut both ends. The long point says which way to tilt the saw."""
+    base: Any = part.base if isinstance(part, Mirrored) else part
+    if not any(cut and cut.angle for cut in (_cut(base, "start"), _cut(base, "end"))):
+        return "square"
+    try:
+        tube: Any = made(part)
+    except MissingDataError as missing:
+        return f"mitered, but the angles are not known here: {missing}"
+    start, end = _cut(tube, "start"), _cut(tube, "end")
+    out = [f"{cut.end} {abs(cut.angle):g} deg miter across the {cut.face} face, long point on the "
+           f"{_long_point(cut)}" for cut in (start, end) if cut and cut.angle]  # fmt: skip
+    if start and end and start.angle and end.angle and start.face == end.face:
+        if _long_point(start) == _long_point(end):
+            out.append(f"both long points are on the {_long_point(start)}, so the cuts lean opposite ways")
+        else:
+            across = tube.width if start.face == "top" else tube.height
+            faces = [
+                f"{_long_point(cut)} {to_inch(tube.length - _setback(across, other)):.3f} in"
+                for cut, other in ((start, end), (end, start))
+            ]
+            lean = "are parallel" if abs(abs(start.angle) - abs(end.angle)) < 1e-6 else "lean the same way"
+            out.append(f"the cuts {lean}, so no face has the full length: {', '.join(faces)}")
+    return "; ".join([*out, "the length is from long point to long point"])
+
+
+def _cut(part: Any, end: str) -> EndCut | None:
+    return getattr(part, f"{end}_cut", None)
+
+
+def _long_point(cut: EndCut) -> str:
+    return _LONG_POINT[cut.face][0 if cut.angle > 0 else 1]
+
+
+def _setback(across: float, cut: EndCut) -> float:
+    """How far the short side of a miter is behind its long point."""
+    return across * math.tan(math.radians(abs(cut.angle)))
 
 
 # Print list -----------------------------------------------------------------------------------------
@@ -889,10 +1009,12 @@ class PrintLine:
     printers: tuple[str, ...]  # printers whose build volume it fits, turned square to the axes
     notes: tuple[str, ...]
     key: str
+    robots: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "quantity": self.quantity,
+            "quantity_is_for": robots_text(self.robots),
             "name": self.name,
             "shop_number": " / ".join(self.shop_numbers),
             "material": self.material or UNKNOWN,
@@ -916,7 +1038,7 @@ class PrintList:
         return save_table(path, rows, lambda: {"assembly": self.assembly, "prints": rows})
 
 
-def print_list(design: Assembly | Bom, *, team: TeamProfile | None = None) -> PrintList:
+def print_list(design: Assembly | Bom, *, team: TeamProfile | None = None, robots: int = 1) -> PrintList:
     """Every printed part with its material, size and the printers it fits."""
     team, bom, out = team or load_profile(), _bom(design), []
     for line in bom.printed:
@@ -943,8 +1065,8 @@ def print_list(design: Assembly | Bom, *, team: TeamProfile | None = None) -> Pr
             notes.append("no material chosen")
         out.append(
             PrintLine(
-                line.name, line.shop_numbers, line.quantity, line.material, volume, line.unit_mass, size,
-                fits, tuple(notes), line.key,
+                line.name, line.shop_numbers, line.quantity * robots, line.material, volume, line.unit_mass,
+                size, fits, tuple(notes), line.key, robots,
             )
         )  # fmt: skip
     return PrintList(bom.assembly, tuple(out))

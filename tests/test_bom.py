@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -23,10 +24,12 @@ from frccad.export.bom import (
     build_bom,
     cut_list,
     hardware_list,
+    identity,
     pack_size,
     price_of,
     print_list,
     stock_id,
+    supply_warning,
 )
 from frccad.parts.bought import BoughtPart
 from frccad.parts.rollers import RollerTube, find_tubes
@@ -56,6 +59,34 @@ RECORDS = [
     {
         "id": "test.nut", "category": "nut", "name": "Locknut", "manufacturer": "Acme",
         "options": [{"thread": "10-32"}, {"thread": "1/4-20"}],
+    },
+    {
+        "id": "test.belt", "category": "belt", "name": "Belt", "manufacturer": "Acme", "part_number": "B-5",
+        "options": [{"teeth": 60, "price_usd": 4.0}, {"teeth": 80, "price_usd": 6.0}],
+    },
+    {
+        "id": "test.old-motor", "category": "motor", "name": "Old motor", "manufacturer": "Acme",
+        "prices": [{"value": 42.5, "currency": "USD", "note": "clearance price, list 50.00, out of stock"}],
+    },
+    {
+        "id": "test.cheap-motor", "category": "motor", "name": "Cheap", "manufacturer": "Acme",
+        "sources": SOURCES, "prices": [{"value": 20.0, "currency": "USD", "note": "sale price"}],
+        "values": {
+            "lifecycle": {
+                "value": "discontinued", "unit": "text", "status": "manufacturer_verified", "source": "s",
+                "note": "replaced by the new one",
+            }
+        },
+    },
+    {
+        "id": "test.controller", "category": "motor_controller", "name": "Controller", "manufacturer": "Acme",
+        "sources": SOURCES,
+        "values": {
+            "in_stock": {
+                "value": False, "unit": "bool", "status": "manufacturer_verified", "source": "s",
+                "note": "out of stock, expected early January",
+            }
+        },
     },
     {
         "id": "test.rope", "category": "rope", "name": "Rope", "manufacturer": "Acme", "part_number": "R-1",
@@ -141,7 +172,7 @@ def test_sections_quantities_and_paths():
     bom = build_bom(robot)
     assert [(b.name, b.shop_numbers, b.quantity) for b in bom.made] == [
         ("plate", ("A-1",), 1),
-        ("plate (mirrored)", ("A-1 (mirrored)",), 1),
+        ("plate (mirrored)", ("A-1-M",), 1),
     ]
     assert [(b.order_number, b.quantity, b.used_in) for b in bom.bought] == [
         ("W-4", 3, ("arm/wheel_a", "arm/wheel_b", "spare"))
@@ -263,7 +294,110 @@ def test_roller_tube_bought_by_the_bar_keeps_its_catalog_id_and_sold_length(team
     assert [len(bar.pieces) for bar in stock.bars] == [2, 1]
 
 
+def test_what_a_design_does_with_a_part_does_not_change_what_to_buy():
+    @dataclass(eq=False, kw_only=True)
+    class Eye(Thing):
+        sees: float = field(default=0.0, metadata={"buy": False})
+        version: int = 1
+
+    robot = assembly(
+        "robot",
+        near=Eye(component_id="test.screw", sees=150),
+        far=Eye(component_id="test.screw", sees=300),
+        other=Eye(component_id="test.screw", sees=300, version=2),
+    )
+    lines = build_bom(robot).bought
+    assert sorted(line.variant for line in lines) == ["1 version", "1 version", "2 version"]
+    near, far, other = (next(x for x in lines if x.used_in == (path,)) for path in ("near", "far", "other"))
+    assert identity(near) == identity(far) != identity(other)
+
+
+@pytest.mark.parametrize(
+    ("thread", "length", "size"),
+    [
+        ("10-32", 25.4, "10-32 x 1 in"),
+        ("10-32", 31.75, "10-32 x 1-1/4 in"),
+        ("1/4-20", 12.7, "1/4-20 x 1/2 in"),
+        ("10-32", 20, "10-32 x 20 mm"),  # no fraction of an inch
+        ("M5", 25.4, "M5 x 25.4 mm"),
+    ],
+)
+def test_a_screw_size_is_written_as_on_the_bag(thread, length, size):
+    screw = Thing(component_id="test.screw", thread=thread, length=length)
+    assert build_bom(assembly("robot", a=screw)).bought[0].variant == size
+
+
+def test_belts_sold_under_one_number_keep_their_teeth():
+    @dataclass(eq=False, kw_only=True)
+    class Belt(Thing):
+        teeth: int
+
+        @property
+        def option(self):
+            return next(o for o in self.component.record.options if o["teeth"] == self.teeth)
+
+    robot = assembly(
+        "robot", a=Belt(component_id="test.belt", teeth=60), b=Belt(component_id="test.belt", teeth=80)
+    )
+    lines = build_bom(robot).bought
+    assert [(b.order_number, b.variant) for b in lines] == [("B-5", "60 teeth"), ("B-5", "80 teeth")]
+    assert build_bom(robot).cost().low == {"USD": 10.0}
+    assert len({identity(b) for b in lines}) == 2
+
+
+def test_the_other_hand_of_a_bought_part_is_another_product():
+    left = Thing(component_id="test.wheel", part_number="W-4")
+    also = Thing(component_id="test.wheel", part_number="W-6")
+    robot = assembly("robot", a=left, b=Mirrored(base=left), c=Mirrored(base=also))
+    found = {b.used_in[0]: b for b in build_bom(robot).bought}
+    assert found["b"].variant == "mirror image of W-4"
+    assert found["c"].variant == "mirror image of W-6"
+    assert len({identity(b) for b in found.values()}) == 3
+    assert found["b"].order_number is None
+    assert any("check that this hand is sold" in n for n in found["b"].notes)
+    assert build_bom(robot).cost().unpriced == ("Wheel (mirrored)",)
+
+
+def test_a_sale_price_can_go_back_up_and_empty_shelves_are_named():
+    old = price_of("test.old-motor")
+    assert (old.low, old.high) == (42.5, 50)
+    ends = price_of("test.cheap-motor")
+    assert (ends.low, ends.high) == (20, None), "nobody says what it costs after the sale"
+    assert "out of stock" in supply_warning("test.old-motor", {}, old)
+    assert "replaced by the new one" in supply_warning("test.cheap-motor", {}, ends)
+    assert "early January" in supply_warning("test.controller", {})
+    assert supply_warning("test.motor", {}, price_of("test.motor")) == ""
+    [line] = build_bom(assembly("robot", a=Thing(component_id="test.old-motor"))).bought
+    assert any("may not be for sale" in n for n in line.notes)
+
+
 # Hardware -----------------------------------------------------------------------------------------------
+
+
+def test_screws_that_come_with_a_bought_unit_are_not_in_the_hardware_list():
+    class Fitted(Thing):
+        comes_with = "test.motor"
+
+    robot = assembly("robot", a=Fitted(component_id="test.nut"), b=Thing(component_id="test.nut"))
+    assert [h.quantity for h in hardware_list(robot).lines] == [1]
+
+
+def test_every_list_scales_with_the_robots_and_says_so(team):
+    robot = assembly(
+        "robot", rail=tube(500), nut=Thing(component_id="test.nut", thread="10-32"), box=Weight(kg=0.1)
+    )
+    assert hardware_list(robot, robots=2).lines[0].to_dict()["quantity"] == 2
+    assert hardware_list(robot, robots=2).lines[0].by_subsystem == (("(top level)", 2),)
+    assert print_list(robot, team=team, robots=2).lines[0].to_dict()["quantity"] == 2
+    cuts = cut_list(robot, team=team, kerf_mm=3, robots=2)
+    assert len(cuts.stock[0].bars[0].pieces) == 2
+    rows = [
+        hardware_list(robot, robots=2).lines[0].to_dict(),
+        print_list(robot, team=team, robots=2).lines[0].to_dict(),
+        *cuts.to_dict()["cuts"],
+    ]
+    assert {row["quantity_is_for"] for row in rows} == {"2 robots"}
+    assert {b.to_dict()["quantity_is_for"] for b in build_bom(robot).lines} == {"1 robot"}
 
 
 def test_hardware_is_one_line_per_size_over_the_whole_robot():
@@ -358,9 +492,71 @@ def test_stock_the_team_does_not_list_is_named_but_not_nested(team):
 def test_the_assumed_kerf_is_reported_and_miters_reach_the_saw(team):
     cuts = cut_list(assembly("robot", a=tube(300, end_cut=EndCut("end", 45, "top"))), team=team)
     assert any("kerf" in a for a in cuts.assumptions)
-    assert cuts.stock[0].pieces[0].ends == "end 45 deg miter across the top face"
+    assert cuts.stock[0].pieces[0].ends.startswith("end 45 deg miter across the top face, long point on the ")
     measured = cut_list(assembly("r", a=tube(300)), team=team, kerf_mm=2)
     assert not any("kerf" in a for a in measured.assumptions)
+
+
+def _side_of_long_point(solid, faces, end: str) -> set[str]:
+    """The faces that hold the outermost corners of one end of a drawn tube."""
+    corners = [(v.X, v.Y, v.Z) for v in solid.vertices()]
+    last = min(c[0] for c in corners) if end == "start" else max(c[0] for c in corners)
+    tips = [c for c in corners if abs(c[0] - last) < 1e-6]
+    return {
+        name for name, frame in faces.items()
+        if all(abs(math.dist(t, frame.origin) ** 2 - _in_plane(t, frame) ** 2) < 1e-4 for t in tips)
+    }  # fmt: skip
+
+
+def _in_plane(point, frame) -> float:
+    x, y, _ = frame.inverse().point(point)
+    return math.hypot(x, y)
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+@pytest.mark.parametrize("face", ["top", "left"])
+@pytest.mark.parametrize(("start", "end"), [(45, 45), (45, -45), (-30, 30), (-45, -45), (0, 30), (45, 30)])
+def test_the_long_point_of_a_miter_is_where_the_solid_has_it(team, face, start, end, mirrored):
+    rail = tube(inch(20), start_cut=EndCut("start", start, face), end_cut=EndCut("end", end, face))
+    part = Mirrored(base=rail) if mirrored else rail
+    text = cut_list(assembly("robot", a=part), team=team, kerf_mm=3).stock[0].pieces[0].ends
+    for name, angle in (("start", start), ("end", end)):
+        said = re.search(
+            rf"{name} {abs(angle)} deg miter across the {face} face, long point on the (\w+)", text
+        )
+        assert bool(said) == bool(angle)
+        if said:
+            assert {said[1]} == _side_of_long_point(part.shape(), rail.faces(), name)
+
+
+def test_two_miters_the_same_length_and_angle_are_told_apart(team):
+    # A 2 in tall tube with 45 deg ends loses 2 in at each miter. A brace is 20 in along the bottom and
+    # 20 - 2 - 2 = 16 in along the top. With parallel cuts both are 20 - 2 = 18 in.
+    brace = tube(inch(20), start_cut=EndCut("start", 45, "left"), end_cut=EndCut("end", 45, "left"))
+    link = tube(inch(20), start_cut=EndCut("start", 45, "left"), end_cut=EndCut("end", -45, "left"))
+
+    def ends(part: Part) -> str:
+        return cut_list(assembly("robot", a=part), team=team, kerf_mm=3).stock[0].pieces[0].ends
+
+    assert "both long points are on the bottom" in ends(brace)
+    assert "parallel" in ends(link)
+    assert "bottom 18.000 in, top 18.000 in" in ends(link)
+    corners = [(v.X, v.Z) for v in link.shape().vertices()]
+    low = min(z for _, z in corners)
+    along_the_bottom = [x for x, z in corners if abs(z - low) < 1e-6]
+    assert max(along_the_bottom) - min(along_the_bottom) == pytest.approx(inch(18))
+
+
+def test_a_mirrored_tube_that_cannot_be_worked_out_says_so(team):
+    @dataclass(eq=False, kw_only=True)
+    class Odd(RectTube):
+        def other_hand(self):
+            return {}  # forgets to turn the miters over
+
+    odd = Odd(length=300, end_cut=EndCut("end", 45, "top"))
+    text = cut_list(assembly("r", a=Mirrored(base=odd)), team=team, kerf_mm=3).stock[0].pieces[0].ends
+    assert "not known" in text
+    assert "other_hand" in text
 
 
 def test_a_bar_has_one_id_however_the_alloy_is_written():
@@ -398,7 +594,7 @@ def test_files_spell_out_unknowns_and_repeat_exactly(tmp_path):
     rows = {r["name"]: r for r in csv.DictReader(path.read_text().splitlines())}
     assert rows["Button head screw"]["order_number"] == "unknown"
     assert rows["Button head screw"]["pack_price_low"] == "unknown"
-    assert rows["Button head screw"]["variant"] == "thread=10-32, length=25.4"
+    assert rows["Button head screw"]["variant"] == "10-32 x 1 in"
     assert rows["Motor"]["unit_mass_kg"] == "unknown"
     assert rows["Motor"]["pack_price_low"] == "70.0"
     data = json.loads(bom.save(tmp_path / "bom.json").read_text())
