@@ -148,8 +148,8 @@ year's numbers cannot pass as this year's.
    shasum -a 256 build/2027GameManual.pdf
    ```
 2. **List what changed since last year.** Keep this file open for steps 6 and 7. If the command says that `pdftotext`
-   is missing, run `brew install poppler` first. If it says that a file is not a readable PDF, download it again: the
-   site is busy that day.
+   is missing, run `brew install poppler` first. If it says that a file is not a readable PDF, the download stopped
+   half-way: do it again.
 
    ```sh
    uv run python -m frccad.rules compare build/2026GameManual.pdf build/2027GameManual.pdf > build/changes.txt
@@ -223,7 +223,10 @@ year's numbers cannot pass as this year's.
    | R601, R609, R610, R621, R622 | battery, breakers and wire sizes | the wiring |
    | R701, R702, R709 | Systemcore, radio and signal light | the electronics plate |
 
-   After that the list looks like this. Use the new number when a rule has one.
+   `git show main:seasons/2027/rules.yaml` shows what FIRST announced before Kickoff, such as 18 motors, no relays, and
+   Systemcore in place of the roboRIO. Find each of those in the manual.
+
+   At the end the list looks like this. Use the new number when a rule has one.
 
    ```yaml
      written_so_far: [R101, R405, R102, R104, R103, R401, R402, R403, R404, R406, R408, R501, R502, R504, R505, R601,
@@ -258,8 +261,6 @@ year's numbers cannot pass as this year's.
      manual says that there is no limit. Compare the bumper tolerance with the `checklist` numbers.
    - If a rule has a new number, change `perimeter:` in `season.yaml` and references such as `R504.motor_controllers`
      too. An unknown name stops the package from loading, and the message says which one.
-   - R701 must become Systemcore. `git show main:seasons/2027/rules.yaml` shows what FIRST announced before Kickoff,
-     such as 18 motors and no relays. Find each of those in the manual.
    - In `not_covered`, delete the rules that are gone and add new ones that a design does not decide.
    - When `uv run python -m frccad.rules reviews 2027` no longer says that a rule is still last year's, delete the
      whole `written_so_far` line.
@@ -278,8 +279,8 @@ year's numbers cannot pass as this year's.
 
    Merge this branch before the first Team Update, so that `2027@main` is the version to compare with.
 10. **A person compares every rule with the manual**, and signs in `amendments.yaml`:
-   `review: {by: Ana, on: 2027-01-10}`. Until then every report on 2027 is unresolved, and
-   `uv run python -m frccad.rules reviews 2027` exits with 1.
+    `review: {by: Ana, on: 2027-01-10}`. Until then every report on 2027 is unresolved, and
+    `uv run python -m frccad.rules reviews 2027` exits with 1.
 11. **Move the designs to the new season.** Change `season: int = 2026` to 2027 in `designs/drive_base.py` and any other
     design, and check them again: `uv run frc-cad validate drive_base`.
 
