@@ -7,7 +7,8 @@ something is really wrong.
 ```sh
 uv run frc-cad validate defects/thin_wire                    # exit code 1, and one error
 uv run frc-cad validate defects/thin_wire --set fault=false  # the same design without the fault: no errors
-uv run frc-cad render defects/mid_travel_collision           # see it
+uv run frc-cad validate defects/gearbox_over_torque --set current_limit_a=53  # follow the report's advice
+uv run frc-cad render defects/inaccessible_battery           # see it
 ```
 
 `tests/test_defects.py` checks three things for every row below: the named check reports the fault and says how to
