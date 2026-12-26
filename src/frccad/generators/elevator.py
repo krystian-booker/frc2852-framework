@@ -228,10 +228,8 @@ def rear_bar(frame: Stage, name: str, at: float) -> Node:
     deep = REAR + WIDE + DEEP / 2
     tall = DEEP / 2 + PLATE_BELOW
     middle: Vec3 = (DEEP / 2 - deep / 2, 0, at + DEEP / 2 - tall / 2)
-    known = frame.nodes.get("low_bar_right_plate")
-    plate = known.item if known else Plate(
-        thickness=THICK, size=(deep, tall), material="6061-T6", name=f"{frame.name.capitalize()} side plate"
-    )  # fmt: skip
+    title = f"{frame.name.capitalize()} {name}"
+    plate = Plate(thickness=THICK, size=(deep, tall), material="6061-T6", name=f"{title} side plate")
     plates = []
     for (upright, _), face, outer in zip(frame.uprights, ("bottom", "top"), ("top", "bottom"), strict=True):
         node = frame.add(plate, f"{name}_{upright.name}_plate")
@@ -243,7 +241,7 @@ def rear_bar(frame: Stage, name: str, at: float) -> Node:
         )
         plates.append((node, face))
     spots = [frame.face(n, f, (-REAR - WIDE / 2, 0, at)) for n, f in plates]
-    bar = frame.add(RectTube(length=frame.outside, name=f"{frame.name.capitalize()} {name} tube"), name)
+    bar = frame.add(RectTube(length=frame.outside, name=f"{title} tube"), name)
     _put(frame, bar["start"], spots[0], x_to=(-1, 0, 0))
     _put(frame, bar["end"], spots[1], x_to=(-1, 0, 0))
     _plugs(frame, bar, plates[0][0], plates[1][0])
@@ -400,7 +398,10 @@ class Lift:
 
     @property
     def seconds(self) -> float:
-        """The least time from the bottom to a stop at the top, at the current limit throughout."""
+        """The least time from the bottom to a stop at the top, at the current limit throughout.
+
+        ``notes`` says what this leaves out, such as a rotor inertia that nobody publishes.
+        """
         return travel_time(self.model, self.motion()).seconds
 
 
@@ -428,7 +429,8 @@ def elevator(
     ``legs`` is how far the fixed uprights go on below the lowest cross tube, to bolt them to a robot frame by
     their ``right_side`` and ``left_side``. Rollers run along their front and rear, so hold the top with props
     on ``right_prop`` and ``left_prop``: the outside of the high side plates, with X forward.
-    ``at`` is where the lower end of the fixed uprights stands. ``hold_unpowered`` adds a brake.
+    ``at`` is where the lower end of the fixed uprights stands: the origin when not given.
+    ``hold_unpowered`` adds a brake to the gearbox.
 
     ``current_limit_a`` decides how hard the chain is pulled when the elevator jams. At 80 A a NEO Vortex can
     dent the bearings of the top sprocket, so go above 40 A only when validation still passes.
@@ -436,9 +438,7 @@ def elevator(
     if stages not in (1, 2):
         raise ValueError("this builds 1 or 2 moving stages; for more, put the pieces together yourself")
     if width < NARROWEST:
-        raise ValueError(
-            f"width={width:.0f} mm is too narrow for both chains: use {NARROWEST:.0f} mm or more"
-        )
+        raise ValueError(f"width={width:.0f} mm is too narrow for the chains: use {NARROWEST:.0f} mm or more")
     if travel <= 0 or carried_kg <= 0 or legs < 0:
         raise ValueError("travel and carried_kg must be more than zero, and legs not less")
     made = _Layout(width=width, travel=travel, stages=stages, legs=legs)
@@ -451,7 +451,7 @@ def elevator(
     )  # fmt: skip
     drive = _drive(made, fixed, model, seconds, motors, current_limit_a, hold_unpowered, availability)
 
-    base = assembly.add(fixed, f"{name}_fixed", at=at)
+    base = assembly.add(fixed, f"{name}_fixed", at=at or Frame.identity())
     top = Joint(name, "prismatic", 0.0, made.each)
     nodes, below, joint = [], base, top
     for i, item in enumerate(moving):
@@ -465,7 +465,8 @@ def elevator(
         ride(assembly, nodes[1], made.riders["carriage"], nodes[0]["cascade_chain_up"])
         ride(assembly, base, made.riders["anchor"], nodes[0]["cascade_chain_down"])
     strands = made.strands(drive)
-    return Lift(base, tuple(nodes), top, travel, drive, model, strands, tuple(_notes(strands, drive)))
+    lift = Lift(base, tuple(nodes), top, travel, drive, model, strands)
+    return replace(lift, notes=(*travel_time(model, lift.motion()).notes, *_notes(strands, drive)))
 
 
 @dataclass

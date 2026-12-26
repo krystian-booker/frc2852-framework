@@ -1,0 +1,300 @@
+"""The elevator generator: hand calculations, geometry at every height, planted faults, the demonstration."""
+
+import math
+
+import numpy as np
+import pytest
+
+from frccad.checks.suite import validate
+from frccad.core.assembly import Assembly, Joint, Node, Ref
+from frccad.core.frames import Frame
+from frccad.core.geometry import mesh
+from frccad.design import Design, load_design
+from frccad.generators import elevator as made
+from frccad.generators.elevator import Lift, bearing_blocks, elevator, slide, stage
+from frccad.parts.elevator import ChainTab, ConnectingLink, ElevatorBlock, StopPuck, Turnbuckle
+from frccad.units import inch
+
+PITCH = inch(0.25)  # of #25 chain
+G = 9.80665
+
+
+def build(travel: float = 800, width: float = inch(20), **options) -> tuple[Assembly, Lift]:
+    robot = Assembly("test")
+    options = {"carried_kg": 5, "seconds": 1.3, "motors": ["rev.neo-vortex"]} | options
+    lift = elevator(robot, width=width, travel=travel, at=Frame.at(z=inch(2)), **options)
+    robot.configure("starting", elevator=0)
+    robot.configure("extended", elevator=lift.joint.upper)
+    return robot, lift
+
+
+def errors(robot: Assembly, *only: str) -> list[str]:
+    found = validate(robot, only=only).findings()
+    return [f"{f.check}: {f.message}" for f in found if f.severity.value == "error"]
+
+
+@pytest.fixture(scope="module")
+def two() -> tuple[Assembly, Lift]:
+    return build()
+
+
+def heights(robot: Assembly, pose: float) -> dict[str, float]:
+    return {
+        name: robot.locate(node, robot.pose({"elevator": pose})).origin[2]
+        for name, node in robot.nodes.items()
+    }
+
+
+# Parts ----------------------------------------------------------------------------------------------------
+
+
+def test_the_block_touches_the_next_tube_with_all_its_rollers() -> None:
+    """The numbers read from REV's CAD have to agree with REV's own 1/2 in gap between 1 in wide tubes."""
+    block = ElevatorBlock()
+    assert ElevatorBlock.gap() == pytest.approx(inch(0.5))
+    front = block.dim("face_roller_height") - block.dim("face_roller_diameter") / 2
+    assert front == pytest.approx(0, abs=0.01)  # level with the face that the block itself sits on
+    side = block.dim("side_roller_offset") + block.dim("side_roller_diameter") / 2
+    assert side == pytest.approx(inch(0.5 + 0.5), abs=0.02)
+
+
+@pytest.mark.parametrize("part", [ElevatorBlock(), StopPuck(), ChainTab(), ConnectingLink(), Turnbuckle()])
+def test_every_part_is_one_sound_solid(part) -> None:
+    assert len(part.shape().solids()) == 1
+    assert part.shape().is_valid
+
+
+def test_a_chain_tab_takes_the_place_of_whole_links() -> None:
+    tab = ChainTab(pitches=8)
+    pins = [h.y for h in tab.holes if h.hole.diameter < 3]
+    assert max(pins) - min(pins) == pytest.approx(8 * PITCH)
+    # By hand: two shear planes, 0.577... the catalog gives the shear strength, so only the area is ours.
+    assert tab.strength_n().value > 3 * 623  # three times the working load of #25 chain, 140 lbf
+    with pytest.raises(ValueError, match="at least 7"):
+        ChainTab(pitches=6)
+
+
+# Motion and forces ----------------------------------------------------------------------------------------
+
+
+def test_the_carriage_rises_twice_as_far_as_the_first_stage(two) -> None:
+    robot, lift = two
+    down, up = heights(robot, 0), heights(robot, lift.joint.upper)
+    assert up["elevator_stage"] - down["elevator_stage"] == pytest.approx(400)
+    assert up["elevator_carriage"] - down["elevator_carriage"] == pytest.approx(800)
+    assert up["elevator_fixed"] == down["elevator_fixed"]
+
+
+def test_the_chain_pulls_the_first_stage_once_and_the_carriage_twice(two) -> None:
+    """Virtual work: the carriage goes twice as fast as the chain, so it counts double, and four times to
+    speed up."""
+    robot, lift = two
+    first, last = (s.mass_kg for s in lift.model.stages)
+    weights = {
+        name: sum(p.part.mass_properties().mass.value or 0 for p in robot.parts() if p.path.startswith(name))
+        for name in ("elevator_stage", "elevator_carriage")
+    }
+    assert first == pytest.approx(weights["elevator_stage"])
+    assert last == pytest.approx(weights["elevator_carriage"] + 5)
+    felt = lift.model.phases()[0]
+    assert felt.rope_force_n == pytest.approx((first + 2 * last) * G, rel=1e-4)
+    assert felt.rope_mass_kg == pytest.approx(first + 4 * last)
+
+
+def test_the_move_takes_as_long_as_a_hand_calculation_says(two) -> None:
+    """Speed up at the current limit, run at the speed the motor reaches under this load, then slow down."""
+    _, lift = two
+    felt, ratio = lift.model.phases()[0], lift.drive.gearbox.gearbox.ratio
+    radius = PITCH / math.sin(math.pi / 16) / 2000  # of a 16 tooth sprocket, in metres
+    pull = lift.drive.peak_torque_nm / radius
+    assert pull == pytest.approx(lift.drive.link.pull, rel=1e-3)
+    up = (pull - felt.rope_force_n) / felt.rope_mass_kg
+    down = (pull + felt.rope_force_n) / felt.rope_mass_kg
+    # REV's figures for a NEO Vortex are 6784 rpm free and 3.6 N-m stalled. 0.9 is the gearbox's efficiency.
+    share = felt.rope_force_n * radius / ratio / 0.9 / 3.6
+    speed = 6784 * (1 - share) / ratio * 2 * math.pi / 60 * radius
+    even = 0.4 - speed**2 / 2 / up - speed**2 / 2 / down
+    assert even > 0
+    assert lift.seconds == pytest.approx(speed / up + even / speed + speed / down, rel=0.05)
+    assert any("inertia" in note for note in lift.notes)  # which nobody publishes, so it is slower than this
+
+
+# Geometry at every height ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("share", [0, 0.37, 1])
+def test_the_bearing_blocks_stay_eight_inches_apart(two, share) -> None:
+    """Rule ELV-01: a stage that is held over less than 8 in rocks."""
+    robot, lift = two
+    parts = {p.path: p for p in robot.parts({"elevator": share * lift.joint.upper})}
+    for side in ("right", "left"):
+        fixed = [p.frame.origin[2] for n, p in parts.items() if n.startswith(f"elevator_fixed/{side}_inner")
+                 and isinstance(p.part, ElevatorBlock)]  # fmt: skip
+        moving = [p.frame.origin[2] for n, p in parts.items() if n.startswith(f"elevator_stage/{side}_outer")
+                  and isinstance(p.part, ElevatorBlock)]  # fmt: skip
+        assert (len(fixed), len(moving)) == (2, 2)
+        assert min(fixed) - max(moving) >= inch(8) - 1e-6
+
+
+def on_strand(robot: Assembly, rider: tuple[str, str], strand: tuple[str, str], pose: float) -> tuple:
+    """How far a tab, link or turnbuckle is from a strand, and how much chain is left beyond its two ends."""
+    values = robot.pose({"elevator": pose})
+
+    def where(node: str, name: str) -> tuple:
+        ref: Ref = robot.nodes[node][name]
+        return robot.locate(robot.nodes[node], values) @ ref.frame, ref.interface.spec
+
+    line, run = where(*strand)
+    here, body = where(*rider)
+    into = line.inverse()
+    ends = [into.point(here.point((0, 0, z))) for z in (0, body.length)]
+    off = max(math.hypot(x, y) for x, y, _ in ends)
+    along = [z for _, _, z in ends]
+    return off, min(along), run.length - max(along)
+
+
+@pytest.mark.parametrize("travel", [500, 800, 1234])
+def test_everything_pinned_to_a_chain_stays_on_its_straight_run(travel) -> None:
+    robot, lift = build(travel)
+    runs = {
+        ("elevator_stage", "drive_"): ("elevator_fixed", "drive_chain_up"),
+        ("elevator_carriage", "lift_"): ("elevator_stage", "cascade_chain_up"),
+        ("elevator_fixed", "anchor_"): ("elevator_stage", "cascade_chain_down"),
+    }
+    for (node, start), strand in runs.items():
+        riders = [n for n in robot.nodes[node].item.exposed if n.startswith(start) and "chain" not in n]
+        assert len(riders) == (3 if start == "lift_" else 5)
+        for pose in np.linspace(0, lift.joint.upper, 5):
+            for name in riders:
+                off, low, high = on_strand(robot, (node, name), strand, pose)
+                assert off < 0.01, name
+                assert min(low, high) > 0, (name, pose)
+
+
+@pytest.mark.parametrize("travel", [500, 800, 1234])
+def test_the_chain_is_cut_to_whole_links_that_a_connecting_link_can_join(travel) -> None:
+    """Measured from pin to pin on the finished model. A connecting link needs an inner link on both sides."""
+    robot, lift = build(travel)
+
+    def pin(node: str, tab: str, name: str) -> float:
+        frame: Assembly = robot.nodes[node].item
+        part = frame.nodes[tab]
+        return (robot.locate(robot.nodes[node]) @ frame.locate(part) @ part[name].frame).origin[2]
+
+    def wheel(node: str, name: str) -> float:
+        frame: Assembly = robot.nodes[node].item
+        return (robot.locate(robot.nodes[node]) @ frame.locate(frame.nodes[name])).origin[2]
+
+    top, low = wheel("elevator_stage", "high_idler_sprocket"), wheel("elevator_stage", "low_idler_sprocket")
+    over = (
+        2 * top
+        - pin("elevator_carriage", "lift_tab", "high_pin")
+        - pin("elevator_fixed", "anchor_tab", "high_pin")
+    )
+    under = (
+        pin("elevator_carriage", "lift_tab", "low_pin")
+        + pin("elevator_fixed", "anchor_tab", "low_pin")
+        - 2 * low
+    )
+    round_wheel = 8  # links: half of a 16 tooth sprocket
+    upper, lower = lift.strands["cascade_chain"]
+    assert over / PITCH + round_wheel == pytest.approx(upper + 2, abs=1e-3)  # with two connecting links
+    assert under / PITCH + round_wheel == pytest.approx(lower + 3 + 8, abs=1e-3)  # three, and the turnbuckle
+    assert all(n % 2 == 1 for pieces in lift.strands.values() for n in pieces)
+
+
+# The whole thing, and faults that must be found -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("options", [{}, {"stages": 1, "travel": 700, "width": inch(24)}])
+def test_a_bare_elevator_has_no_errors(options) -> None:
+    robot, _ = build(**options)
+    assert errors(robot) == []
+
+
+def test_the_stop_pucks_meet_first_at_the_top(two) -> None:
+    robot, _ = two
+    notes = [f for f in validate(robot, only=["motion.hard-stops"]).findings() if f.severity.value == "info"]
+    assert "right_stop meets elevator_fixed/right_stop" in notes[0].message
+    assert "elevator_stage/right meets elevator_fixed/base" in notes[0].message
+
+
+def test_a_missing_stop_is_found(monkeypatch) -> None:
+    monkeypatch.setattr(made, "stop_pucks", lambda *_, **__: None)
+    robot, _ = build(stages=1)
+    found = errors(robot, "motion.hard-stops")
+    assert len(found) == 1
+    assert "upper" in found[0]
+
+
+def test_a_tab_beside_its_chain_is_found(monkeypatch) -> None:
+    real = made.chain_tab
+    monkeypatch.setattr(made, "chain_tab", lambda f, t, face, y, **k: real(f, t, face, y + 3, **k))
+    robot, _ = build()
+    assert any("tab" in e for e in errors(robot, "structure.claims"))
+
+
+def test_a_pull_that_dents_the_bearings_is_found() -> None:
+    robot, lift = build(current_limit_a=80, travel=1200)
+    assert lift.drive.link.pull > 550
+    assert any("dented" in e for e in errors(robot, "performance"))
+
+
+def test_a_stage_that_does_not_fit_is_refused() -> None:
+    robot = Assembly("test")
+    outer = stage("outer", outside=400, length=600, crosses={"low": 25.4})
+    outer.expose("landing", outer.nodes["low"]["top"])
+    inner = stage("inner", outside=330, length=600, crosses={"low": 25.4})
+    bearing_blocks(inner, 20, inward=False)
+    base: Node = robot.add(outer, "outer", at=Frame.identity())
+    with pytest.raises(ValueError, match=r"make it 323\.8 mm wide"):
+        slide(robot, robot.add(inner, "inner"), base["landing"], joint=Joint("up", "prismatic", 0, 100))
+
+
+@pytest.mark.parametrize(
+    ("change", "says"),
+    [
+        ({"stages": 3}, "1 or 2 moving stages"),
+        ({"width": 300}, "too narrow for the chains"),
+        ({"travel": 0}, "more than zero"),
+        ({"carried_kg": 0}, "more than zero"),
+    ],
+)
+def test_what_it_cannot_build_is_refused(change, says) -> None:
+    with pytest.raises(ValueError, match=says):
+        build(**change)
+
+
+# The demonstration ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("settings", [{}, {"width": "24in", "travel": "600"}])
+def test_the_demonstration_has_no_errors(settings) -> None:
+    found = load_design("demo_elevator", settings).validate().findings()
+    assert [f"{f.check}: {f.message}" for f in found if f.severity.value == "error"] == []
+
+
+@pytest.fixture(scope="module")
+def demo() -> Design:
+    return load_design("demo_elevator", {})
+
+
+def test_the_ball_is_lifted_a_metre_and_touches_only_its_tray(demo: Design) -> None:
+    """A ball of 5.91 in sits in the tray's hole at every height, and nothing else comes within 3 mm of it."""
+    robot, radius = demo.assembly, inch(5.91) / 2
+    top = robot.joints()["elevator"].upper
+    middles = []
+    for pose in np.linspace(0, top, 6):
+        parts = robot.parts({"elevator": pose})
+        middle = np.array(next(p for p in parts if p.path == "tray/fuel").frame.origin)
+        middles.append(middle)
+        for p in parts:
+            if p.path in {"tray/fuel", "tray/shelf"}:
+                continue
+            near = np.linalg.norm(p.frame.points(mesh(p.part).vertices) - middle, axis=1).min()
+            assert near > radius + 3, (p.path, pose)
+    assert middles[-1][2] - middles[0][2] == pytest.approx(1000)
+    assert np.ptp([m[:2] for m in middles], axis=0) == pytest.approx([0, 0], abs=1e-6)
+    shelf = next(p for p in robot.parts() if p.path == "tray/shelf")
+    points = shelf.frame.points(mesh(shelf.part).vertices)
+    assert np.linalg.norm(points - middles[0], axis=1).min() == pytest.approx(radius, abs=5)

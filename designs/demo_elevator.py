@@ -4,6 +4,7 @@ Robot axes: the middle of the elevator's tubes is x = 0 and the floor is z = 0.
 """
 
 import math
+from dataclasses import replace
 
 from frccad.core.assembly import Assembly
 from frccad.core.frames import Frame
@@ -43,7 +44,7 @@ def design(
     apart = high.frame.origin[2] - low.frame.origin[2]
     tray = robot.add(_tray(apart), "tray")
     robot.mount(tray["rear"], low.shifted(y=apart / 2))
-    points = [(x, y) for x in (-inch(4), inch(4)) for y in (-apart / 2, apart / 2)]
+    points = [(x, y) for x in (-inch(3.3), inch(3.3)) for y in (-apart / 2, apart / 2)]
     fasten(robot, tray["front"], [lift.carriage], points=points, crush="sleeve", reason="tray")
 
     robot.configure("starting", elevator=0)
@@ -57,10 +58,11 @@ def design(
 def _frame(robot: Assembly, lift: Lift, width: float) -> None:
     """Two rails under the uprights, two crossmembers, a foot plate on each side and two props behind."""
     long, half = BEHIND + AHEAD, inch(0.5)
-    rail = RectTube(length=long, name="Rail", part_id="DMD-001")
+    rail = RectTube(length=long, name="Right rail", part_id="DMD-001")
     cross = RectTube(length=width - inch(2), name="Crossmember", part_id="DMD-002")
     right = robot.add(rail, "right_rail", at=Frame.at(-BEHIND, half - width / 2, RAIL))
-    left = robot.add(rail, "left_rail", at=Frame.at(AHEAD, width / 2 - half, RAIL).turned(180))
+    other = replace(rail, name="Left rail", part_id="DMD-009", holes=[])
+    left = robot.add(other, "left_rail", at=Frame.at(AHEAD, width / 2 - half, RAIL).turned(180))
     for name, at in (("rear_cross", half), ("front_cross", long - half)):
         tube = robot.add(cross, name)
         gusset_joint(robot, right, tube, at=at)
@@ -91,22 +93,20 @@ def _frame(robot: Assembly, lift: Lift, width: float) -> None:
         fasten(robot, upright, plates, points=high, head_on=outer, crush="sleeve", reason="foot")
 
         spacer, node = robot.add(pad, f"{side}_pad"), robot.add(prop, f"{side}_prop")
-        robot.mount(spacer["bottom"], tube["right"].shifted(x=at - way * PROP))
+        under, over = (
+            ("bottom", "top") if way > 0 else ("top", "bottom")
+        )  # so that both pads are drilled alike
+        robot.mount(spacer[under], tube["right"].shifted(x=at - way * PROP))
         turn = math.degrees(math.atan2(rise, way * run))
-        robot.mount(node["left"].shifted(x=inch(1)), spacer["top"], turn=turn)
+        robot.mount(node["left"].shifted(x=inch(1)), spacer[over], turn=turn)
         robot.mount(node["left"].shifted(x=length + inch(1)), lift.fixed[f"{side}_prop"], turn=way * turn)
         spots = [(half, 0), (3 * half, 0)]
         fasten(robot, node["right"], [spacer, tube], points=spots, crush="sleeve", reason="prop")
         points = [(x, way * y) for x, y in ends]
         fasten(
-            robot,
-            lift.fixed[f"{side}_prop"],
-            [node],
-            points=points,
-            head_on=node,
-            crush="sleeve",
+            robot, lift.fixed[f"{side}_prop"], [node], points=points, head_on=node, crush="sleeve",
             reason="prop",
-        )
+        )  # fmt: skip
 
 
 def _tray(apart: float) -> Assembly:
@@ -115,14 +115,14 @@ def _tray(apart: float) -> Assembly:
     ``apart`` is the distance between the carriage's cross tubes. The plate's middle is on the origin.
     """
     tray = Assembly("tray")
-    wide, tall, notch = inch(4.5), apart / 2 + inch(0.75), inch(1)  # the notch clears the chain tab's nuts
+    wide, tall, notch = inch(3.75), apart / 2 + inch(0.75), inch(1)  # the notch clears the chain tab's nuts
     outline = (
         (-wide, -tall), (-notch, -tall), (-notch, -apart / 2 + notch), (notch, -apart / 2 + notch),
         (notch, -tall), (wide, -tall), (wide, tall), (-wide, tall),
     )  # fmt: skip
     back = tray.add(
-        Plate(thickness=THICK, outline=outline, material="polycarbonate", name="Tray back",
-              part_id="DMD-005"), "back", at=Frame.looking((0, 0, 0), "+X", "+Y"),
+        Plate(thickness=inch(0.125), outline=outline, name="Tray back", part_id="DMD-005"), "back",
+        at=Frame.looking((0, 0, 0), "+X", "+Y"),
     )  # fmt: skip
     arm = RectTube(length=ARM, name="Tray arm", part_id="DMD-006")
     shelf = tray.add(
