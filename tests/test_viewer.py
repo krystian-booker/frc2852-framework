@@ -801,7 +801,7 @@ HOLES = """(async () => {
         if (out_of.dot(eye) < 0.3) return;
         const u = vector(Math.abs(way[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]).cross(out_of).normalize();
         const w = out_of.clone().cross(u);
-        const pixel = stage.pixelAt(middle);
+        const pixel = stage.pixelSize;
         for (const reach of [radius + 3 * pixel, Math.max(radius - 2 * pixel, 0.6 * radius)]) {
           for (const angle of [0.4, 2.5, 4.6]) {
             const [a, b] = [reach * Math.cos(angle), reach * Math.sin(angle)];
@@ -857,7 +857,7 @@ def test_measure_agrees_with_the_design_at_every_hole_of_its_made_parts(bench, d
     wrong = []
     for path, view, i, beside, on_face, kind, place in clicks:
         middle, way, _ = known[path][i]
-        off = np.subtract(place, middle)
+        off = np.subtract(place or [1e9, 1e9, 1e9], middle)
         right = kind == "hole centre" and np.linalg.norm(off) < 0.03
         # Beside a hole, something else of that face may be nearer, and a part of the tube may stand in front.
         if not (right or (beside and (not on_face or abs(np.dot(off, way)) < 0.03))):
