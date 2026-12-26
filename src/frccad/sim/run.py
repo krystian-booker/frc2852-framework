@@ -163,7 +163,9 @@ class _Runner:
         self.turning = {k.name for k in robot.links if k.motion and k.motion.kind == "revolute"}
         self.at = [int(m.joint(f"piece{i}").qposadr[0]) for i in count]  # where each piece is in qpos
         self.way = [int(m.joint(f"piece{i}").dofadr[0]) for i in count]  # and in qvel
-        self.sizes = [_size(scene.shapes_of_piece(p)) for p in scene.pieces]
+        own = [scene.shapes_of_piece(p) for p in scene.pieces]
+        self.sizes = [_size(s) for s in own]
+        self.is_ball = [len(s) == 1 and isinstance(s[0], Ball) for s in own]
         self.waiting = [i for i in count if scene.pieces[i].when > 0]
         self.parked = set(self.waiting)
         self.released = np.array([math.nan if i in self.waiting else 0.0 for i in count])
@@ -358,10 +360,12 @@ class _Runner:
         out = []
         for part, touches in self.touches.items():
             real, frame = self.scene.mechanism.solids[part]
-            for size in {self.sizes[i] for i, _, _ in touches if self._is_ball(i)}:
-                own = [(at, deep) for i, at, deep in touches if self.sizes[i] == size]
-                middles = frame.inverse().points(np.array([at for at, _ in own]))
-                off = np.array([deep for _, deep in own]) - depth(real, middles, size)
+            for size in {self.sizes[i] for i, _, _ in touches if self.is_ball[i]}:
+                own = {  # balls that lie still touch the same place again and again
+                    tuple(np.round(at, 1)): (at, deep) for i, at, deep in touches if self.sizes[i] == size
+                }
+                middles = frame.inverse().points(np.array([at for at, _ in own.values()]))
+                off = np.array([deep for _, deep in own.values()]) - depth(real, middles, size)
                 worst = float(off[np.argmax(np.abs(off))])
                 if abs(worst) > STRAY:
                     way = "further out than" if worst > 0 else "behind"
@@ -370,10 +374,6 @@ class _Runner:
                         "ball touched it"
                     )
         return out
-
-    def _is_ball(self, i: int) -> bool:
-        shapes = self.scene.shapes_of_piece(self.scene.pieces[i])
-        return len(shapes) == 1 and isinstance(shapes[0], Ball)
 
     def _refuse_overlap(self, i: int) -> None:
         mujoco, m, d = engine(), self.model, self.data

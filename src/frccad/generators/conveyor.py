@@ -1,11 +1,13 @@
 """Rollers in a row that move game pieces along a wall, linked so that one motor turns them all.
 
-    link = plan_link(spacing=92, torque_nm=3.6, speed_rpm=900)           # a belt, and the exact spacing
+    ball = {"piece": 150, "squeeze": 14, "wheel": wheel.diameter}
+    link = plan_link(spacing=longest_spacing(**ball), torque_nm=3.6, speed_rpm=900)  # exact spacing inside
     row = roller_row(a, left["bottom"].shifted(x=-80), right["top"], link=link, headings=[0, 0, 90],
-                     carries=[wheel] * 3, drive=drive, driven=2)
-    lane = Channel(row, piece=150, squeeze=14, lead_in=78, lead_out=45)  # refuses gaps too long to cross
+                     carries=[wheel] * 3)                                # drive=... turns them
+    lane = Channel(row, piece=150, squeeze=14, lead_in=hopper_lead_in(**ball, slope=29), lead_out=45)
     wall(a, lane)                                                        # flat, and curved at the bend
-    hopper(a, lane, slope=50, height=320)                                # walls that feed the first roller
+    under = floor_rollers(a, lane, slope=29, torque_nm=3.6, speed_rpm=900)   # these turn the other way
+    driven_hopper(a, lane, under, length=480, height=420)                # walls that hold a heap of balls
     print(piece_flow(surface_speed_m_s=2.4, piece=150, lanes=2).text())  # the most that can pass
 
 **Directions.** Positions are x and y on the start plate's inside face, from the first roller's axis. A
@@ -18,7 +20,8 @@ the left they turn the other way.
 piece touches the next. Jams are not modelled: pieces that arch across a hopper, that arrive two at a time,
 or that drag on each other. Nor is how fast they roll down a hopper. Two touching balls that roll along a
 wall rub at the full surface speed, because their touching sides move opposite ways. Nobody publishes how
-hard FUEL pushes back when it is squeezed. So try the squeeze, the speed and the flow with real game pieces,
+hard FUEL pushes back when it is squeezed. :mod:`frccad.sim` can show an arch, but only for the grip and
+squash that you give it. So try the squeeze, the speed and the flow with real game pieces,
 and write down what you measure. :func:`walk` shows only that a piece fits all the way, and that a roller
 always touches it.
 """
@@ -37,9 +40,9 @@ from frccad.checks.interference import Scene, find_overlaps
 from frccad.core.assembly import Assembly, Node, Placed, Ref
 from frccad.core.frames import Frame
 from frccad.core.part import Origin, Part
-from frccad.generators.drives import SHIM, THIN, along_shaft, hex_spacer, pick_link
+from frccad.generators.drives import SHIM, THIN, along_shaft, flange_thickness, hex_spacer, pick_link
 from frccad.generators.fastening import fasten
-from frccad.generators.rollers import Drum, Roller, RollerDrive, hang, roller
+from frccad.generators.rollers import END_ROOM, Drum, Roller, RollerDrive, hang, roller
 from frccad.generators.structure import brace
 from frccad.parts.collars import HALF_HEX
 from frccad.parts.curved_sheet import Bend, CurvedSheet
@@ -62,6 +65,10 @@ FLAT = inch(1)  # of a curved sheet, where a screw pulls it flat against its tub
 JOINT = 1.0  # mm between two sheets that follow each other
 CURVE_STEP = 45.0  # degrees between the tubes behind a curved wall
 OVER_ROLLER = 6.0  # mm between the first roller and the front wall of a hopper
+FLOOR_APART = 80.0  # mm between two rollers under a heap, at most. Tried in simulation only.
+FLOOR_FIRST = 30.0  # mm from the end of the channel's wall to the first of them: room for its bearing
+SHEET_BEHIND = 4.0  # mm of air between the last of them and the still sheet that follows
+SHEET_BELOW = 8.0  # mm that this sheet lies lower than the rollers, so that no ball stops against its edge
 TUBE_DEEP = inch(2)  # the tubes behind a wall stand on edge
 PLUG_HOLE = inch(0.5)  # from the end of a tube to the threaded hole of its plug
 
@@ -110,21 +117,41 @@ def surface_speed_for(
     return 2 * pieces_per_second / lanes * piece / 1000 - wall_speed_m_s
 
 
-def longest_spacing(*, piece: float, squeeze: float, wheel: float, grip: float = GRIP) -> float:
+def longest_spacing(
+    *, piece: float, squeeze: float, wheel: float, grip: float = GRIP, beside: float = 0.0
+) -> float:
     """How far apart two rollers may be so that a ball never loses them both, in mm.
 
     ``wheel`` is the diameter of the rollers. Halfway between two of them, the ball must still press ``grip``
     mm into each. Any further apart and the last ball stops there, with nothing to push it. This is the
-    geometry of a round ball before it changes shape, under a wheel that is over its middle. A wheel 25 mm to
-    the side of a 150 mm ball presses 4 mm less, so keep one over the middle of every lane.
+    geometry of a round ball before it changes shape.
+
+    ``beside`` is how far the middle of a ball can be from the nearest wheel, along the shaft. A ball is
+    thinner there: 25 mm to the side, a wheel presses 4 mm less into a 150 mm ball. Without walls between the
+    lanes a ball can be anywhere, so give half the distance between two wheels.
+
+    A shorter spacing also helps on a slippery wall: see :func:`grip_needed`.
     """
     touching = (piece + wheel) / 2
     near = touching - squeeze
     if not 0 < squeeze < min(piece, touching):
         raise ValueError("squeeze must be more than zero and less than the size of the piece")
-    if grip >= squeeze:
-        return 0.0
-    return 2 * math.sqrt((touching - grip) ** 2 - near**2)
+    if not 0 <= beside < piece / 2:
+        raise ValueError(f"a wheel {beside:.0f} mm beside the middle of a {piece:.0f} mm ball misses it")
+    furthest = math.sqrt((piece / 2) ** 2 - beside**2) + wheel / 2 - grip
+    return 2 * math.sqrt(furthest**2 - near**2) if furthest > near else 0.0
+
+
+def grip_needed(*, piece: float, squeeze: float, wheel: float, spacing: float) -> float:
+    """The friction that both the wheels and the still wall need, to draw a ball under the next roller.
+
+    Halfway between two rollers the next one stands in the ball's way. It pulls the ball under itself only if
+    the ball does not slip on the wheel, and does not slip on the wall. With less grip on the wall the ball
+    spins on the spot between turning rollers, and more grip on the wheels does not help. By balance of
+    forces on a round ball at rest, without its weight or the push of the roller behind it. A ball that is
+    already moving gets through with less.
+    """
+    return math.tan(math.atan2(spacing / 2, (piece + wheel) / 2 - squeeze) / 2)
 
 
 def hopper_lead_in(*, piece: float, squeeze: float, wheel: float, slope: float) -> float:
@@ -620,13 +647,31 @@ def wall(
 
 @dataclass(frozen=True)
 class Hopper:
-    """Two walls between the side plates. ``path`` is how a ball rolls down the floor to its resting place,
-    which is ``rest`` mm ahead of the first roller."""
+    """Walls between the side plates. ``path`` is how a ball rolls down the floor to its resting place, which
+    is ``rest`` mm ahead of the first roller."""
 
     floor: Node
     front: Node
     path: tuple[Point, ...]
     rest: float
+    back: Node | None = None
+
+    @property
+    def sheets(self) -> list[Node]:
+        return [n for n in (self.floor, self.front, self.back) if n]
+
+
+def _hopper_sheet(
+    assembly: Assembly, channel: Channel, ends: tuple[Point, Point], thickness: float, name: str
+) -> Node:
+    """A sheet between two points, each given as mm along the row from its first roller, and mm above the
+    channel's wall. Its tubes are far apart, because only the weight of the pieces pushes on it."""
+    heading = channel.row.headings[0]
+    p, q = (channel.beside(0, heading, u, channel.reach - v) for u, v in ends)
+    line = (p, q) if channel.side == "right" else (q, p)
+    return flat_wall(
+        assembly, channel.row.start, channel.row.end, line, thickness=thickness, every=inch(9), name=name
+    )
 
 
 def hopper(
@@ -643,7 +688,9 @@ def hopper(
     The floor slopes down to the start of the channel's wall, at ``slope`` degrees to it, and the front wall
     stands over the first roller. Both end ``height`` mm above the channel's wall. The two side plates are the
     hopper's other walls, so make them that high too. A ball at rest at the bottom touches the first roller.
-    What happens higher up is not known: balls can arch between the floor and the roller.
+
+    **This is for balls that arrive one at a time.** A heap jams in it: the balls push on each other and form
+    an arch between the still floor and the still front wall. Use :func:`driven_hopper` for a heap.
     """
     heading = channel.row.headings[0]
     need = hopper_lead_in(piece=channel.piece, squeeze=channel.squeeze, wheel=channel.row.wheel, slope=slope)
@@ -654,13 +701,8 @@ def hopper(
         raise ValueError(f"the hopper must be at least {over + 2 * SHEET_END + TUBES_APART:.0f} mm high")
     t, a = height, math.radians(slope)
 
-    def sheet(label: str, *ends: Point) -> Node:  # only the weight of the pieces pushes on it
-        p, q = (channel.beside(0, heading, u, channel.reach - v) for u, v in ends)
-        line = (p, q) if channel.side == "right" else (q, p)
-        return flat_wall(
-            assembly, channel.row.start, channel.row.end, line, thickness=thickness,
-            every=inch(9), name=f"{name}_{label}",
-        )  # fmt: skip
+    def sheet(label: str, p: Point, q: Point) -> Node:
+        return _hopper_sheet(assembly, channel, (p, q), thickness, f"{name}_{label}")
 
     gone = JOINT * math.cos(a), JOINT * math.sin(a)
     floor = sheet("floor", (-need - t / math.tan(a), t), (-need - gone[0], gone[1]))
@@ -674,6 +716,103 @@ def hopper(
         for d in (top, 0)
     )
     return Hopper(floor, front, tuple(_line_of(upper, lower, 5.0)), -rest)
+
+
+def floor_rollers(
+    assembly: Assembly,
+    channel: Channel,
+    *,
+    slope: float,
+    torque_nm: float,
+    speed_rpm: float,
+    count: int = 3,
+    drive: RollerDrive | None = None,
+    driven: int = 2,
+    availability: Availability | None = None,
+    name: str = "floor",
+) -> Row:
+    """Driven rollers under the balls, from the end of a channel's wall up at ``slope`` degrees.
+
+    They are the lower part of a hopper's floor, and carry the heap to the first roller of the channel. Each
+    is a tube with a silicone sleeve, as wide as the space between the plates. **They must turn the other way
+    from the channel's rollers**, because the balls lie on top of them, so they need their own motor. Finish
+    the hopper with :func:`driven_hopper`. ``drive`` and ``driven`` are as in :func:`roller_row`.
+    """
+    gap, a = channel.row.gap, math.radians(slope)
+    drum = Drum(length=gap - 2 * (flange_thickness() + END_ROOM), sleeve=True)
+    tube, _, sleeve = drum.build()
+    under = (sleeve or tube).outside_diameter / 2
+    link = plan_link(spacing=FLOOR_APART, torque_nm=torque_nm, speed_rpm=speed_rpm, availability=availability)
+    x, y = channel.beside(
+        0, channel.row.headings[0],
+        -channel.lead_in - FLOOR_FIRST * math.cos(a) - under * math.sin(a),
+        channel.reach - FLOOR_FIRST * math.sin(a) + under * math.cos(a),
+    )  # fmt: skip
+    back = channel.row.headings[0] + 180 + channel.out * slope
+    return roller_row(
+        assembly, channel.row.spot(x, y), channel.row.end, link=link, headings=[back] * (count - 1),
+        carries=[drum], drive=drive, driven=driven, name=name,
+    )  # fmt: skip
+
+
+def driven_hopper(
+    assembly: Assembly,
+    channel: Channel,
+    floor: Row,
+    *,
+    length: float,
+    height: float,
+    lean: float = 15.0,
+    slope: float = 35.0,
+    thickness: float = inch(0.125),
+    name: str = "hopper",
+) -> Hopper:
+    """The walls of a hopper that holds a heap of balls over :func:`floor_rollers`.
+
+    ``length`` is from the end of the channel's wall to the back wall, and ``height`` is above the channel's
+    wall. Behind the last floor roller a still sheet rises at ``slope`` degrees to the back wall. The front
+    wall leans ``lean`` degrees over the heap, so the hopper gets wider on the way down. The side plates are
+    the other two walls.
+
+    Both things are there against arches. An arch needs two still feet, and here one of them turns. Whether it
+    is enough depends on grip that nobody has measured: simulate it, as docs/guides/simulation.md shows.
+    """
+    heading, r = channel.row.headings[0], channel.piece / 2
+    last, first = floor.centres[-1], floor.centres[0]
+    run = math.dist(first, last)
+    # The angle of the row of rollers to the wall. They lie on a line through the end of the wall.
+    a = math.radians(abs((floor.headings[0] - heading) % 360 - 180))
+    need = hopper_lead_in(
+        piece=channel.piece, squeeze=channel.squeeze, wheel=channel.row.wheel, slope=math.degrees(a)
+    )
+    if abs(channel.lead_in - need) > 0.5:
+        raise ValueError(
+            f"give the channel lead_in={need:.1f} for floor rollers that slope {math.degrees(a):g} degrees"
+        )
+    over = channel.reach + channel.row.wheel / 2 + OVER_ROLLER
+    s, rise = FLOOR_FIRST + run + floor.wheel / 2 + SHEET_BEHIND, math.radians(slope)
+    foot = -need - s * math.cos(a), s * math.sin(a) - SHEET_BELOW
+    top = -need - length, foot[1] + (foot[0] + need + length) * math.tan(rise)
+    shortest = 2 * SHEET_END + TUBES_APART
+    if foot[0] - top[0] < shortest * math.cos(rise) or height < max(over, top[1]) + shortest:
+        raise ValueError(
+            f"this hopper needs length={s * math.cos(a) + shortest * math.cos(rise):.0f} or more, "
+            f"and height={max(over, top[1]) + shortest:.0f} or more"
+        )
+
+    def sheet(label: str, p: Point, q: Point) -> Node:
+        return _hopper_sheet(assembly, channel, (p, q), thickness, f"{name}_{label}")
+
+    still = sheet("floor", (top[0], top[1]), foot)
+    back = sheet("back", (top[0], height), (top[0], top[1] + SHEET_BELOW))
+    front = sheet("front", (0.0, over), (-(height - over) * math.tan(math.radians(lean)), height))
+    rest = -need + r * math.tan(a / 2)
+    up = s - r * math.tan(a / 2)
+    ends = [
+        channel.beside(0, heading, rest - d * math.cos(a), channel.reach - r - d * math.sin(a))
+        for d in (up, 0.0)
+    ]
+    return Hopper(still, front, tuple(_line_of(ends[0], ends[1], 5.0)), -rest, back)
 
 
 # Trying it with a piece ------------------------------------------------------------------------------------

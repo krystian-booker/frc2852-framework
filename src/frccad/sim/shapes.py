@@ -170,12 +170,27 @@ def depth(part: Part, middles: Points, across: float) -> Points:
 
     The middles are in the part's own coordinates. Minus means that the ball does not touch it.
     """
-    import trimesh
-    from scipy.spatial import KDTree
-
     m = geometry.mesh(part, LOD.MECHANICAL, MESH)
-    surface = trimesh.remesh.subdivide_to_size(m.vertices, m.faces, 4.0)[0]  # under 0.1 mm wrong for a ball
-    return across / 2 - KDTree(surface).query(middles)[0]
+    some = max(1, 500_000 // len(m.faces))  # at a time, to save memory
+    a, b, c = (m.vertices[m.faces[:, i]] for i in range(3))
+    groups = np.array_split(middles, math.ceil(len(middles) / some))
+    return across / 2 - np.concatenate([_to_triangles(g[:, None], a, b, c) for g in groups])
+
+
+def _to_triangles(points: Points, a: Points, b: Points, c: Points) -> Points:
+    """From each point to the nearest of some triangles."""
+    normal = np.cross(b - a, c - a)
+    normal /= np.maximum(np.linalg.norm(normal, axis=1), 1e-12)[:, None]
+    over = np.ones((len(points), len(a)), dtype=bool)  # the point is straight above the triangle
+    nearest = np.full(len(points), math.inf)
+    for p, q in ((a, b), (b, c), (c, a)):
+        side, away = q - p, points - p
+        over &= np.einsum("ijk,jk->ij", away, np.cross(normal, side)) >= 0
+        along = np.einsum("ijk,jk->ij", away, side) / np.maximum((side**2).sum(axis=1), 1e-12)
+        gap = away - np.clip(along, 0, 1)[..., None] * side
+        nearest = np.minimum(nearest, np.sqrt((gap**2).sum(axis=2)).min(axis=1))
+    above = np.abs(np.einsum("ijk,jk->ij", points - a, normal))
+    return np.minimum(nearest, np.where(over, above, math.inf).min(axis=1))
 
 
 def _solid(m: geometry.Mesh) -> Any:
