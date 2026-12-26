@@ -22,6 +22,9 @@ dependencies = [
     "websockets>=17,<18",
 ]
 
+[project.optional-dependencies]
+sim = ["mujoco-core>=4.2,<5"]  # physics; Apache-2.0. Only frccad.sim.run needs it
+
 [project.scripts]
 frc-cad = "frccad.cli.main:main"
 
