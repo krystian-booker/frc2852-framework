@@ -22,9 +22,11 @@ The robot's axes are +X forward, +Y left and +Z up. Views are named for the side
 | `iso` | front right, above | |
 | `iso_back` | back left, above | |
 
-Every picture has a heading that says what you are looking at, the axes at the lower left and a scale bar in
-inches and mm. The heading also warns when shapes are simplified or incomplete, masses are missing, or a joint
-is outside its limits.
+Every picture has the axes at the lower left, a scale bar in inches and mm, and a heading:
+
+- the design, with the settings that were changed. A design that is wrong on purpose says `DO NOT MAKE`;
+- the joints that are away from home, or `every joint at home`. One outside its limits comes first, and says so;
+- a warning when shapes are simplified or incomplete, or masses are missing.
 
 ## The viewer
 
@@ -36,8 +38,8 @@ uv run frc-cad viewer demo_elevator --set travel=800   # another size, beside th
 Leave it running while you work. When you save a file of the design, it builds and checks the design again, and
 the page shows the result. Your camera, hidden parts and joint positions stay.
 
-**Read the top line before you trust the picture.** It names the design, the settings that were changed, and the
-state of the model:
+**Read the top line before you trust the picture.** It gives the name of the assembly, what you typed for the
+design, the settings that were changed, and the state of the model:
 
 | The page says | Meaning |
 |---|---|
@@ -45,9 +47,14 @@ state of the model:
 | `Building…` | You changed something. Until it is ready, you see the version before, and its findings |
 | `Build failed` | The newest version has a mistake. The page shows the message, and you see the version before |
 | `Viewer stopped` | The program was closed, so the page no longer follows your changes |
+| `This page could not start` | A file of the page did not arrive, or the browser cannot draw in 3D. It says which. Press `Load it again` |
 
 Each viewer keeps its model to itself. So two of them can show two sizes of one design, and another `frc-cad`
-command never changes what you see.
+command never changes what you see. A page that is still open when you start another viewer on the same address
+loads that one.
+
+Above the findings, **What the design says to its builder** opens the design's own notes. A note that starts with
+`DO NOT MAKE` is always open, in red.
 
 From Python, show any GLB file:
 
@@ -108,7 +115,9 @@ close_up(robot, finding, Path("out/clash.png"))  # outside, then cut on X, Y and
 The first argument is an `Assembly` or the path of a GLB file. `close_up` takes a `Finding` or an `Overlap`.
 
 Start with a contact sheet. Then use `close_up` for each finding and `travel` for each joint. `travel` looks along
-the axis of a joint that turns, and from the side of one that slides. Pass `view="bottom"` for another side.
+the axis of a joint that turns, and from the side of one that slides. When other parts hide the movement there,
+it takes the side that shows it best, and it goes closer when what moves is small. Pass `view="bottom"` for
+another side. The heading says so when a different side shows more, or when nothing seems to move.
 
 All four accept these options:
 
@@ -125,7 +134,7 @@ All four accept these options:
 | `show` | any of `"axes"`, `"boxes"`, `"interfaces"`, `"mass"` |
 | `perspective` | off by default, because the scale bar is exact only without it |
 | `dark` | dark background |
-| `about` | more words for the heading. `frc-cad render` puts the changed settings there |
+| `about` | more words for the heading. `frc-cad render` puts `design.label` there: the design and its settings |
 | `lod` | `LOD.DETAILED` uses the makers' CAD that you downloaded |
 
 Name parts by path (`"arm/motor"`), by subassembly (`"arm"`) or by pattern (`"frame/rail_*"`). A name that
@@ -151,7 +160,7 @@ from frccad.viewer import Overlay, viewer_extras, zones
 
 limit = Overlay("starting size", (-400, -400, 0), (400, 400, 1000))
 report = design.validate()  # a frccad.design.Design; or frccad.checks.suite.validate(robot)
-extras = viewer_extras(report, [limit, *zones(robot)], settings=design.settings)
+extras = viewer_extras(report, [limit, *zones(robot)], settings=design.settings, design=design.target)
 write_glb(robot, path, extras=extras)
 ```
 
@@ -165,6 +174,8 @@ They are stored in `scenes[0].extras.frccad`. Lengths are in mm.
 | Key | Value |
 |---|---|
 | `pose` | the joint values that the file was written at |
+| `design` | what to type for this design, such as `demo_roller`; empty when nobody said |
+| `notes` | what the design says to its builder, as a list of text |
 | `settings` | the parameters that were changed, as text; missing when nobody said |
 | `findings` | see below; missing when no check ran |
 | `checks` | `ran`: the number of things that each check looked at. `not_run`: the names of the others |

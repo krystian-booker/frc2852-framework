@@ -26,6 +26,7 @@ import re
 import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 from types import ModuleType, NoneType, UnionType
 from typing import TYPE_CHECKING, Any, Literal, Union, get_args, get_origin, get_type_hints
@@ -34,7 +35,7 @@ from frccad.core.assembly import Assembly
 from frccad.units import inch
 
 if TYPE_CHECKING:
-    from frccad.checks.findings import Report
+    from frccad.checks.findings import Report, Runner
     from frccad.core.contracts import Contract
     from frccad.rules.robot import Circuit
     from frccad.team.profile import TeamProfile
@@ -55,7 +56,8 @@ class Design:
     ``season`` picks the rules to judge it by. ``circuits`` is the wiring. ``contract`` is a subsystem
     contract file, and ``subsystem`` names this design in it when it is not the whole robot. ``confirmed``
     maps a rule number to who checked it by hand and when. ``poses`` adds named joint values to look at.
-    :func:`load_design` fills in what somebody typed: the ``target``, and the parameters in ``settings``.
+    :func:`load_design` fills in what somebody typed: the ``target``, and the parameters in ``settings``. It
+    also notes in ``files`` which versions of the project's files it found.
     """
 
     assembly: Assembly
@@ -68,6 +70,7 @@ class Design:
     poses: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
     settings: Mapping[str, str] = field(default_factory=dict)
     target: str = ""
+    files: Mapping[Path, tuple[int, ...]] = field(default_factory=dict, repr=False)
 
     @property
     def name(self) -> str:
@@ -85,9 +88,18 @@ class Design:
         return ", ".join(filter(None, [FORBIDDEN if forbidden else "", self.target, self.changed]))
 
     def validate(
-        self, *, only: Iterable[str] = (), season: int | None = None, team: TeamProfile | None = None
+        self,
+        *,
+        only: Iterable[str] = (),
+        season: int | None = None,
+        team: TeamProfile | None = None,
+        run: Runner | None = None,
     ) -> Report:
-        """Run the checks with everything this design declares. ``season`` replaces the design's own."""
+        """Run the checks with everything this design declares. ``season`` replaces the design's own.
+
+        :func:`frccad.checks.parallel.validate` does the same in several processes.
+        """
+        from frccad.checks.findings import run_each
         from frccad.checks.suite import validate
         from frccad.rules import load_season
 
@@ -95,7 +107,7 @@ class Design:
         return validate(
             self.assembly, team, None if year is None else load_season(year), self.poses, only=only,
             contract=self.contract, subsystem=self.subsystem, circuits=self.circuits,
-            motor_limit=self.motor_limit, confirmed=self.confirmed,
+            motor_limit=self.motor_limit, confirmed=self.confirmed, run=run or run_each,
         )  # fmt: skip
 
 
@@ -106,6 +118,7 @@ def load_design(target: str, settings: Mapping[str, str] | None = None) -> Desig
     """
     if not target:
         raise DesignError(f"say which design{_known(project_root())}")
+    files = stamp(target)  # before any of them is read
     function, settings = find_function(target), settings or {}
     given = arguments(function, settings)
     try:
@@ -121,8 +134,8 @@ def load_design(target: str, settings: Mapping[str, str] | None = None) -> Desig
         raise DesignError(f"{target} returned {type(made).__name__}; return an Assembly or a Design")
     if not made.assembly.nodes:
         raise DesignError(f"{target} returned an assembly with nothing in it")
-    made.target, made.settings = short_name(target), dict(settings)
-    if (folder := source_folder(target)) and folder.name == "defects":
+    made.target, made.settings, made.files = short_name(target), dict(settings), files
+    if (path := _path_of(target.partition(":")[0])) and path.parent.name == "defects":
         note = f"{FORBIDDEN}: this design has a mistake in it on purpose, to test the checks"
         made.assembly.notes.insert(0, f"{note}. See docs/guides/defective-designs.md")
     return made
@@ -195,10 +208,24 @@ def _plain(name: str) -> str:
     return re.sub(r"[^\w.-]+", "-", name)
 
 
-def source_folder(target: str) -> Path | None:
-    """The folder whose files a design is written in, for watching. None for an installed module."""
-    path = _path_of(target.partition(":")[0])
-    return path.parent if path else None
+def stamp(target: str) -> dict[Path, tuple[int, ...]]:
+    """Which version there is now of each file that decides what a design is and what the checks say.
+
+    Two stamps that are equal mean that nobody saved a file in between.
+    """
+    path, root = None, project_root()
+    with contextlib.suppress(DesignError):  # a file that was deleted is a change too
+        path = _path_of(target.partition(":")[0])
+    found = [f.rglob for f in (root / "designs", root / "team", root / "seasons", Path(__file__).parent)]
+    kinds = [look(kind) for kind in ("*.py", "*.yaml", "*.csv") for look in found]
+    if path is not None:  # its own folder, but no deeper, because that may be somebody's home folder
+        kinds += [path.parent.glob("*.py"), path.parent.glob("*/*.py")]
+    out = {}
+    for file in chain(*kinds):
+        with contextlib.suppress(OSError):  # an editor may replace it at this moment
+            now = file.stat()
+            out[file] = now.st_mtime_ns, now.st_size, now.st_ino
+    return out
 
 
 def find_function(target: str) -> Callable[..., Any]:

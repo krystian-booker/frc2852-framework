@@ -1,5 +1,26 @@
 # When something goes wrong
 
+## Working quickly
+
+A whole robot takes about ten times as long to check as one mechanism, and you will check dozens of times.
+
+1. **Design the mechanism alone, on a small stand**: the few tubes that it will bolt to, in their real places.
+   `designs/demo_intake.py` does this. `_stand` makes the stand, and `demo_robot.py` uses the same intake without
+   it. Keep the frame that it bolts to in the contract (`docs/guides/integration.md`), so that it fits later.
+2. **While you change something, run only the checks that can see it**: `frc-cad validate <design> --only structure
+   --only geometry`. A category, such as `fastening`, or one check, such as `fastening.held`. Everything else is
+   listed under "Not asked for": it was **not** checked.
+3. **Look after each change** with `frc-cad render`. It needs seconds.
+4. **Run the full report, without `--only`, before you say that it is done**: first of the mechanism, then of the
+   whole robot. What you changed can break a check that you left out.
+
+`validate` takes three processes for a large design. If the computer is busy, wait for one report rather than
+starting a second. Do not check two designs at once.
+
+| Checking | One process | Three |
+|---|---|---|
+@@TIMES@@
+
 ## Building a design
 
 | What you see | Why, and what to do |
@@ -31,6 +52,7 @@
 
 | What you see | What to do |
 |---|---|
+| The viewer's page says `This page could not start` | Press `Load it again`. If it says so again, and names a file, stop the viewer and start it once more. If it names WebGL, use another browser |
 | The viewer's page says `Build failed` | It shows the message and the line of your design. Repair that and save. Until then you see the version before |
 | The viewer's page says `Not checked` or `Only 1 of ... checks ran` | It is no pass. Start `frc-cad viewer` without `--no-check` |
 | `WARNING: deploy is at 980 deg, but its limits are ...` | The pose is one that the robot cannot reach. Correct `--pose` |
