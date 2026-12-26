@@ -21,8 +21,9 @@ from typing import TYPE_CHECKING, Any
 
 from frccad.catalog.registry import Component, component, of_category
 from frccad.core.frames import Frame
-from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Interface, Port, Profile
+from frccad.core.interfaces import Bore, Face, Hole, HolePattern, Interface, Profile
 from frccad.parts.bought import BoughtPart
+from frccad.parts.electrical import Connector
 from frccad.units import inch
 from frccad.values import MissingDataError
 
@@ -184,8 +185,8 @@ class SparkMax(BoughtPart):
         return {
             "mount": Interface("mount", Frame.looking((0, 0, 0), "-Z", "+X"), Face(x, y), note),
             "top": Interface("top", Frame.looking((0, 0, z), "+Z", "+X"), Face(x, y)),
-            "leads_a": Interface("leads_a", Frame.looking((x / 2, 0, z / 2), "+X", "+Y"), Port(wire)),
-            "leads_b": Interface("leads_b", Frame.looking((-x / 2, 0, z / 2), "-X", "+Y"), Port(wire)),
+            "leads_a": Interface("leads_a", Frame.looking((x / 2, 0, z / 2), "+X", "+Y"), Connector(wire)),
+            "leads_b": Interface("leads_b", Frame.looking((-x / 2, 0, z / 2), "-X", "+Y"), Connector(wire)),
         }
 
     def model(self) -> Body:
@@ -226,7 +227,8 @@ class VortexBack(BoughtPart):
                 "through", Frame.at(z=-t), Bore(Profile.ROUND, self.dim("through_bore"), t)
             ),
             "leads": Interface(
-                "leads", Frame.looking((flex.get("footprint_round") / 2, 0, -t / 2), "+X", "+Y"), Port(lead),
+                "leads", Frame.looking((flex.get("footprint_round") / 2, 0, -t / 2), "+X", "+Y"),
+                Connector(lead),
                 "leaves along +X; the height is drawn at mid-thickness",
             ),
         }  # fmt: skip

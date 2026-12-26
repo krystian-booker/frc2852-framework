@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from frccad.catalog.assets import place_cad
@@ -61,7 +61,7 @@ class ThroughBoreEncoder(FromMakersFile):
 
     component_id: str = ""
     version: Literal[1, 2] = 2
-    port_room: float | None = None
+    port_room: float | None = field(default=None, metadata={"buy": False})
 
     def __post_init__(self) -> None:
         if self.version not in (1, 2):
@@ -242,8 +242,8 @@ class RangeSensor(Device):
     that distance. Leave it out only for a sensor whose field of view is in the catalog.
     """
 
-    sees: float
-    beam_width: float | None = None
+    sees: float = field(metadata={"buy": False})
+    beam_width: float | None = field(default=None, metadata={"buy": False})
 
     pin_colour: ClassVar[str] = "#146c43"
 
@@ -287,11 +287,12 @@ class BeamBreakHalf(BoughtPart):
     """
 
     component_id: str = "adafruit.beam-break-5mm"
-    diameter: float
-    length: float
-    beam: float | None = None
-    beam_width: float = 5.0  # our choice: keep the path clear by about the size of the lens
-    port_room: float | None = None
+    diameter: float = field(metadata={"buy": False})
+    length: float = field(metadata={"buy": False})
+    beam: float | None = field(default=None, metadata={"buy": False})
+    # our choice: keep the path clear by about the size of the lens
+    beam_width: float = field(default=5.0, metadata={"buy": False})
+    port_room: float | None = field(default=None, metadata={"buy": False})
 
     def __post_init__(self) -> None:
         self.color = self.color or ("#8e44ad" if self.beam else "#2c3e50")

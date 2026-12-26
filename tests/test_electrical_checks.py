@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -160,7 +161,7 @@ def test_motor_limit_comes_from_the_caller_or_the_season():
 
 def test_2027_allows_18_motors():
     """FIRST announced before the season that teams will be limited to a maximum of 18 motors."""
-    season = load_season(2027)
+    season = load_season(Path(__file__).parent / "data" / "provisional_2027")
     assert outcome(run(bench([NEO] * 18), "motor-count", season=season)) == "pass"
     assert "19 motors, but only 18" in texts(
         run(bench([NEO] * 19), "motor-count", season=season), Severity.ERROR

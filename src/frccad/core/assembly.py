@@ -206,7 +206,8 @@ class Assembly:
         """Put two axial interfaces on one line: a bearing on a shaft, or a shaft in a bearing.
 
         ``at`` is the distance along the fixed interface's Z axis. ``flip`` turns the moving part end for
-        end.
+        end. A hex shaft turns with the inner ring of its bearing, so a ``joint`` belongs between the shaft
+        and its first bearing, and not between the shaft and a hub.
         """
         if not (moving.interface.is_axial and along.interface.is_axial):
             raise AssemblyError(f"{moving} and {along} must both be shafts or bores; use mount() for faces")

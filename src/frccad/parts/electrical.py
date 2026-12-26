@@ -19,7 +19,7 @@ import math
 import re
 import warnings
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -155,7 +155,7 @@ class Device(FromMakersFile):
     makers publish it. Measure it with a real plug fitted; until then the connector check says so.
     """
 
-    port_room: float | None = None
+    port_room: float | None = field(default=None, metadata={"buy": False})
 
     provisional: ClassVar[bool] = False
     pin_colour: ClassVar[str] = "#2b2f36"
@@ -311,7 +311,7 @@ class Systemcore(Device):
     """
 
     component_id: str = "limelight.systemcore"
-    plug_height: float | None = None
+    plug_height: float | None = field(default=None, metadata={"buy": False})
 
     provisional: ClassVar[bool] = True
     pin_colour: ClassVar[str] = "#d9dce1"
@@ -385,7 +385,7 @@ class PowerDistribution(Device):
     """
 
     component_id: str = "rev.pdh"
-    branch_wire_awg: int = 12
+    branch_wire_awg: int = field(default=12, metadata={"buy": False})
 
     pin_colour: ClassVar[str] = "#33373f"
 
@@ -493,7 +493,7 @@ class MainBreaker(Device):
     """
 
     component_id: str = "bussmann.cb185-120"
-    hand_room: float = 75.0  # our choice: room for a flat hand
+    hand_room: float = field(default=75.0, metadata={"buy": False})  # our choice: room for a flat hand
 
     pin_colour: ClassVar[str] = "#3b3b3b"
 
@@ -534,8 +534,8 @@ class BatteryConnector(Device):
     """One half of an SB50 battery connector, mating face at +X. ``mated=True`` draws the joined pair."""
 
     component_id: str = "anderson.sb50"
-    mated: bool = False
-    pull_room: float = 60.0  # our choice: room to grip and pull the plug
+    mated: bool = field(default=False, metadata={"buy": False})
+    pull_room: float = field(default=60.0, metadata={"buy": False})  # our choice: room to grip and pull
 
     pin_colour: ClassVar[str] = "#b3261e"
 
@@ -572,9 +572,9 @@ class SignalLight(BoughtPart):
     """
 
     component_id: str = "rockwell.855pb-b12me522"
-    diameter: float | None = None
-    height: float | None = None
-    mount_hole: float | None = None
+    diameter: float | None = field(default=None, metadata={"buy": False})
+    height: float | None = field(default=None, metadata={"buy": False})
+    mount_hole: float | None = field(default=None, metadata={"buy": False})
 
     def _need(self, name: str) -> float:
         value = getattr(self, name)

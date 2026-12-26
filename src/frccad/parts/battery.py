@@ -41,9 +41,9 @@ class Battery(BoughtPart):
     """
 
     component_id: str = "enersys.np18-12"
-    lift_out: float = inch(8)
-    terminal_room: float = inch(1.5)
-    size_tolerance: float = inch(0.1)
+    lift_out: float = field(default=inch(8), metadata={"buy": False})
+    terminal_room: float = field(default=inch(1.5), metadata={"buy": False})
+    size_tolerance: float = field(default=inch(0.1), metadata={"buy": False})
 
     def __post_init__(self) -> None:
         self.color = self.color or "#34495e"

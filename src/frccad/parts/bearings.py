@@ -10,6 +10,9 @@ A flanged bearing pushed into a hole in a plate, then a shaft through it::
 
 The bearing lies along +Z from z=0. A flange is at the far end, so its ``mount`` face looks back towards z=0
 and the body sits in the hole. ``seat`` is the outside that the housing holds.
+
+For a shaft that turns, put the Joint on the join between the shaft and its first bearing. Join the second
+bearing as a claim, and join arms and sprockets to the shaft with no joint of their own.
 """
 
 from __future__ import annotations

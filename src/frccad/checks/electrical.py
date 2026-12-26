@@ -357,7 +357,7 @@ def channels(ctx: Context) -> Iterator[Finding]:
         yield info(
             f"only motor controllers were counted: {need} of {have['high']} high-current channels",
             hub.path,
-            fix="pass options={'circuits': [...]} to count every load",
+            fix="give circuits=[...] to Design(...) or validate(...) to count every load",
         )
     if need > have["high"]:
         yield error(

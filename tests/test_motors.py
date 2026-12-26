@@ -140,6 +140,35 @@ def test_lifting_takes_longer_than_the_same_move_level():
         time_to_move(curve, load_torque_nm=50, **common)
 
 
+def test_lowering_takes_as_long_as_lifting():
+    """Lowering is lifting played backwards: the motors brake where they pushed."""
+    curve = MotorCurve.from_catalog(NEO)
+    common = {"inertia_kg_m2": 1, "ratio": 50, "travel_deg": 90, "efficiency": 0.8, "current_limit_a": 40}
+    up, down = (time_to_move(curve, load_torque_nm=load, **common).seconds for load in (20, -20))
+    assert down == pytest.approx(up)
+    with pytest.raises(OverloadError, match="does not stop"):
+        time_to_move(curve, load_torque_nm=-50, **common)
+
+
+def test_a_load_that_helps_is_held_back_by_the_motor():
+    """Past its no-load speed a motor brakes, by as much per rpm as it loses below it."""
+    curve = MotorCurve.from_catalog(NEO)
+    per_rpm = curve.stall_torque_nm / curve.free_speed_rpm
+    settles = curve.top_speed_rpm + 1 / per_rpm
+    common = {"inertia_kg_m2": 0.004, "ratio": 1, "efficiency": 1, "load_torque_nm": -1}
+    with pytest.raises(OverloadError, match=f"levels off at {settles:.0f} rpm"):
+        time_to_speed(curve, speed_rpm=9000, **common)
+    target = curve.top_speed_rpm + 0.5 / per_rpm
+    speed, elapsed, step = 0.0, 0.0, 1e-4
+    while speed < target:
+        torque = (
+            curve.torque_at(speed) if speed < curve.top_speed_rpm else (curve.top_speed_rpm - speed) * per_rpm
+        )
+        speed += (torque + 1) / 0.004 * step * 60 / (2 * math.pi)
+        elapsed += step
+    assert time_to_speed(curve, speed_rpm=target, **common).seconds == pytest.approx(elapsed, rel=0.01)
+
+
 def test_spin_up_matches_a_step_by_step_sum():
     curve = MotorCurve.from_catalog(VORTEX)
     want = time_to_speed(

@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Literal
@@ -216,7 +216,7 @@ class MK4iBody(BoughtPart):
     drive_motor: str = VORTEX
     steer_motor: str = VORTEX
     wheel: Literal["billet", "colson"] = "billet"
-    rail_start: float = inch(4.25)
+    rail_start: float = field(default=inch(4.25), metadata={"buy": False})
 
     def __post_init__(self) -> None:
         self.color = self.color or "#aeb6bf"

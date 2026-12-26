@@ -202,6 +202,8 @@ def made(part: Part) -> MadePart | None:
     """
     if isinstance(part, MadePart):
         return part
+    if isinstance(part, Mirrored) and isinstance(part.base, Mirrored):
+        return made(part.base.base)  # the mirror image of a mirror image is the part itself
     if not isinstance(part, Mirrored) or not isinstance(part.base, MadePart):
         return None
     if part.key not in _twins:

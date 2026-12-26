@@ -315,12 +315,23 @@ def _rotor(curve: MotorCurve, given: float | None) -> tuple[float, tuple[str, ..
 def _drive(
     curve: MotorCurve, ratio: float, efficiency: float, limit: float | None
 ) -> Callable[[float], float]:
-    """Torque at the load from the motors, as a function of the load's speed in rad/s."""
+    """Torque at the load from the motors, as a function of the load's speed in rad/s.
+
+    Above the no-load speed the motors brake, so it is negative there.
+    """
     if ratio <= 0:
         raise ValueError("ratio is motor turns for each turn of the load, so it must be more than zero")
     if not 0 < efficiency <= 1:
         raise ValueError("efficiency is a fraction: above 0 and at most 1")
-    return lambda w: curve.torque_at(rad_s_to_rpm(w) * ratio, limit) * ratio * efficiency
+    slope = curve.stall_torque_nm * curve.count / curve.free_speed_rpm  # N-m for each rpm
+
+    def torque(w: float) -> float:
+        rpm = rad_s_to_rpm(w) * ratio
+        if rpm > curve.top_speed_rpm:
+            return (curve.top_speed_rpm - rpm) * slope * ratio / efficiency  # friction helps to brake
+        return curve.torque_at(rpm, limit) * ratio * efficiency
+
+    return torque
 
 
 def time_to_speed(
@@ -353,7 +364,7 @@ def time_to_speed(
         raise ValueError("the inertia must be more than zero")
     start, end = rpm_to_rad_s(start_rpm), rpm_to_rad_s(speed_rpm)
     if torque(end) - load_torque_nm <= 0 < end:
-        reach = _settling_speed(torque, load_torque_nm, rpm_to_rad_s(curve.top_speed_rpm) / ratio)
+        reach = _settling_speed(torque, load_torque_nm, end)
         raise OverloadError(
             f"the load never reaches {speed_rpm:.0f} rpm: it levels off at {rad_s_to_rpm(reach):.0f} rpm. "
             "Use a lower ratio, more motors or a higher current limit"
@@ -364,10 +375,12 @@ def time_to_speed(
         flat_end = min(corner, end)
         seconds += inertia * (flat_end - start) / (torque(start) - load_torque_nm)
         start = flat_end
-    if start < end:
-        a, b = torque(start) - load_torque_nm, torque(end) - load_torque_nm
-        # Torque falls in a straight line from a to b, so time is a logarithmic mean.
-        seconds += inertia * (end - start) * (math.log(a / b) / (a - b) if a - b > 1e-12 * a else 1 / a)
+    free = max(start, min(end, rpm_to_rad_s(curve.top_speed_rpm) / ratio))
+    for low, high in ((start, free), (free, end)):
+        if low < high:
+            a, b = torque(low) - load_torque_nm, torque(high) - load_torque_nm
+            # Torque falls in a straight line from a to b, so time is a logarithmic mean.
+            seconds += inertia * (high - low) * (math.log(a / b) / (a - b) if a - b > 1e-12 * a else 1 / a)
     return Motion(seconds, speed_rpm, notes)
 
 
@@ -406,11 +419,14 @@ def time_to_move(
     inertia = inertia_kg_m2 + curve.count * rotor * ratio**2
     if inertia <= 0:
         raise ValueError("the inertia must be more than zero")
-    top = _settling_speed(torque, load_torque_nm, rpm_to_rad_s(curve.top_speed_rpm) / ratio)
+    # A load that helps must still be stopped, so the speed ends where the motors could no longer do that.
+    top = _settling_speed(torque, abs(load_torque_nm), rpm_to_rad_s(curve.top_speed_rpm) / ratio)
     if top <= 0:
+        verb = "lift" if load_torque_nm > 0 else "stop"
         raise OverloadError(
-            f"the motors give {torque(0.0):.3g} N-m at the load, which does not lift the "
-            f"{load_torque_nm:.3g} N-m load torque. Use a higher ratio, more motors or a higher current limit"
+            f"the motors give {torque(0.0):.3g} N-m at the load, which does not {verb} the "
+            f"{abs(load_torque_nm):.3g} N-m load torque. Use a higher ratio, more motors or a higher current "
+            "limit"
         )
     speeds = np.linspace(0, top * 0.999, 1500)
     drive = np.array([torque(float(w)) for w in speeds])

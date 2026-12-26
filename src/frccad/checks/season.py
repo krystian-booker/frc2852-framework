@@ -1,12 +1,10 @@
 """The season's rules as ordinary checks, so that one report covers engineering and rules.
 
-    from frccad.checks import load_all
-    from frccad.checks.context import Context
-    from frccad.checks.findings import run_checks
+    from frccad.checks.suite import validate
+    from frccad.rules import load_season
 
-    load_all()
-    context = Context(robot, season=2026, options={"circuits": circuits, "confirmed": {"R202": "Ana, 2 Feb"}})
-    report = run_checks(context, only=["rules"])
+    report = validate(robot, season=load_season(2026), circuits=circuits, only=["rules"],
+                      confirmed={"R202": "Ana, 2027-02-14: all edges filed"})
 
 One check covers each topic of the season package: size, extension, weight, bumpers and so on. What only a
 person can judge is listed by ``rules.person``. It is always unresolved until somebody confirms it, and never
@@ -22,7 +20,7 @@ from weakref import WeakKeyDictionary
 from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Method, check, info, unresolved
 from frccad.rules import RuleResult, SeasonReport, judge
-from frccad.rules.engine import PERSON, package_notices
+from frccad.rules.engine import CONFIRM, PERSON, package_notices
 from frccad.rules.package import Season, load_season
 from frccad.rules.schema import How
 
@@ -101,8 +99,7 @@ def person(ctx: Context) -> Iterator[Finding]:
     for topic, results in waiting.items():
         yield unresolved(
             f"{PERSON} ({topic}): " + ", ".join(f"{r.id} {r.rule.title}" for r in results),
-            fix="do what frccad.rules.judge(robot, season).text() says for each rule, then record it: "
-            'options={"confirmed": {"R202": "Ana, 2027-02-14: all edges filed"}}',
+            fix=f"do what frccad.rules.judge(robot, season).text() says for each rule, then {CONFIRM}",
             data={r.id: r.rule.person for r in results},
         )
     for r in report.results:

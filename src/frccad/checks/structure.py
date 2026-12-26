@@ -98,6 +98,8 @@ def _claim_problem(join: Join, moving: End, fixed: End, at: Frame, to: Frame) ->
         if miss <= allowed + SAME_PLACE:
             return None
         fix = "move one part so both bores share one line, or change the hole position the join depends on"
+        if join.contact == "mesh":
+            fix = "set the two shafts the exact gear distance apart, which power.gear-spacing gives"
         return {"size": miss, "words": words, "limit": allowed + SAME_PLACE, "fix": fix, "severe": True}
     seat = to @ join.link
     local = seat.inverse() @ at

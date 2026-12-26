@@ -1203,7 +1203,7 @@ class Stack:
     def _socket(self, gearbox: Rider) -> None:
         """A shaft pushed into a gearbox stops at the bottom of its socket."""
         joined = gearbox.link
-        if joined is not None and joined.join.contact in ("press", "thread"):
+        if joined is not None and joined.join.contact in ("press", "thread") and _fastened(joined):
             self._rigid(self.line.path, gearbox.path)
         bottom = (self.line.frame.inverse() @ gearbox.placed.frame @ gearbox.interface.frame).origin[2]
         length = self.line.shaft.length
@@ -1242,10 +1242,18 @@ class Stack:
 GROUND = "(ground)"
 
 
+def _slips(join: Join, *specs: object) -> bool:
+    """A hex shaft slides through a hex bore, whatever the join says, unless the sizes really overlap."""
+    if not any(isinstance(s, Bore) and s.profile is Profile.HEX for s in specs):
+        return False
+    room = join.fit().clearance
+    return room is not None and room >= 0
+
+
 def _fastened(link: Link) -> bool:
     """Whether a join holds its two parts together along the shaft in both directions."""
     join, specs = link.join, (link.a.interface.spec, link.b.interface.spec)
-    if join.contact in ("press", "thread"):
+    if join.contact == "thread" or (join.contact == "press" and not _slips(join, *specs)):
         return True
     if join.contact != "touch" or is_bearing(link.a.part) or is_bearing(link.b.part):
         return False

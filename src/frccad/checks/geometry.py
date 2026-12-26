@@ -528,6 +528,7 @@ def duplicates(ctx: Context) -> Iterator[Finding]:
         f"where the exact solids give no answer, an overlap under {TOUCH:g} mm deep counts as contact",
         f"where one part also fits in the other, a clash under {LUMP * MESH_TOLERANCE:g} mm thick is missed",
         "clashes with reference parts, such as game pieces, are listed but not judged",
+        "a belt or chain that cuts through its own wheel is judged by power.belt-path, not here",
     ],
 )
 def interference(ctx: Context) -> Iterator[Finding]:

@@ -7,6 +7,7 @@ Two plates hold everything, with a flanged bearing for each shaft in each plate,
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 import pytest
 
@@ -406,6 +407,19 @@ def test_a_third_bearing_is_a_warning():
     result = run(drive(third_bearing=True))["power.shaft-support"]
     assert result.outcome == "warn"
     assert "3 fixed bearings" in text(result)
+
+
+def test_calling_a_hex_bearing_a_press_fit_does_not_hold_the_shaft():
+    """A hex shaft slides through a hex bearing, whatever the design writes on the join."""
+    a = drive(high_collar=False)
+    pressed = 0
+    for i, join in enumerate(a.joins):
+        ends = {n.node.name for n in (join.moving, join.fixed)}
+        if join.style == "axis" and "s1" in ends and any(isinstance(a.nodes[n].item, Bearing) for n in ends):
+            a.joins[i] = replace(join, contact="press")
+            pressed += 1
+    assert pressed == 2
+    assert "power.retention" in severe(run(a))
 
 
 def test_a_bearing_put_in_backwards_can_fall_out():

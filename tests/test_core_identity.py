@@ -121,6 +121,11 @@ def test_the_other_hand_has_its_own_number_and_swapped_faces() -> None:
     assert (named.part_id, named.description) == ("RAIL-R", "right rail")
 
 
+def test_two_mirrors_give_the_part_itself() -> None:
+    plate = _gusset()
+    assert made(Mirrored(base=Mirrored(base=plate))) is plate
+
+
 def test_a_shape_with_a_hidden_left_and_right_is_refused() -> None:
     class Lopsided(Plate):
         def build(self, lod):
