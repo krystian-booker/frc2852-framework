@@ -50,7 +50,8 @@ class Step:
     ``start_s`` to ``end_s`` is the time that it was so close, and otherwise the time of the whole step. It
     moved by ``moved_mm`` in between. ``way`` are the points where it was as slow as here. ``touching`` gives
     the newtons on each thing that it touched, the hardest first, ``moving`` names the driven parts among
-    them, and ``stalled`` those whose motor could not turn them.
+    them, and ``stalled`` those whose motor could not turn them. ``brushed`` says that parts that move touched
+    it although none is in ``moving``. ``returns`` counts how often it was its own size away and came back.
     """
 
     piece: int
@@ -64,6 +65,8 @@ class Step:
     touching: dict[str, float] = field(default_factory=dict)
     moving: tuple[str, ...] = ()
     stalled: tuple[str, ...] = ()
+    brushed: bool = False
+    returns: int = 0
 
     def __str__(self) -> str:
         what = "stood still for" if self.stood else f"got only {self.moved_mm:.0f} mm on in"
@@ -75,9 +78,11 @@ class Step:
         """What it touched, in words."""
         if not self.touching:
             return "It touched nothing for long"
-        said = [
-            f"{self._forces(self.moving)} moved against it" if self.moving else "No moving part touched it"
-        ]
+        said = ["No moving part touched it"]
+        if self.moving:
+            said = [f"{self._forces(self.moving)} moved against it"]
+        elif self.brushed:
+            said = ["Moving parts touched it only lightly or now and then"]
         if self.stalled:
             said.append(f"the motor could not turn {self._forces(self.stalled)}")
         if rest := [n for n in self.touching if n not in {*self.moving, *self.stalled}]:
@@ -120,6 +125,7 @@ class Journey:
             slowest = a + np.flatnonzero(free[a:b] >= 0.95 * free[top])  # all equal where it kept its speed
             middle = int(slowest[len(slowest) // 2])
             step = self._step(middle + np.flatnonzero((away[middle] < 1)[middle:] & ~self.waits[middle:]))
+            step = replace(step, returns=len(_stretches(away[middle, middle:] < 1)) - 1)
             # A quarter of the first step may lie before the slow stretch, and one of the last step after it.
             first = a and a + int(np.argmax(away[a, a:] >= 0.25))
             last = b - 2 + int(np.argmax(np.append(away[b - 1, b - 1 :], 1) >= 0.75))
@@ -157,11 +163,22 @@ class Journey:
             float(np.linalg.norm(self.where[b] - self.where[a])), at[None],
         )  # fmt: skip
 
-    @property
-    def rested_s(self) -> float:
-        """How long at the end it has been within a quarter of its size of its last place."""
-        close = np.linalg.norm(self.where - self.where[-1], axis=1) < AHEAD * self.size
-        return TICK * int(np.argmin(np.append(close[::-1], False)))
+    def got_nowhere(self, seconds: float) -> bool:
+        """Whether it got on by less than a quarter of its size in so many seconds at the end.
+
+        One that goes to and fro is at one end of its swing or at the other when the run ends. So when it kept
+        within its own size for twice that time, the middle of its places in each half is compared.
+        """
+        rows = max(1, round(seconds / TICK))
+        if len(self.where) < rows:
+            return False
+        off = np.linalg.norm(self.where[-rows:] - self.where[-1], axis=1)
+        if off.max() < AHEAD * self.size:
+            return True
+        last = self.where[-2 * rows :]
+        if len(last) < 2 * rows or np.linalg.norm(np.ptp(last, axis=0)) >= self.size:
+            return False
+        return bool(np.linalg.norm(last[rows:].mean(axis=0) - last[:rows].mean(axis=0)) < AHEAD * self.size)
 
     def got_past(self, at: Vec3) -> bool:
         """Whether it was at this point, and is not there any more."""
@@ -175,9 +192,10 @@ def journeys(run: Run) -> list[Journey]:
     Of those that are left, the one with the least way to go is the first.
     """
     each = round(TICK / RECORD)
-    where, order = run.where[::each], _order(run, run.where[::each])
+    where = run.where[::each]
     sizes = np.array([across(p.part) for p in run.scene.pieces])
     ahead, inside, went = np.full_like(where, math.nan), np.isfinite(where[:, :, 0]), gone(run)
+    order = [i for i in _order(run, where) if inside[:, i].any()]  # another was gone before the first look
     for i in order:
         own = np.flatnonzero(inside[:, i])
         ahead[own, i] = _ahead(run, where, own, i, sizes)

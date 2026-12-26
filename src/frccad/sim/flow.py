@@ -39,6 +39,7 @@ SAME_PLACE = 75.0  # mm: two pieces that were closer than this were at the same 
 CREEP, STILL = 0.2, 0.1  # of its size in a second: at the end, a piece that goes slower than the first got
 # nowhere. In a slow flow the limit is half of the usual speed, but never less than the second. Our choice
 LIGHT = 0.02  # of the hardest push on a piece: anything lighter only brushes it
+PASSED = 0.1  # of the time: a piece that kept moving was driven by each roller that touched it for so long
 END = 0.5  # s at the end over which the pushes in an arch are taken
 
 
@@ -77,7 +78,10 @@ class Place:
         first, many, (start, end) = self.steps[0], len(self.steps), map(spot, self.ends)
         how = "stood" if first.stood else "crept" if self.usual_s >= LONG else "went"
         text = f"{_s(self.share_s)} s a piece: {many} of {self.came} {how} "
-        text += f"at {start}" if start == end else f"from {start} to {end}"
+        if first.returns and not first.stood:
+            text = text.removesuffix(f"{how} ") + f"kept coming back to {spot(first.at)}"
+        else:
+            text += f"at {start}" if start == end else f"from {start} to {end}"
         if first.needed_s > 1.2 * self.usual_s + TICK:
             text += f". Half of them needed {_s(self.usual_s)} s or less, and one {_s(first.needed_s)} s"
         else:
@@ -296,7 +300,7 @@ def _stuck(
     long = AHEAD / min(CREEP, max(STILL, usual / 2))
     still, held, going = list[Step](), list[Step](), False
     for j in (j for j in each if j.left):  # the one with the least way to go first
-        if j.rested_s < long:
+        if not j.got_nowhere(long):
             going |= not j.waits[-1]
             continue
         still.append(step := j.last_step())
@@ -344,15 +348,26 @@ def _places(run: Run, each: Sequence[Journey], steps: Sequence[Step]) -> tuple[P
 
 
 def _touched(run: Run, step: Step) -> Step:
-    """The step with what the piece touched at that time."""
-    touching = run.touching(step.piece, step.start_s, step.end_s)
-    touching = {n: f for n, f in touching.items() if f > LIGHT * max(touching.values())}
+    """The step with what the piece touched at that time.
+
+    A piece that kept moving passes from one roller to the next, so each of them may touch it only shortly.
+    """
+    found = run.contacts(step.piece, step.start_s, step.end_s)
     link = {c.part: k.name for k in run.scene.mechanism.links for c in k.colliders}
     rows = run.rows(step.start_s, step.end_s)
-    driven = {n: float(np.abs(run.rates[link[n]][rows]).mean()) for n in touching if link.get(n) in run.rates}
+    driven = {n: float(np.abs(run.rates[link[n]][rows]).mean()) for n in found if link.get(n) in run.rates}
+    turning = {n for n, speed in driven.items() if speed > 1}
+    touching = run.touching(step.piece, step.start_s, step.end_s)
+    if not step.stood:
+        touching |= {n: found[n][1] for n in turning if found[n][0] >= PASSED}
+    touching = {n: f for n, f in touching.items() if f > LIGHT * max(touching.values())}
+    touching = dict(sorted(touching.items(), key=lambda item: -item[1]))
     return replace(
-        step, touching=touching, moving=tuple(n for n, speed in driven.items() if speed > 1),
-        stalled=tuple(n for n, speed in driven.items() if speed <= 1 and run.scene.moves(link[n]) == "volts"),
+        step, touching=touching, moving=tuple(n for n in touching if n in turning), brushed=bool(turning),
+        stalled=tuple(
+            n for n in touching
+            if n in driven and n not in turning and run.scene.moves(link[n]) == "volts"
+        ),
     )  # fmt: skip
 
 

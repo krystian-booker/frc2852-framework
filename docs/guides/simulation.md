@@ -285,11 +285,14 @@ Read each line of the list from the left:
    is in the order of this number. One ball that stands for 8 s while 15 others roll past costs 0.5 s a piece. Slow
    rollers that hold up every ball for 1.1 s cost 1.1 s a piece.
 2. **`5 of 6 stood`**: they spent most of that time on one spot. `crept` means that they kept moving, and `went` that at
-   least half of them needed less than 1 s.
+   least half of them needed less than 1 s. `kept coming back` is a ball that left the place and returned, as when balls
+   go round and round before the entrance.
 3. **Where.** `x`, `y` and `z` are robot coordinates in mm. For balls that kept moving, it is the whole stretch on which
    they were so slow.
-4. **`needed 3.0 s each`**: while it is so, each row of balls gives at most one ball in that time.
-5. **What the slowest of them touched.** `No moving part touched it` means that no roller reaches this place.
+4. **`needed 3.0 s each`**: while it is so, each row of balls gives at most one ball in that time. If the ball stood until
+   the next one pushed it on, as here, the time comes from the feeder: feed faster to see what the place can do. It is a
+   fault all the same, because the last ball stays there.
+5. **What the slowest of them touched.** `No moving part touched it` means that no roller reached it there.
 
 In the next lane no ball stands still anywhere, so looking for a jam would waste your time:
 

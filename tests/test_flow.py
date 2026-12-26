@@ -752,6 +752,46 @@ def test_a_ball_that_rocks_on_the_spot_stands_there(long: float) -> None:
     assert (stop.piece, stop.stood) == (2, True)
 
 
+@pytest.mark.parametrize("swing", [30, 60])
+@pytest.mark.parametrize("seconds", [9.0, 9.3, 9.6, 9.9, 10.2])
+def test_a_ball_that_is_kicked_to_and_fro_is_a_jam_whenever_the_run_ends(
+    seconds: float, swing: float
+) -> None:
+    """A flap kicks it up and it rolls back. At one end of its swing it looked as if it had just arrived."""
+    done = driven(seconds=seconds, stops={(0, 2): (500, EVER)})
+    rocks = np.abs(done.where[:, 2, 0] - 500) < 11
+    done.where[rocks, 2, 0] += swing * np.sin(2 * math.pi * done.times[rocks])
+    found = count(done)
+    assert (found.verdict, found.stuck[0].piece) == ("JAMMED", 2), str(found)
+
+
+def in_lane(lane: Lane, pieces: list[Piece], rpm: float) -> Scene:
+    return Scene(
+        mechanism=lane.mechanism(), feel=feel(), pieces=pieces, speeds=dict.fromkeys(lane.names, rpm),
+        exit=lane.exit,
+    )  # fmt: skip
+
+
+def test_rollers_that_drive_a_slow_ball_one_after_another_are_named() -> None:
+    """Each touched it for less than half of the time, and the text said that no moving part did."""
+    lane = Lane(rollers=9, pitch=70, gap=143, climb_deg=0)
+    ball = Piece(FUEL, lane.frame.point((-20, R, 0)), (0.08, 0, 0))
+    done = run(in_lane(lane, [ball], 60), 12)
+    step = count(done).places[0].steps[0]
+    assert not step.stood
+    assert sum(name.startswith("roller") for name in step.moving) >= 2, step.pressed
+    touched = done.contacts(0, step.start_s, step.end_s)
+    assert all(0.1 <= touched[name][0] < 0.5 for name in step.moving), touched
+
+
+def test_a_feed_that_starts_beside_the_lane_is_told_and_does_not_crash() -> None:
+    lane = Lane(rollers=3, pitch=80, gap=136, climb_deg=0)
+    beside = [Piece(FUEL, (-20, 400, R), when=0.4 * k) for k in range(3)]
+    found = count(run(in_lane(lane, beside, 300), 2))
+    assert (found.passed, len(found.lost), found.places) == (0, 3, ())
+    assert "It started at 0.0 s, with its middle at" in str(found)
+
+
 def test_short_stands_of_all_the_balls_are_named_with_their_place() -> None:
     """Each stands for 0.8 s, so one comes in 0.95 s and not in 0.15. The text once gave no place for them."""
     found = count(driven(each=8, stops={(0, k): (500, 0.8) for k in range(8)}))
@@ -791,6 +831,7 @@ def test_balls_that_go_round_before_the_entrance_do_not_explain_the_wait() -> No
         p.share_s for p in found.places
     )  # so the guide says to look there
     assert "longest wait for the next one: 2.00 s, from " in str(found)
+    assert "kept coming back to x=" in str(found)  # it goes at 900 mm/s, so it does not creep
 
 
 def test_two_balls_of_an_arch_do_not_excuse_each_other() -> None:

@@ -115,14 +115,19 @@ class Run:
 
         The newtons hold for the grip and squash in the scene. Another piece is called ``piece 7``.
         """
+        found = self.contacts(piece, start_s, end_s)
+        mean = {name: share * newtons for name, (share, newtons) in found.items() if share >= 0.5}
+        return dict(sorted(mean.items(), key=lambda item: -item[1]))
+
+    def contacts(self, piece: int, start_s: float, end_s: float) -> dict[str, tuple[float, float]]:
+        """For each thing that a piece touched: in what share of that time, and how hard while it did."""
         found = self.pushes[self.rows(start_s, end_s)]
         own: dict[str, list[float]] = {}
         for moment in found:
             for (i, name), newtons in moment.items():
                 if i == piece:
                     own.setdefault(name, []).append(newtons)
-        mean = {name: sum(n) / len(found) for name, n in own.items() if 2 * len(n) >= len(found)}
-        return dict(sorted(mean.items(), key=lambda item: -item[1]))
+        return {name: (len(n) / len(found), sum(n) / len(n)) for name, n in own.items()}
 
     def picture(
         self, assembly: Assembly | None = None, *, every: float = 0.1, at: float | None = None
