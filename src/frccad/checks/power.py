@@ -59,6 +59,7 @@ MISALIGNMENT = 0.25  # degrees, angular and parallel together: Gates, for synchr
 BELT_TIGHT = inch(0.003)  # mm over the exact centre distance: Gates' tolerance for fixed centres
 BELT_SLACK = inch(0.020)  # mm under it: the most WCP suggests, for short roller belts
 CHAIN_TIGHT = inch(0.018)  # mm over: the most Spectrum adds for chain
+EXACTLY = 0.01  # mm: a design that uses one of these numbers itself may miss it by rounding, not by more
 CHAIN_SLACK = inch(0.060)  # mm under: our estimate of where #25 chain starts to jump
 FEW_TEETH, TOO_FEW_TEETH = 6, 3  # belt teeth in mesh: Gates derates below 6 and says to redesign under 3
 CHAIN_WRAP = 120.0  # degrees: the usual rule for roller chain
@@ -746,7 +747,7 @@ def _length(run: LoopRun, tight: float, slack: float, what: str) -> Iterator[Fin
         excess = -shift
         move = f"set {run.ends[0].path} and {run.ends[1].path} {_in(now + shift)} apart; they are {_in(now)}"
         target = f", so the shafts are {_in(abs(excess))} too {'far apart' if excess > 0 else 'close'}"
-    if -slack <= excess <= tight:
+    if -slack - EXACTLY <= excess <= tight + EXACTLY:
         return
     unit = run.part.pitch
     better = f"{needs / unit:.2f}"
@@ -1401,7 +1402,8 @@ def _loose_hubs(ctx: Context, model: PowerModel, motors: list[str]) -> Iterator[
         put_on = next((k for k in links if k.join.places), links[0]).a.path  # a tag speaks for this one
         yield unresolved(
             f"nothing drawn makes {path} turn with {_names([h.path for h in hubs])}: a plain round plug in a "
-            f"plain round bore, with {room:.2f} mm of room",
+            f"plain round bore, with {room:.2f} mm of room"
+            + (", which is no press fit" if any(k.join.contact == "press" for k in links) else ""),
             path, *(h.path for h in hubs), measured=room, unit="mm",
             fix=(f"its maker holds the hub with {way}. " if way else "")
             + "Fasten the tube to its hubs, or if the screws cannot be drawn, say so with a tag on "
@@ -1410,14 +1412,19 @@ def _loose_hubs(ctx: Context, model: PowerModel, motors: list[str]) -> Iterator[
 
 
 def _turns_freely(link: Link) -> bool:
-    """A round hub in a roller tube, or a round part over one, that the join does not press together."""
-    specs = (link.a.interface.spec, link.b.interface.spec)
-    round_ = all(isinstance(s, (Shaft, Bore)) and s.profile is Profile.ROUND for s in specs)
-    if link.join.style != "axis" or link.join.contact != "touch" or link.join.joint or not round_:
+    """A round hub in a roller tube, or a round part over one, with room between them.
+
+    That a join calls it a press fit does not make it one when the sizes leave room.
+    """
+    join, specs = link.join, (link.a.interface.spec, link.b.interface.spec)
+    if join.style != "axis" or join.contact not in ("touch", "press") or join.joint:
         return False
-    if is_bearing(link.a.part) or is_bearing(link.b.part):
+    if not all(isinstance(s, (Shaft, Bore)) and s.profile is Profile.ROUND for s in specs):
         return False
-    return any(map(_is_roller_tube, (link.a, link.b))) and (link.join.fit().clearance or 0.0) >= 0
+    if is_bearing(link.a.part) or is_bearing(link.b.part) or not any(map(_is_roller_tube, (link.a, link.b))):
+        return False
+    room = join.fit().clearance or 0.0
+    return room >= 0 if join.contact == "touch" else room > 0
 
 
 def _reach(joined: dict[str, set[str]], start: str) -> set[str]:

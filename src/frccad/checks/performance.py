@@ -731,10 +731,6 @@ class Balance:
 def _travel(joint: Joint) -> list[float]:
     """Both ends of a joint and steps between them, because an arm reaches furthest part of the way round."""
     lower, upper = joint.lower, joint.upper
-    if joint.kind == "revolute" and math.isinf(upper - lower):
-        lower, upper = -180.0, 180.0
-    if not math.isfinite(upper - lower):
-        return []
     steps = max(4, math.ceil((upper - lower) / 15)) if joint.kind == "revolute" else 4
     return [float(v) for v in np.linspace(lower, upper, steps + 1)]
 
@@ -772,7 +768,7 @@ def _judge_stance(balance: Balance, places: list[Place]) -> Iterator[Finding]:
         centre = balance.floor.point(balance.centre(values))
         if centre[2] <= 0:
             yield error(
-                f"the centre of mass is {centre[2]:.0f} mm above the floor plane z = 0",
+                f"the centre of mass is {-centre[2]:.0f} mm below the floor (z = 0) at {name}",
                 fix="place the robot so that its wheels touch z = 0 and everything else is above",
                 at=balance.centre(values),
             )

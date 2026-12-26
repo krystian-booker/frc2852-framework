@@ -14,6 +14,7 @@ largest overlap that could still hide between the last samples::
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -44,6 +45,7 @@ from frccad.checks.structure import clusters, joins_of, plain
 from frccad.core.assembly import Assembly, Joint, Placed
 from frccad.core.frames import Frame
 from frccad.core.part import Origin
+from frccad.parts.fasteners import HARDWARE
 from frccad.parts.rollers import TubeSpacer
 from frccad.parts.spacers import TurnedSpacer
 from frccad.team.profile import Accuracy, TeamProfile
@@ -82,6 +84,7 @@ NO_STOP = frozenset(
         "encoder", "battery", "belt", "chain",
     }
 )  # fmt: skip
+CALLED_STOP = re.compile("stop|bumper", re.IGNORECASE)
 
 
 # Where parts are at any joint value -------------------------------------------------------------------------
@@ -168,9 +171,8 @@ def _travel(joints: Mapping[str, Joint], name: str) -> tuple[float, float]:
 
 
 def turns_for_ever(joint: Joint) -> bool:
-    """It has no ends: no limits, or a full circle and no more. One of 400 degrees has two ends."""
-    turn = joint.upper - joint.lower
-    return joint.kind == "revolute" and (abs(turn - FULL_TURN) <= 1e-6 or math.isinf(turn))
+    """It has no ends: a full circle and no more. One of 400 degrees has two ends."""
+    return joint.kind == "revolute" and abs(joint.upper - joint.lower - FULL_TURN) <= 1e-6
 
 
 def is_continuous(joint: Joint) -> bool:
@@ -725,6 +727,15 @@ class Searcher:
         """Whether these two parts may meet at the end of travel, or one of them would break."""
         return not NO_STOP & {category_of(self.parts[self._index[path]].part) for path in pair}
 
+    def called_stop(self, pair: tuple[str, str]) -> bool:
+        """Whether the name of one of two parts says that it is a stop. The screw that holds it is not."""
+        for path in pair:
+            part = self.parts[self._index[path]].part
+            name = f"{path.rsplit('/', 1)[-1]} {getattr(plain(part), 'name', '')}"
+            if CALLED_STOP.search(name) and not isinstance(plain(part), HARDWARE):
+                return True
+        return False
+
     def _hard_stops(self, name: str) -> dict[float, set[tuple[str, str]]]:
         """By joint limit, the pairs that are its hard stop there, each both ways round."""
         j = self.moves.joints[name]
@@ -1217,6 +1228,7 @@ def two_joints(ctx: Context) -> Iterator[Finding]:
         "whatever the moving side meets first at, or just past, the limit is the hard stop",
         "a stop may sit up to 10 degrees or 25 mm past the limit used by the software (estimated)",
         "a joint that turns 360 degrees and no more is taken to turn for ever, and needs no stop",
+        "a part is made to be a stop when its own name says stop or bumper, as those of stop_block do",
     ],
     limits=[
         "does not check that the stop is strong enough, or that it loads the frame instead of a shaft",
@@ -1225,12 +1237,19 @@ def two_joints(ctx: Context) -> Iterator[Finding]:
     ],
 )
 def hard_stops(ctx: Context) -> Iterator[Finding]:
+    from frccad.checks.drives import drives_of  # which needs this file
+
     joints = ctx.assembly.joints()
     movable = _movable(ctx)[0]
     if not movable:
         return
     searcher = _searcher(ctx)
     turning = [n for n in movable if is_continuous(joints[n])]
+    drives = drives_of(ctx)
+
+    def powered(name: str) -> bool:
+        return bool(drives.spread(drives.step({}, name)).motors)
+
     yield from _endless(searcher, [n for n in turning if not searcher.is_round(n)])
     for name in ctx.examine(n for n in movable if n not in turning):
         j, good = joints[name], {}
@@ -1248,7 +1267,10 @@ def hard_stops(ctx: Context) -> Iterator[Finding]:
                     pose=searcher.moves.values({name: limit}),
                 )
             elif any(searcher.can_stop(pair) for pair in stop.pairs):
-                good[which] = stop
+                if powered(name) and not any(searcher.called_stop(pair) for pair in stop.pairs):
+                    yield _no_stop(searcher, name, which, stop)
+                else:
+                    good[which] = stop
             else:
                 a, b = stop.pairs[0]
                 yield warning(
@@ -1271,6 +1293,29 @@ def hard_stops(ctx: Context) -> Iterator[Finding]:
                 "set the software's limits from where the real stops turn out to be",
                 *dict.fromkeys(path for stop in good.values() for pair in stop.pairs for path in pair),
             )
+
+
+def _no_stop(searcher: Searcher, name: str, which: str, stop: Stop) -> Finding:
+    """A motor runs a joint into something that nobody made to be a stop."""
+    a, b = next(pair for pair in stop.pairs if searcher.can_stop(pair))
+    j, moves = searcher.moves.joints[name], searcher.moves
+    end = f"{which} end, {stop.value:g} {_unit(j)}"
+    if searcher.driven(name) & {*searcher.parts[searcher._index[b]].moves_with}:
+        says = (
+            f"{name} has no stop at its {end}: there {a} runs into {b}, which moves with it, and the motor "
+            "squeezes the two until one of them bends"
+        )
+        fix = "add a stop on the frame that is met first, such as frccad.generators.pivots.stop_block"
+    else:
+        says = (
+            f"what stops {name} at its {end}, is {a} against {b}, and neither is called a stop. The motor "
+            "can drive them together at full power"
+        )
+        fix = "add a stop that is met first. If one of these is made for that, put the word stop in its name"
+    return warning(
+        says, a, b, fix=fix, measured=stop.value, limit=j.lower if which == "lower" else j.upper,
+        unit=_unit(j), pose=moves.values({name: stop.value}),
+    )  # fmt: skip
 
 
 def _endless(searcher: Searcher, names: list[str]) -> Iterator[Finding]:

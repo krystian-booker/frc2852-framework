@@ -19,6 +19,8 @@ A student with a scribe and a drill press places a hole within about 0.8 mm. A p
 - **Let one part place the others.** Drill the second part through the first, or bolt both and drill them together.
 - **Use bought hole patterns.** Gussets, bearing blocks and gearbox faces are already accurate.
 - **Give every belt and chain a way to be tightened**, unless its two bearings sit in one plate that is drilled with a guide.
+  A chain that runs more than 18 in from sprocket to sprocket needs a turnbuckle or an idler in any case, because chain
+  gets longer as it wears.
 - **Two bearings per shaft.** A third one fights the other two when holes are hand-drilled.
 - **Straight saw cuts are cheap.** Curves in plate are cut by hand from a paper template, so keep them few and gentle.
 - **Print what is complicated**: bearing blocks for light loads, spacers, pulleys, sensor mounts, drill guides. Do not
@@ -46,14 +48,21 @@ wherever a bolt squeezes it.
 - An arm needs 30:1 to 200:1. Check the time it takes, and check what it does when it hits something.
 - #25 chain: add 0.018 in to the exact distance. #35: 0.012 in. Gears: 0.003 in. Belts: exact.
 
-`frccad.select` and the generators do these sums. Give them the load and read their notes.
+`frccad.select` and the generators do these sums. Give them the load and read their notes. The load that you type is a
+guess until the parts are drawn, so declare what the mechanism carries (`docs/guides/validation.md`) and let
+`power.motor-strength` weigh the finished design. Heavier than planned is the usual result.
+
+**The current limit is part of the design.** The generators lower it when a jam would break the chain or the gearbox.
+The report lists every limit in one line; give that line to whoever writes the robot code.
 
 ## Every moving thing needs
 
-- **A hard stop at both ends of its travel**, strong enough for the arm at full speed.
+- **A hard stop at both ends of its travel**, on the frame, and strong enough for the arm at full speed. Put the word
+  "stop" in its name. An arm that stops against its own claw bends the claw.
 - **A sensor that knows where it is** when the robot turns on.
 - **Wires that can follow**, with slack at the pivot and no connector inside the part that bends.
-- **Room.** Things made by hand are out by 1 to 2 mm, so leave 3 mm or more between parts that pass each other.
+- **Room.** Things made by hand are out by 1 to 2 mm, so leave 3 mm or more between parts that pass each other. Leave
+  5 mm (0.2 in) under a limit on height or reach.
 
 ## The game piece
 

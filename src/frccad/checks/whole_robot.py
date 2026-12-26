@@ -308,17 +308,23 @@ def tipping(ctx: Context) -> Iterator[Finding]:
         return
     if masses.total <= 0:
         return
-    rows = []
+    rows, under = [], {}
     for name, (x, y, z) in _centres(ctx, masses).items():
         for _ in ctx.examine([name]):
             pass
         edge, side = stance.edge(x, y)
-        rows.append((edge / z if z > 0 else math.inf, edge, side, name, (x, y, z)))
+        if z > 0:
+            rows.append((edge / z, edge, side, name, (x, y, z)))
+        else:
+            under[name] = (x, y, z)
+    if under:
+        yield _under_the_floor(ctx, under)
+    if not rows:
+        return
     stances = [s for _, _, s in declared(ctx.assembly, DeclaredStance)]
     grip = max((s.grip for s in stances), default=GRIP)
-    drives_in = None  # any pose
-    if stances and all(s.poses for s in stances):
-        drives_in = {p for s in stances for p in s.poses} & {*ctx.poses} or None
+    listed_poses = {p for s in stances for p in s.poses} & {*ctx.poses}
+    drives_in = (listed_poses or None) if all(s.poses for s in stances) else None  # None is any pose
     moving = [r for r in rows if r[1] <= 0 or drives_in is None or r[3] in drives_in]
     limit, edge, side, name, centre = min(moving or rows)
     data: dict[str, Any] = {"tips_at_g": {row[3]: round(row[0], 3) for row in rows}}
@@ -351,6 +357,17 @@ def tipping(ctx: Context) -> Iterator[Finding]:
             data=data,
             repeats=again,
         )
+
+
+def _under_the_floor(ctx: Context, under: dict[str, tuple[float, float, float]]) -> Finding:
+    name = min(under, key=lambda n: under[n][2])
+    more = f", and so it is in {counted(len(under) - 1, 'more pose')}" if len(under) > 1 else ""
+    return unresolved(
+        f"the centre of gravity is {-under[name][2]:.0f} mm below the floor (z = 0) at {name}{more}, so "
+        "nobody can tell whether the robot tips there",
+        fix="place the robot so that its wheels touch z = 0 and everything else is above it",
+        measured=under[name][2], limit=0.0, unit="mm", at=under[name], pose=dict(_poses_to_try(ctx)[name]),
+    )  # fmt: skip
 
 
 def _of_category(ctx: Context, category: str) -> list[Placed]:

@@ -336,6 +336,9 @@ class Breach:
         return f"{self.subsystem}: {head}{self.message}" + (f". Fix: {self.fix}" if self.fix else "")
 
 
+_Worst = dict[tuple[str, str], Breach]
+
+
 class Contract(Strict):
     """The agreement for one robot. See :data:`EXAMPLE` for the file."""
 
@@ -594,10 +597,11 @@ class Contract(Strict):
         out += _check_mass(terms, parts)
         out += _check_electrical(terms, parts)
         still = self._check_space(terms, placed)
-        return out + still + self._check_ways(terms, ways, {p for b in still for p in b.parts})
+        return [*out, *still.values(), *self._check_ways(terms, ways, still)]
 
-    def _check_space(self, terms: Subsystem, placed: Mapping[str, Sequence[Placed]]) -> list[Breach]:
-        worst: dict[tuple[str, str], Breach] = {}
+    def _check_space(self, terms: Subsystem, placed: Mapping[str, Sequence[Placed]]) -> _Worst:
+        """What is outside in the named poses, by "space" or the name of the keep-out, and then by part."""
+        worst: _Worst = {}
         blind: dict[str, str] = {}
         for pose, parts in placed.items():
             allowed = terms.space_at(pose)
@@ -664,29 +668,33 @@ class Contract(Strict):
                 known=False,
                 parts=tuple(blind),
             )
-        return list(worst.values())
+        return worst
 
-    def _check_ways(self, terms: Subsystem, ways: Sequence[_Way], known: set[str]) -> list[Breach]:
+    def _outside(self, terms: Subsystem, p: Placed) -> dict[str, tuple[float, Vec3 | None]]:
+        """How far a part is out of the subsystem's space, under "", and in each keep-out, under its name."""
+        if p.part.origin is Origin.REFERENCE:
+            return {}
+        try:
+            shape = _shape(p)
+        except Exception:  # _check_space has reported it
+            return {}
+        zones = {n: _reaches_into(shape, z) for n, z in self.keep_out.items() if terms.name not in z.allow}
+        return {"": _sticks_out(shape, terms.space), **zones}
+
+    def _check_ways(self, terms: Subsystem, ways: Sequence[_Way], still: _Worst) -> list[Breach]:
         """What leaves the subsystem's space, or enters a keep-out, on its way between two poses.
 
-        ``known`` are the parts that do so in a named pose, which is reported already.
+        ``still`` is what was found in the named poses. A part that is no further out on the way is left out.
         """
-        zones = {n: z for n, z in self.keep_out.items() if terms.name not in z.allow}
         worst: dict[str, dict[str, tuple[float, Vec3 | None, _Way, bool]]] = {}  # by zone, then by part
         for way in ways:
             for p in way.parts:
-                if p.path in known or p.part.origin is Origin.REFERENCE:
-                    continue
-                try:
-                    shape = _shape(p)
-                except Exception:  # _check_space has reported it
-                    continue
                 forced = len(way.joints & set(p.moves_with)) < 2  # one joint cannot go another way
-                found = {"": _sticks_out(shape, terms.space)}
-                found |= {name: _reaches_into(shape, zone) for name, zone in zones.items()}
-                for zone, (far, where) in found.items():
+                for zone, (far, where) in self._outside(terms, p).items():
                     mine = worst.setdefault(zone, {})
-                    if far > max(FRAME_TOLERANCE, mine[p.path][0] if p.path in mine else 0.0):
+                    told = still.get((zone or "space", p.path))
+                    known = ((told and told.measured) or 0.0) + FRAME_TOLERANCE
+                    if far > (mine[p.path][0] if p.path in mine else known):
                         mine[p.path] = far, where, way, forced
         out = []
         for zone, parts in worst.items():
@@ -753,7 +761,7 @@ def _is_between(c: NDArray[np.float64], a: NDArray[np.float64], path: NDArray[np
     return 0 < t < 1 and bool(np.allclose(c, a + t * path, atol=1e-6))
 
 
-def _keep_worst(store: dict[tuple[str, str], Breach], key: tuple[str, str], new: Breach) -> None:
+def _keep_worst(store: _Worst, key: tuple[str, str], new: Breach) -> None:
     old = store.get(key)
     if old is None or (new.measured or 0) > (old.measured or 0):
         store[key] = new

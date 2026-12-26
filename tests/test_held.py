@@ -167,6 +167,27 @@ def test_a_tag_on_a_subassembly_speaks_for_how_that_was_put_on_and_not_for_what_
     assert "nothing holds unit/tube, with the 3 parts that are fastened to it, to base" in f.message
 
 
+def test_a_tag_on_a_subassembly_that_was_placed_by_numbers_hides_nothing_that_is_loose_in_it() -> None:
+    """The lid's own seat is inside the unit. The tag only leaves open what the unit itself is held to."""
+    unit, tube, plate = two()
+    fasten(unit, plate["top"], [tube], points=[(-20, 0), (20, 0)], crush="sleeve")
+    lid = unit.add(Plate(thickness=6, size=(60, 24)), "lid")
+    unit.mount(lid["bottom"], tube["top"].shifted(x=220))
+    robot = Assembly("robot")
+    robot.add(unit, "unit", at=Frame.identity(), tags={"retained: two cable ties"})
+    (f, _) = found(robot)
+    assert f.severity is E
+    assert "nothing holds unit/lid to unit/tube" in f.message
+    base = robot.add(Plate(thickness=6, size=(900, 900)), "base", at=Frame.at(z=-60))
+    for n in range(12):  # enough to be what counts as the robot
+        foot = robot.add(Plate(thickness=6, size=(20, 20)), f"foot{n}")
+        robot.mount(foot["bottom"], base["top"].shifted(x=60 * n - 360))
+        rivet(robot, foot["top"], [base], points=[(0, 0)])
+    said = [f.message for f in found(robot, E, U)]
+    assert any("nothing holds unit/lid to unit/tube" in m for m in said)
+    assert any("unit has the tag 'retained: two cable ties', and nothing says what" in m for m in said)
+
+
 def test_a_mechanism_from_a_generator_that_nobody_bolted_down_is_named() -> None:
     """The generators tag what they hold with cable ties and end screws. The rest still needs its screws."""
     a = Assembly("t")
@@ -197,6 +218,28 @@ def test_a_gearbox_on_one_screw_turns_round_it() -> None:
     assert "a single screw, box_mount_screw_1, holds box/base_kit to plate" in f.message
     for enough in (2, 4):
         assert found(geared(screws=enough)) == []
+
+
+@pytest.mark.parametrize("strapped", [False, True])
+def test_what_hangs_on_a_gearbox_does_not_keep_it_from_turning_round_its_one_screw(strapped) -> None:
+    """A second screw holds a small bracket to it, and counts only when the bracket is held to the plate."""
+    a = Assembly("t")
+    window = ((-40, -30), (12, -30), (12, 30), (-40, 30))
+    plate = a.add(Plate(thickness=6, size=(200, 120), cutouts=(window,)), "plate", at=Frame.identity())
+    box = a.add(MaxPlanetary(stages=[3], motor="rev.neo-vortex").assembly(), "box")
+    a.mount(box["mount"], plate["bottom"])
+    fasten(a, box["mount"], [plate], only=[0])
+    bracket = a.add(Plate(thickness=6, size=(24, 24)), "bracket")
+    a.mount(bracket["bottom"], box["mount"].shifted(x=-25.4))
+    fasten(a, box["mount"], [bracket], only=[2])
+    if strapped:
+        strap = a.add(Plate(thickness=3, size=(60, 40)), "strap")
+        a.mount(strap["bottom"], plate["top"].shifted(x=-50))
+        rivet(a, strap["top"], [plate], points=[(-15, 0)])
+        rivet(a, strap["top"], [bracket], points=[(20, 8)])
+    said = [f.message for f in found(a, W)]
+    assert len(said) == (not strapped), said
+    assert strapped or "a single screw, box_mount_screw_1, holds box/base_kit to plate" in said[0]
 
 
 def test_one_screw_is_enough_for_what_no_motor_turns() -> None:

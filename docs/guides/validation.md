@@ -22,6 +22,54 @@ change the exit code.
 Each finding names the parts, what was measured, the limit, and usually a fix. Work from the top. One wrong position
 causes many findings, so fix the errors in `structure` first and run it again.
 
+## What moves: say what it carries
+
+`power.motor-strength` weighs the parts that are drawn. It moves each joint that a motor drives through its travel,
+finds the worst pose, and compares what the joint needs there with two things: what the motor gives at its current
+limit, through the real ratios, and what the brake holds. It uses the finished design and not the numbers that you
+gave the gearbox chooser, so a mechanism that grew too heavy is found.
+
+It cannot know what the mechanism will pick up. Say so once, at the place where the weight sits:
+
+```python
+from frccad.calc.loads import Carries
+from frccad.calc.shafts import declare
+from frccad.checks.suite import summary, validate
+from frccad.design import load_design
+
+elevator = load_design("demo_elevator").assembly
+declare(elevator, Carries(elevator.nodes["tray"]["front"], mass_kg=2.5, what="a test weight"))
+print(summary(validate(elevator, only=["power.motor-strength"])))
+```
+
+Write `mass_kg=0` for a mechanism that carries nothing. For a climber, declare the whole robot at the hook or at the
+end of the winch's rope. A game piece that is drawn in the subassembly that moves counts by itself.
+
+| The motor gives | Report |
+|---|---|
+| less than the load needs | ERROR |
+| up to 1.25 times as much | WARNING. It lifts slowly, and a tired battery or a tight bearing can stop it |
+| more | info, with both numbers |
+| enough for what was weighed, but parts without a mass could change that | NOT CHECKED, with their names |
+
+The 1.25 is our own choice, and the same number below which the gearbox chooser says "tight". A gearbox is taken to lose
+10% in each planetary stage. Chains, belts and single gears are taken to lose nothing, so the real margin is a
+little less.
+
+## Other checks on things that move
+
+- **`power.limits-to-set`** lists the current limit of every motor in one line. Copy it into the robot code. A
+  gearbox or chain that is safe at 24 A can break at 40 A.
+- **`power.belt-load`** compares the pull on each belt and chain with its rating, when the motor jams at that limit. The
+  chain that keeps a claw level is judged by the weight behind it, and by what happens when the claw hits something.
+- **`power.follower-ratio`** finds a joint that says `follows=..., ratio=...` when its chain turns it another way. Then the
+  pictures of every pose are wrong too.
+- **`power.chain-adjuster`** warns of a chain that runs more than 18 in and has no turnbuckle or idler.
+- **`motion.hard-stops`** warns when a motor drives a joint into something that is not called a stop. If the part is
+  made for that, put the word "stop" in its name.
+- **The size rules of a season** warn when a height or reach is inside the limit by less than two hand-made joins can be
+  out: 0.19 in with the numbers in `team/profile.yaml`.
+
 ## When you think a finding is wrong
 
 1. **Look at it.** `uv run frc-cad render <design> --problems 5` draws close-ups of the five worst findings.

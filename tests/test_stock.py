@@ -63,6 +63,15 @@ L_SHAPE = ((0, 0), (100, 0), (100, 30), (30, 30), (30, 90), (0, 90))
 TRIANGLE = ((0, 0), (100, 0), (0, 80))  # a circle of 25.97 mm touches all its sides: (a + b - c) / 2
 
 
+def test_a_closed_outline_and_a_point_along_a_side_round_the_same_corners() -> None:
+    square = ((0, 0), (100, 0), (100, 60), (0, 60))
+    ways = (square, (*square, (0, 0)), ((0, 0), (3, 0), (4, 0), *square[1:]))
+    volumes = [Plate(thickness=6, outline=o, corner_radius=5).shape().volume for o in ways]
+    assert volumes == pytest.approx([(6000 - (4 - math.pi) * 25) * 6] * 3)
+    with pytest.raises(ValueError, match=r"must stay under 30\.00 mm"):
+        Plate(thickness=6, outline=ways[1], corner_radius=31)
+
+
 @pytest.mark.parametrize(
     ("make", "most"),
     [

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from frccad.checks.context import Context
 from frccad.checks.findings import Finding, Severity
 from frccad.checks.geometry import model_of
 from frccad.checks.structure import _all_holes, clusters
+from frccad.checks.suite import to_json
 from frccad.checks.whole_robot import masses_of, stance_of
 from frccad.core.assembly import Assembly, Contact, Joint
 from frccad.core.frames import Frame
@@ -122,6 +124,16 @@ def test_tipping_names_the_right_side(x: float, side: str) -> None:
     [found] = check(robot(height=350, ballast_x=x), "robot.tipping").findings(WARNING)
     assert f"towards the {side}" in found.message
     assert found.measured == pytest.approx(100 / 350, abs=0.01)
+
+
+def test_a_centre_of_gravity_under_the_floor_does_not_lose_the_report() -> None:
+    """The report used to hold the number infinity here, which JSON cannot carry, so none of it came out."""
+    a = robot(height=350)
+    a.add(Block(size=(20, 20, 20), kg=500), "anchor", at=Frame.at(0, 0, -400))
+    report = check(a, "robot")
+    [found] = [f for f in report.findings(UNRESOLVED) if f.check == "robot.tipping"]
+    assert "mm below the floor (z = 0) at home, so nobody can tell whether" in found.message
+    assert json.loads(to_json(report))["counts"]["unresolved"] >= 1
 
 
 def test_wheel_outline_and_a_mechanism_with_no_wheels() -> None:
