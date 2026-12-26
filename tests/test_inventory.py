@@ -158,10 +158,43 @@ def test_a_count_of_motors_is_not_a_count_of_their_shafts():
 
 def test_a_count_that_could_be_any_size_is_reported():
     [said] = Inventory([counted(4, component_id="sds.mk4i")]).problems()
-    assert "9 sizes" in said
+    assert "9 versions" in said
     assert "variants" in said
     [said] = Inventory([counted(4)]).problems()
-    assert "2 sizes" in said
+    assert "2 versions; give the part_number" in said
+
+
+@pytest.mark.parametrize(
+    ("component", "row"),
+    [
+        ("ctre.cancoder", {"part_number": "19-676768"}),
+        ("limelight.systemcore", {"variants": ["4 GB RAM (required in FRC in 2027)"]}),
+    ],
+)
+def test_a_design_that_does_not_choose_a_version_still_finds_the_counted_ones(component, row):
+    shelf = Inventory([counted(2, component_id=component, **row)])
+    assert shelf.problems() == []
+    stock = shelf.look_up(component)
+    assert stock.rank(2) is Rank.COMMON, "the counted ones may be another version"
+    assert stock.rank(3) is Rank.PURCHASE
+    assert shelf.look_up(component, "no-such-number").rank() is Rank.UNKNOWN
+
+
+def test_one_number_for_a_connector_in_many_colours_is_enough():
+    shelf = Inventory([counted(4, component_id="anderson.sb50", part_number="992")])
+    assert shelf.look_up("anderson.sb50", "992").counted == 4
+    assert shelf.problems() == []
+
+
+def test_one_number_for_belts_of_many_lengths_is_not_enough():
+    shelf = Inventory([counted(4, component_id="ttb.htd-5m-belt-9mm", part_number="TTB-0131")])
+    stock = shelf.look_up("ttb.htd-5m-belt-9mm", "TTB-0131", variant="60 teeth")
+    assert (stock.counted, stock.at_most) == (None, 4)
+    assert "44 versions; give the size in variants" in shelf.problems()[0]
+    row = counted(4, component_id="ttb.htd-5m-belt-9mm", part_number="TTB-0131", variants=["60 teeth"])
+    assert Inventory([row]).look_up("ttb.htd-5m-belt-9mm", "TTB-0131", variant="60 teeth").counted == 4
+    assert Inventory([row]).look_up("ttb.htd-5m-belt-9mm", "TTB-0131", variant="80 teeth").rows == ()
+    assert Inventory([row]).problems() == []
 
 
 @pytest.mark.parametrize(
@@ -173,6 +206,17 @@ def test_one_size_can_be_written_in_many_ways(written):
     assert shelf.look_up("test.screw", variant="10-32 x 1/2 in").counted == 50
     assert shelf.look_up("test.screw", variant="10-32 x 1-1/2 in").rank() is Rank.UNKNOWN
     assert shelf.look_up("test.screw", variant="1/4-20 x 1/2 in").rank() is Rank.UNKNOWN
+
+
+def test_a_short_name_for_a_version_finds_it_but_does_not_promise_it():
+    wanted = "ratio L2, drive motor rev.neo-vortex, steer motor rev.neo-vortex, wheel billet"
+    shelf = Inventory([counted(4, component_id="sds.mk4i", variants=["L2"])])
+    assert shelf.look_up("sds.mk4i", variant=wanted).rank(4) is Rank.COMMON, "with which motor and wheel?"
+    assert shelf.look_up("sds.mk4i", variant=wanted).rank(5) is Rank.PURCHASE
+    assert shelf.look_up("sds.mk4i", variant=wanted.replace("L2", "L3")).rank() is Rank.UNKNOWN
+    all_of_it = Inventory([counted(4, component_id="sds.mk4i", variants=[wanted])])
+    assert all_of_it.look_up("sds.mk4i", variant=wanted).counted == 4
+    assert shelf.problems() == all_of_it.problems() == []
 
 
 def test_a_count_for_several_sizes_or_no_length_is_not_a_count_of_one():

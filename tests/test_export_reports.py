@@ -279,7 +279,7 @@ def test_a_counted_family_that_is_too_small_is_short():
     enough = shelf("in_stock_verified_quantity", 4, "test.belt")
     [line] = procurement_report(robot(4, "test.belt", "B-9"), inventory=enough).lines
     assert line.need is Need.CONFIRM
-    assert "4 counted without saying which size, 4 needed" in line.why
+    assert "4 of this kind counted, 4 needed; check that they are this exact one" in line.why
 
 
 def test_rolls_are_not_pieces():

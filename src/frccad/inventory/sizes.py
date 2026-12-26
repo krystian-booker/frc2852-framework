@@ -43,6 +43,12 @@ def facts(size: str) -> Counter[str]:
     return out
 
 
+def includes(size: str, written: str) -> bool:
+    """Whether everything written is true of a size: ``10-32`` and ``L2`` fit ``10-32 x 1 in, ratio L2``."""
+    known = facts(size)
+    return all(any(fact in _without_label(k) for k in known) for fact in facts(written) - known)
+
+
 def _value(number: str) -> float:
     whole, _, rest = number.rpartition("-")
     return float(Fraction(rest)) + (float(whole) if whole else 0.0)

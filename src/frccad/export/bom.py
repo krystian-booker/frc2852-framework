@@ -44,7 +44,7 @@ from frccad.values import MissingDataError, Sourced, weakest
 SECTIONS = (Origin.MADE, Origin.PRINTED, Origin.BOUGHT, Origin.REFERENCE)
 HARDWARE = frozenset({"fastener", "nut", "washer", "insert", "spacer"})
 SOLD_BY_LENGTH = frozenset({"chain", "rope", "material"})  # material: bumper foam and wheel tread
-NOT_A_SIZE = frozenset({"component_id", "part_number", "included_in"})
+NOT_A_SIZE = frozenset({"name", "color", "component_id", "part_number", "included_in"})
 # Parameters that only choose the catalog entry, which is named beside the size anyway.
 SAID_BY_THE_ENTRY = {
     "fastener": frozenset({"head", "material", "maker"}), "nut": frozenset({"style"}),
@@ -410,7 +410,7 @@ def _line(group: list[Placed], currency: str) -> BomLine:
         if isinstance(part, Mirrored) and not by_length(base):
             same = " ".join(filter(None, (order_number or base.component_id, variant)))
             variant = f"mirror image of {same}"
-            notes.append(f"{variant}; check that this hand is sold")
+            notes.append("check that this hand is sold")
             order_number, price = None, None
         if by_length(base):
             length = run_length(base)

@@ -318,7 +318,7 @@ def _bought_parts(
             found = component(id)
             stock = inventory.look_up(id, first.order_number, variant=first.variant)
             category, url = "" if mirrored else found.category, found.record.product_url or ""
-            notes = [f"{first.variant}; check that this hand is sold"] if mirrored else []
+            notes = ["check that this hand is sold"] if mirrored else []
             if by_length(first.part):
                 name, needed = found.name, None  # one roll gives every length
                 total = robots * sum((run_length(line.part) or 0) * line.quantity for line in group)

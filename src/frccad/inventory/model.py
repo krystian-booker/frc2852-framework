@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from frccad.inventory.sizes import RAW_STOCK, facts, stock_key, stock_problem, variant_problem
+from frccad.inventory.sizes import RAW_STOCK, facts, includes, stock_key, stock_problem, variant_problem
 
 CATEGORY = "category:"  # "category:belt" covers every catalog belt that has no row of its own
 
@@ -183,7 +183,7 @@ class Stock:
         rank = self.rank(quantity or 1)
         notes = "; ".join(dict.fromkeys(r.note for r in self.rows if r.note))
         needed = "" if quantity is None else f", {quantity} needed"
-        family = f"{self.at_most} counted without saying which size{needed}; look which ones they are"
+        family = f"{self.at_most} of this kind counted{needed}; check that they are this exact one"
         said = {
             Rank.IN_STOCK: f"{self.counted} free{needed}",
             Rank.LIKELY: "in stock, but nobody has counted them",
@@ -257,20 +257,27 @@ class Inventory:
                 return len(row.variants) == 1 and _is_size(row.variants[0], variant, wanted)
             if variant:
                 return False
-            return not kind.is_shared(wanted) if row.part_number else kind.is_one_product(wanted)
+            return bool(row.part_number) or kind.is_one_product(wanted)
+
+        # A design may not say which version it needs. Then a row for any version may be the right one.
+        open_question = not variant and wanted in {"", kind.number} - kind.numbers
+        open_question = open_question and not kind.is_one_product(wanted)
+
+        def covers(row: Item) -> bool:
+            return open_question or _covers(row, variant, wanted)
 
         sized = [r for r in general if r.variants]
         whole = [r for r in general if not r.variants]
         for tier in (numbered, sized, whole):
             if exact := [r for r in tier if names(r)]:
-                banned = [r for r in general if r.state is State.PROHIBITED and _covers(r, variant, wanted)]
+                banned = [r for r in general if r.state is State.PROHIBITED and covers(r)]
                 return Stock(component_id, part_number, tuple(dict.fromkeys([*exact, *banned])), True)
         # A count of a whole component with its own number is a count of that product, not of its extras.
         other = kind.is_one_product(kind.number) and wanted not in {"", kind.number}
         family = [
             r
-            for r in (*numbered, *general)
-            if _covers(r, variant, wanted) and not (other and r.quantity is not None and not r.variants)
+            for r in (rows if open_question else (*numbered, *general))
+            if covers(r) and not (other and r.quantity is not None and not r.variants)
         ]
         if family:
             return Stock(component_id, part_number, tuple(family), False)
@@ -326,14 +333,26 @@ def _problems(item: Item) -> Iterator[str]:
             problem := variant_problem(variant, found.record, counted=counted)
         ):
             yield problem
-    if counted and len(item.variants) > 1:
+    if counted:
+        yield from _count_problems(item, kind, found.record.options)
+
+
+def _count_problems(item: Item, kind: _Kind, options: Iterable[Mapping[str, Any]]) -> Iterator[str]:
+    """Why a count cannot be used: it does not say which version was counted."""
+    number = plain_number(item.part_number)
+    if len(item.variants) > 1:
         yield "one count cannot be shared by several sizes; give each size its own row"
     unclear = kind.is_shared(number) if number else not kind.is_one_product(kind.number)
-    if counted and unclear and not item.variants:
-        yield (
-            f"this was counted, but {id} comes in {kind.sizes} sizes; put the part_number or the size in "
-            f"variants (the procurement report prints the size to write)"
-        )
+    if item.variants or not unclear:
+        return
+    names = [str(row["name"]) for row in options if row.get("name")]
+    if kind.numbers:
+        what = "part_number"
+    elif names and not kind.measured:
+        what = f"one you counted in variants, such as {names[0]!r}"
+    else:
+        what = "size in variants, as the procurement report prints it"
+    yield f"this was counted, but {item.component_id} comes in {kind.sizes} versions; give the {what}"
 
 
 def plain_number(part_number: str) -> str:
@@ -343,9 +362,8 @@ def plain_number(part_number: str) -> str:
 
 def _covers(row: Item, variant: str, number: str) -> bool:
     """Whether a row with variants covers the wanted size. "10-32" covers "10-32 x 1 in", not "110-32"."""
-    size = facts(variant)
     return not row.variants or any(
-        facts(v) <= size or (number and plain_number(v) == number) for v in row.variants
+        includes(variant, v) or (number and plain_number(v) == number) for v in row.variants
     )
 
 
@@ -367,6 +385,7 @@ class _Kind:
     number: str = ""  # the component's own part number
     numbers: frozenset[str] = frozenset()  # the part numbers of its options
     sizes: int = 0  # how many options there are
+    measured: bool = False  # the options have sizes, and not only names
 
     def is_one_product(self, number: str) -> bool:
         """Whether a row for the whole component can only mean the part with this number."""
@@ -374,8 +393,8 @@ class _Kind:
         return self.sizes <= 1 or (bool(number) and number == self.number and extras)
 
     def is_shared(self, number: str) -> bool:
-        """Whether several sizes are sold under this one number."""
-        return self.sizes > 1 and not self.numbers and number == self.number
+        """Whether several sizes, such as belts of any length, are sold under this one number."""
+        return self.measured and self.sizes > 1 and not self.numbers and number == self.number
 
 
 def _kind(component_id: str) -> _Kind:
@@ -387,7 +406,8 @@ def _kind(component_id: str) -> _Kind:
     rows = [row for row in found.record.options if not _SETUPS & set(row)]
     numbers = frozenset(plain_number(str(row["part_number"])) for row in rows if row.get("part_number"))
     number = plain_number(found.record.part_number or (next(iter(numbers), "") if len(rows) == 1 else ""))
-    return _Kind(found.category, number, numbers, len(rows))
+    measured = any(set(row) - {"name", "status", "source", "note"} for row in rows)
+    return _Kind(found.category, number, numbers, len(rows), measured)
 
 
 def availability(
