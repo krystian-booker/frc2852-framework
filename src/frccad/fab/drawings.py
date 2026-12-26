@@ -417,8 +417,11 @@ def tolerance_lines(part: MadePart, team: TeamProfile, rows: Sequence[HoleRow]) 
         least = min(needs)[0]
         some = tag_list([t for n, t in needs if n < least + 0.01])
         text = f"The screws still fit if a hole is up to {_small(least)} out of place ({some})."
-        if least < a[Accuracy.GUIDE].value:
-            text += " That is tighter than a guide holds: drill these with the mating part clamped on."
+        guide = a[Accuracy.GUIDE].value
+        if tight := [t for n, t in needs if n < guide]:
+            text += (
+                f" A guide holds {_small(guide)}, so drill {tag_list(tight)} with the mating part clamped on."
+            )
         out.append(("Holes need", text))
     return out
 

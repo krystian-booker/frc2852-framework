@@ -495,7 +495,18 @@ def test_card_and_drawing_call_things_by_their_names(tmp_path: Path) -> None:
     text = words(make(plate, tmp_path).index)
     assert "3/16 in rivet Drops through both of its holes" in text
     assert "2 holes for a 3/16 in rivet may be out of place by 0.09 mm at most" in text
-    assert words(tmp_path / "Wing-plate" / "Wing-plate-drawing.pdf").startswith("Wing plate")
+    sheet = words(tmp_path / "Wing-plate" / "Wing-plate-drawing.pdf")
+    assert sheet.startswith("Wing plate Team")  # once, with no part number to go above it
+
+
+def test_drawing_names_every_hole_that_a_guide_cannot_place_well_enough(tmp_path: Path) -> None:
+    plate = Plate(thickness=inch(0.125), size=(150, 100), part_id="P-1")
+    plate.drill("top", -50, 0, NINE)  # may be 0.15 mm out
+    plate.drill("top", 0, 0, Hole(inch(0.196), for_fastener="0.1875 in rivet"))  # may be 0.22 mm out
+    plate.drill("top", 50, 0, Hole(inch(0.196), for_fastener="8-32"))  # may be 0.81 mm out
+    text = words(drawing(plate, tmp_path / "d.pdf"))
+    assert "up to 0.006 in (0.15 mm) out of place (A1)" in text
+    assert "drill A1, A2 with the mating part clamped on" in text
 
 
 def test_pins_go_in_after_their_holes_are_drilled() -> None:
