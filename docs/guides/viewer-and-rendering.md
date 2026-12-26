@@ -36,7 +36,8 @@ uv run frc-cad viewer demo_elevator --set travel=800   # another size, beside th
 ```
 
 Leave it running while you work. When you save a file of the design, it builds and checks the design again, and
-the page shows the result. Your camera, hidden parts and joint positions stay.
+the page shows the result. Your camera, hidden parts and joint positions stay. If you save the design again before
+it is ready, the older version is given up. So a design that never ends needs only a correction, not a new start.
 
 **Read the top line before you trust the picture.** It gives the name of the assembly, what you typed for the
 design, the settings that were changed, and the state of the model:
@@ -44,7 +45,7 @@ design, the settings that were changed, and the state of the model:
 | The page says | Meaning |
 |---|---|
 | `Built 14:32:05` | You see the newest version, made at that time |
-| `Building…` | You changed something. Until it is ready, you see the version before, and its findings |
+| `Building…` | You changed something. Until it is ready, you see the version before, and its findings. After 20 s it says how long it has taken |
 | `Build failed` | The newest version has a mistake. The page shows the message, and you see the version before |
 | `Viewer stopped` | The program was closed, so the page no longer follows your changes |
 | `This page could not start` | A file of the page did not arrive, or the browser cannot draw in 3D. It says which. Press `Load it again` |
@@ -84,19 +85,44 @@ The server answers only this computer, and the page needs no internet.
 | Show all | `A` |
 | Clear the selection, or stop measuring | `Esc` |
 
-**Measuring** snaps to corners and hole centres. Click two parallel flat faces to get the distance between them.
-Distances are those of the assembled robot, also while the exploded view draws the parts apart.
+**Measuring** takes what you see, on the face that you click:
+
+- Click on a face, and it snaps to a corner or a hole centre **in that face**. Click inside a hole, and it takes
+  the centre of the hole's near edge.
+- **Read the lines under the number.** They name both places, such as `hole centre, Ø 0.201 in (5.11 mm), in the
+  top face of front_rail (faces up, at Z = 3.750 in (95.25 mm))`. If a line names another hole or face than you
+  meant, zoom in and click again.
+- Two places in different faces give a slanted distance. When the faces are parallel, the page says so, and
+  gives the distance between the faces and the distance along them.
+- `about` means that one place is on a curved face, where the picture can be 0.1 mm off. Do not drill to it.
+- In a section, only what is still drawn counts, and you can click the corners of the cut face.
+- Distances are those of the assembled robot, also while the exploded view draws the parts apart.
+- The number follows a joint that moves. It is cleared, and the page says why, when a measured part changes, is
+  hidden or is cut away.
+
+A measurement checks a drawing and does not replace it. Drill from the drill guide.
+
+**Size** of a part is along its own sides, as you would hold it. **Overall size** of several parts is along the
+robot's axes in the pose that you see. `about` means that it ends at a curved surface, which can be 0.1 mm off
+at each end.
 
 **Section** cuts the model on X, Y or Z and hatches the cut faces. In the exploded view the position of the cut
-belongs to the picture and not to the robot. **Yellow means two parts occupy the same
-space.** Parts that only touch show no yellow. An overlap thinner than about two pixels hides under the
-outline, so zoom in, or use `close_up`. No yellow in a picture does not prove that parts are clear of each other:
-the interference check does that.
+belongs to the picture and not to the robot. **Yellow means two parts occupy the same space.** Parts that only
+touch show no yellow. A screw in a tapped hole is yellow at its thread, and that is normal: the screw is drawn
+at its full diameter, and the hole at the size of the tap drill. An overlap thinner than about two pixels hides
+under the outline, so zoom in, or use `close_up`. No yellow in a picture does not prove that parts are clear of
+each other: the interference check does that.
 
-**Findings** lists the check results stored in the file, and says how many of the checks ran. Click one to colour
-its parts and fly to it. "Not checked" means that no check ran, as with `viewer --no-check` or after `build`.
+**Findings** lists the check results stored in the file, and says how many of the checks ran. Click one to
+colour its parts and fly to it. The robot takes the pose that the finding is about, which is home when it names
+none. The ring that marks the place goes away when you move a joint, because the place is right only in that
+pose. "Not checked" means that no check ran, as with `viewer --no-check` or after `build`.
 
-**Keep-out zones** of a part are hidden together with the part.
+**Keep-out zones** and **Size limits** are boxes in the menu `Show`. Red boxes are space that a part needs, and
+they are hidden together with the part. Blue-green ones are the size, height and extension limits of the season.
+They are off at first, and are there only when the design names a season and stands on the floor. Otherwise the
+menu says `Size limits: none in this model`, which does not mean that the rules set no limit. The boxes help you
+to look. Only the checks judge.
 
 **Centre of mass** appears only when every part has a mass. Otherwise the page says how many are missing.
 
@@ -138,7 +164,14 @@ All four accept these options:
 | `lod` | `LOD.DETAILED` uses the makers' CAD that you downloaded |
 
 Name parts by path (`"arm/motor"`), by subassembly (`"arm"`) or by pattern (`"frame/rail_*"`). A name that
-matches nothing is an error, so a typing mistake cannot give you a misleading picture.
+matches nothing is an error, so a typing mistake cannot give you a misleading picture. So is an unknown style or
+pose, a number that is not finite, and a cut that misses everything that is shown.
+
+`frc-cad render --problems 3` draws a close-up of each of the worst findings. A close-up has a pose and cuts of
+its own, so `--pose`, `--section` and `--explode` do not change it. When `--isolate` or `--hide` leaves out the
+parts of a finding, there is no picture of it. In both cases the answer has a warning.
+
+The legend names the first few parts in colour, and says how many more there are.
 
 For another direction, pass `View("under", eye=(1, 1, -1))`. `eye` points from the model towards you. To choose
 which side of a cut is removed, pass `Section("y", 25.4, remove="+")`.
@@ -217,7 +250,13 @@ Without a graphics processor the browser draws in software. Sixteen parts still 
 
 - A cut face is left open if the part's mesh has a gap in it.
 - Exploding moves parts straight out from the middle. It does not follow the assembly order.
-- Snapping uses the display mesh, so a measurement on a curved face is approximate. Hole centres are fitted.
+- Measuring uses the display mesh. Corners and the edges of holes are exact, and curved faces can be 0.1 mm off.
+- Measuring gives distances and no angles.
+- The page cannot load the field. Game pieces appear only when the design contains them.
+- If another file changes than the design and the files that it names, a build that runs goes on to its end
+  first.
+- A design that never ends on its very first build keeps `frc-cad viewer` from opening the page. Stop it with
+  Ctrl+C.
 
 ## Changing the code
 
@@ -237,5 +276,5 @@ Everything is in `src/frccad/viewer/`. There is no build step: edit a file in `s
 | `static/app.js`, `tree.js`, `measure.js` | the viewer's page |
 | `static/vendor/three/` | three.js; see `src/frccad/viewer/static/vendor/three/VENDORED.md` before updating it |
 
-Run the tests with `uv run pytest tests/test_viewer.py tests/test_watching.py`. After changing how something looks, also render a real
-assembly and look at the pictures.
+Run the tests with `uv run pytest tests/test_viewer.py tests/test_watching.py`. After changing how something
+looks, also render a real assembly and look at the pictures.

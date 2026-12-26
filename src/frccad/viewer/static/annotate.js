@@ -216,17 +216,19 @@ export class Ink {
     }
     for (const p of ends) this.dot(p, 4.5, color);
     if (m.distance !== undefined) {
-      this.tag(length(m.distance) + (this.stage.explode ? " when assembled" : ""), (ends[0].x + ends[1].x) / 2 + 10 * this.size, (ends[0].y + ends[1].y) / 2 - 14 * this.size, color);
+      this.tag((m.rough ? "about " : "") + length(m.distance) + (this.stage.explode ? " when assembled" : ""), (ends[0].x + ends[1].x) / 2 + 10 * this.size, (ends[0].y + ends[1].y) / 2 - 14 * this.size, color);
     }
   }
 
-  /** Coloured squares with the names they stand for, stacked upwards from (x, y). */
+  /** Coloured squares with the names they stand for, stacked upwards from (x, y). Without a colour it is only text. */
   legend(entries, x, y) {
     const step = 19 * this.size;
     entries.forEach(([color, words], i) => {
       const at = y - (entries.length - 1 - i) * step;
-      this.c.fillStyle = color;
-      this.c.fillRect(x, at - 5.5 * this.size, 11 * this.size, 11 * this.size);
+      if (color) {
+        this.c.fillStyle = color;
+        this.c.fillRect(x, at - 5.5 * this.size, 11 * this.size, 11 * this.size);
+      }
       this.text(words, x + 18 * this.size, at, { size: 12.5 });
     });
   }

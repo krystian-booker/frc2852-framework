@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import signal
 import struct
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from frccad.cli.watching import watch
+from frccad.cli.watching import _so_far, watch
 from frccad.viewer.server import ViewerServer
 
 RAIL = '''
@@ -93,6 +94,43 @@ def test_the_viewer_says_what_it_is_doing_and_never_passes_an_old_model_off_as_n
     assert "long rail: 1 part. No checks were run" in capsys.readouterr().out
 
 
+ENDLESS = "\nwhile True:\n    pass\n"
+
+
+@pytest.mark.parametrize("helper", [False, True])
+def test_a_design_that_never_ends_is_given_up_when_it_is_corrected(project, monkeypatch, helper) -> None:
+    """The endless loop is in the design, or in a file that the design uses."""
+    monkeypatch.setattr("frccad.cli.watching._so_far", lambda seconds: f" {seconds:.0f} s.")
+    file = project / "designs" / "rail.py"
+    if helper:
+        file.write_text("from designs import sizes\n" + RAIL)
+        file = project / "designs" / "sizes.py"
+    good = "WIDTH = 1\n" if helper else RAIL
+    file.write_text(good)
+    viewer = Viewer(project / "one")
+    try:
+        viewer.until("ready")
+        file.write_text(good + ENDLESS)
+        viewer.wait(lambda: viewer.server.status[1].endswith("Building rail. 1 s."), "said how long it takes")
+        (project / "designs" / "other.py").write_text("SIZE = 2\n")  # somebody else is at work
+        viewer.wait(
+            lambda: viewer.server.status[1].endswith(" 3 s."), "went on after a change that is not its own"
+        )
+        saved = time.monotonic()
+        file.write_text(good)
+        viewer.until("ready")
+        assert time.monotonic() - saved < 30
+        assert viewer.model()["name"] == "rail"
+    finally:
+        viewer.close()
+
+
+def test_the_page_hears_how_long_a_build_takes_and_what_to_do_about_it() -> None:
+    assert _so_far(19) == ""
+    assert _so_far(45) == " It has taken 40 s so far."
+    assert "If the design never ends, correct it and save it" in _so_far(65)
+
+
 def test_two_viewers_of_one_design_keep_their_own_settings(project) -> None:
     short, long = Viewer(project / "a", "length=12in"), Viewer(project / "b", "length=30in", check=True)
     try:
@@ -129,6 +167,31 @@ def test_a_viewer_that_another_program_stops_leaves_nothing_behind(project) -> N
         viewer.terminate()
         assert viewer.wait(30) == 0
     assert not list((project / "temporary").glob("frccad-viewer-*"))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a program without asking it")
+def test_a_command_that_another_program_stops_ends_tidily(project) -> None:
+    """The viewer stops a build that is out of date, and its helpers must not go on by themselves."""
+    (project / "designs" / "slow.py").write_text("""
+import time
+from pathlib import Path
+
+
+def design():
+    try:
+        Path("started").touch()
+        time.sleep(60)
+    finally:
+        Path("tidy").touch()
+""")
+    with subprocess.Popen([sys.executable, "-m", "frccad.cli.main", "build", "slow", "--json"]) as build:
+        end = time.monotonic() + 30
+        while not (project / "started").exists():
+            assert time.monotonic() < end
+            time.sleep(0.05)
+        build.terminate()
+        assert build.wait(20) == 128 + signal.SIGTERM
+    assert (project / "tidy").exists()
 
 
 def test_a_build_that_breaks_down_is_a_failure_and_not_an_endless_wait(project, monkeypatch) -> None:

@@ -3,7 +3,7 @@
 import { Box3, Vector3 } from "three";
 import { Ink, markColor, massCaption } from "./annotate.js";
 import { inches, jointValue, loadModel, outsideLimits } from "./model.js";
-import { boxCorners, OVERLAP, SEVERITY, Stage, THEMES, VIEWS } from "./stage.js";
+import { boxCorners, MARKS, OVERLAP, SEVERITY, Stage, THEMES, VIEWS } from "./stage.js";
 
 const stage = new Stage(document.getElementById("gl"));
 let model = null;
@@ -41,6 +41,29 @@ function apply(tile) {
   }
 }
 
+/** A cut beside everything would give an empty picture, or the whole robot under a heading that says that it is cut. */
+function checkCut(tile) {
+  if (!stage.cut || tile.focus) return;
+  const { axis, at } = stage.cut;
+  const box = new Box3();
+  for (const pose of tile.frame_poses.length ? tile.frame_poses : [tile.pose]) {
+    model.setPose(pose);
+    stage.spread(stage.visibleParts());
+    box.union(stage.extent(stage.visibleParts(), (p) => p.drawn()));
+  }
+  const [low, high] = [box.min[axis], box.max[axis]];
+  if (at < low || at > high) {
+    throw new Error(`a cut at ${axis} = ${at} mm misses everything that is shown, which goes from ${low.toFixed(1)} to ${high.toFixed(1)} mm there`);
+  }
+}
+
+/** Those of these parts that are in the picture when only `isolate` is shown and `hide` is not. */
+function shown(parts, isolate, hide) {
+  const left = new Set(isolate.length ? model.findAll(isolate) : model.parts);
+  for (const p of model.findAll(hide)) left.delete(p);
+  return parts.filter((path) => model.find(path).some((p) => left.has(p)));
+}
+
 function viewOf(tile) {
   const view = typeof tile.view === "string" ? VIEWS[tile.view] : tile.view;
   if (!view) throw new Error(`no view "${tile.view}"; known: ${Object.keys(VIEWS).join(", ")}`);
@@ -73,11 +96,11 @@ function framing(tile) {
 /** Draw the model as the tile asks, leaving these fractions of the picture free at the top and the bottom. */
 function drawModel(tile, points, width, height, ratio, top, bottom, side) {
   const view = viewOf(tile);
+  stage.target.set(0, 0, 0);
+  stage.aim(new Vector3(...view.from), new Vector3(...view.up), 1000);
   stage.setPerspective(tile.perspective);
   stage.resize(width, height, ratio);
   stage.update();
-  stage.target.set(0, 0, 0);
-  stage.aim(new Vector3(...view.from).normalize(), new Vector3(...view.up), 1000);
   stage.fit(points, { top, bottom, left: side, right: side });
   stage.draw();
 }
@@ -86,6 +109,8 @@ const sizeOf = (width, height) => Math.min(Math.max(Math.min(width / 1100, heigh
 
 /** What has to be known before a tile is drawn: the points it holds, and the lines of its heading. */
 function plan(context, tile, width, height) {
+  apply(tile);
+  checkCut(tile);
   apply(tile);
   const size = sizeOf(width, height);
   const { points, near } = framing(tile);
@@ -119,7 +144,9 @@ function drawTile(context, tile, { points, lines }, rows, left, top, width, heig
   if (tile.focus) ink.marker(stage.closeUp(tile.focus.at, focusParts(tile)).getCenter(new Vector3()), SEVERITY.error, tile.focus.label);
   ink.triad(54 * size, height - 48 * size);
   ink.scaleBar(width - 18 * size, height - 16 * size, width * 0.3);
-  const legend = tile.highlight.slice(0, 4).map((name, i) => [markColor(i), name]);
+  const isHere = (name) => model.find(name).some((p) => stage.isVisible(p));
+  const legend = tile.highlight.slice(0, 4).map((name, i) => [markColor(i), isHere(name) ? name : `${name} (not shown)`]);
+  if (tile.highlight.length > 4) legend.push([null, `and ${tile.highlight.length - 4} more${tile.highlight.length > MARKS.length ? ". Some share a colour" : ""}`]);
   if (stage.cut && legend.length > 1) legend.push([OVERLAP, "both in the same place"]);
   ink.legend(legend, 112 * size, height - 16 * size);
   context.fillStyle = stage.theme.background;
@@ -213,4 +240,4 @@ function draw({ width, height, columns, tiles }) {
   return canvas.toDataURL("image/png").split(",")[1];
 }
 
-window.frccad = { load, draw, axis, motion, stage };
+window.frccad = { load, draw, axis, motion, shown, stage };
