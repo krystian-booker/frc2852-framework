@@ -15,7 +15,6 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from frccad.catalog.registry import component
 from frccad.checks.context import Context
 from frccad.checks.findings import (
     Finding,
@@ -58,11 +57,19 @@ from frccad.fab.guides import (
     TubeGuide,
     print_strength,
 )
-from frccad.fab.planning import drill_needed, drilled_by, not_drilled, tube_variation, work_depth
+from frccad.fab.planning import (
+    drill_needed,
+    drilled_by,
+    error_stack,
+    far_wall_error,
+    not_drilled,
+    tube_variation,
+    work_depth,
+)
 from frccad.fab.printed import PrintedTool
 from frccad.fab.shop import as_drilled, hole_table, place_list, stamp
-from frccad.team.profile import Accuracy, TeamProfile, load_profile
-from frccad.units import format_length, inch
+from frccad.team.profile import TeamProfile, load_profile
+from frccad.units import format_length
 from frccad.values import MissingDataError
 
 if TYPE_CHECKING:
@@ -72,8 +79,6 @@ if TYPE_CHECKING:
 
 POSITION_TOLERANCE = 0.02  # mm between a pocket's axis and its hole's axis on the solids
 NUDGE = 0.3  # mm the guide is pushed towards each datum to prove that it really touches there
-# Drill-to-bushing clearance, docs/research/09 section 4.2. Bushing slop is tiny next to print accuracy.
-DRILL_CLEARANCE = inch(0.0014)
 
 
 @dataclass(eq=False, kw_only=True)
@@ -709,28 +714,6 @@ def check_accuracy(ctx: Context) -> Iterator[Finding]:
             yield info(
                 f"holes are within about {total:.2f} mm of their place from the start end ({words})", j.path
             )
-
-
-def error_stack(guide: DrillGuide, setup: int, team: TeamProfile) -> list[tuple[str, float]]:
-    """What adds to the error of a hole's distance from the start end, in mm, worst case."""
-    one = team.accuracy[Accuracy.GUIDE].value
-    s = guide.setups[setup]
-    out = [("guide", one)]
-    if s.locate == "pin":
-        shop = component("generic.shop-process-capability")
-        oversize = inch(shop.option(process="drill press, hole size")["tolerance_in"])
-        pin = DRILL_CLEARANCE + oversize / 2  # a drill shank in the bushing and in the hole it follows
-        out.append((f"{s.chain} step{'s' * (s.chain > 1)} along by pin", s.chain * (one + pin)))
-    if s.from_line:
-        out.append(("setting to a scribed line", team.accuracy[Accuracy.HAND].value))
-    if s.end == "end":
-        out.append(("cut length", team.accuracy[Accuracy.SAW].value))
-    return out
-
-
-def far_wall_error(guide: DrillGuide, station: Station, depth: float) -> float:
-    """How far a drill can lean by the far wall: clearance x (1/2 + distance / bushing length)."""
-    return DRILL_CLEARANCE * (0.5 + (guide.top - station.part.length + depth) / station.part.length)
 
 
 __all__ = ["DrillPath", "check_guides", "error_stack", "far_wall_error", "hollows", "put_on"]

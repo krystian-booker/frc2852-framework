@@ -62,9 +62,10 @@ class HoleWithoutBushingError(FabError):
 
 
 class HolesTooCloseError(HoleWithoutBushingError):
-    """Two holes leave no room for two bushings."""
+    """Two holes, ``first`` and ``tag``, leave no room for two bushings."""
 
     def __init__(self, first: str, tag: str, distance: float) -> None:
+        self.first = first
         super().__init__(
             tag, f"holes {first} and {tag} are {distance:.1f} mm apart, too close for two bushings",
             fix="space them further apart, or ",

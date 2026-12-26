@@ -32,13 +32,13 @@ from frccad.fab import (
 from frccad.fab import guides as guides_module
 from frccad.fab.fixtures import MiterGuide
 from frccad.fab.guides import PlateGuide, ShaftGuide
-from frccad.fab.planning import split
+from frccad.fab.planning import error_stack, place_error, split
 from frccad.fab.printed import box, join
-from frccad.fab.shop import bushing_choices, datum
+from frccad.fab.shop import bushing_choices, datum, tag_list
 from frccad.fab.validate import hollows
 from frccad.parts.bearings import half_hex_bearing
 from frccad.parts.stock import HexShaft, Plate, RectTube, TurnedEnd, cut_ends
-from frccad.team.profile import load_profile
+from frccad.team.profile import Accuracy, TeamProfile, load_profile
 from frccad.units import inch
 from frccad.values import MissingDataError
 
@@ -58,6 +58,16 @@ def _drill_lengths(monkeypatch: pytest.MonkeyPatch) -> None:
 def drill_guides(part: MadePart, **options: Any) -> list[fab.DrillGuide]:
     """Guides without engraving, which build three times as fast. One test below keeps the text."""
     return [g.without_text() for g in fab.drill_guides(part, **options)]
+
+
+def with_hand_accuracy(mm: float) -> TeamProfile:
+    """Our team, but marking holes this well. Where marks are poor, a guide is worth moving along often."""
+    team = load_profile()
+    hand = team.accuracy[Accuracy.HAND].model_copy(update={"value": mm})
+    return team.model_copy(update={"accuracy": {**team.accuracy, Accuracy.HAND: hand}})
+
+
+POOR_MARKS = with_hand_accuracy(3.0)
 
 
 def tube(y: float = 0.1, length: float = 8.0) -> RectTube:
@@ -291,38 +301,140 @@ def side_plate(shaped: bool = False) -> Plate:
     return p
 
 
+def plain_pan() -> Plate:
+    """A belly pan of 26 x 26 in, with rivets along its edges and screws in the middle."""
+    p = Plate(thickness=inch(0.125), size=(inch(26), inch(26)), part_id="P-13")
+    for i in range(-12, 13, 4):
+        p.drill("top", inch(i), -inch(12.5), NINE)
+        p.drill("top", inch(i), inch(12.5), NINE)
+    for x, y in ((-3, -2), (3, -2), (-3, 4), (3, 4)):
+        p.drill("top", inch(x), inch(y), LOOSE)
+    return p
+
+
+def pinned_rail() -> RectTube:
+    t = RectTube(length=inch(60), part_id="T-11")
+    for i in range(15):
+        t.drill("top", inch(2 + 4 * i), 0, NINE, through="wall")
+    return t
+
+
+def by_guides(guides: list[fab.DrillGuide]) -> list[str]:
+    return sorted(
+        tag
+        for g in guides
+        for s in g.setups
+        for x, tag in zip(g.stations, s.tags, strict=True)
+        if x.use != "pin"
+    )
+
+
 @pytest.mark.parametrize("shaped", [False, True])
 def test_a_plate_larger_than_the_printer_gets_guides_that_slide_along_its_edge(shaped: bool) -> None:
     p = side_plate(shaped)
-    guides = drill_guides(p)
+    guides = drill_guides(p, team=POOR_MARKS)
     assert [g.setups[0].locate for g in guides] == ["stop"] + ["pin"] * (len(guides) - 1)
     assert [g.setups[0].chain for g in guides] == list(range(len(guides)))  # each is pinned to the one before
-    report = check_guides(p, guides)
+    report = check_guides(p, guides, POOR_MARKS)
     assert not failed(report)
     assert not [f for f in report.findings() if "no guide here" in f.message]
-    drilled = [t for g in guides for s, t in zip(g.stations, g.setups[0].tags, strict=True) if s.use != "pin"]
-    assert sorted(drilled) == sorted(r.tag for r in hole_table(p))  # every hole, and none of them twice
+    assert by_guides(guides) == sorted(r.tag for r in hole_table(p))  # every hole, and none of them twice
     for g in guides[1:]:
         assert isinstance(g, PlateGuide)
         assert g.fences == (False, True)
         assert set(g.rests_on()) == {"the drilled face", "the lower edge"}
 
 
-def test_a_tall_plate_slides_the_other_way_and_holes_at_the_far_end_are_set_to_a_line() -> None:
+@pytest.mark.parametrize("part", [side_plate(), side_plate(shaped=True), plain_pan(), pinned_rail()])
+def test_no_guide_is_less_accurate_than_marking_from_paper(part: MadePart) -> None:
+    """Found on a belly pan: its fifth guide put a hole within 1.90 mm, and paper is good to 0.80 mm."""
+    team = load_profile()
+    paper = team.accuracy[Accuracy.HAND].value
+    guides = drill_guides(part)
+    errors = [place_error(g, i, team) for g in guides for i in range(len(g.setups))]
+    assert max(errors) < paper
+    assert max(errors) > team.accuracy[Accuracy.GUIDE].value  # one move is still better than paper
+    # One move more would be worse than paper, so the holes further on are left for the template, by name.
+    assert max(errors) + min(errors) > paper
+    left = [r.tag for r in hole_table(part) if r.tag not in by_guides(guides)]
+    assert left
+    said = [f.message for f in check_guides(part, guides).findings() if "no guide here" in f.message]
+    assert said == [f"no guide here drills {tag_list(left)}"]
+
+
+def test_marks_that_are_as_good_as_a_guide_make_guides_useless() -> None:
+    with pytest.raises(FabError, match="as good as a guide"):
+        drill_guides(tube(), team=with_hand_accuracy(0.3))
+
+
+def test_a_guide_from_the_far_end_is_right_from_that_end() -> None:
+    """The cut length moves its holes from START. That is no fault of the guide, but it must be said."""
+    t = RectTube(length=inch(20), part_id="T-9")
+    t.drill("top", inch(1), 0, NINE, through="wall")
+    t.drill("top", inch(18), 0, NINE, through="wall")
+    team = load_profile()
+    ends = {
+        s.end: (place_error(g, i, team), sum(v for _, v in error_stack(g, i, team)))
+        for g in drill_guides(t)
+        for i, s in enumerate(g.setups)
+    }
+    assert ends["start"] == (pytest.approx(0.3), pytest.approx(0.3))
+    assert ends["end"] == (pytest.approx(0.3), pytest.approx(1.1))
+
+
+def test_a_drill_that_would_lean_too_far_gets_a_guide_on_each_wall() -> None:
+    """After one move 0.70 mm is used up, and a drill through both walls leans by 0.11 mm more."""
+    t = RectTube(length=inch(30), part_id="T-10")
+    t.drill("left", inch(8), 0, NINE)
+    (alone,) = drill_guides(t)
+    assert alone.stations[0].both  # 0.30 + 0.11 mm is still better than paper
+    t.drill("left", inch(15), 0, NINE)
+    guides = drill_guides(t)
+    moved = [(s.face, x.both) for g in guides for s in g.setups if s.chain for x in g.stations]
+    assert sorted(set(moved)) == [("left", False), ("right", False)]
+    report = check_guides(t, guides)
+    assert not failed(report)
+    assert not [f for f in report.findings() if "no guide here" in f.message]
+
+
+def test_a_tall_plate_slides_the_other_way_and_starts_well_before_its_holes() -> None:
     p = Plate(thickness=inch(0.125), size=(inch(8), inch(20)), part_id="P-10")
-    for y in (-9.5, 9.5):
-        p.drill("top", -inch(3), inch(y), NINE)
-        p.drill("top", inch(3), inch(y), NINE)
+    for x in (-3, 3):
+        p.drill("top", inch(x), -inch(3), NINE)
+        p.drill("top", inch(x), inch(3), NINE)
     corner, far = drill_guides(p)
     assert isinstance(far, PlateGuide)
-    assert (corner.setups[0].locate, far.setups[0].locate) == ("stop", "line")
+    assert (corner.setups[0].locate, far.setups[0].locate) == ("stop", "pin")
     assert far.fences == (True, False)
-    # The guide starts well before the holes, so that its fence has enough edge to lie against.
-    assert far.setups[0].shift < inch(19.5) - 60
+    # The guide starts before the pin, so that its fence has enough edge to lie against.
+    assert far.setups[0].shift < inch(7)
     report = check_guides(p, [corner, far])
     assert not failed(report)
-    [accuracy] = [f for f in report.findings() if "scribed line" in f.message]
-    assert accuracy.measured == pytest.approx(0.3 + 0.8)
+    assert [f.measured for f in report.findings() if "along by pin" in f.message] == [
+        pytest.approx(0.7, abs=0.01)
+    ]
+
+
+@pytest.mark.parametrize("bottom", [(0, 0), (-200, -80)])
+def test_one_face_without_a_guide_does_not_cost_the_others_theirs(bottom: tuple[float, float]) -> None:
+    """A single blind hole in the middle of the bottom used to take all the guides of the top with it."""
+    p = Plate(thickness=inch(0.5), size=(500, 260), part_id="P-12")
+    for x in (-220, -120):
+        for y in (-100, 0):
+            p.drill("top", x, y, NINE)
+    top = by_guides(drill_guides(p))
+    assert len(top) == 4
+    p.drill("bottom", *bottom, Hole(inch(0.196), depth=6))
+    guides = drill_guides(p)
+    [blind] = [r.tag for r in hole_table(p) if r.face == "bottom"]
+    reached = bottom != (0, 0)
+    assert by_guides(guides) == sorted([*top, blind] if reached else top)
+    said = [f.message for f in check_guides(p, guides).findings() if "no guide here" in f.message]
+    assert bool(said) != reached
+    if not reached:
+        assert blind in said[0]
+        with pytest.raises(FabError, match=rf"{blind} on the bottom of .*use the paper template there"):
+            drill_guides(p, faces=["bottom"])
 
 
 def test_holes_out_of_reach_from_both_edges_are_named() -> None:
@@ -363,7 +475,7 @@ def test_long_part_is_split_and_one_guide_serves_the_repeats() -> None:
     t = RectTube(length=inch(47), part_id="T-5")
     for i in range(31):
         t.drill("top", inch(0.5 + 1.5 * i), 0, NINE, through="wall")
-    guides = drill_guides(t)
+    guides = drill_guides(t, team=POOR_MARKS)
     assert len(guides) == 3  # one for each end, and one that moves along
     moved = [s for g in guides for s in g.setups if s.locate == "pin"]
     assert [s.chain for s in moved] == [1, 2, 3, 4]
@@ -515,15 +627,6 @@ def test_pin_of_the_wrong_size_or_in_an_unknown_hole_is_found() -> None:
     assert "size of the hole for the pin is not known" in messages(alone, "unresolved")
 
 
-def test_error_of_a_scribed_line_goes_along_with_the_pins() -> None:
-    """The first guide is set to a line by hand, so every guide pinned to its holes starts from there."""
-    t = pinned_tube((18, 0, 0.257), (24, 0, 0.257), (30, 0, 0.257), length=60)
-    line, pin = drill_guides(t)
-    assert (line.setups[0].locate, pin.setups[0].locate) == ("line", "pin")
-    text = messages(check_guides(t, [line, pin]), "info")
-    assert text.count("setting to a scribed line 0.80") == 2
-
-
 # Clamps -----------------------------------------------------------------------------------------------
 
 
@@ -622,12 +725,12 @@ def test_hole_that_an_angled_end_cuts_away_is_refused() -> None:
     assert not failed(check_guides(kept, drill_guides(kept)))
 
 
-def test_split_uses_a_scribed_line_when_nothing_is_near_enough() -> None:
+def test_a_hole_that_no_guide_reaches_is_left_for_the_template() -> None:
     t = RectTube(length=inch(70), part_id="T-6")
     t.drill("top", inch(35), 0, NINE, through="wall")
-    (guide,) = drill_guides(t)
-    assert guide.setups[0].locate == "line"
-    assert split([], 100, 50) == []
+    with pytest.raises(FabError, match=r"A1 on the top of .*use the paper template there"):
+        drill_guides(t)
+    assert split([], 100, 50, moves=1) == []
 
 
 def test_messages_say_what_to_do() -> None:

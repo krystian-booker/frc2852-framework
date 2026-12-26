@@ -45,7 +45,7 @@ from frccad.parts.elevator import StopPuck
 from frccad.parts.rollers import RollerTube, SiliconeSleeve, find_tubes
 from frccad.parts.spacers import CrushBlock, TurnedSpacer
 from frccad.parts.stock import Groove, HexShaft, Plate, RectTube, TappedEnd, TurnedEnd, cut_ends
-from frccad.team.profile import load_profile
+from frccad.team.profile import Accuracy, load_profile
 from frccad.units import inch
 
 NINE = Hole(inch(0.196), for_fastener="10-32")
@@ -463,7 +463,8 @@ def test_holes_in_a_row_are_named_in_short() -> None:
         plate.drill("top", -140 + 14 * i, 10 * (i % 2), Hole(inch(3 / 32)))
     (step,) = [s for s in plan_work(plate, [], load_profile()).steps if s.title.startswith("Mark and drill")]
     assert step.title == "Mark and drill A1 to A20"
-    assert "No guide covers A1 to A20." in step.words
+    assert "No guide covers A1 to A20: a guide would not fit there, or would be no more" in step.words
+    assert "A hole marked this way is within 0.031 in (0.80 mm) of its place." in step.words
     assert "pilot" not in step.words  # nothing is smaller than a small pilot
     for i in range(12):
         plate.drill("top", -140 + 20 * i, 40, Hole(4 + i / 4))
@@ -511,11 +512,14 @@ def test_drawing_names_every_hole_that_a_guide_cannot_place_well_enough(tmp_path
 
 def test_pins_go_in_after_their_holes_are_drilled() -> None:
     """Guides that print the same are listed once, so the list alone is not the order of work."""
+    team = load_profile()
+    poor = team.accuracy[Accuracy.HAND].model_copy(update={"value": 5.0})  # so that guides move along often
+    team = team.model_copy(update={"accuracy": {**team.accuracy, Accuracy.HAND: poor}})
     t = RectTube(length=inch(52), part_id="PIN-2")
     for i in range(13):
         t.drill("top", inch(2 + 4 * i), 0, NINE if i % 3 else Hole(inch(0.257)), through="wall")
-    guides = [(f"g{i}", g) for i, g in enumerate(drill_guides(t))]
-    steps = plan_work(t, guides, load_profile()).steps
+    guides = [(f"g{i}", g) for i, g in enumerate(drill_guides(t, team=team))]
+    steps = plan_work(t, guides, team).steps
     drilled: set[str] = set()
     pins = 0
     for step in steps:
@@ -523,9 +527,43 @@ def test_pins_go_in_after_their_holes_are_drilled() -> None:
             if pin := re.search(r"PIN is over hole (\w+)", step.words):
                 assert pin[1] in drilled
                 pins += 1
-            drilled |= set(re.findall(r"\b[AB]\d+\b", step.words.partition(". Drill ")[2]))
-    assert pins
+            name, place = re.findall(r"\d+", f"{step.title}, 1")[:2]
+            _, guide = guides[int(name)]
+            tags = zip(guide.stations, guide.setups[int(place) - 1].tags, strict=True)
+            drilled |= {tag for station, tag in tags if station.use != "pin"}
+    assert pins > 1
+    assert "Measure from START to the pin: it must be" in " ".join(s.words for s in steps)
     assert len(drilled) == 13
+
+
+def test_every_way_to_place_a_hole_says_how_far_off_it_may_be() -> None:
+    """A student chooses between a guide and paper by these numbers, so each step has to give its own."""
+    t = RectTube(length=inch(52), part_id="PIN-3")
+    for i in range(13):
+        t.drill("top", inch(2 + 4 * i), 0, NINE, through="wall")
+    t.drill("left", inch(3), 0, NINE)
+    guides = [(f"g{i}", g) for i, g in enumerate(drill_guides(t))]
+    steps = plan_work(t, guides, load_profile()).steps
+    text = {
+        "first": next(s.words for s in steps if "TOP face" in s.words and "START touches" in s.words),
+        "moved": next(s.words for s in steps if "marked PIN" in s.words),
+        "end": next(s.words for s in steps if "END touches the stop" in s.words),
+        "walls": next(s.words for s in steps if "BOTH walls" in s.words),
+        "paper": next(s.words for s in steps if s.title.startswith("Mark and drill")),
+    }
+    assert text["first"].endswith("Each hole is then within 0.012 in (0.30 mm) of its place.")
+    assert text["moved"].endswith("The hole is then within 0.028 in (0.70 mm) of its place.")
+    assert "within 0.012 in (0.30 mm) of its place, measured from END" in text["end"]
+    assert "if the tube is not within 0.020 in (0.50 mm) of its length, mark these holes from" in text["end"]
+    assert text["walls"].endswith("and within 0.016 in (0.41 mm) in the far wall.")
+    assert "A hole marked this way is within 0.031 in (0.80 mm) of its place." in text["paper"]
+    # The rivets need 0.15 mm, which neither way gives, so the student hears it for both.
+    [meet] = [s.words for s in steps if s.title == "Is the part that bolts on already drilled?"]
+    assert "A1 to A14 must be within 0.006 in (0.15 mm)" in meet
+    assert (
+        "a guide only gives 0.012 in (0.30 mm) at best, and marking from paper only 0.031 in (0.80 mm)"
+        in meet
+    )
 
 
 def test_no_oil_on_polycarbonate() -> None:
