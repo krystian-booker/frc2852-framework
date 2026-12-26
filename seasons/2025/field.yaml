@@ -1,0 +1,100 @@
+# The 2025 field and its game pieces. seasons/2026/field.yaml explains the fields. Feet and inches in the manual
+# are written here as inches.
+values:
+  length: {value: 690.875, unit: in, page: 19, note: "57 ft 6 7/8 in, approximate"}
+  width: {value: 317.0, unit: in, page: 19, note: "26 ft 5 in, approximate"}
+surface: low pile carpet, Shaw Neyland II 20, "66561 Medallion" (page 20)
+elements:
+- id: REEF
+  title: Reef base
+  values:
+    across_flats: {value: 65.5, unit: in, page: 23, note: "the manual does not say which way; the CAD measures 65.7 in across the flats"}
+    distance_from_alliance_wall: {value: 144, unit: in, page: 23}
+    level_1_height: {value: 18.0, unit: in, page: 23}
+    level_2_height: {value: 31.875, unit: in, page: 24, note: highest point of the branch}
+    level_3_height: {value: 47.625, unit: in, page: 24, note: highest point of the branch}
+    level_4_height: {value: 72.0, unit: in, page: 24, note: highest point of the branch}
+    branch_angle: {value: 35, unit: deg, page: 24, note: levels 2 and 3}
+    pipe_spacing: {value: 13.0, unit: in, page: 24}
+    pipe_diameter: {value: 1.66, unit: in, page: 24, status: calculated, note: outside diameter of 1-1/4 in Schedule 40 pipe}
+  solids:
+  - {prism: [[32.75, 18.908], [0, 37.816], [-32.75, 18.908], [-32.75, -18.908], [0, -37.816], [32.75, -18.908]], length: 18, at: [0, 0, 9]}
+  note: Only the base is drawn, not the pipes and branches. For those use field_cad(2025, "GE-25300_Blue", centred=True).
+- id: BARGE
+  title: Barge truss
+  values:
+    width: {value: 350, unit: in, page: 25}
+    depth: {value: 44, unit: in, page: 25}
+    height: {value: 101, unit: in, page: 25}
+    truss_bottom_height: {value: 62, unit: in, page: 25}
+    net_lowest_point: {value: 76, unit: in, page: 27}
+  solids:
+  - {box: [44, 350, 39], at: [0, 0, 81.5]}
+  note: One box round the truss and the nets, from the underside of the truss to the top. The legs are not drawn.
+- id: CAGE
+  title: Cage
+  values:
+    height: {value: 24, unit: in, page: 26}
+    width: {value: 7.375, unit: in, page: 26}
+    shallow_bottom_height: {value: 30.125, unit: in, page: 26}
+    deep_bottom_height: {value: 3.125, unit: in, page: 26}
+  solids:
+  - {box: [7.375, 7.375, 24], at: [0, 0, 12]}
+  note: The origin is the middle of its bottom. Raise it by one of the two bottom heights. The chain is not drawn.
+- id: PROCESSOR
+  title: Processor
+  values:
+    opening: {value: [28, 20], unit: in, page: 28, note: width and height}
+    opening_bottom: {value: 7, unit: in, page: 28}
+- id: CORAL_STATION
+  title: Coral station
+  values:
+    opening: {value: [76, 7], unit: in, page: 32, note: width and height}
+    opening_bottom: {value: 37.5, unit: in, page: 32}
+    chute_angle: {value: 55, unit: deg, page: 32}
+- id: GUARDRAIL
+  title: Guardrail
+  values:
+    height: {value: 20, unit: in, page: 20}
+    gate_width: {value: 38, unit: in, page: 20}
+cad:
+- format: STEP in a zip
+  url: https://firstfrc.blob.core.windows.net/frc2025/FieldAssets/2025Field-STEP.zip
+  file: FE-2025.STEP
+  sha256: 19374bc5a48fda1b3ce0505ef604a47d227c904d1784b6514a2c7d654bf3d918
+  axes: {x: "-X", y: "+Z", z: "+Y"}
+  note: >-
+    Unzip it first; the zip is 7 MB and the file 35 MB. Its Y axis points up. Names in it are drawing numbers, such as
+    GE-25300_Blue (reef). The panel at tag 3's place is named ID16 in the file; the layout files are right.
+- {format: SolidWorks zip, url: "https://firstfrc.blob.core.windows.net/frc2025/FieldAssets/2025Field-Solidworks.zip"}
+apriltags:
+  family: 36h11
+  values:
+    count: {value: 22, unit: count, page: 35}
+    target: {value: 8.125, unit: in, page: 35, note: includes the white border}
+    black_square: {value: 6.5, unit: in, page: 36, note: figure 5-23; vision software usually asks for this size}
+    panel: {value: 10.5, unit: in, page: 36}
+  layouts:
+  - {origin: field centre, url: "https://raw.githubusercontent.com/wpilibsuite/allwpilib/main/fields/src/main/native/resources/org/wpilib/fields/frc/2025-reefscape-welded.json"}
+  - {origin: field centre, url: "https://raw.githubusercontent.com/wpilibsuite/allwpilib/main/fields/src/main/native/resources/org/wpilib/fields/frc/2025-reefscape-andymark.json"}
+possession: 1 CORAL and 1 ALGAE at a time (G409, page 66).
+game_pieces:
+- id: CORAL
+  shape: pipe
+  part_numbers: [am-5601]
+  values:
+    length: {value: 11.875, unit: in, page: 33}
+    inner_diameter: {value: 4.0, unit: in, page: 33}
+    outer_diameter: {value: 4.5, unit: in, page: 33}
+    mass: {value: [1.1, 1.8], unit: lb, page: 33}
+  material: 4 in Schedule 40 cellular core PVC pipe
+  color: "#e8e8e8"
+- id: ALGAE
+  shape: sphere
+  part_numbers: [am-5602]
+  values:
+    diameter: {value: 16.25, tolerance: 0.25, unit: in, page: 34}
+    mass: {unit: lb, status: unknown, note: the manual gives no weight}
+  material: rubber playground ball
+  color: "#3aa6a0"
+  note: A 2025 Team Update says that two kinds exist, which may differ in texture, weight and size.

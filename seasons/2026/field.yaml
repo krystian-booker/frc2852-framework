@@ -1,0 +1,158 @@
+# The 2026 field and its game piece.
+#
+# values   sizes as the source gives them. "page" is a page of the manual unless "source" says otherwise.
+# solids   plain shapes in inches for the viewer and for clearance checks. Origin: carpet level, middle of the
+#          footprint. +X points from the alliance wall into the field, +Y to its left, +Z up. The sizes are the
+#          manual's; where it gives no position, the position was measured in the STEP file listed under cad.
+# Python:  frccad.rules.field.field_element(2026, "TRENCH"), game_piece(2026, "FUEL")
+values:
+  length: {value: 651.2, unit: in, page: 18, note: approximate}
+  width: {value: 317.7, unit: in, page: 18, note: approximate}
+  welded_length: {value: 651.22, unit: in, source: field_drawings}
+  welded_width: {value: 317.69, unit: in, source: field_drawings}
+  andymark_length: {value: 650.12, unit: in, source: field_drawings}
+  andymark_width: {value: 316.64, unit: in, source: field_drawings}
+surface: low pile carpet, Shaw Neyland II 20, "66561 Medallion" (page 19)
+elements:
+- id: HUB
+  title: Hub
+  values:
+    footprint: {value: [47, 47], unit: in, page: 22}
+    distance_from_alliance_wall: {value: 158.6, unit: in, page: 22}
+    opening_across_flats: {value: 41.7, unit: in, page: 23}
+    opening_front_edge_height: {value: 72, unit: in, page: 23}
+    net_top_height: {value: 120.4, unit: in, status: measured_from_cad, source: field_step}
+  solids:
+  - {box: [47, 47, 50], at: [0, 0, 25], note: body}
+  - {prism: [[24.08, 0], [12.04, 20.85], [-12.04, 20.85], [-24.08, 0], [-12.04, -20.85], [12.04, -20.85]], length: 22, at: [0, 0, 61], note: funnel}
+  - {prism: [[7.4, 65.5], [8.4, 65.5], [33.7, 118.8], [32.7, 118.8]], length: 55.6, along: "Y", note: net}
+  note: The FUEL exits, the lights and the inside of the funnel are not drawn. The net leans over the neutral zone.
+- id: BUMP
+  title: Bump
+  values:
+    width: {value: 73.0, unit: in, page: 25}
+    depth: {value: 44.4, unit: in, page: 25}
+    height: {value: 6.513, unit: in, page: 25}
+    ramp_angle: {value: 15, unit: deg, page: 25}
+  solids:
+  - {prism: [[-22.2, 0], [22.2, 0], [22.2, 0.565], [0, 6.513], [-22.2, 0.565]], length: 73.0, along: "Y"}
+  note: The 0.565 in edge follows from the height, the depth and the angle.
+- id: TRENCH
+  title: Trench
+  values:
+    width: {value: 65.65, unit: in, page: 25}
+    depth: {value: 47.0, unit: in, page: 25}
+    height: {value: 40.25, unit: in, page: 25}
+    passage_width: {value: 50.34, unit: in, page: 25}
+    passage_height: {value: 22.25, unit: in, page: 25}
+    passage_height_accepted: {value: [22.0, 22.5], unit: in, source: field_acceptance, note: what field staff accept when they build the field}
+  solids:
+  - {box: [47, 12.04, 19.84], at: [0, -26.8, 9.92], note: skirt round the riser}
+  - {box: [6, 11.7, 29.25], at: [0, -26.8, 14.625], note: riser}
+  - {box: [15, 18.3, 4], at: [0, -22.7, 24.25], note: hinge end of the arm}
+  - {box: [4, 46.35, 4], at: [0, 9.65, 24.25], note: arm}
+  - {box: [2.9, 10.5, 14], at: [0, 4.375, 33.25], note: AprilTags}
+  note: >-
+    The riser stands beside the BUMP, here at -Y, and the arm reaches over the guardrail at +Y. Turn it 180
+    degrees for the trench on the other side. Robots pass under the arm at Y from -20.8 to 29.5 in.
+- id: TOWER
+  title: Tower
+  values:
+    width: {value: 49.25, unit: in, page: 27}
+    depth: {value: 45.0, unit: in, page: 27}
+    height: {value: 78.25, unit: in, page: 27}
+    base: {value: [45.18, 39.0], unit: in, page: 27, note: depth and width of the plate on the floor}
+    rung_diameter: {value: 1.66, unit: in, page: 27}
+    rung_heights: {value: [27.0, 45.0, 63.0], unit: in, page: 27, note: to the middle of each rung}
+    rung_beyond_upright: {value: 5.875, unit: in, page: 27}
+    between_uprights: {value: 32.25, unit: in, page: 27}
+    upright_height: {value: 72.1, unit: in, page: 27}
+  solids:
+  - {box: [45.18, 39.0, 0.3], at: [0, 0, 0.15], note: base}
+  - {box: [0.25, 49.25, 78.25], at: [-22.5, 0, 39.125], note: tower wall}
+  - {box: [3.5, 1.5, 71.9], at: [19.3, 16.875, 36.15], note: upright}
+  - {box: [3.5, 1.5, 71.9], at: [19.3, -16.875, 36.15], note: upright}
+  - {box: [40, 1.75, 1.75], at: [-2.5, 16.875, 36], note: brace to the wall}
+  - {box: [40, 1.75, 1.75], at: [-2.5, -16.875, 36], note: brace to the wall}
+  - {cylinder: [1.66, 47.0], along: "Y", at: [19.3, 0, 27.0], note: low rung}
+  - {cylinder: [1.66, 47.0], along: "Y", at: [19.3, 0, 45.0], note: mid rung}
+  - {cylinder: [1.66, 47.0], along: "Y", at: [19.3, 0, 63.0], note: high rung}
+  note: The gussets between about 28.4 and 43.4 in, bolts and AprilTags are not drawn.
+- id: DEPOT
+  title: Depot
+  values:
+    width: {value: 42.0, unit: in, page: 26}
+    depth: {value: 27.0, unit: in, page: 26}
+    barrier_width: {value: 3.0, unit: in, page: 26}
+    barrier_height: {value: 1.0, unit: in, page: 26}
+    height_with_tape: {value: 1.125, unit: in, page: 26, note: approximate}
+  solids:
+  - {box: [3, 42, 1.125], at: [12, 0, 0.5625]}
+  - {box: [24, 3, 1.125], at: [-1.5, 19.5, 0.5625]}
+  - {box: [24, 3, 1.125], at: [-1.5, -19.5, 0.5625]}
+  note: Open towards the alliance wall.
+- id: OUTPOST
+  title: Outpost wall
+  values:
+    chute_opening: {value: [31.8, 7.0], unit: in, page: 31, note: width and height}
+    chute_opening_bottom: {value: 28.1, unit: in, page: 31}
+    corral_opening: {value: [32.0, 7.0], unit: in, page: 31, note: width and height}
+    corral_opening_bottom: {value: 1.88, unit: in, page: 31}
+  solids:
+  - {box: [0.25, 49.25, 78.25], at: [0, 0, 39.125]}
+  - {box: [1, 31.8, 7.0], at: [0, 0, 31.6], cut: true, note: chute}
+  - {box: [1, 32.0, 7.0], at: [0, 0, 5.38], cut: true, note: corral}
+  - {cylinder: [1.66, 7.0], at: [0, 0, 5.38], note: divider pipe}
+  note: Only the wall that a robot meets. The chute and the corral behind it are not drawn.
+- id: GUARDRAIL
+  title: Guardrail
+  values:
+    height: {value: 20.0, unit: in, page: 19}
+    gate_width: {value: 38.0, unit: in, page: 19}
+- id: APRILTAG
+  title: AprilTag panel
+  values:
+    panel: {value: 10.5, unit: in, page: 33}
+    thickness: {value: 0.26, unit: in, status: measured_from_cad, source: field_step}
+  solids:
+  - {box: [0.26, 10.5, 10.5]}
+  note: The origin is the middle of the tag, and the tag faces +X, as in apriltag_frames().
+cad:
+- format: STEP AP242
+  url: https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/FE-2026-rev-rebuilt-playing-field.step
+  file: FE-2026-rev-rebuilt-playing-field.step
+  sha256: 2ad90e42f2c2db0fab5b22bb65aa0851089e414d568d4ebd127624fa230c7671
+  axes: {x: "+X", y: "+Y", z: "+Z"}
+  note: About 36 MB. Names in it include "Hub", "Trench", "Tower", "Bump", "Depot", "Outpost" and "Fuel".
+- {format: Onshape, url: "https://cad.onshape.com/documents/8a691e28680da30504859fce/w/c6aa636fb23edb3f1e272fb1/e/c043973ea96914e2eaa1e8fc"}
+- {format: Fusion zip, url: "https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/2026-autodesk-fusion-files.zip"}
+- {format: PDF drawings, url: "https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/2026-field-dimension-dwgs.pdf"}
+apriltags:
+  family: 36h11
+  values:
+    count: {value: 32, unit: count, page: 33}
+    target: {value: 8.125, unit: in, page: 33, note: includes the white border}
+    black_square: {value: 6.5, unit: in, page: 34, note: figure 5-22; vision software usually asks for this size}
+    panel: {value: 10.5, unit: in, page: 33}
+    hub_centre_height: {value: 44.25, unit: in, page: 34}
+    tower_centre_height: {value: 21.75, unit: in, page: 34}
+    outpost_centre_height: {value: 21.75, unit: in, page: 35}
+    trench_centre_height: {value: 35.0, unit: in, page: 35}
+  layouts:
+  - {origin: field centre, url: "https://raw.githubusercontent.com/wpilibsuite/allwpilib/main/fields/src/main/native/resources/org/wpilib/fields/frc/2026-rebuilt-welded.json"}
+  - {origin: field centre, url: "https://raw.githubusercontent.com/wpilibsuite/allwpilib/main/fields/src/main/native/resources/org/wpilib/fields/frc/2026-rebuilt-andymark.json"}
+  - {origin: blue right corner, url: "https://raw.githubusercontent.com/wpilibsuite/allwpilib/v2026.2.1/apriltag/src/main/native/resources/edu/wpi/first/apriltag/2026-rebuilt-welded.json"}
+  note: Welded and AndyMark fields differ by about an inch. Use the file for the event's field.
+possession: Any number of FUEL after the start of the match (page 32). Up to 8 may be loaded before it (page 43).
+game_pieces:
+- id: FUEL
+  shape: sphere
+  part_numbers: [am-5801]
+  values:
+    diameter: {value: 5.91, unit: in, page: 32}
+    mass: {value: [0.448, 0.500], unit: lb, page: 33}
+    mass_average: {value: 216, unit: g, source: scoring_element_paper, note: mean of 210 balls}
+    spring_rate: {unit: N/mm, status: unknown, note: the whitepaper says that it varies and gives no number}
+  material: high density foam
+  color: "#f2c230"
+  note: FUEL wears during an event, so give an intake some spare compression. The exact foam is not published.

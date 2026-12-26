@@ -1,0 +1,28 @@
+# Which Team Update changed which rule, and who has reviewed it. See seasons/2026/amendments.yaml for the format.
+# Listed here: robot rules (R), and game rules (G) that limit what a robot may do. Other changes are not.
+baseline:
+  revision: TU21 (section 8 at V11)
+  manual_date: 2025-04-08
+  transcribed_by: Claude (an AI agent)
+  transcribed_on: 2026-12-25
+  review: null  # {by: name, on: date} once a person has compared every rule here with the manual
+updates:
+- id: TU00
+  date: 2025-01-04
+  rules: [R101, R103, R302, R304, R401, R402, R403, R404, R405, R406, R407, R408, R409, R410, R411, R412, R501, R504,
+    R505, R506, R602, R609, R614, R619, R620, R701, R702, R703, R704, R707, R716, R901, R907]
+  note: >-
+    Changes to the starred rules since 2024. All of section 8.4 on bumpers was rewritten, the weight limit fell
+    from 125 lb to 115 lb, and FRAME PERIMETER became ROBOT PERIMETER.
+- {id: TU01, date: 2025-01-07, rules: [R402, R406, G415]}
+- {id: TU02, date: 2025-01-10, rules: [G409]}
+- {id: TU03, date: 2025-01-14, rules: [R402, R407, G409]}
+- {id: TU06, date: 2025-01-24, rules: [R404]}
+- {id: TU08, date: 2025-01-31, rules: [R622, R626, R703]}
+- {id: TU09, date: 2025-02-04, rules: [R405, R411, R412, R703]}
+- {id: TU10, date: 2025-02-07, rules: [R703]}
+- {id: TU11, date: 2025-02-11, rules: [R710, R712, R715]}
+- {id: TU12, date: 2025-02-14, rules: [R610]}
+- {id: TU13, date: 2025-02-18, rules: [R904]}
+- {id: TU14, date: 2025-02-21, rules: [R904]}
+- {id: TU16, date: 2025-03-04, rules: [R609, R620]}

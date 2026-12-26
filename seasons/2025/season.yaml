@@ -1,0 +1,97 @@
+# The 2025 season. docs/guides/season-updates.md explains how to change this folder.
+season: 2025
+game: REEFSCAPE
+manual_revision: TU21
+sources:
+  manual:
+    title: 2025 FRC Game Manual (REEFSCAPE)
+    revision: final file, 164 pages, section 8 at V11
+    url: https://firstfrc.blob.core.windows.net/frc2025/Manual/2025GameManual.pdf
+    last_modified: 2025-04-08
+    sha256: dc6aa9ddbeba25c679c58bae746bde14dba2af79a61a65d8c5f575ca6cdfd523
+    retrieved: 2026-12-25
+  updates:
+    title: 2025 combined Team Updates
+    revision: TU00 to TU21, 44 pages
+    url: https://firstfrc.blob.core.windows.net/frc2025/Manual/TeamUpdates/TeamUpdate-Combined.pdf
+    sha256: fc8c6292a5756244d1e896d01fc78bb620db9caa95913d42c02a450e379f10fb
+    retrieved: 2026-12-25
+  checklist:
+    title: 2025 FRC Inspection Checklist
+    revision: Rev. 2
+    url: https://firstfrc.blob.core.windows.net/frc2025/Manual/2025FRCInspectionChecklist.pdf
+    sha256: f3595e8791a38760f7dfd42dd404daec40cd7eb952f1744f973b57b4aedfb562
+    retrieved: 2026-12-25
+  field_step:
+    title: 2025 REEFSCAPE field, STEP in a zip (FE-2025.STEP)
+    url: https://firstfrc.blob.core.windows.net/frc2025/FieldAssets/2025Field-STEP.zip
+    sha256: 085bb016261bdc850986427f571f646f7f562641a5c6f0f4f6ff32a511084bb1
+    retrieved: 2026-12-25
+  wpilib_fields:
+    title: WPILib field layout files and coordinate notes, main branch
+    url: https://github.com/wpilibsuite/allwpilib/blob/main/fields/README.md
+    retrieved: 2026-12-25
+tolerance_note: >-
+  Bumper dimensions in section 8.4 are nominal, and inspectors allow 1/4 in on them (page 84). The manual asks
+  teams to design to the nominal number and keep the tolerance for building errors. "checklist" holds the
+  number with that tolerance applied.
+perimeter:
+  zone_bottom: R405.zone_bottom
+  zone_top: R405.zone_top
+  minor_protrusion: R101.minor_protrusion_max
+# Robot rules of the manual that this package leaves out. Reports list them, so nobody thinks they were judged.
+not_covered:
+  R204: "Leave SCORING ELEMENTS at the FIELD"
+  R205: "Don’t contaminate the FIELD"
+  R206: "Don’t damage SCORING ELEMENTS"
+  R304: "During an event, only work during pit hours"
+  R503: "Don’t modify motors (mostly)"
+  R506: "Control servos safely"
+  R602: "Other batteries for cameras or computers only"
+  R603: "Charge batteries with safe connectors"
+  R604: "Charge batteries at a safe rate"
+  R605: "Batteries are not ballast"
+  R606: "Secure the battery"
+  R607: "Insulate battery connections"
+  R608: "Limit non-battery energy"
+  R614: "No high voltage allowed"
+  R615: "Power roboRIO as specified"
+  R616: "Power radio as specified – Part 1"
+  R617: "Power radio as specified – Part 2"
+  R618: "Use PDP/PDP2.0/PDH terminals as designed"
+  R619: "Only use specified circuit breakers in PDP/PDP2.0/PDH"
+  R620: "Only use specified fuses in PDP/PDP2.0/PDH"
+  R623: "Use only appropriate connectors"
+  R624: "Use specified wire colors (mostly)"
+  R625: "Don’t modify critical power paths"
+  R626: "VH-109 PoE passthrough"
+  R703: "Use specific Ethernet port for roboRIO"
+  R704: "Only use allowed ports and bandwidth to communicate with the ROBOT"
+  R705: "Configure devices for your team number"
+  R706: "Don’t bypass the ARENA network"
+  R707: "Limited wireless allowed"
+  R710: "Only specified modifications to control system devices permitted"
+  R711: "Don’t connect motor outputs to roboRIO"
+  R712: "Control PWM controllers from the roboRIO"
+  R713: "Only approved MXP devices can control actuators"
+  R714: "Control CAN motor controllers from the roboRIO"
+  R715: "Control PCM, PH, and Servo Hub from roboRIO"
+  R716: "Don’t alter the CAN bus"
+  R717: "USB to CAN adapter permitted"
+  R801: "Only use explicitly permitted pneumatic parts"
+  R803: "Don’t modify pneumatics"
+  R804: "Only use specific pneumatic devices"
+  R805: "If using pneumatics, these parts are required"
+  R809: "Limited devices at high pressure"
+  R810: "Pressure gauges must be visible"
+  R811: "Relief valve requirements"
+  R812: "Pressure switch requirements"
+  R813: "Vent plug requirements"
+  R814: "Don’t connect solenoid outputs together"
+  R901: "Use the specified Driver Station Software"
+  R902: "The OPERATOR CONSOLE must have a visible display"
+  R903: "Connect FMS Ethernet directly to the OPERATOR CONSOLE"
+  R904: "OPERATOR CONSOLE physical requirements"
+  R905: "FIELD wireless only"
+  R906: "No unsafe OPERATOR CONSOLES"
+  R907: "No AC inverters"
