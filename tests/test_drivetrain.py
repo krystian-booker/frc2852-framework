@@ -419,15 +419,9 @@ def test_the_2026_rules_accept_the_frame_and_the_bumpers(drive):
     assert verdict.outcome("R402") is Outcome.PARTLY  # the cloth needs a person
 
 
-def test_the_whole_check_suite_finds_only_what_is_known(drive):
-    """Every error left has a cause outside this generator, and each one is named here."""
+def test_the_whole_check_suite_finds_no_error(drive):
     report = validate(drive, season=load_season(2026))
-    errors = {(r.id, f.message.split(":")[0]) for r in report.results for f in r.findings
-              if f.severity is Severity.ERROR}  # fmt: skip
-    # SDS's own outer frame hole is 0.25 in from the end of the tube, which is under 1.5 diameters. The
-    # battery is out of the robot when its tray is bolted down.
-    known = {"manufacturing.hole-edge", "fastening.edge-distance", "fastening.access"}
-    assert {check for check, _ in errors} <= known
+    assert [f"{f.check}: {f.message}" for f in report.findings() if f.severity is Severity.ERROR] == []
 
 
 # The complete drivetrain: demonstration D ------------------------------------------------------------------

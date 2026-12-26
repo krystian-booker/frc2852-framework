@@ -551,7 +551,7 @@ def _bumper_screw(unit: Assembly, rails: dict[str, Node], bumper: Node, name: st
     middle = unit.locate(rail).point((x, 0, 0))
     why = "bumper bolt"
     tube.drill("right", x, y, Hole(sleeve.outside_diameter), through="wall", reason=f"sleeve for a {why}")
-    # On the rail's outer face: the bolt's place along the rail, and the middle of the rail plus half its width.
+    # On the rail's outer face: the bolt's place along the rail, and half the rail's width from its middle.
     out = [m if abs(w) < 0.5 else c - w * tube.width / 2
            for m, c, w in zip(mouth.origin, middle, ways[side], strict=True)]  # fmt: skip
     outside = (out[0], out[1], mouth.origin[2])
