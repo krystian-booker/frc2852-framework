@@ -12,6 +12,7 @@ from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Joint
 from frccad.design import load_design
 from frccad.parts.chain import chain_around
+from frccad.parts.gears import Gear, mesh_gears
 from frccad.parts.stock import Plate
 from frccad.units import STANDARD_GRAVITY as G
 
@@ -80,6 +81,30 @@ def test_a_chain_that_holds_both_ends_still_locks_the_joint() -> None:
     found = about(a, RATIO, "lock")
     assert found.severity is ERROR
     assert found.message.startswith("lock locks swing")
+
+
+@pytest.mark.parametrize(("ratio", "right"), [(1.0, True), (-1.0, False)])
+def test_a_gear_that_rolls_round_another_turns_what_it_carries_forward(ratio, right) -> None:
+    """Equal gears, the first one fixed: for each degree of the arm the second turns a degree more."""
+    a, hold = rig.post()
+    bar = a.add(Plate(thickness=rig.THICK, size=(150, 50)), "arm")
+    a.mount(bar["bottom"].shifted(x=-50), hold["top"], gap=40, joint=Joint("swing", "revolute", -30, 30))
+    flap = a.add(Plate(thickness=rig.THICK, size=(40, 40)), "flap")
+    joint = Joint("tip", "revolute", -30, 30, follows="swing", ratio=ratio)
+    a.mount(flap["bottom"], bar["top"].shifted(x=-50 + 50.8), gap=40, joint=joint)
+    still, turns = (
+        a.add(Gear(component_id="rev.20dp-gear-half-hex", teeth=40, bore="1/2 in hex"), n)
+        for n in ("still", "turns")
+    )
+    a.mount(still["start"], hold["top"], gap=60)
+    a.mount(turns["start"], flap["bottom"], gap=40 + rig.THICK - 60 + 40 - 12.7)
+    mesh_gears(a, still, turns)
+    found = look(a, RATIO)
+    assert [f.severity for f in found] == ([] if right else [ERROR]), found
+    assert (
+        right
+        or "moves tip by +1.000 deg for each deg of swing, and the joint says -1.000" in found[0].message
+    )
 
 
 def test_a_follower_that_nothing_moves_is_not_passed() -> None:

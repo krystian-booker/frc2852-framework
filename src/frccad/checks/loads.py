@@ -112,7 +112,8 @@ class Loads:
         parts = {p.path: p for p in ctx.parts}
         for prefix, _, duty in declared(ctx.assembly, Carries):
             end = end_of(prefix, duty.at)
-            on, says = parts[end.path], f"{duty.what}, {duty.mass_kg:g} kg"
+            on = parts[end.path]
+            says = f"{duty.what}, {duty.mass_kg:g} kg" if duty.mass_kg else ""
             if isinstance(on.part, WoundRope):
                 self.hung[on.path] = duty.mass_kg, says
                 continue
@@ -265,7 +266,7 @@ class Loads:
             found = Lifted(j, "N" if slides else "N-m", motors, worst)
             found.unknown = [p for p, _ in self.unknown if p.moves_with in on]
             here = [(b, says) for b, says in self.carried if j in self._leads(b)]
-            found.carries, found.said = [s for _, s in here], bool(here)
+            found.carries, found.said = [s for _, s in here if s], bool(here)
             if abs(worst.load) > self._least(j) or found.unknown:
                 self._room(found, on)
                 out.append(found)
