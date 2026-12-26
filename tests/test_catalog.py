@@ -75,3 +75,15 @@ def test_permitted_hardware_is_in_the_catalog() -> None:
     team = load_profile()
     wanted = [*team.motors.allowed, *team.controllers.allowed, team.drivetrain.module]
     assert [w for w in wanted if w not in catalog()] == []
+
+
+def test_every_data_file_in_the_repository_parses() -> None:
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parent.parent
+    files = [p for d in ("docs", "seasons", "src/frccad", "team") for p in (root / d).rglob("*.yaml")]
+    assert files
+    for path in files:
+        assert yaml.safe_load(path.read_text()) is not None, path

@@ -193,7 +193,7 @@ TU00 to TU21.
 | Bumper movement (R409) | "must not be articulated", p88 | also no moving or electrical parts inside |
 | Motors, propulsion limit | any quantity, 4, p89-91 | the same |
 | Main breaker, wire sizes | 120 A, same table, p96 and 101-102 | the same |
-| Possession | 1 CORAL and 1 ALGAE (G409), p66 | no FUEL limit found |
+| Possession | 1 CORAL and 1 ALGAE (G409), p66 | no limit on FUEL after the MATCH starts (5.10, p32); 8 may be preloaded (p43) |
 
 The comparison supports the design choice of one engine and one data file per season. It also shows two traps.
 First, a rule can be absent, which is not the same as unknown. Second, G-numbers move: "keep your bumpers low"

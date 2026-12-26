@@ -787,7 +787,9 @@ seasons:
     possession_limit:
       value: null
       unit: count
-      note: The manual says there is no limit (section 5.10, page 32: a ROBOT may CONTROL any number of SCORING ELEMENTS after the start of the MATCH). Up to 8 FUEL may be preloaded per robot (page 43).
+      note: >-
+        The manual says there is no limit. A ROBOT may CONTROL any number of SCORING ELEMENTS after the start of
+        the MATCH (section 5.10, page 32). Up to 8 FUEL may be preloaded per robot (page 43).
       status: manufacturer_verified
       source: {doc: manual_2026, page: 43}
     field:
