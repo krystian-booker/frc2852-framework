@@ -14,7 +14,7 @@ from frccad.export.reports import procurement_report
 from frccad.units import inch
 
 # frc-cad validate does not report these. Each has its own test below that says so.
-MISSED = {"discontinued_part"}
+MISSED = {"discontinued_part", "not_fastened"}
 
 
 @dataclass(frozen=True)
@@ -190,6 +190,12 @@ def test_a_discontinued_part_is_reported() -> None:
         .findings(Severity.ERROR, Severity.UNRESOLVED, Severity.WARNING)
     )
     assert [f.message for f in found if "discontinued" in f.message]
+
+
+@pytest.mark.xfail(strict=True, reason="a part that touches another counts as held, fastened or not")
+def test_a_part_that_nothing_fastens_is_reported() -> None:
+    found = [f for f in spoiled("not_fastened").validate().findings() if f.severity is not Severity.INFO]
+    assert [f.message for f in found if "plate" in f.parts]
 
 
 @pytest.mark.xfail(strict=True, reason="only a season's rules look at wires, and this design names no season")

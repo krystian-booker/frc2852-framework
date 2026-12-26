@@ -23,5 +23,5 @@ def design(fault: bool = True) -> Design:
     node = frame.add(tray, "tray")
     middle = tubes[0]["top"].shifted(x=inch(12) + 160)
     frame.mount(node["mount"], middle.turned(90).shifted(x=-apart / 2))
-    fasten(frame, node["mount"], tubes, crush="sleeve")
+    fasten(frame, node["mount"], tubes, crush="sleeve", only_here=True)
     return Design(frame)

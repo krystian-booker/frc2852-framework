@@ -19,5 +19,5 @@ def design(fault: bool = True) -> Design:
     )  # fmt: skip
     node = frame.add(shelf, "shelf")
     frame.mount(node["bottom"], tube["top"].shifted(x=inch(9)))
-    fasten(frame, node["top"], [tube], points=[(-inch(2), 0), (inch(2), 0)], crush="sleeve")
+    fasten(frame, node["top"], [tube], points=[(-inch(2), 0), (inch(2), 0)], crush="sleeve", only_here=True)
     return Design(frame)

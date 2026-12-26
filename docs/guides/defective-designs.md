@@ -38,8 +38,12 @@ cure it, no other check reports an unrelated error, and the design without the f
 
 ## What is not caught yet
 
-These three gaps were found by planting faults. Look for them by hand.
+These gaps were found by planting faults. Look for them by hand. The tests hold each one as an expected failure,
+so the day a check learns to find it, the test says so.
 
+- **A part that nothing fastens.** The plate of `not_fastened` lies on a tube with no screw, and `validate` has no
+  word about it: it counts a part that touches another as held. A gearbox with no screws gets only a warning about
+  its empty holes. After every `mount`, ask what holds the part: `fasten`, `rivet` or a shaft.
 - **A bought part that is no longer made.** `discontinued_part` uses a NEO V1.1, which REV has discontinued, and
   `validate` says nothing about it. `uv run frc-cad bom defects/discontinued_part` does: read its buying list.
 - **Wire that is too thin, in a design that names no season.** The rule comes from the season, so without one the
