@@ -400,6 +400,17 @@ def test_card_says_which_walls_to_drill(tmp_path: Path) -> None:
     assert "Drill A1 with #9, right through BOTH walls; B1 with F, through this wall only." in card
 
 
+def test_card_asks_for_a_shop_clamp_only_where_the_guide_has_room_for_one() -> None:
+    def text(long: float) -> str:
+        t = RectTube(length=inch(long), part_id="T-1")
+        t.drill("top", inch(0.5), 0, NINE, through="wall")
+        return card_text(t, drill_guides(t))
+
+    assert "shop clamp on the CLAMP mark" in text(12)
+    assert "clamp screws by hand" in text(1)
+    assert "CLAMP mark" not in text(1)
+
+
 def test_pins_go_in_after_their_holes_are_drilled() -> None:
     """Guides that print the same are listed once, so the list alone is not the order of work."""
     t = RectTube(length=inch(52), part_id="PIN-2")
@@ -617,7 +628,7 @@ def test_one_bad_part_does_not_stop_the_others(tmp_path: Path, monkeypatch: pyte
     assert [p.folder.name for p in caught.value.packages] == ["T-1", "SP-1"]
     assert set(caught.value.failed) == {"handed", "S-1"}
     text = str(caught.value)
-    assert text.startswith("2 packages are written, but these parts have none:")
+    assert text.startswith("packages written: 2, but these parts have none:")
     assert "the pen is empty" in text
     assert "other_hand" in text
     assert sorted(p.name for p in tmp_path.iterdir()) == ["SP-1", "T-1"]

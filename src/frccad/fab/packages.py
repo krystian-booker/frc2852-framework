@@ -82,7 +82,7 @@ class PackagesError(FabError):
     def __init__(self, packages: list[PartPackage], failed: dict[str, str]) -> None:
         self.packages, self.failed = packages, failed
         words = "\n".join(f"  {label}: {why}" for label, why in failed.items())
-        super().__init__(f"{len(packages)} packages are written, but these parts have none:\n{words}")
+        super().__init__(f"packages written: {len(packages)}, but these parts have none:\n{words}")
 
 
 def part_package(
