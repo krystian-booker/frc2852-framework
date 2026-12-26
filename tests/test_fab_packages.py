@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import math
 import re
+import sys
 import zlib
+from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -14,13 +17,16 @@ from typing import Any
 import numpy as np
 import pytest
 
+from frccad.checks.findings import Severity
 from frccad.core.assembly import Assembly
 from frccad.core.features import Process
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole
 from frccad.core.part import LOD, Mirrored
+from frccad.export.reports import write_part_files
 from frccad.fab import (
     FabError,
+    check_guides,
     drawing,
     drill_guides,
     hole_table,
@@ -32,11 +38,13 @@ from frccad.fab import packages as packages_module
 from frccad.fab.guides import PlateGuide
 from frccad.fab.packages import PackagesError, next_letter, on_short_stock
 from frccad.fab.sheets import Sheet, spread, wrap
-from frccad.fab.shop import bushing_choices
+from frccad.fab.shop import bushing_choices, datum, is_shaped, place_list, tag_list
 from frccad.fab.steps import plan_work
+from frccad.fab.templates import pieces
+from frccad.parts.elevator import StopPuck
 from frccad.parts.rollers import RollerTube, SiliconeSleeve, find_tubes
 from frccad.parts.spacers import CrushBlock, TurnedSpacer
-from frccad.parts.stock import HexShaft, Plate, RectTube, TappedEnd, TurnedEnd, cut_ends
+from frccad.parts.stock import Groove, HexShaft, Plate, RectTube, TappedEnd, TurnedEnd, cut_ends
 from frccad.team.profile import load_profile
 from frccad.units import inch
 
@@ -74,6 +82,20 @@ def segments(page: str) -> list[tuple[float, float, float, float]]:
 def words(path: Path) -> str:
     joined = " ".join(re.findall(r"\((.*?)(?<!\\)\) Tj", " ".join(pages(path))))
     return joined.replace("\\(", "(").replace("\\)", ")")
+
+
+@dataclass(eq=False, kw_only=True)
+class RoundPlate(StopPuck):
+    """A disc cut from sheet."""
+
+    def faces(self) -> dict[str, Frame]:
+        return {"top": Frame.at(z=self.length), "bottom": Frame.looking((0, 0, 0), "-Z")}
+
+    def stock(self) -> dict[str, str | float]:
+        return {
+            "form": "sheet", "material": self.material, "thickness": self.length,
+            "length": self.diameter, "width": self.diameter,
+        }  # fmt: skip
 
 
 def small_tube(**extra: Any) -> RectTube:
@@ -411,6 +433,82 @@ def test_card_asks_for_a_shop_clamp_only_where_the_guide_has_room_for_one() -> N
     assert "CLAMP mark" not in text(1)
 
 
+def test_card_says_to_drill_through_the_other_part_when_a_guide_is_not_accurate_enough() -> None:
+    """A 10-32 screw in a #9 hole forgives 0.15 mm, and a printed guide places holes within 0.30 mm."""
+    title = "Is the part that bolts on already drilled?"
+
+    def steps(hole: Hole) -> dict[str, str]:
+        plate = Plate(thickness=inch(0.25), size=(150, 100), part_id="P-1")
+        for x in (-50, -25, 0, 25):
+            plate.drill("top", x, 20, hole)
+        plate.drill("top", 60, 0, Hole(inch(1.125)), reason="bearing")  # says nothing of a screw
+        guides = [("top", g) for g in drill_guides(plate)]
+        return {s.title: s.words for s in plan_work(plate, guides, load_profile()).steps}
+
+    tight = steps(NINE)
+    order = list(tight)
+    assert order.index("Mark the edges") < order.index(title) < order.index("Drill with guide top")
+    assert tight[title].startswith("A1 to A4 must be within 0.006 in (0.15 mm) of the holes they meet")
+    assert "a guide only gives 0.012 in (0.30 mm)" in tight[title]
+    assert title not in steps(Hole(inch(0.201), for_fastener="8-32"))  # that leaves 0.94 mm
+
+
+def test_holes_in_a_row_are_named_in_short() -> None:
+    assert tag_list(["A7", "A8", "A9", "A10", "A12", "A13", "B1"]) == "A7 to A10, A12, A13, B1"
+    assert tag_list(["A2", "A1", "AB1", "AB2", "AB3"]) == "A2, A1, AB1 to AB3"
+    walls = [("A1", "top"), ("A2", "top"), ("A3", "top"), ("B1", "")]
+    assert place_list(walls) == "A1 to A3 in the top wall, B1"
+    plate = Plate(thickness=3, size=(300, 100), part_id="P-1")
+    for i in range(20):
+        plate.drill("top", -140 + 14 * i, 10 * (i % 2), Hole(inch(3 / 32)))
+    (step,) = [s for s in plan_work(plate, [], load_profile()).steps if s.title.startswith("Mark and drill")]
+    assert step.title == "Mark and drill A1 to A20"
+    assert "No guide covers A1 to A20." in step.words
+    assert "pilot" not in step.words  # nothing is smaller than a small pilot
+    for i in range(12):
+        plate.drill("top", -140 + 20 * i, 40, Hole(4 + i / 4))
+    (step,) = [s for s in plan_work(plate, [], load_profile()).steps if s.title.startswith("Mark and drill")]
+    assert step.title == "Mark and drill 32 holes"  # thirteen names do not fit on its line
+    assert "Drill a small pilot first in every hole over 1/8 in." in step.words
+
+
+def test_card_of_a_shaft_speaks_only_of_what_the_shaft_has(tmp_path: Path) -> None:
+    shaft = HexShaft(
+        length=100, name="Idler", start_tap=TappedEnd("10-32", inch(0.159), 19), part_id="S-1",
+        grooves=(Groove(at=50, width=1.1, diameter=11),),
+    )  # fmt: skip
+    text = words(make(shaft, tmp_path).index)
+    assert "cut it square, 1/16 in longer than 3.937 in (100.00 mm)" in text
+    assert "10-32 threads A 10-32 screw turns in by hand" in text
+    assert "Ring groove 0.433 in (11.00 mm) diameter" in text
+    for absent in ("end stop of a guide", "Look at the marks", "Every hole"):  # it has no guide and no holes
+        assert absent not in text
+    plain = words(make(HexShaft(length=100, part_id="S-2"), tmp_path).index)
+    assert "cut it square, 3.937 in (100.00 mm) long" in plain
+    assert "threads" not in plain
+
+
+def test_card_and_drawing_call_things_by_their_names(tmp_path: Path) -> None:
+    plate = Plate(thickness=inch(0.125), size=(150, 100), name="Wing plate")
+    for x in (-50, 50):
+        plate.drill("top", x, 0, Hole(inch(0.191), for_fastener="0.1875 in rivet"))
+    text = words(make(plate, tmp_path).index)
+    assert "3/16 in rivet Drops through both of its holes" in text
+    assert "2 holes for a 3/16 in rivet may be out of place by 0.09 mm at most" in text
+    sheet = words(tmp_path / "Wing-plate" / "Wing-plate-drawing.pdf")
+    assert sheet.startswith("Wing plate Team")  # once, with no part number to go above it
+
+
+def test_drawing_names_every_hole_that_a_guide_cannot_place_well_enough(tmp_path: Path) -> None:
+    plate = Plate(thickness=inch(0.125), size=(150, 100), part_id="P-1")
+    plate.drill("top", -50, 0, NINE)  # may be 0.15 mm out
+    plate.drill("top", 0, 0, Hole(inch(0.196), for_fastener="0.1875 in rivet"))  # may be 0.22 mm out
+    plate.drill("top", 50, 0, Hole(inch(0.196), for_fastener="8-32"))  # may be 0.81 mm out
+    text = words(drawing(plate, tmp_path / "d.pdf"))
+    assert "up to 0.006 in (0.15 mm) out of place (A1)" in text
+    assert "drill A1, A2 with the mating part clamped on" in text
+
+
 def test_pins_go_in_after_their_holes_are_drilled() -> None:
     """Guides that print the same are listed once, so the list alone is not the order of work."""
     t = RectTube(length=inch(52), part_id="PIN-2")
@@ -485,6 +583,41 @@ def test_package_is_complete_and_only_rebuilt_when_something_changed(tmp_path: P
     assert make(small_tube(), tmp_path, quantity=3).rebuilt  # a missing file is made again
 
 
+def test_a_part_whose_class_has_changed_gets_a_new_package(tmp_path: Path) -> None:
+    """The part has the same parameters, so its key is the same. Only the code of the design is different."""
+    code = """
+from frccad.core.interfaces import Hole
+from frccad.parts.stock import Plate
+
+
+class Lid(Plate):
+    def __post_init__(self):
+        super().__post_init__()
+
+
+def lid():
+    return Lid(thickness=6, size=(100, 60), part_id="L-1")
+"""
+
+    def make_lid(text: str) -> bool:
+        path = tmp_path / "lid_design.py"
+        path.write_text(text)
+        spec = importlib.util.spec_from_file_location("lid_design", path)
+        assert spec is not None
+        assert spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["lid_design"] = module
+        exec(compile(text, path, "exec"), module.__dict__)  # not from Python's cache of the old file
+        return make(module.lid(), tmp_path / "shop").rebuilt
+
+    try:
+        assert make_lid(code)
+        assert not make_lid(code)
+        assert make_lid(code + "\n# the lid is built in another way now\n")
+    finally:
+        del sys.modules["lid_design"]
+
+
 def test_design_change_gets_a_new_revision_and_removes_old_guides(tmp_path: Path) -> None:
     make(small_tube(), tmp_path)
     note = tmp_path / "T-1" / "notes-from-the-shop.txt"
@@ -517,7 +650,7 @@ def test_notes_name_holes_as_the_card_does_and_say_things_once(tmp_path: Path) -
         t.drill("top", inch(x), inch(0.25), NINE, through="wall")
     notes = make(t, tmp_path).notes
     corner = [n for n in notes if "corner of the tube" in n]
-    assert corner == ["A1, A2, A3: each is 0.250 in (6.35 mm) from the corner of the tube"]
+    assert corner == ["A1 to A3: each is 0.250 in (6.35 mm) from the corner of the tube"]
     # Beside a hole drawn on the bottom of a plate: the card calls it by its label too.
     p = Plate(thickness=inch(0.25), size=(80, 60), part_id="P-9")
     p.drill("bottom", 33, 0, NINE)
@@ -540,12 +673,43 @@ def test_guide_that_fails_its_checks_is_never_written(
 
 
 def test_part_without_a_possible_guide_still_gets_a_card(tmp_path: Path) -> None:
-    disc = Plate(thickness=inch(0.25), outline=((0, 0), (40, -12), (60, 30), (15, 45)), part_id="P-1")
-    disc.drill("top", 30, 15, NINE)
-    package = make(disc, tmp_path)
+    pan = Plate(thickness=inch(0.25), size=(inch(24), inch(24)), part_id="P-1")
+    pan.drill("top", 0, 0, NINE)  # 12 in from every edge, and the printer is 10 in wide
+    package = make(pan, tmp_path)
     assert not [f for f in package.files if f.endswith(".stl")]
     assert any("paper template" in n for n in package.notes)
     assert "No guide covers A1" in words(package.index)
+
+
+def test_a_plate_with_no_square_corner_is_drilled_with_a_guide_as_a_blank(
+    tmp_path: Path,
+) -> None:
+    """Its blank has two square edges, and the card says to drill the blank first."""
+    diamond = Plate(thickness=6, outline=((-90, 0), (0, -70), (90, 0), (0, 70)), part_id="P-1")
+    for x in (-60, 0, 60):
+        diamond.drill("top", x, 0, NINE)
+    (guide,) = drill_guides(diamond)
+    assert not [f for f in check_guides(diamond, guide).findings() if f.severity is Severity.ERROR]
+    package = make(diamond, tmp_path)
+    assert "P-1-top.stl" in package.files
+    card = words(package.index)
+    assert (
+        card.index("Do not cut the shape yet")
+        < card.index("Drill with guide top")
+        < card.index("Cut the outline")
+    )
+
+
+def test_card_says_which_edge_of_a_plate_is_the_long_one() -> None:
+    """The blank is ``long x short``. With LEFT EDGE on the wrong side every hole would be wrong."""
+
+    def mark(x: float, y: float) -> str:
+        steps = plan_work(Plate(thickness=6, size=(x, y)), [], load_profile()).steps
+        return next(s.words for s in steps if s.title == "Mark the edges")
+
+    assert "The LEFT EDGE is a longer side, 12.000 in (304.80 mm) long." in mark(inch(5), inch(12))
+    assert "The LOWER EDGE is a longer side, 12.000 in (304.80 mm) long." in mark(inch(12), inch(5))
+    assert "longer side" not in mark(100, 100.2)
 
 
 def test_one_crowded_hole_does_not_cost_the_part_its_guide(tmp_path: Path) -> None:
@@ -568,6 +732,13 @@ def test_a_hole_that_no_bushing_suits_does_not_cost_the_part_its_guide(tmp_path:
     assert "Mark and drill B1" in words(package.index)
 
 
+def test_a_part_whose_holes_are_all_too_small_for_a_guide_says_only_that(tmp_path: Path) -> None:
+    tab = Plate(thickness=3, size=(50, 30), part_id="P-1")
+    tab.drill("top", 0, 0, Hole(inch(3 / 32)))
+    assert drill_guides(tab, skip=["A1"]) == []
+    assert not [n for n in make(tab, tmp_path).notes if "No drill guide" in n]
+
+
 def test_packages_of_an_assembly_count_the_parts(tmp_path: Path) -> None:
     bench = Assembly("frame")
     for i in range(3):
@@ -581,6 +752,23 @@ def test_packages_of_an_assembly_count_the_parts(tmp_path: Path) -> None:
         part_packages(bench, tmp_path, pictures=False)
     assert [p.folder.name for p in caught.value.packages] == ["T-1"]
     assert "an old package is still there" in str(caught.value)
+
+
+def test_a_design_that_says_do_not_make_gets_no_files(tmp_path: Path) -> None:
+    """Nobody may cut metal from the faulty designs in designs/defects, nor from a robot with one in it."""
+    arm = Assembly("faulty arm")
+    arm.add(small_tube(), "rail", at=Frame.identity())
+    assert part_packages(arm, tmp_path / "fine", pictures=False)
+    arm.notes.append("DO NOT MAKE: this design has a mistake in it on purpose")
+    robot = Assembly("robot")
+    robot.add(arm, "arm", at=Frame.identity())
+    for design in (arm, robot):
+        with pytest.raises(FabError, match=r"nothing was written for faulty arm\. DO NOT MAKE: this design"):
+            part_packages(design, tmp_path / "shop", pictures=False)
+        with pytest.raises(FabError, match="DO NOT MAKE"):
+            write_part_files(design, tmp_path / "parts")
+    assert not (tmp_path / "shop").exists()
+    assert not (tmp_path / "parts").exists()
 
 
 def test_mirrored_part_gets_its_own_package(tmp_path: Path) -> None:
@@ -660,6 +848,54 @@ def test_pin_hole_in_a_turned_end_is_drilled_with_a_guide(tmp_path: Path) -> Non
     package = make(s, tmp_path)
     assert "SH-flat0-start.stl" in package.files
     assert not [n for n in package.notes if "guide" in n]
+
+
+def test_the_middle_of_a_round_bar_is_drilled_on_the_lathe(tmp_path: Path) -> None:
+    """The puck of a hard stop: 1 in round, 3/8 in long, with a 10-32 thread through its middle."""
+    puck = StopPuck(part_id="P-1")
+    puck.drill("start", 0, 0, Hole(inch(0.159), thread="10-32"))
+    package = part_package(puck, tmp_path, pictures=False)
+    assert set(package.files) == {"P-1.pdf", "P-1-drawing.pdf"}
+    text = words(package.index)
+    assert "round bar, 1 in or larger" in text
+    assert "a little longer than 0.375 in" in text
+    assert "Center drill, then drill #21 (0.159 in) for A1, through" in text
+    assert "Tap A1 10-32" in text
+    assert "No guide covers" not in text
+    assert "drill press or" not in text.partition("Safety")[0]
+    assert "In the middle of the start face" in text
+    assert not any("No drill guide" in n for n in package.notes)
+
+
+def test_holes_beside_the_middle_of_a_round_bar_get_a_template(tmp_path: Path) -> None:
+    """Its face has no straight edge, so the paper is cut out along the circle."""
+    flange = StopPuck(part_id="P-2", diameter=inch(3))
+    flange.drill("end", inch(1), 0, NINE)
+    flange.drill("end", -inch(1), 0, NINE)
+    package = part_package(flange, tmp_path, pictures=False)
+    assert "P-2-template.pdf" in package.files
+    text = words(package.folder / "P-2-template.pdf")
+    assert "Cut along the circle" in text
+    assert "START" not in text
+    (page,) = pages(package.folder / "P-2-template.pdf")
+    cross = 0.196 + 2 * 2.0 / 25.4
+    level = [(a, c) for a, b, c, d in segments(page) if abs(b - d) < 1e-6 and abs(abs(a - c) - cross) < 1e-3]
+    first, second = sorted((a + c) / 2 for a, c in level)
+    assert second - first == pytest.approx(2.0, abs=2e-3)
+    card = words(package.index)
+    assert "Print the paper template" in card
+    assert "1.000 in (25.40 mm) from middle" in card
+
+
+def test_a_round_plate_is_drawn_whole_on_its_template(tmp_path: Path) -> None:
+    disc = RoundPlate(part_id="P-3", length=6, diameter=inch(8))
+    disc.drill("top", inch(3), 0, NINE)
+    assert is_shaped(disc)
+    d = datum(disc, "top")
+    assert (d.x0, d.y0) == pytest.approx((-inch(4), -inch(4)))
+    assert pieces(disc, "top", [])[0].x == pytest.approx((-inch(4), inch(4)))
+    text = words(paper_template(disc, tmp_path / "t.pdf"))
+    assert "TOP FACE" in text
 
 
 def test_bought_and_printed_parts_have_no_package(tmp_path: Path) -> None:

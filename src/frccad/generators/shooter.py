@@ -41,7 +41,6 @@ from frccad.calc.flywheel import Drive, SpinDuty, energy_j
 from frccad.calc.motors import MotorCurve, suggested_current_limit
 from frccad.calc.rollers import TheoreticalShot, axis_height, bite_angle_deg, theoretical_shot
 from frccad.calc.shafts import declare
-from frccad.catalog.registry import component
 from frccad.core.assembly import Assembly, Joint, Node, Ref
 from frccad.core.features import MadePart, Process
 from frccad.core.frames import Frame
@@ -66,6 +65,7 @@ from frccad.generators.rollers import Roller
 from frccad.generators.structure import brace
 from frccad.parts.bearings import half_hex_bearing
 from frccad.parts.collars import HALF_HEX
+from frccad.parts.curved_sheet import Bend, CurvedSheet, TooTightError
 from frccad.parts.fasteners import Washer
 from frccad.parts.motors import motor
 from frccad.parts.spacers import TurnedSpacer
@@ -81,7 +81,6 @@ if TYPE_CHECKING:
     Body = Solid | Compound
 
 G = 9.80665
-POLYCARBONATE = "plaskolite.tuffak-gp-polycarbonate"
 THIN_SHEET = inch(1 / 16)
 CHEEK = inch(0.25)  # thickness of the plates at the sides of a hood that turns
 ROW_EDGE = 14.0  # mm from the end of the sheet to its first screws: 2.5 hole diameters, and a little more
@@ -198,133 +197,6 @@ class HoodPath:
 
 
 @dataclass(eq=False, kw_only=True)
-class CurvedSheet(MadePart):
-    """Thin polycarbonate, cut and drilled flat, that its screws then hold in a curve.
-
-    The curve's axis is Z. It starts on the X axis and turns towards Y. A flat ``lead_in`` runs up to it, with
-    the first row of screws near its end. The other rows divide the curve into ``bays``, and the last one is
-    where it ends. The sheet lies flat under each row, between the washers and the tube behind, so it is
-    curved a little tighter in between, and stands a millimetre or two further out there.
-
-    Each row has two faces, ``inside1`` and ``outside1`` for the first. On them X is the distance along the
-    flat sheet and Y the distance from its middle, as measured before it is curved: see :meth:`flat`.
-    """
-
-    radius: float  # of the inside, at the rows
-    sweep: float  # degrees
-    bays: int
-    width: float
-    lead_in: float = 60.0
-    thickness: float = THIN_SHEET
-    material: str = "polycarbonate"
-
-    def __post_init__(self) -> None:
-        if self.lead_in < 2 * ROW_EDGE:
-            raise ValueError(f"the lead-in must be {2 * ROW_EDGE:.0f} mm or longer, to hold a row of screws")
-        least = component(POLYCARBONATE).get("cold_curve_radius_min") * self.thickness
-        if self.tightest < least:
-            raise ValueError(
-                f"{self.thickness:.2f} mm polycarbonate must not be curved tighter than {least:.0f} mm, and "
-                f"between its screws this hood would be at {self.tightest:.0f} mm: use thinner sheet, bigger "
-                "wheels or less squeeze"
-            )
-
-    @property
-    def _turn(self) -> float:
-        return math.radians(self.sweep / self.bays)
-
-    @property
-    def tightest(self) -> float:
-        """Inside radius of the curve between two rows."""
-        return self.radius - FLAT / math.tan(self._turn / 2)
-
-    @property
-    def rows(self) -> list[tuple[float, float]]:
-        """(distance along the flat sheet, degrees round the curve) of each row of screws."""
-        bay = 2 * FLAT + (self.tightest + self.thickness / 2) * self._turn
-        curved = [(self.lead_in + i * bay, i * self.sweep / self.bays) for i in range(1, self.bays + 1)]
-        return [(ROW_EDGE, 0.0), *curved]
-
-    @property
-    def length(self) -> float:
-        """Of the flat sheet. The middle of its thickness keeps its length when it is curved."""
-        return self.rows[-1][0] + ROW_EDGE
-
-    @property
-    def description(self) -> str:
-        return self.name or f"Curved {self.material} sheet, {self.length:.0f} x {self.width:.0f} mm flat"
-
-    def row_at(self, i: int, above: float = 0.0) -> Frame:
-        """At row ``i``, from 0, and ``above`` mm outside the inner surface: X along the sheet, Z outwards."""
-        along, angle = self.rows[i]
-        turned = Frame.identity().turned(angle)
-        spot = turned.point((self.radius + above, along - self.lead_in if i == 0 else 0.0, self.width / 2))
-        return Frame.looking(spot, turned.direction((1, 0, 0)), turned.direction((0, 1, 0)))
-
-    def _seats(self) -> dict[str, Frame]:
-        out = {}
-        for i in range(self.bays + 1):
-            out[f"inside{i + 1}"] = self.row_at(i).flipped()
-            out[f"outside{i + 1}"] = self.row_at(i, self.thickness)
-        return out
-
-    def faces(self) -> Mapping[str, Frame]:
-        return {n: f.shifted(x=-self.rows[int(n[-1]) - 1][0]) for n, f in self._seats().items()}
-
-    def interfaces(self) -> Mapping[str, Interface]:
-        out = {n: Interface(n, f, Face(2 * FLAT, self.width)) for n, f in self._seats().items()}
-        across = 2 * (self.radius + self.thickness)
-        out["edge"] = Interface(
-            "edge", Frame.looking((0, 0, 0), "-Z", "+X"), Face(across, across), "at the curve's axis"
-        )
-        return out
-
-    def stock(self) -> dict[str, str | float]:
-        return {
-            "form": "sheet", "material": self.material, "thickness": self.thickness,
-            "length": max(self.length, self.width), "width": min(self.length, self.width),
-        }  # fmt: skip
-
-    def processes(self) -> set[Process]:
-        return super().processes() | {Process.SHEET_CUT_STRAIGHT}
-
-    def flat(self) -> Plate:
-        """The part to cut and drill, before it is curved. ``top`` is the side that the ball rolls on."""
-        half = self.width / 2
-        side = {"inside": "top", "outside": "bottom"}
-        return Plate(
-            thickness=self.thickness, material=self.material, name=self.description, part_id=self.part_id,
-            outline=((0, -half), (self.length, -half), (self.length, half), (0, half)),
-            holes=[replace(h, face=side[h.face[:-1]]) for h in self.holes],
-        )  # fmt: skip
-
-    def build(self, lod: LOD) -> Body:
-        from build123d import CenterArc, Line, extrude, make_face
-
-        ends, edges = [], []
-        for above in (0.0, self.thickness):
-            here = (self.radius + above, -self.lead_in)
-            ends.append(here)
-            for i in range(self.bays):
-                angle = i * self.sweep / self.bays
-                turned = Frame.identity().turned(angle)
-                there = turned.point((self.radius + above, FLAT, 0))[:2]
-                middle = turned.point((self.radius - self.tightest, FLAT, 0))[:2]
-                edges.append(Line(here, there))
-                bend = CenterArc(middle, self.tightest + above, angle, self.sweep / self.bays)
-                edges.append(bend)
-                here = Frame.identity().turned(angle + self.sweep / self.bays)
-                here = here.point((self.radius + above, -FLAT, 0))[:2]
-            last = Frame.identity().turned(self.sweep).point((self.radius + above, ROW_EDGE, 0))[:2]
-            edges.append(Line(here, last))
-            ends.append(last)
-        edges += [Line(ends[0], ends[2]), Line(ends[1], ends[3])]
-        body = extrude(make_face(edges), self.width)
-        depth = {"wall": self.thickness, "all": self.thickness}
-        return drill_all(body, self.faces(), self.holes, dict.fromkeys(self.faces(), depth))
-
-
-@dataclass(eq=False, kw_only=True)
 class HoodJournal(MadePart):
     """A printed flange with a stub that the side of a hood turns on. The flywheel shaft runs through it.
 
@@ -408,27 +280,36 @@ def hood_sheet(
 
     More rows hold it better, but make it bend tighter between them, so a tight hood gets fewer.
     """
+    if lead_in < 2 * ROW_EDGE:
+        raise ValueError(f"the lead-in must be {2 * ROW_EDGE:.0f} mm or longer, to hold a row of screws")
     around = math.radians(path.sweep) * path.radius
     most, least = (math.ceil(around / spacing) for spacing in ROW_SPACING)
     for bays in range(most, least - 1, -1):
+        # It lies flat under each row, and is curved a little tighter in between to make up for that.
+        turn = path.sweep / bays
+        bend = Bend(max(path.radius - FLAT / math.tan(math.radians(turn) / 2), 1.0), turn)
+        bay = 2 * FLAT + math.radians(turn) * (bend.radius + thickness / 2)
         try:
             return CurvedSheet(
-                radius=path.radius, sweep=path.sweep, bays=bays, width=width, thickness=thickness,
-                lead_in=lead_in, name=name,
+                stretches=(lead_in + FLAT, bend, *([2 * FLAT, bend] * (bays - 1)), FLAT + ROW_EDGE),
+                rows=(ROW_EDGE, *(lead_in + bay * i for i in range(1, bays + 1))),
+                width=width, thickness=thickness, flat=FLAT, name=name,
             )  # fmt: skip
-        except ValueError:
+        except TooTightError as tight:
             if bays == least:
-                raise
+                raise TooTightError(f"{tight}: bigger wheels or less squeeze") from None
     raise AssertionError("there is always at least one bay")
 
 
 def _backs(path: HoodPath, sheet: CurvedSheet) -> list[tuple[float, float, float]]:
     """(x, y, angle) of the tube behind each row: its middle, and the way from the axis to its row."""
-    out = []
-    for i, (_, angle) in enumerate(sheet.rows):
-        middle = sheet.row_at(i, sheet.thickness + TUBE / 2).origin
-        x, y, _ = Frame.identity().turned(path.start_deg).point(middle)
-        out.append((x, y, path.start_deg + angle))
+    out, bays, start = [], len(sheet.rows) - 1, sheet.stretches[0]
+    assert not isinstance(start, Bend)
+    for i in range(bays + 1):
+        angle = path.start_deg + path.sweep * i / bays
+        before = 0.0 if i else sheet.rows[0] - (start - FLAT)  # the first row is on the lead-in
+        spot = Frame.identity().turned(angle).point((path.radius + sheet.thickness + TUBE / 2, before, 0))
+        out.append((spot[0], spot[1], angle))
     return out
 
 
@@ -454,9 +335,8 @@ def fit_hood(
         path, width=lane - 2 * SIDE_AIR, thickness=thickness, lead_in=lead_in, name=f"{name} sheet"
     )
     node = assembly.add(sheet, f"{name}_sheet")
-    assembly.mount(
-        node["edge"], right, gap=SIDE_AIR, turn=path.start_deg, contact="clear", note="held by the tubes"
-    )
+    axis = node["edge"].shifted(x=lead_in, y=-path.radius).turned(90)  # the wheels' axis, seen from the sheet
+    assembly.mount(axis, right, gap=SIDE_AIR, turn=path.start_deg, contact="clear", note="held by the tubes")
     across = lane / 2 - SCREW_IN
     if across < 10:
         raise ValueError(
@@ -473,13 +353,13 @@ def fit_hood(
             name=f"{name}_back{i}",
         )
         fasten(
-            assembly, node[f"inside{i}"], [tube], points=[(0, -across), (0, across)], head="button",
+            assembly, node[f"hollow{i}"], [tube], points=[(0, -across), (0, across)], head="button",
             into="tapped", near_wall=True, reason=f"{name} sheet",
         )  # fmt: skip
     assembly.notes.append(
-        f"{name} sheet: cut and drill it flat, {sheet.length:.1f} mm long, from the drawing of its flat() "
-        "part. Then curve it cold as its screws go in, from the end where the ball enters. Measurements "
-        "taken on the curved part are wrong"
+        f"{name} sheet: cut and drill it flat, {sheet.length:.1f} mm long, from its shop drawing, which "
+        "shows it flat. Then curve it cold as its screws go in, from the end where the ball enters. "
+        "Measurements taken on the curved part are wrong"
     )
     return node
 

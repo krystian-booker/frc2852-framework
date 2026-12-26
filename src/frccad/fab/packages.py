@@ -42,10 +42,11 @@ import frccad
 from frccad.checks.context import Context
 from frccad.checks.findings import Severity, run_checks
 from frccad.checks.manufacturing import hole_name
+from frccad.core import geometry
 from frccad.core.assembly import Assembly
 from frccad.core.features import MadePart, made
 from frccad.core.frames import Frame
-from frccad.core.part import Origin, Part
+from frccad.core.part import LOD, Origin, Part
 from frccad.fab.drawings import drawing, hole_cells, stock_lines, view_frame
 from frccad.fab.fixtures import MiterGuide, miter_guide
 from frccad.fab.guides import DrillGuide, Setup, ShaftGuide, Style, TubeGuide
@@ -57,8 +58,11 @@ from frccad.fab.shop import (
     as_drilled,
     datum,
     hole_table,
+    is_drilled_on_lathe,
     is_drilled_with_guide,
+    refuse_to_make,
     stamp,
+    tag_list,
 )
 from frccad.fab.steps import Step, WorkPlan, plan_work
 from frccad.fab.templates import has_template, paper_template
@@ -148,8 +152,10 @@ def part_packages(
     """A package for every different made part in an assembly, each with the number to make.
 
     Bought and printed parts have none. A part that fails does not stop the others: they are written first,
-    and then :class:`PackagesError` says what went wrong with each part that has no package.
+    and then :class:`PackagesError` says what went wrong with each part that has no package. An assembly with
+    a note that starts with ``DO NOT MAKE`` gets none at all.
     """
+    refuse_to_make(assembly)
     failed: dict[str, str] = {}
     counts: dict[tuple[str, str], list[Any]] = {}
     for p in assembly.parts():
@@ -159,6 +165,7 @@ def part_packages(
             failed[p.path] = str(missing)
             continue
         if part is not None and part.origin is not Origin.PRINTED:
+            part = part.as_cut()
             counts.setdefault((part.part_id, part.key), [part, 0])[1] += 1
     folders = [_clean(part.part_id or part.description) for part, _ in counts.values()]
     out = []
@@ -176,7 +183,7 @@ def part_packages(
 
 
 def _shop_part(part: Part) -> MadePart:
-    """The part to make: a mirrored part becomes the real part of the other hand."""
+    """The part to make, as it lies on the bench. A mirrored part becomes the real part of the other hand."""
     try:
         out = made(part)
     except MissingDataError as missing:
@@ -185,7 +192,7 @@ def _shop_part(part: Part) -> MadePart:
         raise FabError(f"{part.description} is bought, not made, so it has no package")
     if out.origin is Origin.PRINTED:
         raise FabError(f"{part.description} is printed; write its STL file with: frc-cad export --to stl")
-    return out
+    return out.as_cut()
 
 
 # Versions ---------------------------------------------------------------------------------------------
@@ -215,7 +222,8 @@ def _code() -> str:
 
 
 def _digest(part: MadePart, *settings: Any) -> str:
-    words = [part.key, part.part_id, _code()]
+    shape = geometry._entry(part, LOD.MECHANICAL)  # changes with the file that the part's class is in
+    words = [part.key, part.part_id, _code(), shape]
     words += [s.model_dump_json() if isinstance(s, TeamProfile) else repr(s) for s in settings]
     return hashlib.sha256("\n".join(words).encode()).hexdigest()[:20]
 
@@ -327,7 +335,8 @@ class _Writer:
     def _make_tools(self) -> None:
         """Guides that pass their own checks. A guide with an error never leaves this function."""
         drills, saws = [], []
-        if any(is_drilled_with_guide(h) for h in self.part.holes):
+        holes = [h for h in self.part.holes if not is_drilled_on_lathe(self.part, h)]
+        if any(is_drilled_with_guide(h) for h in holes):
             drills = self._drill_guides()
         if isinstance(self.part, RectTube):
             for end, cut in (("start", self.part.start_cut), ("end", self.part.end_cut)):
@@ -428,7 +437,7 @@ def _in_card_words(part: MadePart, messages: list[str]) -> list[str]:
         elif len(tags) == 1:
             out.append(f"{tags[0]} {text}")
         else:
-            out.append(f"{', '.join(tags)}: each {text}")
+            out.append(f"{tag_list(tags)}: each {text}")
     return out
 
 
@@ -536,9 +545,8 @@ class _JobCard:
         """What it is made of, beside what it looks like."""
         j, wide, tall = self.job, 92.0, 62.0
         rows = [("Make", str(j.quantity)), *stock_lines(j.part)]
-        rows.append((
-            "Time", f"about {self.plan.minutes} min each. A rough estimate, not measured. Printing is extra.",
-        ))  # fmt: skip
+        extra = " Printing is extra." if self.plan.printed else ""
+        rows.append(("Time", f"about {self.plan.minutes} min each. A rough estimate, not measured.{extra}"))
         at = y - 5
         for head, words in rows:
             s.text(MARGIN, at, head, size=9, color=GREY)
@@ -655,7 +663,7 @@ class _JobCard:
             y = s.top - 14
         s.text(MARGIN, y - 4, "Holes", size=13, bold=True)
         heads, body, _ = hole_cells(rows, datum(self.job.part, rows[0].face).end)
-        return s.table(MARGIN, y - 7, heads, body, [11, 13, 35, 45, 56, 33.9], size=8) - 4
+        return s.table(MARGIN, y - 7, heads, body, [11, 13, 33, 49, 54, 33.9], size=8) - 4
 
     def _inspect(self, s: Sheet, y: float) -> None:
         checks = self.plan.checks

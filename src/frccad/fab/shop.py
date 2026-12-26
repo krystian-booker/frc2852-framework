@@ -9,6 +9,7 @@ here, so hole "A3" is the same hole on every sheet and on the printed guide::
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -24,6 +25,7 @@ from frccad.checks.manufacturing import (
     drill_for,
     face_outline,
 )
+from frccad.core.assembly import Assembly
 from frccad.core.features import DrilledHole, MadePart, Process
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Interface, Profile, Shaft
@@ -42,7 +44,7 @@ BUSHINGS = "mcmaster.press-fit-drill-bushing"
 # The three pocket sizes and the one length that docs/research/09 section 4.1 recommends keeping in stock.
 STOCKED_OD_IN = (0.3125, 0.375, 0.5)
 STOCKED_LENGTH_IN = 0.5
-STRAIGHT = 15.0  # mm: the shortest edge of a plate that a guide can be pushed against
+STRAIGHT = 15.0  # mm: the shortest finished edge of a plate that is worth measuring from
 
 
 class FabError(ValueError):
@@ -69,9 +71,45 @@ class HolesTooCloseError(HoleWithoutBushingError):
         )  # fmt: skip
 
 
+DO_NOT_MAKE = "DO NOT MAKE"
+
+
+def refuse_to_make(assembly: Assembly) -> None:
+    """Stop when a design says that nobody may build it, in a note that starts with ``DO NOT MAKE``.
+
+    The faulty designs in ``designs/defects`` have such a note, and so has a robot that contains one.
+    """
+    for note in assembly.notes:
+        if note.startswith(DO_NOT_MAKE):
+            raise FabError(f"nothing was written for {assembly.name}. {note}")
+    for node in assembly.nodes.values():
+        if isinstance(node.item, Assembly):
+            refuse_to_make(node.item)
+
+
 def stamp(part: MadePart) -> str:
     """The six characters that tie a printed guide or a sheet to one exact version of a part."""
     return part.key[:6].upper()
+
+
+def tag_list(tags: Sequence[str]) -> str:
+    """Hole labels for a sentence, with three or more in a row in short: ``A1, A2, B1 to B14, C3``."""
+    runs: list[list[str]] = []
+    for tag in dict.fromkeys(tags):
+        letter, number = tag.rstrip("0123456789"), tag.lstrip("ABCDEFGHJKLMNPQRSTUVWXYZ")
+        if runs and number.isdigit() and runs[-1][-1] == f"{letter}{int(number) - 1}":
+            runs[-1].append(tag)
+        else:
+            runs.append([tag])
+    return ", ".join(f"{r[0]} to {r[-1]}" if len(r) > 2 else ", ".join(r) for r in runs)
+
+
+def place_list(places: Sequence[tuple[str, str]]) -> str:
+    """The same for (hole, wall) pairs. The wall is empty for a hole that has only one place."""
+    walls: dict[str, list[str]] = {}
+    for tag, face in places:
+        walls.setdefault(face, []).append(tag)
+    return ", ".join(tag_list(t) + (f" in the {face} wall" if face else "") for face, t in walls.items())
 
 
 # Datums and hole labels -------------------------------------------------------------------------------
@@ -83,7 +121,7 @@ class Datum:
 
     ``x0`` is the datum end, and ``y0`` the datum edge, in the face's own X and Y. ``way`` is +1 when the part
     lies on the +X side of the datum end, and ``side`` when it lies on the +Y side of the datum edge. A plate
-    without two straight edges is measured from the edges of its blank, and then ``firm`` is False.
+    without two straight edges is measured from the edges of its blank.
     """
 
     end: str
@@ -92,7 +130,6 @@ class Datum:
     y0: float
     side: int
     way: int = 1
-    firm: bool = True
 
     def measure(self, x: float, y: float) -> tuple[float, float]:
         """Distances from the datum end and from the datum edge, both positive on the part."""
@@ -104,7 +141,8 @@ def datum(part: MadePart, face: str) -> Datum:
 
     Tubes use the start end, and the ``right`` or ``bottom`` face beside the drilled one. The same corner
     of the tube serves all four faces, so holes drilled from opposite sides still meet. Plates use the left
-    and lower edges of the ``top`` face, or the other pair when the finished plate has no such edge.
+    and lower edges of the ``top`` face, or the other pair when the finished plate has no such edge. The end
+    of a round bar is measured from its middle.
     """
     faces = part.faces()
     if face not in faces:
@@ -117,21 +155,23 @@ def datum(part: MadePart, face: str) -> Datum:
         side = -1 if towards > 0 else 1
         return Datum("start", edge, 0.0, -side * half, side)
     if form == "sheet":
-        (x, way), (y, side), firm = _plate_corner(part)
+        (x, way), (y, side) = _plate_corner(part)
         names = ("left edge" if way > 0 else "right edge", "lower edge" if side > 0 else "upper edge")
         seen = 1 if face == "top" else -1  # Y reads mirrored on the bottom
-        return Datum(*names, x, seen * y, seen * side, way, firm)
+        return Datum(*names, x, seen * y, seen * side, way)
+    if form == "round bar" and face in {"start", "end"}:
+        return Datum("middle", "middle", 0.0, 0.0, 1)
     return Datum("start", "centreline", 0.0, 0.0, 1)
 
 
-def _plate_corner(part: MadePart) -> tuple[tuple[float, int], tuple[float, int], bool]:
+def _plate_corner(part: MadePart) -> tuple[tuple[float, int], tuple[float, int]]:
     """(x, way), (y, side) of the two outermost edges of the top face to measure from.
 
     The left and lower edges, when both are straight for at least 15 mm. Otherwise the pair with the longest
-    straight edges. False at the end means that no pair is good enough.
+    straight edges.
     """
     lines = [e for e in face_outline(part, "top") if not isinstance(e, Circle)]
-    xs, ys = zip(*outline_corners(part, "top"), strict=True)
+    xs, ys = face_limits(part, "top")
     pairs = []
     for x, way in ((min(xs), 1), (max(xs), -1)):
         for y, side in ((min(ys), 1), (max(ys), -1)):
@@ -141,14 +181,17 @@ def _plate_corner(part: MadePart) -> tuple[tuple[float, int], tuple[float, int],
     best = max(pairs, key=lambda p: p[0])
     first = pairs[0]
     use = first if first[0] >= STRAIGHT or best[0] < STRAIGHT else best
-    return use[1], use[2], use[0] >= STRAIGHT
+    return use[1], use[2]
 
 
 def is_shaped(part: MadePart) -> bool:
     """Whether a plate is more than a rectangle, so that its outline must be cut from a drawing."""
     if part.stock().get("form") != "sheet":
         return False
-    ends = [(e.a, e.b) for e in face_outline(part, "top") if not isinstance(e, Circle)]
+    outline = face_outline(part, "top")
+    if any(isinstance(e, Circle) and e.rim for e in outline):
+        return True
+    ends = [(e.a, e.b) for e in outline if not isinstance(e, Circle)]
     limits = [(f(p[k] for e in ends for p in e), k) for k in (0, 1) for f in (min, max)]
     return not all(any(abs(a[k] - v) < 0.01 and abs(b[k] - v) < 0.01 for v, k in limits) for a, b in ends)
 
@@ -161,8 +204,8 @@ def as_drilled(part: MadePart) -> MadePart:
     if isinstance(part, RectTube) and (part.start_cut or part.end_cut):
         return replace(part, start_cut=None, end_cut=None)
     if isinstance(part, Plate) and is_shaped(part):
-        xs, ys = zip(*outline_corners(part, "top"), strict=True)
-        low, high = (min(xs), min(ys)), (max(xs), max(ys))
+        xs, ys = face_limits(part, "top")
+        low, high = (xs[0], ys[0]), (xs[1], ys[1])
         blank = (low, (high[0], low[1]), high, (low[0], high[1]))
         return replace(part, size=None, outline=blank, corner_radius=0.0, cutouts=())
     return part
@@ -182,6 +225,16 @@ def tag_words(tags: Sequence[str], to: str = " to ") -> str:
 def outline_corners(part: MadePart, face: str) -> list[tuple[float, float]]:
     """The end points of every straight edge of a face."""
     return [p for e in face_outline(part, face) if not isinstance(e, Circle) for p in (e.a, e.b)]
+
+
+def face_limits(part: MadePart, face: str) -> tuple[tuple[float, float], tuple[float, float]]:
+    """The least and the greatest X, and the same for Y, of a face with straight or round edges."""
+    ends = outline_corners(part, face)
+    for e in face_outline(part, face):
+        if isinstance(e, Circle) and e.rim:
+            ends += [(e.center[0] + s * e.radius, e.center[1] + s * e.radius) for s in (-1, 1)]
+    xs, ys = zip(*ends, strict=True)
+    return (min(xs), max(xs)), (min(ys), max(ys))
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,6 +288,7 @@ def _seen_from_top(part: MadePart, h: DrilledHole) -> DrilledHole:
 
 def hole_table(part: MadePart) -> list[HoleRow]:
     """Every drilled hole with its label, in the order it is marked out."""
+    part = part.as_cut()
     order = list(part.faces())
     holes = [_seen_from_top(part, h) for h in part.holes]
     holes.sort(key=lambda h: (order.index(h.face), round(h.x, 2), round(h.y, 2)))
@@ -361,6 +415,12 @@ def pilot_choices(hole: DrilledHole) -> list[DrillBushing]:
     sizes = sorted({inch(r["bore_in"]) for r in component(BUSHINGS).record.options}, reverse=True)
     limit = 0.8 * hole.hole.diameter
     return [b for size in sizes if size <= limit for b in bushing_choices(size)]
+
+
+def is_drilled_on_lathe(part: MadePart, hole: DrilledHole) -> bool:
+    """Whether a hole is in the middle of the end of a round bar, where the lathe drills it."""
+    end = part.stock().get("form") == "round bar" and hole.face in {"start", "end"}
+    return end and math.hypot(hole.x, hole.y) < 0.01
 
 
 def is_drilled_with_guide(hole: DrilledHole) -> bool:

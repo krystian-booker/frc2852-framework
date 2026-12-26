@@ -627,15 +627,18 @@ def write_part_files(
 
     STL and 3MF are written for printed parts, and DXF for flat plates; STEP is written for all of them.
     Files that an earlier run wrote for this design are removed when their part has changed or is gone, so
-    that nobody makes an old version.
+    that nobody makes an old version. A design with a note that starts with ``DO NOT MAKE`` gets no files.
     """
     from frccad.export.dxf import write_dxf
     from frccad.export.meshes import write_3mf, write_stl
     from frccad.export.step import write_part_step
+    from frccad.fab.shop import refuse_to_make
 
     wanted = set(formats)
     if unknown := wanted - {"step", "stl", "3mf", "dxf"}:
         raise ValueError(f"no format {', '.join(sorted(unknown))}; use step, stl, 3mf or dxf")
+    if isinstance(design, Assembly):
+        refuse_to_make(design)
     bom = build_bom(design) if isinstance(design, Assembly) else design
     names = _file_names(bom)
     folder.mkdir(parents=True, exist_ok=True)
@@ -654,6 +657,7 @@ def write_part_files(
             if len(line.shop_numbers) > 1:
                 note = f"{', '.join(line.shop_numbers)} are the same part, so they share this file"
                 done = [replace(e, notes=(note, *e.notes)) for e in done]
+            done = [replace(e, notes=tuple(f"{e.path.name}: {n}" for n in e.notes)) for e in done]
             written |= {e.path.name: line.key for e in done}
             out += done
     finally:

@@ -523,7 +523,11 @@ def by_length(part: Part) -> bool:
     """Whether a bought part is cut from something sold by the metre, foot or roll."""
     if run_length(part) is not None:
         return True
-    return isinstance(part, BoughtPart) and part.component.category in SOLD_BY_LENGTH
+    if not isinstance(part, BoughtPart) or part.component.category not in SOLD_BY_LENGTH:
+        return False
+    # A connecting link is filed with the chain, but its row names it. A turnbuckle has a mass and no length.
+    values = part.component.record.values
+    return not part.option.get("item") and ("mass" not in values or "length" in values)
 
 
 def identity(line: BomLine) -> tuple[str, ...]:

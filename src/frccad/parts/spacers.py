@@ -176,6 +176,10 @@ class TurnedSpacer(MadePart):
         made = {Process.PRINT_3D} if self.printed else {Process.LATHE_TURN, Process.LATHE_DRILL}
         return super().processes() | made
 
+    def print_frame(self) -> Frame:
+        """A printed one stands on its end, so that the layers are pressed together."""
+        return Frame.identity()
+
     def build(self, lod: LOD) -> Body:
         body = _rod(self.outside_diameter, 0, self.length) - _rod(self.bore, -1, self.length + 1)
         depth = {"wall": self.length, "all": self.length}

@@ -138,6 +138,14 @@ class MadePart(Part):
         self.holes.append(new)
         return new
 
+    def as_cut(self) -> MadePart:
+        """The part as it lies on the bench: what the shop cuts, measures and drills.
+
+        That is the part itself, except for a sheet that its screws hold in a curve later. Everything for the
+        shop reads this, because a hole in a curved sheet is measured along the flat one.
+        """
+        return self
+
     def mirror_image(self) -> MadePart:
         """The other hand of this part, reflected in its own XZ plane, as a part of the same kind.
 

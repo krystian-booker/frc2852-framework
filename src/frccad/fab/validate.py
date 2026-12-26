@@ -60,7 +60,7 @@ from frccad.fab.guides import (
 )
 from frccad.fab.planning import drill_needed, drilled_by, not_drilled, tube_variation, work_depth
 from frccad.fab.printed import PrintedTool
-from frccad.fab.shop import as_drilled, hole_table, stamp
+from frccad.fab.shop import as_drilled, hole_table, place_list, stamp
 from frccad.team.profile import Accuracy, TeamProfile, load_profile
 from frccad.units import format_length, inch
 from frccad.values import MissingDataError
@@ -168,6 +168,7 @@ def check_guides(
     The report is OK only when each guide fits, matches the part it is given, and can be printed.
     """
     guides = [guides] if isinstance(guides, (DrillGuide, MarkingTool)) else list(guides)
+    part = part.as_cut()
     bench = Assembly(part.part_id or part.description)
     lo, hi = part.bounds()
     pitch = math.dist(lo[1:], hi[1:]) + 200
@@ -326,7 +327,7 @@ def check_holes(ctx: Context) -> Iterator[Finding]:
         done |= drilled_by(j.part, j.guide, j.guide.setups[j.setup], into)
     for key, (part, path) in parts.items():
         if left := not_drilled(part, drilled[key]):
-            words = ", ".join(f"{tag} in the {face} wall" if face else tag for tag, face in left)
+            words = place_list(left)
             yield warning(f"no guide here drills {words}", path)
 
 

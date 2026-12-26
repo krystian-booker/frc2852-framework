@@ -321,7 +321,8 @@ class TubeGuide(DrillGuide):
             n = len(self._screw_seats())
             length = self.ear + self.slack + 12
             out.append(
-                f"{n} x {self.clamp_thread} screw about {to_inch(length):.1f} in long, and {n} hex nuts"
+                f"{n} x {self.clamp_thread} screw about {to_inch(length):.1f} in long, "
+                f"and {n} hex nut{'s' * (n > 1)}"
             )
         return out
 

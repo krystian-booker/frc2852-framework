@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
@@ -19,9 +19,11 @@ from frccad.core.features import Process
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Hole, Interface
 from frccad.core.part import LOD, Mirrored, Origin, Part
+from frccad.generators.bumpers import TeeNut
+from frccad.parts.elevator import StopPuck
 from frccad.parts.rollers import RollerTube, find_tubes
 from frccad.parts.spacers import CrushBlock, TurnedSpacer
-from frccad.parts.stock import Groove, HexShaft, Plate, RectTube, TappedEnd, TurnedEnd
+from frccad.parts.stock import Groove, HexShaft, Plate, RectTube, TappedEnd, TurnedEnd, drill_all
 from frccad.team.profile import RoundStock, TeamProfile, load_profile
 from frccad.units import inch
 from frccad.values import MissingDataError
@@ -178,6 +180,16 @@ def test_hole_that_runs_into_the_side_wall_of_a_tube() -> None:
     assert finding.measured == pytest.approx(inch(0.80 + 0.098 - 0.875), abs=0.01)
 
 
+def test_a_plate_of_another_material_can_be_given_a_limit() -> None:
+    board = Plate(thickness=19, size=(700, 50), material="plywood")
+    (asked,) = [f for f in look(board) if f.check == "manufacturing.plate-size"]
+    assert "plywood_plate_max_mm" in asked.fix
+    team = load_profile()
+    limit = team.limits["aluminum_plate_max_mm"].model_copy(update={"value": 600})
+    team = team.model_copy(update={"limits": {**team.limits, "plywood_plate_max_mm": limit}})
+    assert "plate-size" in bad(look(board, team=team))
+
+
 def test_large_aluminum_plate_and_large_print() -> None:
     limit = load_profile().limits["aluminum_plate_max_mm"].value
     assert "plate-size" in bad(look(Plate(thickness=inch(0.25), size=(limit + 5, 50))))
@@ -192,6 +204,20 @@ def test_thin_printed_walls_are_measured_on_the_solid() -> None:
     thin, _ = thinnest_wall(Shell(wall=0.6))
     assert thin == pytest.approx(0.6, abs=0.01)
     assert "print-walls" in bad(look(Shell(wall=0.6)))
+    assert "print-walls" in bad(look(Shell(wall=1.0)), "warning")
+
+
+def test_a_thin_spacer_that_is_printed_standing_up_has_no_thin_wall() -> None:
+    """1 mm is five layers of a floor, but only two and a half lines of a standing wall."""
+    washer = TurnedSpacer(length=1.0, bore=5, outside_diameter=16, printed=True, material="PETG")
+    assert not [f for f in look(washer) if f.check == "manufacturing.print-walls"]
+    # The wall of a pipe of the same size stands up, and one thin floor does not hide it.
+    pipe = TurnedSpacer(length=1.1, bore=14, outside_diameter=16, printed=True, material="PETG")
+    (thin,) = [f for f in look(pipe) if f.check == "manufacturing.print-walls"]
+    assert (thin.severity.value, round(thin.measured or 0, 2)) == ("warning", 1.0)
+    # A floor of one or two layers is still too thin, and so is a shape that does not say how it is printed.
+    foil = TurnedSpacer(length=0.6, bore=5, outside_diameter=16, printed=True, material="PETG")
+    assert "print-walls" in bad(look(foil))
     assert "print-walls" in bad(look(Shell(wall=1.0)), "warning")
 
 
@@ -391,8 +417,67 @@ def test_rivet_nut_hole_is_compared_with_its_makers_drill() -> None:
     assert "hole-size" in bad(look(one_hole(Hole(right + 0.5, for_fastener=number))))
 
 
+def test_tee_nut_hole_is_compared_with_the_drill_of_its_whole_family() -> None:
+    """Its hole names it by a description, and the catalog gives one drill size for all lengths."""
+    hole = TeeNut.for_board(inch(0.75)).hole
+    assert hole.diameter == pytest.approx(inch(0.3125))
+    assert not [f for f in look(one_hole(hole)) if f.check == "manufacturing.hole-size"]
+    assert "hole-size" in bad(look(one_hole(replace(hole, diameter=hole.diameter + 0.5))))
+
+
 def shaft_faults(**fields: Any) -> set[str]:
     return bad(look(HexShaft(length=inch(8), **fields)))
+
+
+@dataclass(eq=False, kw_only=True)
+class Disc(TurnedSpacer):
+    """A round flange with a hex bore, to be drilled beside the bore."""
+
+    def build(self, lod: LOD) -> Any:
+        from build123d import Cylinder, Pos, RegularPolygon, extrude
+
+        body = Pos(0, 0, self.length / 2) * Cylinder(self.outside_diameter / 2, self.length)
+        body -= extrude(RegularPolygon(self.bore / 2, 6, major_radius=False), self.length)
+        depth = {"wall": self.length, "all": self.length}
+        return drill_all(body, self.faces(), self.holes, dict.fromkeys(self.faces(), depth))
+
+
+@pytest.mark.parametrize("kind", [Disc, TurnedSpacer])
+@pytest.mark.parametrize(
+    ("x", "severity", "words"),
+    [
+        (18.0, None, ""),  # in the middle of the ring, 11.7 from the bore and 12 from the rim
+        (24.0, "error", "from its centre to the edge"),
+        (32.0, "error", "off the metal"),
+        (2.0, "error", "off the metal"),  # in the bore
+    ],
+)
+def test_holes_in_a_round_disc(kind: type[TurnedSpacer], x: float, severity: str | None, words: str) -> None:
+    disc = kind(length=inch(0.25), bore=inch(0.5), outside_diameter=60)
+    disc.drill("end", x, 0, NINE)
+    found = [f for f in look(disc) if f.check == "manufacturing.hole-edge"]
+    if severity is None:
+        assert found == []
+    else:
+        assert (severity, True) in [(f.severity.value, words in f.message) for f in found]
+
+
+def test_hole_in_the_end_of_a_round_bar_is_judged_like_any_other() -> None:
+    """The puck of a hard stop: 1 in round, 3/8 in long, with a 10-32 thread right through it."""
+    tapped = Hole(inch(0.159), thread="10-32")
+    puck = StopPuck()
+    puck.drill("start", 0, 0, tapped)
+    checks = {"hole-edge", "drill-reach", "tapped-wall"}
+    assert not checks & bad(look(puck), "unresolved")
+    assert not checks & bad(look(puck))
+    # A slice of 0.08 in has two and a half turns of it. One near the rim breaks out, and 4 in is too deep.
+    slice_, rim, long = StopPuck(length=inch(0.08)), StopPuck(), StopPuck(length=inch(4))
+    slice_.drill("start", 0, 0, tapped)
+    rim.drill("end", inch(0.42), 0, tapped)
+    long.drill("end", 0, 0, tapped)
+    assert "tapped-wall" in bad(look(slice_))
+    assert "hole-edge" in bad(look(rim))
+    assert "drill-reach" in bad(look(long))
 
 
 def test_thread_in_the_end_of_a_shaft() -> None:

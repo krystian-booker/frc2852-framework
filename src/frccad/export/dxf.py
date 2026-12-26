@@ -31,6 +31,7 @@ from frccad.core.features import DrilledHole, made
 from frccad.core.frames import Frame
 from frccad.core.part import LOD, Part
 from frccad.export.step import Exported, ExportError, clean_body, product_name, shape_notes
+from frccad.parts.curved_sheet import FlatSheet
 from frccad.parts.stock import Plate
 from frccad.units import format_length
 
@@ -99,9 +100,11 @@ class Profile:
 def flat_profile(part: Part) -> Profile:
     """The plate's outline, cutouts and holes, checked against what the part asks for.
 
-    Raises ``ExportError`` when the part is not a flat plate, or when its solid lacks a window or a hole.
+    Raises ``ExportError`` when the part is not a flat plate, or when its solid lacks a window or a hole. A
+    sheet that its screws hold in a curve is drawn flat.
     """
     plate = made(part)
+    plate = plate and plate.as_cut()
     if plate is None or "top" not in plate.faces():
         raise ExportError(f"{part.description} is not a plate with a 'top' face, so it has no flat profile")
     blank = copy.copy(plate)
@@ -115,7 +118,7 @@ def flat_profile(part: Part) -> Profile:
         raise ExportError(
             f"{part.description} is not one flat plate of even thickness; export it as STEP instead"
         )
-    notes: list[str] = []
+    notes = [plate.how_it_curves] if isinstance(plate, FlatSheet) else []
     face = tops[0]
     outline = _loop(face.outer_wire(), notes)
     cutouts = tuple(_loop(w, notes) for w in face.inner_wires())

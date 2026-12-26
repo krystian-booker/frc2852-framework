@@ -242,7 +242,7 @@ def punch_template(
     part: MadePart, face: str, *, team: TeamProfile | None = None, material: str = "PETG"
 ) -> PunchTemplate:
     """A template that marks every hole of one face with a transfer punch."""
-    team = team or load_profile()
+    team, part = team or load_profile(), part.as_cut()
     rows = [r for r in hole_table(part) if r.face == face]
     if not rows:
         raise FabError(f"{part.description} has no holes on {face!r}")

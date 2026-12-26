@@ -30,8 +30,8 @@ from frccad.checks.findings import Finding, Method, check, error, info, unresolv
 from frccad.core import geometry
 from frccad.core.assembly import Placed
 from frccad.core.features import DrilledHole, MadePart, Process, made
-from frccad.core.frames import Frame
-from frccad.core.part import Origin, Part
+from frccad.core.frames import Frame, Vec3
+from frccad.core.part import Mirrored, Origin, Part
 from frccad.parts.fasteners import row_value
 from frccad.parts.stock import HexShaft, TappedEnd
 from frccad.team.profile import Accuracy, TeamProfile
@@ -186,6 +186,7 @@ class Line:
 class Circle:
     center: tuple[float, float]
     radius: float
+    rim: bool = False  # the outside of a round face, and not a hole in it
 
     def distance(self, x: float, y: float) -> float:
         return abs(math.hypot(x - self.center[0], y - self.center[1]) - self.radius)
@@ -222,11 +223,12 @@ def _face_edges(part: MadePart, frame: Frame) -> Iterator[Line | Circle]:
         aligned = sum(a * b for a, b in zip(frame.z_axis, (n.X, n.Y, n.Z), strict=True))
         if aligned < 0.9999 or abs(into.point((c.X, c.Y, c.Z))[2]) > 0.01:
             continue
+        rim = f.outer_wire().edges()
         for e in f.edges():
             if e.geom_type == GeomType.LINE:
                 yield Line(flat(e.position_at(0)), flat(e.position_at(1)))
             elif e.geom_type == GeomType.CIRCLE and e.is_closed:
-                yield Circle(flat(e.arc_center), e.radius)
+                yield Circle(flat(e.arc_center), e.radius, rim=len(rim) == 1 and e.is_same(rim[0]))
             else:
                 pts = [flat(e.position_at(i / 12)) for i in range(13)]
                 yield from (Line(a, b) for a, b in pairwise(pts))
@@ -246,6 +248,8 @@ def wall_at(part: MadePart, hole: DrilledHole) -> tuple[float, float]:
     if form == "round tube":
         outside = float(stock["outside_diameter"])
         return (outside - float(stock["inside_diameter"])) / 2, outside
+    if form == "round bar" and hole.face in {"start", "end"}:
+        return float(stock["length"]), float(stock["length"])
     raise MissingDataError(f"the wall thickness under a hole in {form or 'this stock'}", part.description)
 
 
@@ -280,6 +284,14 @@ def position_needed(hole: DrilledHole) -> float | None:
     return None if known is None else hole.hole.diameter - thread(known).major
 
 
+def fastener_words(name: str) -> str:
+    """What a hole is for, as people say it: ``3/16 in rivet``, or ``10-32 screw``."""
+    if rivet := re.fullmatch(r"([\d.]+) in rivet", name):
+        size = Fraction(float(rivet[1])).limit_denominator(64)
+        return f"{size if abs(size - float(rivet[1])) < 1e-3 else rivet[1]} in rivet"
+    return f"{name} screw" if name in threads() else name
+
+
 # Checks -----------------------------------------------------------------------------------------------
 
 
@@ -289,18 +301,20 @@ Item = tuple[str, MadePart, int]
 def _made(ctx: Context) -> tuple[list[Item], list[Finding]]:
     """Each different made part once as (path of the first one, the part, how many), and what is left out.
 
-    A mirrored part is judged as the part that the shop makes. When that part cannot be worked out, there is
-    an unresolved finding for it, which every check must pass on.
+    A mirrored part is judged as the part that the shop makes, and a curved sheet as it lies flat. When that
+    part cannot be worked out, there is an unresolved finding for it, which every check must pass on.
     """
     seen: dict[str, list[Any]] = {}
     lost: dict[str, Finding] = {}
     for p in ctx.parts:
         try:
             part = made(p.part)
+            part = part and part.as_cut()
         except MissingDataError as missing:
+            fix = "make the other hand as a part of its own, or correct other_hand() in the part's class"
             lost.setdefault(p.part.key, unresolved(
                 f"{p.part.description} was not checked: {missing}", p.path,
-                fix="make the other hand as a part of its own, or correct other_hand() in the part's class",
+                fix=fix if isinstance(p.part, Mirrored) else "change the part as this says",
             ))  # fmt: skip
             continue
         if part is not None:
@@ -440,7 +454,8 @@ def check_stock(ctx: Context) -> Iterator[Finding]:
     for form, needed in not_said.items():
         names = sorted({part.description for _, part in needed})
         yield unresolved(
-            f"nobody has said which {form} the team has, and {len(names)} parts need it: {'; '.join(names)}",
+            f"nobody has said which {form} the team has, and {len(names)} part{'s' * (len(names) > 1)} "
+            f"need{'s' * (len(names) == 1)} it: {'; '.join(names)}",
             *(path for path, _ in needed), fix="list it under stock: round: in team/profile.yaml",
         )  # fmt: skip
     for path, part, _ in ctx.examine([i for i in parts if i[1].origin is Origin.PRINTED]):
@@ -515,11 +530,13 @@ def _hole_room(path: str, part: MadePart, hole: DrilledHole) -> Iterator[Finding
         yield from _rod_room(path, part, hole)
         return
     tube = part.stock().get("form") == "rectangular tube"
-    free: list[Line] = []
+    free: list[Line | Circle] = []
     corners: list[Line] = []  # the long edges of a tube, where the side wall carries on from the face
     circles: list[Circle] = []
     for item in face_outline(part, hole.face):
-        if isinstance(item, Circle):
+        if isinstance(item, Circle) and item.rim:
+            free.append(item)
+        elif isinstance(item, Circle):
             if math.hypot(item.center[0] - hole.x, item.center[1] - hole.y) > 0.02:
                 circles.append(item)
         elif abs(item.a[1] - item.b[1]) > 0.01 or not tube:
@@ -576,7 +593,7 @@ def _rod_room(path: str, part: MadePart, hole: DrilledHole) -> Iterator[Finding]
 
 
 def _edge_room(
-    path: str, part: MadePart, hole: DrilledHole, edges: Sequence[Line], outside: bool
+    path: str, part: MadePart, hole: DrilledHole, edges: Sequence[Line | Circle], outside: bool
 ) -> Iterator[Finding]:
     d = hole.hole.diameter
     want, least = (2.5, 2.0) if family(part.material) == "polycarbonate" else (2.0, 1.5)
@@ -652,11 +669,15 @@ def _side_wall_room(path: str, part: MadePart, hole: DrilledHole) -> Iterator[Fi
             )  # fmt: skip
 
 
-def is_outside(edges: Sequence[Line], x: float, y: float) -> bool:
+def is_outside(edges: Sequence[Line | Circle], x: float, y: float) -> bool:
     """Whether a point lies outside the outline, by counting edges crossed on the way out."""
     crossings = 0
     for e in edges:
-        (ax, ay), (bx, by) = e.a, e.b
+        if isinstance(e, Circle):
+            crossings += math.hypot(x - e.center[0], y - e.center[1]) < e.radius
+            continue
+        # Two sides that meet must agree on where, or a corner level with the point counts twice or never.
+        ((ax, ay), (bx, by)), y = ((round(p[0], 6), round(p[1], 6)) for p in (e.a, e.b)), round(y, 6)
         if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
             crossings += 1
     return crossings % 2 == 0
@@ -670,11 +691,12 @@ def has_metal(part: MadePart, hole: DrilledHole) -> bool:
     if _is_rod(part):
         return 0 < hole.x < float(part.stock()["length"]) and abs(hole.y) < width_at(part, hole.x) / 2
     outline = face_outline(part, hole.face)
-    larger = [c for c in outline if isinstance(c, Circle) and c.radius > hole.hole.diameter / 2 + 0.01]
+    holes = [c for c in outline if isinstance(c, Circle) and not c.rim]
+    larger = [c for c in holes if c.radius > hole.hole.diameter / 2 + 0.01]
     if any(math.hypot(c.center[0] - hole.x, c.center[1] - hole.y) < c.radius for c in larger):
         return False
-    lines = [e for e in outline if isinstance(e, Line)]
-    return not lines or not is_outside(lines, hole.x, hole.y)
+    edges = [e for e in outline if isinstance(e, Line) or e.rim]
+    return not edges or not is_outside(edges, hole.x, hole.y)
 
 
 @check(
@@ -687,13 +709,18 @@ def check_plate_size(ctx: Context) -> Iterator[Finding]:
     yield from lost
     sheets = [(p, part) for p, part, _ in parts if part.stock().get("form") == "sheet"]
     for path, part in ctx.examine(sheets):
-        limit = team.limits.get(f"{family(part.material)}_plate_max_mm")
+        name = f"{family(part.material) or part.material}_plate_max_mm"
+        limit = team.limits.get(name)
         size = float(part.stock()["length"])
         if limit is None:
-            yield unresolved(f"{part.description}: no size limit for {part.material} plate", path)
+            yield unresolved(
+                f"{part.description}: no size limit for {part.material} plate", path,
+                fix=f"ask what size of {part.material} the team can cut, and add it to team/profile.yaml as "
+                f"limits: {name}",
+            )  # fmt: skip
         elif size > limit.value:
             yield error(
-                f"{part.description} is a large {family(part.material)} plate", path,
+                f"{part.description} is a large {family(part.material) or part.material} plate", path,
                 measured=size, limit=limit.value, unit="mm",
                 fix="use tube and small gussets, buy a plate, or make it in polycarbonate",
             )  # fmt: skip
@@ -740,16 +767,20 @@ def fits_printer(size: Sequence[float], build: Sequence[float], *, turn: bool = 
 
 @check(
     "manufacturing.print-walls", "Printed walls are thick enough to print", Method.MESH,
-    assumes=["A wall needs at least two nozzle widths, and three to be worth having."],
+    assumes=["A wall needs at least two nozzle widths, and three to be worth having.",
+             "A floor, which is layers on top of each other, needs two (estimate)."],
     limits=["Samples the surface, so a very small thin spot can be missed.", "Does not judge strength."],
 )  # fmt: skip
 def check_print_walls(ctx: Context) -> Iterator[Finding]:
     nozzle = min(p.nozzle_mm for p in _team(ctx).printers)
     for p in ctx.examine(_printed(ctx)):
         plain = getattr(p.part, "without_text", None)  # engraved letters are not walls
-        thin, at = thinnest_wall(plain() if plain else p.part)
+        part = plain() if plain else p.part
+        thin, at = thinnest_wall(part)
+        bad = thin < 2 * nozzle
+        if not bad and thin < 3 * nozzle and (frame := getattr(part, "print_frame", None)):
+            thin, at = thinnest_wall(part, up=frame().inverse().direction((0, 0, 1)))
         if thin < 3 * nozzle:
-            bad = thin < 2 * nozzle
             yield (error if bad else warning)(
                 f"{p.part.description} has a wall only {thin:.2f} mm thick", p.path,
                 measured=thin, limit=(2 if bad else 3) * nozzle, unit="mm", at=p.frame.point(at),
@@ -757,8 +788,13 @@ def check_print_walls(ctx: Context) -> Iterator[Finding]:
             )  # fmt: skip
 
 
-def thinnest_wall(part: Part, samples: int = 1500) -> tuple[float, tuple[float, float, float]]:
-    """(thickness, where): the shortest distance through the material between two parallel surfaces."""
+def thinnest_wall(
+    part: Part, samples: int = 1500, *, up: Vec3 | None = None
+) -> tuple[float, tuple[float, float, float]]:
+    """(thickness, where): the shortest distance through the material between two parallel surfaces.
+
+    With ``up``, the way that the print grows, floors are left out and only standing walls count.
+    """
     m = geometry.mesh(part)
     tri = m.vertices[m.faces]
     normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
@@ -766,7 +802,10 @@ def thinnest_wall(part: Part, samples: int = 1500) -> tuple[float, tuple[float, 
     keep = area > 1e-9
     tri, normal, area = tri[keep], normal[keep] / area[keep, None], area[keep]
     # The largest triangles first, and always the same ones, so that the answer is repeatable.
-    chosen = np.argsort(-area)[:samples]
+    chosen = np.argsort(-area)
+    if up is not None:
+        chosen = chosen[np.abs(normal[chosen] @ np.asarray(up)) < 0.98]
+    chosen = chosen[:samples]
     start = tri[chosen].mean(axis=1) - normal[chosen] * 1e-4
     best, where = math.inf, (0.0, 0.0, 0.0)
     for block in range(0, len(chosen), 200):
@@ -925,15 +964,19 @@ def _screw_hole(path: str, name: str, hole: DrilledHole, screw: str) -> Iterator
         )  # fmt: skip
 
 
-def _drill_of_part(number: str) -> float | None:
-    """The hole that a catalog part, such as a rivet nut, asks for. None when it is not listed."""
+def _drill_of_part(name: str) -> float | None:
+    """The hole that a catalog part, such as a rivet nut, asks for. None when it is not listed.
+
+    ``name`` is a part number, or a description that ends in one: ``Tee nut, 1/4-20, 1409NT4``.
+    """
+    number = name.rpartition(", ")[2]
     for item in catalog().values():
         for row in item.record.options:
             if row.get("part_number") == number:
                 try:
                     return row_value(row, item.id, "drill")
                 except MissingDataError:
-                    return None
+                    return item.value("drill").value  # one size for the whole family, or None
     return None
 
 
@@ -1013,7 +1056,7 @@ def check_hole_accuracy(ctx: Context) -> Iterator[Finding]:
             elif need > 0:  # otherwise the screw does not go in at all, which manufacturing.hole-size says
                 tight.setdefault((round(need, 3), h.hole.for_fastener or ""), []).append(h)
         for (need, screw), holes in sorted(tight.items()):
-            some = f"{len(holes)} {screw} hole{'s' * (len(holes) > 1)}"
+            some = f"{len(holes)} hole{'s' * (len(holes) > 1)} for a {fastener_words(screw)}"
             if need < guide.value:
                 yield warning(
                     f"{part.description}: {some} may be out of place by {need:.2f} mm at most; "
