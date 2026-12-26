@@ -13,8 +13,8 @@ MuJoCo is an optional extra: ``uv sync --extra sim``. It is free software under 
 
 **One touch, counted once.** A ball that presses on a wall made of several flat shapes, or on a thin sheet
 with a tube behind it, overlaps all of them at once. MuJoCo gives each its own spring, so the wall would push
-back several times too hard. :meth:`_Runner._share` divides one spring among them. Wheels side by side on a
-shaft keep one spring each: that is what "squash on one wheel" measures.
+back several times too hard. :meth:`_Runner._share` divides one spring among them. Wheels on a
+shaft with a gap between them keep one spring each: that is what "squash on one wheel" measures.
 """
 
 from __future__ import annotations

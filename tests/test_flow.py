@@ -497,15 +497,19 @@ def test_one_touch_has_one_spring_however_many_solids_the_part_is_cut_into() -> 
     assert sinks(boards) == pytest.approx(by_hand, rel=0.05)
 
 
-def test_each_wheel_on_a_shaft_pushes_with_its_own_spring() -> None:
-    """The guide says so. Two wheels start 5.65 mm beside the ball's middle: by hand 3.57 mm for 80 N."""
-    two = {
-        f"wheel{i}": Cylinder(Frame.looking((x, 0, -25), "+X"), 50, 12.7) for i, x in enumerate((-12, 12))
-    }  # fmt: skip
-    deep = 80 / 2 / 12  # each takes half, if it pushed straight up
-    edge = 12 - 12.7 / 2
-    lower = R - math.sqrt((R - deep) ** 2 - edge**2)
-    assert sinks(two, held=True) == pytest.approx(lower, rel=0.03)
+def test_wheels_with_a_gap_between_them_push_with_a_spring_each() -> None:
+    """The guide says so. The ball starts 5.65 mm beside each of two wheels 24 mm apart."""
+
+    def wheels(apart: float) -> dict[str, Cylinder]:
+        return {
+            f"wheel{x:g}": Cylinder(Frame.looking((x, 0, -25), "+X"), 50, 12.7)
+            for x in (-apart / 2, apart / 2)
+        }
+
+    deep = 80 / 2 / 12  # each takes half of the push, almost straight up
+    by_hand = R - math.sqrt((R - deep) ** 2 - (12 - 12.7 / 2) ** 2)
+    assert sinks(wheels(24), held=True) == pytest.approx(by_hand, rel=0.03)  # 3.6 mm
+    assert sinks(wheels(16), held=True) == pytest.approx(80 / 12, rel=0.03)  # 3.3 mm of air: like one wheel
 
 
 def test_a_filled_in_hollow_that_a_ball_touched_is_reported() -> None:
@@ -657,19 +661,27 @@ def test_a_slippery_wall_leaves_a_ball_between_two_turning_rollers() -> None:
 GRIPPING = "*/wheel*,*/drum*"
 
 
-@pytest.fixture(scope="module")
-def indexer() -> tuple[Mechanism, float]:
+def modelled(**settings: str) -> tuple[Mechanism, float]:
     pytest.importorskip("mujoco", reason="needs `uv sync --extra sim`")
-    robot = load_design("demo_indexer").assembly
+    robot = load_design("demo_indexer", settings).assembly
     return mechanism(robot), max(p.frame.origin[2] for p in robot.parts() if "roller4/wheel" in p.path)
 
 
+@pytest.fixture(scope="module")
+def indexer() -> tuple[Mechanism, float]:
+    return modelled()
+
+
 def pour(
-    indexer: tuple[Mechanism, float], how: Feel, seed: int, floor_rpm: float = -1300, balls: int = 16
-) -> Count:
-    """Drop a heap into the hopper and give it time. The box in the air is as high as the heap needs."""
+    indexer: tuple[Mechanism, float], how: Feel, seed: int, floor_rpm: float = -1300, balls: int = 16,
+    raised: float = 0.0,
+) -> Count:  # fmt: skip
+    """Drop a heap into the hopper and give it time. The box in the air is as high as the heap needs.
+
+    ``raised`` is how much higher the hopper is than the usual 20 in.
+    """
     model, top = indexer
-    low, high = (-540, -160, 560), (-90, 160, 775 + 165 * math.ceil(balls / 4))
+    low, high = (-540, -160, 560 + raised), (-90, 160, 775 + raised + 165 * math.ceil(balls / 4))
     scene = Scene(
         mechanism=model, feel=how, pieces=heap(FUEL, low=low, high=high, count=balls, seed=seed),
         speeds={"roller2/shaft": 900, "floor6/shaft": floor_rpm}, obstacles=fence(low, high),
@@ -718,6 +730,13 @@ def test_a_deep_heap_empties_as_well(indexer) -> None:
     assert len(empty) >= 8, "\n\n".join(str(c) for c in found if c.left or c.lost)
     assert np.median([c.per_second for c in empty if c.per_second]) > 6
     assert sum(len(c.lost) for c in found) == 0  # none slipped through between two rollers
+
+
+def test_a_taller_hopper_empties_with_even_more_balls() -> None:
+    """39 of 40 such heaps did, so one of these three may jam on another computer."""
+    tall = modelled(height="28in")
+    found = [pour(tall, how, 1, balls=40, raised=inch(8)) for how in (feel(rollers=GRIPPING), SLICK, SOFT)]
+    assert sum(c.passed == 40 for c in found) >= 2, "\n\n".join(map(str, found))
 
 
 def test_the_same_hopper_jams_when_its_floor_rollers_stand_still(indexer) -> None:

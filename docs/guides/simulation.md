@@ -37,9 +37,10 @@ What the model leaves out:
   more than 1 mm apart. Without that line, the shapes that mattered were right.
 - Flat parts of one frame or one shaft that lie side by side push back as one: a ball on the seam between two plates
   sinks in as far as on one plate. This holds up to about 25 degrees between them.
-- Every wheel on a shaft pushes back with a spring of its own, as if each had been measured alone. A ball that rests on
-  two wheels sinks in about half as far. If the ball always touches two narrow wheels at once, do test 2 below on such
-  a pair. Then give each wheel twice the `mm` that you found, less half of the `mm` of test 1.
+- Two wheels on a shaft push back as one while less than about 4 mm of air is between them. From about 10 mm of air on,
+  each pushes back with a spring of its own, as if each had been measured alone, and a 150 mm ball that rests on both
+  sinks in about half as far. If your ball always touches two such wheels at once, do test 2 below on a pair of them.
+  Then give each wheel twice the `mm` that you found, less half of the `mm` of test 1.
 - Swerve modules are not driven yet, and a rope or a rack needs its motor added by hand (`with_actuators`).
 
 The arithmetic itself was compared with sums done by hand, in `tests/test_sim.py`:
