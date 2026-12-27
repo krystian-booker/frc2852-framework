@@ -181,9 +181,10 @@ def with_room(
     if refused and (not found or (sound and all(o.problems for o in found))):
         asked = refused[0].center_distance - refused[0].shift
         kinds = list(dict.fromkeys((o.loop.component_id, *_radii(o)) for o in refused if o.loop))[:TRIED]
-        # There, within one guide, belts for many other pulleys fit as well. So asking again finds one.
-        near = [idler_distance(*kind, min(asked, one_guide())) for kind in kinds]
-        works = min((d for d in near if d and d <= one_guide()), key=lambda d: abs(d - asked), default=None)
+        # Whoever asks again there may be given other pulleys. So name a distance with room to spare.
+        start = min(asked, one_guide())
+        near = [idler_distance(*kind, start, off) for kind in kinds for off in (off_by_hand(), None)]
+        works = max((d for d in near if d and d <= one_guide()), default=None)
         raise LookupError(
             f"none of the {len(refused)} belts that fit here can have an idler that reaches far enough: "
             f"{_with_cure(_trouble(*kinds[0], asked), works)}"

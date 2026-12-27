@@ -22,6 +22,8 @@ from frccad.fab.fits import find_uses
 from frccad.generators.cams import chain_cam
 from frccad.generators.conveyor import plan_link
 from frccad.generators.idlers import Side, Tightened
+from frccad.generators.rollers import plan_drive
+from frccad.generators.shooter import plan_belt
 from frccad.parts.bearings import half_hex_bearing
 from frccad.parts.chain import Chain, chain_around
 from frccad.parts.sprockets import Sprocket
@@ -216,3 +218,30 @@ def test_shafts_in_two_plates_are_told_to_share_one(kind: str) -> None:
     assert words in card
     assert "one of its shafts sits in another part" in card
     assert (advice(then), on_the_card(then)) == ("", [])
+
+
+ASKED = {
+    "plan_link": lambda apart: (
+        plan_link(spacing=apart, torque_nm=2.5, speed_rpm=600, kinds=["belt"], idler=1).spacing
+    ),
+    "plan_drive": lambda apart: (
+        plan_drive(
+            speed_rpm=600, torque_nm=3, kinds=["belt"], motor_at=(-apart, 0), idler=1
+        ).link.center_distance
+    ),
+    "plan_belt": lambda apart: (
+        plan_belt(
+            speed_rpm=3500, ratio=1.5, motors=["rev.neo-vortex"], motor_at=(apart, 0), idler=1
+        ).link.center_distance
+    ),
+}
+
+
+@pytest.mark.parametrize("ask", ASKED)
+@pytest.mark.parametrize("apart", [45, 50, 230, 320])
+def test_the_distance_that_an_error_names_works(ask: str, apart: float) -> None:
+    """Whoever asks again there gets other pulleys to choose from, and they need an idler as well."""
+    with pytest.raises(LookupError, match="can have an idler that reaches far enough") as refused:
+        ASKED[ask](apart)
+    [works] = map(float, re.findall(r"shafts (\d+) mm apart: there it can", str(refused.value)))
+    assert ASKED[ask](works) == pytest.approx(works, abs=10)
