@@ -16,8 +16,8 @@ do it, which is less.
 | Make a complete MK4i drivetrain | Shown | `drive_base`, and `demo_drivetrain` with battery, wiring and bumpers |
 | Design a new powered mechanism | Shown | An arm with a driven claw that hangs hoops on two heights of peg, from no example of its kind |
 | Join the mechanism to the drivetrain | Shown | The same robot, with a contract between arm and drivetrain. Also `demo_robot` |
-| Look at the robot | Shown | `frc-cad render`, `frc-cad viewer` |
-| Check it, and learn something from the result | Shown | 106 checks. `designs/defects/` has 20 designs with a planted fault |
+| Look at the robot | Shown | `frc-cad render`, `frc-cad viewer`. Measure in the viewer checks a drawing. Drill from the drill guide |
+| Check it, and learn something from the result | Shown | 107 checks. `designs/defects/` has 20 designs with a planted fault |
 | Correct what the checks find | Shown | Its robot ended with 0 errors, and it explained each warning |
 | Write a complete list of parts to buy and cut | Shown | `frc-cad bom` |
 | Write the shop documents | Shown | `frc-cad package`: job cards, drawings, templates, drill guides, assembly sheets |
@@ -31,7 +31,7 @@ do it, which is less.
 |---|---|
 | Choose parts with the team's inventory in mind | Works. The inventory file holds only what the team has told us |
 | Set up a MAXPlanetary, with its load limits | Works |
-| Choose belts and pulleys | Works |
+| Choose belts and pulleys | Works, also for holes that are drilled by hand. Nobody has built the idler that tightens a belt |
 | Choose fasteners | Works |
 | Rollers from parameters | Works |
 | Drill guides | Works on the computer. **None has been printed** |
