@@ -31,7 +31,7 @@ from frccad.core.interfaces import Interface, Zone
 from frccad.core.part import Part
 from frccad.design import Design, load_design
 from frccad.export.glb import write_glb
-from frccad.parts.fasteners import Screw
+from frccad.parts.fasteners import Screw, Washer
 from frccad.parts.stock import HexShaft, Plate, RectTube
 from frccad.units import inch
 from frccad.viewer import headless as r
@@ -1110,8 +1110,8 @@ INTO = """(async () => {
     for (const perspective of [false, true]) for (const reach of reaches) {
       probe.aim(place, way, radius, pixels, perspective);
       for (let angle = 0.2; angle < 6; angle += 0.9) {
-        const { kind, at, wide } = probe.click(probe.beside([place, way], reach, angle));
-        out.push([name, pixels, perspective, reach, angle, kind, at, wide]);
+        const { hit, kind, at, wide } = probe.click(probe.beside([place, way], reach, angle));
+        out.push([name, pixels, perspective, reach, angle, hit, kind, at, wide]);
       }
     }
   }
@@ -1145,20 +1145,51 @@ def test_measure_takes_the_middle_of_a_hole_with_something_in_it(bench) -> None:
         "hex shaft": ((20, 0, 0), up, 8, [1, 6]),
         "floor beside the hex shaft": ((20, 0, 0), up, 8, [7.7]),
     }
+    # Height, or None for that of the clicked place, and width, which only a round edge has.
     right = {
-        "socket": (0, 10), "top of a head": (-3, 2 * head), "hex shaft": (0, 16),
-        "socket in a counterbore": (0, 16), "floor of the counterbore": (-8, None),
+        "socket": (None, None), "top of a head": (-3, 2 * head), "hex shaft": (-2, None),
+        "socket in a counterbore": (None, None), "floor of the counterbore": (-8, None),
         "top of a head in a counterbore": (screw.head_height - 8, 2 * head),
         "floor beside the hex shaft": (0, 16),
     }  # fmt: skip
     clicks = bench.run(INTO.replace("PLACES", json.dumps([[name, *v] for name, v in places.items()])))
     wrong = []
-    for name, *how, _, place, wide in clicks:
+    for name, *how, hit, _, place, wide in clicks:
         height, width = right[name]
-        middle = [*places[name][0][:2], height]
+        middle = [*places[name][0][:2], hit[2] if height is None else height]
         if place != pytest.approx(middle, abs=0.03) or (width and wide != pytest.approx(width, abs=0.03)):
             wrong.append((name, *how, place, wide))
     assert not wrong
+
+
+@pytest.mark.browser
+def test_measure_looks_through_a_washer_at_its_screw_in_the_exploded_view(bench) -> None:
+    """The page draws the whole screw below its washer then, but on the robot it goes through it."""
+    a = Assembly("a")
+    screw, washer = Screw(thread="1/4-20", length=inch(2)), Washer(thread="1/4-20")
+    a.add(washer, "washer", at=Frame.at(60, 0, 40))
+    a.add(screw, "screw", at=Frame.at(60, 0, 40 + washer.thickness) @ Frame.rotation("+X", 180))
+    a.add(Plate(thickness=5, size=(200, 100)), "plate", at=Frame.at(z=-60))
+    bench.start(a)
+    bench.run(PROBE)
+    look = """(async () => {
+      const [probe, { stage, model }] = [await prober(), viewer];
+      stage.explode = 0.9;
+      stage.update();
+      const [washer, screw] = ["washer", "screw"].map((path) => model.byPath.get(path));
+      const middle = washer.center(washer.drawn()).toArray();
+      const out = [screw.corners().every(({ z }) => z < middle[2])];
+      for (const pixels of [8, 15, 30, 60]) for (const reach of [0.8, 2]) {
+        probe.aim(middle, [0, 0, 1], 3.2, pixels, false);
+        for (let angle = 0.2; angle < 6; angle += 0.9) {
+          out.push(probe.click(probe.beside([middle, [0, 0, 1]], reach, angle)));
+        }
+      }
+      return out;
+    })()"""
+    below, *clicks = bench.run(look)
+    assert below
+    assert not [c for c in clicks if c["at"][:2] != pytest.approx([60, 0], abs=0.03)]
 
 
 @pytest.mark.browser
@@ -1224,11 +1255,12 @@ def test_measure_takes_a_small_hole_behind_a_wide_opening(bench) -> None:
 
 @pytest.mark.browser
 def test_measure_takes_the_front_one_of_two_holes_for_one_screw(bench) -> None:
-    """A clearance hole over a tapped one. How much of the tapped one is in sight changes nothing."""
+    """A clearance hole over a tapped one. How much of the tapped one is in sight changes nothing, and one of
+    them is 0.3 mm out of line, as when two plates do not quite fit."""
     a = Assembly("a")
-    for name, z, wide in (("front", 0, 6.8), ("back", -10, 5.1)):
+    for name, z, wide, off in (("front", 0, 6.8, 0), ("back", -10, 5.1, 0.3)):
         plate = Plate(thickness=6, size=(80, 40))
-        for x in (-12.7, 12.7):
+        for x in (-12.7, 12.7 + off):
             plate.drill("top", x, 0, wide, reason="open: for the test")
         a.add(plate, name, at=Frame.at(z=z))
     bench.start(a)
@@ -1275,11 +1307,43 @@ def test_measure_gives_the_middle_and_the_depth_of_a_floor_that_is_not_round(ben
     assert {c[3] for c in clicks} == {None}  # the page does not know how wide the hole is there
 
 
+@dataclass(eq=False, kw_only=True)
+class Recessed(Part):
+    """A block with its top at z=0 and a round recess in it, 80 mm wide. On its floor stand two square bosses
+    and a rib from wall to wall, and none of them is in the middle."""
+
+    def interfaces(self):
+        return {}
+
+    def build(self, lod):
+        block = Pos(0, 0, -15) * Box(120, 120, 30) - Pos(0, 0, -8) * Cylinder(40, 16)
+        block += Pos(-20, 0, -11) * Box(12, 12, 10) + Pos(20, 0, -11) * Box(12, 12, 10)
+        return block + (Pos(0, -20, -11) * Box(120, 6, 10) & Pos(0, 0, -11) * Cylinder(41, 10))
+
+
 @pytest.mark.browser
-def test_measure_takes_the_corner_of_a_small_part_behind_a_wide_opening(bench) -> None:
-    """The part is not in the opening as a screw is in its hole, so its corners count."""
+def test_measure_takes_what_stands_in_a_recess_where_it_was_clicked(bench) -> None:
+    """The middle of the recess is in the air there, and two bosses would be 0 mm apart."""
     a = Assembly("a")
-    a.add(Opening(), "opening", at=Frame.at(60, 0, 0))
+    a.add(Recessed(), "part", at=Frame.identity())
+    bench.start(a)
+    bench.run(PROBE)
+    places = [
+        [name, (x, y, -6), (0, 0, 1), 5, [0]]
+        for name, x, y in (("a", -19, 1), ("b", 21, -1), ("rib", 2, -20))
+    ]
+    clicks = bench.run(INTO.replace("PLACES", json.dumps(places)))
+    clicked = [c for c in clicks if c[1] >= 30]  # where no corner is within reach
+    assert not [c for c in clicked if c[-2] != pytest.approx(c[-4], abs=0.02)]
+    assert not [c for c in clicks if c[-2][2] != pytest.approx(-6, abs=0.02)]
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("off", [0, 1])
+def test_measure_takes_the_corner_of_a_small_part_behind_a_wide_opening(bench, off) -> None:
+    """It is not in the opening as a screw is in its hole. So its corners count, also in line with it."""
+    a = Assembly("a")
+    a.add(Opening(), "opening", at=Frame.at(80 + off, 10, 0))
     a.add(Plate(thickness=5, size=(30, 20)), "plate", at=Frame.at(80, 10, -60))
     bench.start(a)
     bench.key("5")

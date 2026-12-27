@@ -293,6 +293,17 @@ export class Shape {
     return [...places.values()].some((sum) => !sum.lengthSq() || Math.abs(sum.normalize().getComponent(axis)) > 0.9999);
   }
 
+  /** The corner that lies furthest in a direction, both in the part's own coordinates. */
+  extreme({ x, y, z }) {
+    const { position } = this;
+    let [far, best] = [-Infinity, 0];
+    for (let i = 0; i < position.length; i += 3) {
+      const v = x * position[i] + y * position[i + 1] + z * position[i + 2];
+      if (v > far) [far, best] = [v, i / 3];
+    }
+    return this.vertex(best);
+  }
+
   /** For each vertex, the CAD face it belongs to. The kernel meshes each face with its own vertices. */
   get faces() {
     if (!this._faces) {
@@ -312,7 +323,7 @@ export class Shape {
 
   /**
    * The CAD face that a vertex belongs to: its outward `normal` when it is flat, otherwise null, its `corners` as
-   * points, and the `spots` of these.
+   * points, the `spots` of these, and its `triangles` as three points each.
    */
   faceAt(vertex) {
     this._faceAt ??= new Map();
@@ -326,7 +337,11 @@ export class Shape {
         corners.push(this.vertex(i));
         if (n.fromArray(this.normal, i * 3).dot(first) < 0.99999) flat = false;
       });
-      return { normal: flat ? first : null, corners, spots: new Set(corners.map(spot)) };
+      const triangles = [];
+      for (let t = 0; t < this.index.length; t += 3) {
+        if (this.faces[this.index[t]] === this.faces[vertex]) triangles.push([0, 1, 2].map((k) => this.vertex(this.index[t + k])));
+      }
+      return { normal: flat ? first : null, corners, spots: new Set(corners.map(spot)), triangles };
     });
   }
 

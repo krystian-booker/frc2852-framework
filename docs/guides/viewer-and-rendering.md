@@ -92,8 +92,8 @@ The server answers only this computer, and the page needs no internet.
   when you click on that. The middle must be in the picture.
 - So for the depth of a counterbore, a bearing seat or a hole that does not go through, click beside the hole, then
   on its floor, and read `Between faces`. A smaller hole in the floor is a hole of its own.
-- A screw, a bearing or a shaft in the hole does not change its middle, but can end at another height. For the
-  spacing of two such holes, read `Along the faces` when the page shows it.
+- With a screw, a bearing or a shaft in the hole, it takes the same middle, at the height of the end that you click
+  on. For the spacing of two such holes, read `Along the faces` when the page shows it.
 - A screw head that lies on a plate covers its hole, and a click on the head can take a corner of its socket. Isolate
   the plate, and click in the holes.
 - Of holes behind each other, as for one screw through two plates, it takes the nearest one. The lines under the

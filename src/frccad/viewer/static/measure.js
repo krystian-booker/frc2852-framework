@@ -12,14 +12,16 @@ const SMALLEST = 0.005; // mm: what the page shows as 0.00
 const EDGE_ON = 1e-3; // a hole that is seen flatter than this is only a line on the page
 const WIDE = 3; // an opening is more than this many times as wide as a hole behind it; the holes for one screw differ less
 const PARALLEL = Math.cos((0.1 * Math.PI) / 180);
+const ARC = Math.PI / 3; // a floor that follows the wall of a hole at least this far belongs to the hole. A rib does not
+const STEP = Math.PI / 6; // no round edge is drawn with longer straight pieces
 
 /**
  * What a click at a page position means: a hole centre, a corner or a plain point. It is null when nothing is there,
  * and when nobody can tell which of two holes is meant.
  *
- * A click into a hole means the middle of the hole: on its floor when that is what was clicked, otherwise at its edge
- * that is nearest to the eye. A click on another face means a place in that face. A click beside the model means the
- * nearest corner or round edge.
+ * A click into a hole means the middle of the hole: at the height of its floor, or of the end of a screw or shaft in it,
+ * when that is what was clicked, otherwise at its edge that is nearest to the eye. A click on another face means a place
+ * in that face. A click beside the model means the nearest corner or round edge.
  */
 export function snap(stage, x, y) {
   const view = viewAt(stage, x, y);
@@ -35,7 +37,7 @@ export function snap(stage, x, y) {
   const isSeen = (c) => c.seen.some((p) => isDrawn(stage, p));
   const parts = hit ? [hit.part] : stage.visibleParts().filter((p) => isNear(view, p));
   const found = parts.flatMap((p) => [...edgePoints(view, p), ...roundEdges(view, p)]).filter(counts);
-  const middle = inside && hit.part === hole.part && isSquare(face, hole) ? middleOf(view, hole) : null;
+  const middle = inside && (filled || hit.part === hole.part) ? middleOf(view, hole) : null;
   if (middle) found.push(middle); // for a floor that has no round edge
   found.sort((a, b) => a.away - b.away);
   // The floor was clicked, so it is in sight, although its edge can lie exactly behind the edge of the hole.
@@ -99,9 +101,9 @@ function faceUnder({ hit, face }, part) {
  * The `hole` that the pointer is in, or null, and whether the page is `unsure` that it is this one.
  *
  * Of the holes along the line of sight whose middle is in the picture, it is the nearest to the eye. A narrower one
- * behind it wins when it is a step in the floor of that one, or when its whole edge is in sight. But holes in line are
- * one hole, as for a screw through two plates, unless the front one is a wide opening. The page is unsure when a
- * wide opening hides part of the edge of a narrower hole that is not in line with it.
+ * behind it wins when it is a step in the floor of that one, or when that one is a wide opening and the whole edge of
+ * the narrower one is in sight. The page is unsure when a wide opening hides part of the edge of a narrower hole that
+ * is not in line with it.
  */
 function holeUnder(view) {
   const { stage, hit, ray } = view;
@@ -127,7 +129,7 @@ function holeUnder(view) {
   const isShown = (h) => isInPicture(view, h) || (isClicked(view, h) && isInPicture(view, { point: atDepth(h, hit.point) }));
   const inPicture = all.filter((h) => isShown(nearEnd(h)));
   const isWhole = (h) => h.seen.every((p) => isDrawn(stage, p));
-  const isOther = (h, hole) => h.face && h.radius < hole.radius - TOUCH && (isBehindOpening(h, hole) || !isInLine(h.point, hole)) && isWhole(h);
+  const isOther = (h, hole) => h.face && isBehindOpening(h, hole) && isWhole(h);
   const [first = null, ...behind] = hit || inPicture.length ? inPicture : all;
   const hole = behind.reduce((hole, h) => (isStep(h, hole) || isOther(h, hole) ? h : hole), first);
   const unsure = hole !== null && all.some((h) => h.face && isBehindOpening(h, hole) && !isInLine(h.point, hole));
@@ -149,20 +151,58 @@ const isBehindOpening = (hole, front) => hole.radius * WIDE < front.radius - TOU
 const isClicked = ({ hit, face }, hole) => Boolean(face?.normal) && isInside(hit.part, face, hole);
 const fromAxis = (point, hole) => point.clone().sub(hole.point).projectOnPlane(hole.inward).length();
 const isInLine = (point, hole) => fromAxis(point, hole) < LOOSE;
-const isSquare = ({ normal }, hole) => Math.abs(normal.clone().transformDirection(hole.part.drawn()).dot(hole.inward)) > PARALLEL;
-const atDepth = (hole, point) => hole.point.clone().addScaledVector(hole.inward, point.clone().sub(hole.point).dot(hole.inward));
+const depthOf = (point, hole) => point.clone().sub(hole.point).dot(hole.inward);
+const atDepth = (hole, point) => hole.point.clone().addScaledVector(hole.inward, depthOf(point, hole));
 
-/** The middle of a hole in the flat face that was clicked in it. How wide the hole is there is not known. */
+/**
+ * The middle of a hole at the height of the flat face that was clicked in it. It is null when that face has nothing to do
+ * with the middle, as the top of a boss or a rib in a recess. How wide the hole is there is not known.
+ */
 function middleOf(view, hole) {
-  const point = atDepth(hole, view.hit.point);
-  return { ...hole, point, face: view.face.normal, diameter: null, away: awayFrom(view, point), seen: [] };
+  const { hit: { part, point: clicked }, face } = view;
+  const matrix = part.drawn();
+  if (Math.abs(face.normal.clone().transformDirection(matrix).dot(hole.inward)) < PARALLEL) return null;
+  const point = atDepth(hole, clicked);
+  if (!covers(face, point.clone().applyMatrix4(matrix.clone().invert())) && alongWall(face, matrix, hole) < ARC) return null;
+  const kind = part === hole.part ? hole.kind : "middle of the hole";
+  return { part, point, kind, face: face.normal, diameter: null, away: awayFrom(view, point), seen: [] };
 }
 
-/** Whether another part sits in a hole in line with it, as a screw, a bearing or a shaft does. */
+/** Whether a place in the plane of a flat face lies in the face or at its border. */
+const covers = ({ normal, triangles }, place) => triangles.some((corners) => corners.every((a, i) => {
+  const side = corners[(i + 1) % 3].clone().sub(a);
+  return side.clone().cross(place.clone().sub(a)).dot(normal) > -LOOSE * side.length();
+}));
+
+/** How far round a face follows the wall of a hole, in radians. */
+function alongWall({ corners }, matrix, hole) {
+  const [u, angles] = [new Vector3(hole.inward.y, hole.inward.z, hole.inward.x).cross(hole.inward).normalize(), []];
+  const v = hole.inward.clone().cross(u);
+  for (const corner of corners) {
+    const p = corner.clone().applyMatrix4(matrix).sub(hole.point);
+    const [x, y] = [p.dot(u), p.dot(v)];
+    if (Math.hypot(x, y) > hole.radius - LOOSE) angles.push(Math.atan2(y, x));
+  }
+  angles.sort((a, b) => a - b);
+  const gaps = angles.map((a, i) => (i ? a - angles[i - 1] : a - angles.at(-1) + 2 * Math.PI));
+  return gaps.filter((gap) => gap < STEP).reduce((sum, gap) => sum + gap, 0);
+}
+
+/**
+ * Whether another part sits in a hole in line with it, as a screw, a bearing or a shaft does, and not only behind it.
+ * That is so on the assembled robot: the exploded view pulls the screw out.
+ */
 function isFilling(part, hole) {
-  const matrix = part.drawn();
+  if (part === hole.part) return false;
+  const [matrix, own] = [part.drawn(), hole.part.drawn()];
   const middles = [part.center(matrix), ...part.shape.snaps.circles.map((c) => c.center.clone().applyMatrix4(matrix))];
-  return part !== hole.part && middles.some((p) => isInLine(p, hole));
+  if (!middles.some((p) => isInLine(p, hole))) return false;
+  // The hole ends at its first edge that looks away from us. A step in it looks towards us.
+  const ends = hole.part.shape.snaps.circles.filter((c) => c.hole && c.face?.clone().transformDirection(own).dot(hole.inward) > PARALLEL)
+    .map((c) => c.center.clone().applyMatrix4(own)).filter((p) => isInLine(p, hole)).map((p) => depthOf(p, hole)).filter((d) => d > TOUCH);
+  const nearest = part.shape.extreme(hole.inward.clone().transformDirection(matrix.clone().invert()).negate()).applyMatrix4(part.matrix);
+  const mouth = hole.point.clone().sub(hole.part.offset);
+  return nearest.sub(mouth).dot(hole.inward) < Math.min(...ends) - LOOSE;
 }
 
 /** Whether a student sees the middle of a round edge, or points at the edge itself. */
