@@ -281,11 +281,12 @@ def test_how_far_it_reaches_is_what_the_check_and_the_card_read() -> None:
     assert give.by == "drive_belt_idler_tube"
 
 
-@pytest.mark.parametrize("design", ["demo_roller", "demo_shooter", "demo_indexer", "demo_intake"])
-def test_the_idlers_of_the_demonstrations_can_go_as_far_as_they_reach(design: str) -> None:
-    """No check moves an idler. Pads and screws have to pass everything that stands beside the belt."""
-    robot = load_design(design).assembly
-    idlers = 0
+def hits(robot: Assembly) -> tuple[int, list[str]]:
+    """How many idlers there are, and what each hits when its screw goes to both ends of its hole.
+
+    No check moves an idler. Pads and screws have to pass everything that stands beside the belt.
+    """
+    idlers, out = 0, []
     for run in power_model(Context(robot)).loops:
         [end] = [e for e in run.ends if e.path.endswith("_idler_tube")] or [None]
         if end is None:
@@ -294,7 +295,7 @@ def test_the_idlers_of_the_demonstrations_can_go_as_far_as_they_reach(design: st
         assert run.route is not None
         x, y = pushes(run.route, run.ends.index(end))
         way, name = run.placed.frame.direction((x, y, 0)), end.path.removesuffix("tube")
-        for far in (-TRAVEL, TRAVEL):
+        for far in (-TRAVEL, 0, TRAVEL):
             there = Frame.at(*(far * v for v in way))
             parts = [
                 replace(p, frame=there @ p.frame) if p.path.startswith(name) else p
@@ -307,8 +308,15 @@ def test_the_idlers_of_the_demonstrations_can_go_as_far_as_they_reach(design: st
                 for i, j in near_pairs(scene.boxes(parts))
                 if parts[i].path.startswith(name) != parts[j].path.startswith(name)
             ]
-            assert find_overlaps(parts, scene=scene, pairs=pairs) == []
+            out += [f"{o.a} and {o.b} at {far:.1f}" for o in find_overlaps(parts, scene=scene, pairs=pairs)]
+    return idlers, out
+
+
+@pytest.mark.parametrize("design", ["demo_roller", "demo_shooter", "demo_indexer", "demo_intake"])
+def test_the_idlers_of_the_demonstrations_can_go_as_far_as_they_reach(design: str) -> None:
+    idlers, found = hits(load_design(design).assembly)
     assert idlers
+    assert found == []
 
 
 def test_a_belt_with_no_longer_one_is_not_chosen() -> None:

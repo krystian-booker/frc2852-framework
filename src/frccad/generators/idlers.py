@@ -40,7 +40,7 @@ from frccad.core.interfaces import Shaft
 from frccad.core.part import Part
 from frccad.generators.drives import crossing, height_above
 from frccad.generators.fastening import roomy_hole
-from frccad.parts.bearings import Bearing
+from frccad.parts.bearings import Bearing, half_hex_bearing
 from frccad.parts.belts import Belt, belt_around
 from frccad.parts.fasteners import Nut, Screw, Washer, thread
 from frccad.parts.rollers import RollerTube
@@ -240,7 +240,7 @@ class _Fit:
     depth: float  # mm to the idler from the line between the pulleys. Below 0 it is on the belt's other side
     closer: float  # mm that the shafts may be too close together
     apart: float  # mm that they may be too far apart. The idler may have to come off for that
-    free: bool  # it does not hit a pulley before it has gone as far as that
+    free: bool  # it hits no pulley and no bearing before it has gone as far as that
 
     @property
     def least(self) -> float:
@@ -287,10 +287,11 @@ def _belts(belt_id: str, first: float, last: float, away: float) -> Iterator[_Fi
         if _either_way(wheels(depth), length):
             continue
         x, y = away / 2, depth - reach
-        if (
-            math.hypot(x, y) - max(first, last) <= OUTSIDE / 2 + FLANGE
-        ):  # known without the rest, which is slow
-            yield _Fit(teeth, depth, 0.0, 0.0, free=False)
+        tube = math.hypot(x, y) - max(first, last) > OUTSIDE / 2 + FLANGE
+        # A pad may be turned any way, and it moves as far as its screw does.
+        pads = math.hypot(x, max(0.0, abs(depth) - TRAVEL)) > PAD[0] / math.sqrt(2) + _bearing_flange() / 2
+        if not (tube and pads):
+            yield _Fit(teeth, depth, 0.0, 0.0, free=False)  # the rest is slow, and nobody needs it
             continue
         ends = (x, y), (x, depth + reach)
         closer, apart = take_up(
@@ -298,6 +299,14 @@ def _belts(belt_id: str, first: float, last: float, away: float) -> Iterator[_Fi
         )
         beside = math.hypot(x - max(closer, 0.0), y) - last
         yield _Fit(teeth, depth, closer, apart, beside > OUTSIDE / 2 + FLANGE)
+
+
+@cache
+def _bearing_flange() -> float:
+    """How wide the bearing of a 1/2 in hex shaft is on the face of its plate, in mm. No pad may lie on it."""
+    size = half_hex_bearing().number("flange_od").value
+    assert size is not None
+    return size
 
 
 def _around(first: float, last: float, away: float) -> float:
@@ -339,7 +348,7 @@ def _trouble(belt_id: str, first: float, last: float, away: float) -> str:
     elif Belt(component_id=belt_id, teeth=longest).nominal_length <= _around(first, last, away):
         why = "no belt that is longer than that needs is on sale"
     elif not all(f.free for f in _belts(belt_id, first, last, away)):
-        why = "the idler would hit a pulley"
+        why = "the idler would hit a pulley or a bearing"
     else:
         why = "the next longer belt is so long that its two runs would touch before the idler makes it tight"
     return f"at {away:.1f} mm {why}"

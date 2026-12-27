@@ -189,9 +189,10 @@ too close, and a chain 0.46 mm and 1.52 mm. So a belt needs an idler, and a chai
   hole: push it against the belt, and tighten the nut. It belongs on the loose run. That is `idler=1` when the first
   pulley turns clockwise, seen from the side of the plate that the belt is on. No check moves it, so look in the
   pictures whether its square pads can go 4 mm (0.16 in) both ways.
-- **With this idler the two shafts can be about 2.4 to 7.5 in (60 to 190 mm) apart.** Belts come in fixed lengths. Far
+- **With this idler the two shafts can be about 2.5 to 7.5 in (65 to 190 mm) apart.** Belts come in fixed lengths. Far
   apart, the next longer one is so long that its two runs would touch before the idler makes it tight. The generators
   move the shafts a few mm, to where the idler reaches. If no belt works, the error names a distance that does.
+  Beside a gearbox start at about 4 in (100 mm): nearer than that the pads of the idler can hit it.
 - **An idler or a cam reaches only so far.** The notes of the design say how far, and `power.loop-fit` and the job card
   compare that with the holes. When it is not enough, they say what to change. If a belt or a chain is too tight with its
   idler or cam moved all the way back, take the idler or the cam off. The numbers count on that. If you make an idler of

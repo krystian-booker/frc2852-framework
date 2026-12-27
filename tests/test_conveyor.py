@@ -10,10 +10,11 @@ from typing import Any
 
 import numpy as np
 import pytest
+from test_idlers import hits
 
 from frccad.calc.transmission import pushes
 from frccad.checks.context import Context
-from frccad.checks.findings import run_checks
+from frccad.checks.findings import Severity, run_checks
 from frccad.checks.power import power_model
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Node
@@ -267,14 +268,14 @@ def pressed_side(a: Assembly, belt: str, first: str, last: str) -> int:
     return -int(np.sign(push @ left))  # the belt pushes the idler away from its other run
 
 
-@pytest.mark.parametrize(("torque", "side", "nearest"), [(1.0, 1, 60), (2.5, -1, 84)])
+@pytest.mark.parametrize(("torque", "side", "nearest"), [(1.0, 1, 65), (2.5, -1, 84)])
 def test_two_rollers_get_a_belt_with_an_idler_or_an_error_that_says_what_works(
     torque: float, side: Any, nearest: int
 ) -> None:
     job: dict[str, Any] = {"torque_nm": torque, "speed_rpm": 600, "kinds": ["belt"], "idler": side}
     held = []
     for apart in range(nearest, 290, 29):
-        if apart > 210:
+        if apart > 205:
             with pytest.raises(
                 LookupError, match="can have an idler that reaches far enough: at "
             ) as refused:
@@ -295,9 +296,13 @@ def test_two_rollers_get_a_belt_with_an_idler_or_an_error_that_says_what_works(
             hang(a, unit, left["bottom"].shifted(x=x), right["top"])
         link_rollers(a, *units, made, plate=left)
         assert pressed_side(a, "link", "r0", "r1") == side
-        assert run_checks(Context(a), only=["power.loop-fit", "power.belt-match"]).findings() == []
+        found = run_checks(Context(a), only=["power.loop-fit", "power.belt-match"]).findings()
+        # At the smallest distance the idler makes up for holes from one guide, but not for marks by hand.
+        assert all(f.severity is Severity.INFO and "one printed guide" in f.message for f in found)
+        assert apart == nearest or found == []
         [note] = [n for n in a.notes if "its idler takes up the rest" in n]
         assert "-" not in "".join(re.findall(r"(\S+) mm too", note))
+        assert hits(a) == (1, [])  # near each other, its pads would lie on the bearings
     assert len(held) >= 5
 
 
