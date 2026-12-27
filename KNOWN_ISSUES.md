@@ -73,6 +73,9 @@ has seen a result yet, so take Windows and Linux as not tried. Look at the first
   It measures distances and no angles. Some parts have the colour of their material and others a colour of their own, so
   a colour does not tell the material. Its exploded view moves parts away from the middle and does not follow the
   assembly order.
+- **Where Measure takes something else than you may mean**: on the head of a screw that lies on a plate it can take a
+  corner of the socket, and in the exploded view, now and then, a plain point in a hole. Isolate the part with the hole.
+  The lines under the number always say what it took.
 - `plan_drive` and `plan_pivot_drive` choose each drive by itself. Two equal drives can get #25 and #35 chain. For an arm
   that has to stay up, pass `current_limit_a=40`: without it, the first answer may need more current than a motor can take
   for long. They know only a drive on one side.
@@ -103,7 +106,9 @@ has seen a result yet, so take Windows and Linux as not tried. Look at the first
 - A bolt pattern far from the edges of a plate is right in itself, but may be 0.8 to 1.4 mm from its place. Laying its
   guide on the line by eye adds more, which nobody has measured. Each card says how much a small slip moves the last hole.
 - **No belt between two fixed shafts surely fits**: it allows 0.59 mm in all, and even one guide can put the shafts 0.6 to
-  0.7 mm off. It needs an idler, and with ours the shafts can be up to about 7.5 in (190 mm) apart. A chain fits if one guide drills the holes for both shafts, because the generators draw
+  0.7 mm off. It needs an idler, and with ours the shafts can be up to about 7.5 in (190 mm) apart. Beside a motor or a
+  gearbox start at about 5 in (125 mm), or the idler's pads can hit it: `package` does not notice that, and `validate`
+  only where the idler is drawn. A chain fits if one guide drills the holes for both shafts, because the generators draw
   it 0.5 mm closer than exact, and it may then be 1.0 mm off either way. Of that, how close is too close is our estimate.
 - **There is no idler for a chain that turns all the time**: the catalog has no sprocket that is known to turn on a bearing
   of its own. So a chain that is longer than one guide, or that has worn, has only a printed cam, on which it slides. Far

@@ -341,7 +341,8 @@ class PowerModel:
             low, high = take_up(
                 run.wheels, guides[0], length, pressed, released, run.room, slack=slack, tight=tight
             )
-            return Give(ends[0], ends[1], distance, low, high, guide.path)
+            motor = any(self._beside_a_motor(run.ends[i]) for i in ends)
+            return Give(ends[0], ends[1], distance, low, high, guide.path, motor)
         a, b = run.wheels
         way = (b.x - a.x, b.y - a.y)
         joined = (k.other(run.path) for k in self.by_part[run.path])
@@ -350,7 +351,13 @@ class PowerModel:
                 low, high = (fit_loop(run.wheels, length + d * end.part.adjust, 1, way) for d in (-1, 1))
                 return Give(0, 1, distance, slack - low, tight + high, end.path)
         shift = fit_loop(run.wheels, length, 1, way)
-        return Give(0, 1, distance, slack - shift, tight + shift)
+        motor = any(self._beside_a_motor(end) for end in run.ends)
+        return Give(0, 1, distance, slack - shift, tight + shift, motor=motor)
+
+    def _beside_a_motor(self, end: End) -> bool:
+        """Whether the shaft of a wheel goes into a motor or a gearbox."""
+        mine = [s for s in self.lines if any(r.path == end.path for r in s.riders)]
+        return any(s.fixed or any(self.is_gearbox(r) for r in s.riders) for s in mine)
 
     def _can_guide(self, end: End) -> bool:
         return isinstance(end.part, ChainCam) or end.path in self.travel or self.is_idler(end)
@@ -581,6 +588,7 @@ class Give:
     closer: float
     apart: float
     by: str = ""  # the path of the idler, cam or turnbuckle that takes it up. "" when nothing does
+    motor: bool = False  # whether a motor or its gearbox stands on one of the two shafts
 
     @property
     def least(self) -> float:
@@ -902,7 +910,8 @@ def make_it_fit(run: LoopRun, give: Give, *, together: bool) -> str:
     first, second = run.wheels[give.first], run.wheels[give.second]
     if isinstance(run.part, Belt):
         belt, off = (run.part.component_id, first.radius, second.radius), None if guided else off_by_hand()
-        works = idler_distance(*belt, give.distance, off)
+        # Further apart, the generators would choose other pulleys, for which this need not be right.
+        works = idler_distance(*belt, min(give.distance, one_guide()), off, motor=give.motor)
         at = "nearer together, in one plate" if works is None else f"about {_in(works)} apart"
         if not give.by:
             how = "idler=1 or -1 in plan_link, plan_drive or plan_belt"

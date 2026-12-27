@@ -639,9 +639,8 @@ def plan_belt(
         sticks_out = _shaft_length(name) - plate - HEAD_ROOM
         fits = [o for o in links.options if along_shaft(o.driver.part()) <= sticks_out]
         try:
-            link = pick_link(
-                links, with_room(fits, motor_at) if idler else fits, f"belt on the shaft of {name}"
-            )
+            fits = with_room(fits, motor_at, motor=True) if idler else fits
+            link = pick_link(links, fits, f"belt on the shaft of {name}")
         except LookupError as problem:
             no.append(str(problem.args[0]))
             continue

@@ -338,12 +338,12 @@ An idler that makes a belt between two fixed shafts as tight as it has to be.
 
 - `Tightened(plate=, side=)`: A belt that is longer than its two pulleys need, over an idler on `plate` that takes up the rest.
   - `.of(option, *, plate, side)`: What :func:`~frccad.select.transmission.select_drive` found, with an idler.
-- `with_room(options, driver, *, nearest=, further=)`: Those whose pulleys get a belt with an idler, with the shafts moved to where the idler has room.
+- `with_room(options, driver, *, nearest=, further=, motor=)`: Those whose pulleys get a belt with an idler, with the shafts moved to where the idler has room.
 - `off_by_hand()`: How far the distance of two shafts may be off when both holes are marked by hand, in mm.
 - `off_in_a_guide()`: The same when one printed guide drills both holes.
 - `one_guide()`: How far apart two shafts can be, about, for one printed guide to drill the holes of both, in mm.
 - `needed(away)`: How far off shafts at this distance may be at best, with the holes of both in one plate.
-- `idler_distance(belt_id, first, last, away, off=)`: The distance nearest to `away`, in whole mm, at which an idler makes a belt of this kind fit.
+- `idler_distance(belt_id, first, last, away, off=, *, motor=)`: The distance nearest to `away`, in whole mm, at which an idler makes a belt of this kind fit.
 - `IdlerTube(room)`: The tube of an idler.
 - `belt_idler(assembly, spot, *, middle, belt, name=)`: A short tube on two bearings, on a screw through a plate.
 

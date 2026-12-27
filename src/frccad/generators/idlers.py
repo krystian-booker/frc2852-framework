@@ -68,6 +68,10 @@ TRIED = 6  # kinds of pulleys for which we look for a distance that works, for t
 # What a printed guide needs beyond the middle of a gearbox and the middle of a bearing, together. Guides that
 # the package made held both up to 190 mm apart, on a bed of 256 mm.
 BESIDE = 66.0  # mm
+# Nearer to a MAXPlanetary or to a motor on the same plate, a pad may hit it or its screws. We moved the idler
+# as far as it goes at 12 angles: with 110 mm between the shafts something was in its way at some of them, and
+# with 118 mm at none. Whoever asks for a distance may get one that is 6 mm less.
+FROM_A_MOTOR = 124  # mm
 FROM_A_HOLE = 0.1  # mm more error between two shafts when their guide starts from one of the holes
 CLAMPED = (
     "retained: friction, when the nut of the belt's idler is tight. It slides in its wide hole until then"
@@ -149,8 +153,9 @@ class Tightened(DriveOption):
 
 
 def with_room(
-    options: Sequence[DriveOption], driver: tuple[float, float], *, nearest: int = -6, further: int = FURTHER
-) -> list[DriveOption]:
+    options: Sequence[DriveOption], driver: tuple[float, float], *, nearest: int = -6, further: int = FURTHER,
+    motor: bool = False,
+) -> list[DriveOption]:  # fmt: skip
     """Those whose pulleys get a belt with an idler, with the shafts moved to where the idler has room.
 
     ``driver`` is where the first shaft is, as it was given to ``select_drive``. The shafts come up to
@@ -158,6 +163,9 @@ def with_room(
     was asked for or than the belt alone needs. If there are any, only those are given that fit even with both
     shafts where marks made by hand put them, and otherwise those that fit when one printed guide drills both
     holes. A chain has no idler. It stays, but comes last when it is too long for one guide.
+
+    The error for somebody whose distance does not work names one that does. ``motor`` says that a motor or
+    its gearbox stands on one of the shafts: then that is not so near that the idler could hit it.
     """
     hand = off_by_hand()
     good, enough, far = [], [], []
@@ -183,11 +191,15 @@ def with_room(
         kinds = list(dict.fromkeys((o.loop.component_id, *_radii(o)) for o in refused if o.loop))[:TRIED]
         # Whoever asks again there may be given other pulleys. So name a distance with room to spare.
         start = min(asked, one_guide())
-        near = [idler_distance(*kind, start, off) for kind in kinds for off in (off_by_hand(), None)]
+        near = [
+            idler_distance(*kind, start, off, motor=motor) for kind in kinds for off in (off_by_hand(), None)
+        ]
         works = max((d for d in near if d and d <= one_guide()), default=None)
+        also = "; ".join(refused[0].problems)
         raise LookupError(
             f"none of the {len(refused)} belts that fit here can have an idler that reaches far enough: "
             f"{_with_cure(_trouble(*kinds[0], asked), works)}"
+            + ("" if sound else f". They have another problem too, which may be there as well: {also}")
         )
     return found
 
@@ -324,15 +336,17 @@ def _either_way(wheels: Sequence[Wheel], length: float) -> bool:
 
 
 def idler_distance(
-    belt_id: str, first: float, last: float, away: float, off: float | None = None
+    belt_id: str, first: float, last: float, away: float, off: float | None = None, *, motor: bool = False
 ) -> float | None:
     """The distance nearest to ``away``, in whole mm, at which an idler makes a belt of this kind fit.
 
     ``first`` and ``last`` are the pitch radii of its pulleys. ``off`` is how far off the shafts may be there;
-    without it, as much as :func:`needed` says. None when nothing up to 40 mm further apart works, nor
-    anything nearer.
+    without it, as much as :func:`needed` says. ``motor`` leaves out what is too near for a motor or a gearbox
+    on one of the shafts. None when nothing up to 40 mm further apart works, nor anything nearer.
     """
-    middle, least = round(away), math.floor(first + last) + 1  # nearer than that the pulleys touch
+    least = math.floor(first + last) + 1  # nearer than that the pulleys touch
+    least = max(least, FROM_A_MOTOR) if motor else least
+    middle = max(round(away), least)
     for there in sorted(range(least, middle + NEAR + 1), key=lambda at: (abs(at - middle), at)):
         fit = _fit(belt_id, first, last, float(there))
         if fit is not None and fit.least > (needed(there) if off is None else off):

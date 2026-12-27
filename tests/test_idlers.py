@@ -319,6 +319,35 @@ def test_the_idlers_of_the_demonstrations_can_go_as_far_as_they_reach(design: st
     assert found == []
 
 
+@pytest.mark.parametrize("ratio", [1.0, 1.5])
+@pytest.mark.parametrize(("angle", "idler"), [(180, 1), (215, -1), (300, 1)])
+def test_no_advice_puts_an_idler_so_near_to_a_gearbox_that_it_hits_it(angle, idler, ratio) -> None:
+    """Its pads and its screw are as wide as the gearbox is near, and nothing but a picture shows that."""
+
+    def ask(away: float, side: Side) -> RollerDrive:
+        way = math.radians(angle)
+        at = away * math.cos(way), away * math.sin(way)
+        return plan_drive(**{**JOB, "speed_rpm": 600}, motor_at=at, idler=side, ratio=ratio)
+
+    with pytest.raises(LookupError, match="can have an idler that reaches far enough") as refused:
+        ask(45, idler)
+    says = run_checks(Context(powered(ask(80, 0))[0]), only=["power.loop-fit"]).findings()[0].fix
+    for words in (str(refused.value), says):
+        [works] = map(float, re.findall(r"(?:shafts|about) ([\d.]+) mm (?:\([\d.]+ in\) )?apart", words))
+        robot, _ = powered(ask(works, idler))
+        assert hits(robot) == (1, [])
+        assert run_checks(Context(robot), only=["power.loop-fit"]).findings() == []
+
+
+def test_a_belt_that_is_also_too_weak_says_so_at_once() -> None:
+    """Further apart there is room for larger pulleys, which may or may not be enough."""
+    with pytest.raises(LookupError, match=r"another problem too, .*: the load is [\d.]+ times"):
+        plan_link(spacing=60, torque_nm=5, speed_rpm=600, kinds=["belt"], idler=1)
+    with pytest.raises(LookupError, match="can have an idler") as refused:
+        plan_link(spacing=60, torque_nm=1, speed_rpm=600, kinds=["belt"], idler=1)
+    assert "another problem" not in str(refused.value)
+
+
 def test_a_belt_with_no_longer_one_is_not_chosen() -> None:
     """195 teeth is the longest that is on sale, and an idler needs the next longer belt."""
     far = (-400, 0)

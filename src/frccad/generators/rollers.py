@@ -396,7 +396,7 @@ def plan_drive(
             # A wheel on an adapter hub is left out: one that fits the shaft has fewer parts to go wrong.
             driver_ok=lambda w: w.adapter is None, driven_ok=lambda w: w.adapter is None,
         )  # fmt: skip
-        return found, with_room(found.options, motor_at) if idler else list(found.options)
+        return found, with_room(found.options, motor_at, motor=True) if idler else list(found.options)
 
     best, link = pick_together(
         links, f"{' or '.join(kinds)} on 1/2 in hex shaft", torque_nm=torque_nm / ratio,
