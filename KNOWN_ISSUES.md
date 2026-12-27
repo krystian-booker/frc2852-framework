@@ -103,10 +103,13 @@ has seen a result yet, so take Windows and Linux as not tried. Look at the first
 - A bolt pattern far from the edges of a plate is right in itself, but may be 0.8 to 1.4 mm from its place. Laying its
   guide on the line by eye adds more, which nobody has measured. Each card says how much a small slip moves the last hole.
 - **No belt between two fixed shafts surely fits**: it allows 0.59 mm in all, and even one guide can put the shafts 0.6 to
-  0.7 mm off. It needs an idler. A chain fits if one guide drills the holes for both shafts, because the generators draw
+  0.7 mm off. It needs an idler, and with ours the shafts can be up to about 7.5 in (190 mm) apart. A chain fits if one guide drills the holes for both shafts, because the generators draw
   it 0.5 mm closer than exact, and it may then be 1.0 mm off either way. Of that, how close is too close is our estimate.
 - **There is no idler for a chain that turns all the time**: the catalog has no sprocket that is known to turn on a bearing
-  of its own. So a chain that is longer than one guide, or that has worn, has only a printed cam, on which it slides.
+  of its own. So a chain that is longer than one guide, or that has worn, has only a printed cam, on which it slides. Far
+  apart the cam does not reach far enough either, and it needs a third shaft.
+- **How near two shafts must be for one guide is only about right**: 7.5 in for a gearbox and a bearing in a row along a
+  plate. Turned to the other side, or far from the edges of a large plate, it can be less. Only `frc-cad package` knows.
 - In a long row of rollers each guide starts from a hole of the one before. Neighbours are right to 0.7 mm, but the last
   roller may be 2 mm from its place.
 - No check looks at the drill chuck or the press head. Bring the drill down beside the clamps before you switch on.

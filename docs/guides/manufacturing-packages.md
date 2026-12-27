@@ -141,7 +141,7 @@ hole may be off by the gap round its screw, which is half of what the hole and t
 ### The two shafts of a belt or a chain
 
 The shafts of a belt may be 0.08 mm too far apart or 0.51 mm too close, and those of a chain 0.46 or 1.52 mm: these are
-the limits of `power.belt-length` and `power.chain-length`. An idler, a cam or a turnbuckle allows more, and says how
+the limits of `power.belt-length` and `power.chain-length`. An idler, a cam or a turnbuckle adds to that, and says how
 much. One guide can put two holes 0.6 mm from their distance, or 0.7 mm where the guide starts from a hole. Two hand
 marks can be 1.6 mm off. So the software compares the two for every belt and chain:
 
@@ -149,10 +149,13 @@ marks can be 1.6 mm off. So the software compares the two for every belt and cha
   holes of its screws, and for a hood those of the printed journal that it turns on.
 - A row of rollers that is longer than one guide gets several. Each is put on a hole of the one before, with the drill
   through the bushing marked PIN. So that hole must keep its pilot size until all guides are done.
-- If the worst holes would still not fit, the first page says "Do not make this part yet", with the numbers. See
+- If the worst holes would still not fit, the first page says "Do not make this part yet", with the numbers, and what the
+  designer can do: at what distance an idler or a cam reaches far enough, or how near one guide needs the shafts. See
   [mechanisms.md](mechanisms.md#make-every-belt-and-chain-fit).
 - The checklist gives the distance to measure. A gearbox can be pushed 0.37 mm in its 7/32 in holes. Where the chain
   needs that room, the checklist says to set the distance before the screws are tight.
+- The tube of a belt's idler turns between two bearings. Its checklist gives the largest length that it may have, and it
+  is less than 0.1 mm more than the drawn length. So cut it a little shorter, or file it.
 
 `power.loop-fit` compares the same numbers in `uv run frc-cad validate`. It does not try whether one guide can be made.
 

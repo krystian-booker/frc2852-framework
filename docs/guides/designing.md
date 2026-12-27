@@ -23,8 +23,9 @@ There `fasten` drills 7/32 in, which forgives 0.37 mm. So:
   edges. A guide that is pushed against the edges puts them within 0.3 mm, or 0.7 mm where it has to move along.
   Further in, the whole group can be 0.8 to 1.4 mm off.
 - **Make every belt and chain fit.** Even two holes from one guide can be 0.6 mm from their distance. No belt allows that,
-  so give each one an idler. A chain does, if one guide drills both holes: keep its shafts within about 8 in. Otherwise
-  give it a cam or a turnbuckle. See [mechanisms.md](mechanisms.md#make-every-belt-and-chain-fit).
+  so give each one an idler, and keep its shafts within about 7.5 in. A chain does, if one guide drills both holes: that
+  is about 7.5 in too. Otherwise put a third shaft between them, or give it a cam or a turnbuckle. See
+  [mechanisms.md](mechanisms.md#make-every-belt-and-chain-fit).
 - **Two bearings per shaft.** A third one fights the other two when holes are hand-drilled.
 - **Straight saw cuts are cheap.** Curves in plate are cut by hand from a paper template, so keep them few and gentle.
 - **Print what is complicated**: bearing blocks for light loads, spacers, pulleys, sensor mounts, drill guides. Do not
