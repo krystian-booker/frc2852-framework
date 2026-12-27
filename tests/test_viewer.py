@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from build123d import Box, Cone, Cylinder, GeomType, Pos
+from build123d import Box, Cone, Cylinder, GeomType, Plane, Pos, RegularPolygon, extrude
 from PIL import Image
 from typer.testing import CliRunner
 
@@ -31,7 +31,9 @@ from frccad.core.interfaces import Interface, Zone
 from frccad.core.part import Part
 from frccad.design import Design, load_design
 from frccad.export.glb import write_glb
+from frccad.parts.fasteners import Screw
 from frccad.parts.stock import HexShaft, Plate, RectTube
+from frccad.units import inch
 from frccad.viewer import headless as r
 from frccad.viewer.browser import Browser, BrowserError, BrowserNotFoundError, find_browser
 from frccad.viewer.overlays import Overlay, viewer_extras, zones
@@ -1039,6 +1041,273 @@ def test_measure_looks_through_an_opening_whose_middle_is_out_of_the_picture(ben
     # As long as the middle of the opening is in sight, a click in it means the opening.
     assert bench.run(look.replace("PIXELS", "10")) == pytest.approx([120, 60, 0, 2.5], abs=0.01)
     assert bench.run(look.replace("PIXELS", "80")) == pytest.approx([5, 20, 0, -74.6], abs=0.01)
+
+
+WAYS = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]  # front, back, left and so on
+PITS = [(-7.313, 4.127), (9.561, -3.389)]
+
+
+@dataclass(eq=False, kw_only=True)
+class Pitted(Part):
+    """A cube of 60 mm with two blind holes in each side, 4 mm wide and 6.3 mm deep, at uneven places."""
+
+    def interfaces(self):
+        return {}
+
+    def build(self, lod):
+        cube = Box(60, 60, 60)
+        for way in WAYS:
+            side = Plane(tuple(np.multiply(way, 30)), z_dir=way)
+            for x, y in PITS:
+                cube -= side * Pos(x, y, 0) * Cylinder(2, 12.6)
+        return cube
+
+
+@pytest.mark.browser
+def test_measure_takes_the_middle_of_a_blind_hole_in_every_view_and_place(bench) -> None:
+    """In a square view the edge of the floor lies exactly behind the edge of the hole, and rounding must not
+    decide which of them is in sight."""
+    a = Assembly("a")
+    a.add(Pitted(), "part", at=Frame.at(-259.347, 113.902, 82.561))
+    bench.start(a)
+    bench.run(PROBE)
+    move = np.array(a.parts()[0].frame.origin)
+    pits = [[Plane((0, 0, 0), z_dir=way) * Pos(x, y, 23.7) for x, y in PITS] for way in WAYS]
+    floors = [[(move + tuple(pit.position)).tolist() for pit in pair] for pair in pits]
+    look = """(async () => {
+      const [probe, { stage }, out] = [await prober(), viewer, []];
+      for (const perspective of [false, true]) for (const [i, floors] of FLOORS.entries()) {
+        stage.setPerspective(perspective);
+        document.querySelectorAll("#views button")[i].click();
+        await new Promise(requestAnimationFrame);
+        const { direction, up } = stage.pointOfView();
+        for (let n = 0; n < 60; n++) {
+          const [floor, shift] = [floors[n % 2], [0.618, 0.414, 0.732].map((k) => 8 * ((k * n) % 1) - 4)];
+          stage.target.set(...floor.map((v, axis) => v + shift[axis]));
+          stage.aim(direction, up, (stage.height * 2) / [8, 15, 30, 60][n % 4]);
+          const place = probe.beside([floor, direction.toArray()], [0.4, 1.2, 1.9][n % 3], n);
+          const { hit, kind, at } = probe.click(place);
+          out.push([perspective, i, n, hit, kind, at]);
+        }
+      }
+      return out;
+    })()"""
+    clicks = bench.run(look.replace("FLOORS", json.dumps(floors)))
+    wrong = []
+    for perspective, i, n, hit, *pick in clicks:
+        floor, way = floors[i][n % 2], WAYS[i]
+        on_floor = abs(np.dot(np.subtract(hit, floor), way)) < 0.02
+        assert on_floor or perspective  # which shows the wall of the hole too
+        if pick[1] != pytest.approx(floor if on_floor else np.add(floor, np.multiply(6.3, way)), abs=0.02):
+            wrong.append((perspective, i, n, hit, *pick))
+    assert not wrong
+    assert len(clicks) == 2 * 6 * 60
+
+
+INTO = """(async () => {
+  const [probe, out] = [await prober(), []];
+  for (const [name, place, way, radius, reaches] of PLACES) for (const pixels of [8, 15, 30, 60]) {
+    for (const perspective of [false, true]) for (const reach of reaches) {
+      probe.aim(place, way, radius, pixels, perspective);
+      for (let angle = 0.2; angle < 6; angle += 0.9) {
+        const { kind, at, wide } = probe.click(probe.beside([place, way], reach, angle));
+        out.push([name, pixels, perspective, reach, angle, kind, at, wide]);
+      }
+    }
+  }
+  return out;
+})()"""  # looks into each hole and clicks in it: name, middle, way out, radius, distances from the axis
+
+
+@pytest.mark.browser
+def test_measure_takes_the_middle_of_a_hole_with_something_in_it(bench) -> None:
+    """The corners of a screw's socket or a hex shaft are beside the middle. A student drills to this."""
+    a = Assembly("a")
+    plate = Plate(thickness=20, size=(200, 80))
+    plate.drill("top", 60, 0, 10, reason="open: for the test")  # a plain hole with a sunk screw
+    plate.drill("top", 20, 0, 16, reason="open: for the test")  # a wide one with a sunk hex shaft
+    a.add(plate, "plate", at=Frame.at(z=-20))
+    a.add(Stepped(), "stepped", at=Frame.at(y=100))
+    down = Frame.rotation("+X", 180)
+    screw = Screw(thread="1/4-20", length=inch(1))
+    a.add(screw, "sunk", at=Frame.at(60, 0, -3 - screw.head_height) @ down)
+    a.add(screw, "bored", at=Frame.at(-70, 100, -8) @ down)
+    a.add(HexShaft(length=30), "shaft", at=Frame.at(20, 0, -32))
+    bench.start(a)
+    bench.run(PROBE)
+    up, key, head = (0, 0, 1), screw.key_size / 2, screw.head_diameter / 2
+    places = {
+        "socket": ((60, 0, 0), up, 5, [0.3 * key, 0.9 * key]),
+        "socket in a counterbore": ((-70, 100, 0), up, 8, [0.3 * key, 0.9 * key]),
+        "top of a head": ((60, 0, 0), up, 5, [1.25 * key, 0.9 * head]),
+        "top of a head in a counterbore": ((-70, 100, 0), up, 8, [1.25 * key, 0.9 * head]),
+        "floor of the counterbore": ((-70, 100, 0), up, 8, [6, 7.5]),
+        "hex shaft": ((20, 0, 0), up, 8, [1, 6]),
+        "floor beside the hex shaft": ((20, 0, 0), up, 8, [7.7]),
+    }
+    right = {
+        "socket": (0, 10), "top of a head": (-3, 2 * head), "hex shaft": (0, 16),
+        "socket in a counterbore": (0, 16), "floor of the counterbore": (-8, None),
+        "top of a head in a counterbore": (screw.head_height - 8, 2 * head),
+        "floor beside the hex shaft": (0, 16),
+    }  # fmt: skip
+    clicks = bench.run(INTO.replace("PLACES", json.dumps([[name, *v] for name, v in places.items()])))
+    wrong = []
+    for name, *how, _, place, wide in clicks:
+        height, width = right[name]
+        middle = [*places[name][0][:2], height]
+        if place != pytest.approx(middle, abs=0.03) or (width and wide != pytest.approx(width, abs=0.03)):
+            wrong.append((name, *how, place, wide))
+    assert not wrong
+
+
+@pytest.mark.browser
+def test_measure_gives_the_spacing_of_holes_with_screws_in_them_on_a_whole_robot(bench) -> None:
+    """The screws of a swerve module, seen from below."""
+    robot = load_design("drive_base", {}).assembly
+    screws = [next(p for p in robot.parts() if p.path == f"fl_screw_y{i}").frame.origin for i in (2, 3)]
+    bench.start(robot)
+    bench.key("6")
+    bench.key("m")
+    middle = np.mean(screws, axis=0).tolist()
+    for pixels in (8, 15, 30, 60):
+        bench.run(f"""(() => {{
+          const {{ stage, draw }} = viewer;
+          const {{ direction, up }} = stage.pointOfView();
+          stage.target.set(...{middle});
+          stage.aim(direction, up, (stage.height * 4.2) / {pixels});
+          draw();
+        }})()""")
+        for (x, y, _), across, along in zip(screws, (0.5, -0.6), (1.2, -1.3), strict=True):
+            bench.click(
+                *bench.where("fl/body", *robot_point(robot, "fl/body", (x + across, y + along, 36.5)))
+            )
+        assert bench.text("#distance") == "1.000 in (25.40 mm)", pixels
+        assert "corner" not in measured(bench)
+
+
+def robot_point(robot: Assembly, path: str, place: tuple[float, float, float]) -> tuple[float, ...]:
+    """A place on the robot as one of its parts sees it."""
+    return next(p for p in robot.parts() if p.path == path).frame.inverse().point(place)
+
+
+@pytest.mark.browser
+def test_measure_takes_a_small_hole_behind_a_wide_opening(bench) -> None:
+    """With the middle of the opening in the picture or not, and with something behind the hole or not."""
+    a = Assembly("a")
+    a.add(Opening(), "opening", at=Frame.at(60, 0, 0))
+    plate = Plate(thickness=5, size=(70, 80))  # with nothing behind its holes
+    for x, y in ((40, 0), (40, 25.4), (1, 0)):
+        plate.drill("top", x - 20, y, 5, reason="open: for the test")
+    a.add(plate, "plate", at=Frame.at(20, 0, -80))
+    tube = RectTube(length=60)  # with its lower wall behind the holes
+    for x in (60, 90):
+        tube.drill("top", x - 56, 0, 5, through="wall", reason="open: for the test")
+    a.add(tube, "tube", at=Frame.at(56, 0, -100.4))
+    bench.start(a)
+    bench.run(PROBE)
+    small = [(40, 0, -75), (40, 25.4, -75), (90, 0, -75), (60, 0, -75)]  # the last in line with the opening
+    places = [[i, middle, (0, 0, 1), 2.5, [0.5, 2.3]] for i, middle in enumerate(small)]
+    clicks = bench.run(INTO.replace("PLACES", json.dumps(places)))
+    assert not [c for c in clicks if [*c[-2], c[-1]] != pytest.approx([*small[c[0]], 5], abs=0.03)]
+
+    bench.run("viewer.stage.setPerspective(false)")
+    bench.key("5")
+    bench.key("m")
+    for y in (0, 25.4):
+        bench.click(*bench.where("plate", 20.4, y + 0.3, 5))
+    assert bench.text("#distance") == "1.000 in (25.40 mm)"
+    bench.click(*bench.where("plate", -18, 0, 5))  # the opening hides part of the edge of the third hole
+    assert "The page cannot tell which hole you mean" in measured(bench)
+    assert "1.000" not in measured(bench)  # the length before is not that of this click
+
+
+@pytest.mark.browser
+def test_measure_takes_the_front_one_of_two_holes_for_one_screw(bench) -> None:
+    """A clearance hole over a tapped one. How much of the tapped one is in sight changes nothing."""
+    a = Assembly("a")
+    for name, z, wide in (("front", 0, 6.8), ("back", -10, 5.1)):
+        plate = Plate(thickness=6, size=(80, 40))
+        for x in (-12.7, 12.7):
+            plate.drill("top", x, 0, wide, reason="open: for the test")
+        a.add(plate, name, at=Frame.at(z=z))
+    bench.start(a)
+    bench.run(PROBE)
+    places = [[x, (x, 0, 6), (lean, 0, 1), 3.4, [0.5, 2]] for x in (-12.7, 12.7) for lean in (0, 0.05, 0.2)]
+    clicks = bench.run(INTO.replace("PLACES", json.dumps(places)))
+    assert not [c for c in clicks if [*c[-2], c[-1]] != pytest.approx([c[0], 0, 6, 6.8], abs=0.03)]
+
+
+@dataclass(eq=False, kw_only=True)
+class Slotted(Part):
+    """A block with its top at z=0 and two holes that have no round floor: one ends halfway in a slot from the
+    side, and the other in a pocket for a nut."""
+
+    def interfaces(self):
+        return {}
+
+    def build(self, lod):
+        block = Pos(0, 0, -20) * Box(120, 60, 40) - Pos(-30, 30, -10) * Box(30, 60, 10)
+        block -= Pos(-30, 0, -4) * Cylinder(5, 8) + Pos(-30, 0, -7) * Cylinder(5, 2)
+        return block - Pos(30, 0, -2) * Cylinder(9, 4) - Pos(30, 0, -10) * extrude(RegularPolygon(7, 6), 10)
+
+
+@pytest.mark.browser
+def test_measure_gives_the_middle_and_the_depth_of_a_floor_that_is_not_round(bench) -> None:
+    a = Assembly("a")
+    a.add(Slotted(), "part", at=Frame.identity())
+    bench.start(a)
+    bench.run(PROBE)
+    look = """(async () => {
+      const [probe, out] = [await prober(), []];
+      for (const [x, y, z] of [[-30.4, -1, -8], [-30, -4.7, -8], [31, 1, -10]]) {
+        for (const pixels of [8, 30, 120]) for (const from of [[0, 0, 1], [0.05, 0.02, 1]]) {
+          probe.aim([x, y, z], from, 5, pixels, false);
+          const place = probe.beside([[x, y, z], [0, 0, 1]], 0, 0);
+          const { at, wide } = probe.click(place);
+          out.push([[Math.round(x / 30) * 30, 0, z], pixels, at, wide]);
+        }
+      }
+      return out;
+    })()"""
+    clicks = bench.run(look)
+    assert not [c for c in clicks if c[2] != pytest.approx(c[0], abs=0.02)]
+    assert {c[3] for c in clicks} == {None}  # the page does not know how wide the hole is there
+
+
+@pytest.mark.browser
+def test_measure_takes_the_corner_of_a_small_part_behind_a_wide_opening(bench) -> None:
+    """The part is not in the opening as a screw is in its hole, so its corners count."""
+    a = Assembly("a")
+    a.add(Opening(), "opening", at=Frame.at(60, 0, 0))
+    a.add(Plate(thickness=5, size=(30, 20)), "plate", at=Frame.at(80, 10, -60))
+    bench.start(a)
+    bench.key("5")
+    bench.key("m")
+    for x in (-14.7, 14.7):
+        bench.click(*bench.where("plate", x, 9.7, 5))
+    assert bench.text("#distance") == "1.181 in (30.00 mm)"
+
+
+@pytest.mark.browser
+def test_measure_takes_the_near_end_of_a_hole_whose_middle_is_just_outside_the_picture(bench) -> None:
+    """In perspective the middle of the far end is still in the picture then."""
+    a = Assembly("a")
+    plate = Plate(thickness=6, size=(100, 100))
+    plate.drill("top", 0, 0, 20, reason="open: for the test")
+    a.add(plate, "plate", at=Frame.at(z=-6))
+    bench.start(a)
+    bench.run(PROBE)
+    look = """(async () => {
+      const [probe, { stage }] = [await prober(), viewer];
+      probe.aim([-(stage.height / 2 + 5) / 10, 0, 0], [0, 0, 1], 1, 10, true); // X points up on the page
+      const vector = (x, z) => stage.target.clone().set(x, 0, z);
+      const inside = (z) => stage.project(vector(0, z)).y >= 0;
+      return [inside(0), inside(-6), probe.click(vector(-7, 0)).at];
+    })()"""
+    near, far, at = bench.run(look)
+    assert (near, far) == (False, True)
+    assert at == pytest.approx([0, 0, 0], abs=0.02)
 
 
 @pytest.mark.browser

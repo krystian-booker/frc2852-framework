@@ -3,7 +3,7 @@
 import { Vector3 } from "three";
 import { OrbitControls } from "./vendor/three/OrbitControls.js";
 import { Ink, markColor, massCaption } from "./annotate.js";
-import { describePick, isShown, measure, snap, worldPoint } from "./measure.js";
+import { describePick, isShown, isUnsure, measure, snap, worldPoint } from "./measure.js";
 import { inches, jointValue, length, loadModel, mass, outsideLimits } from "./model.js";
 import { boxCorners, SEVERITY, Stage, VIEWS } from "./stage.js";
 import { Tree } from "./tree.js";
@@ -503,9 +503,12 @@ $("gl").addEventListener("pointerup", (e) => {
   if (!pressed || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 4) return;
   pressed = null;
   if (measuring.on) {
-    const pick = snap(stage, ...position(e));
-    if (pick) measuring.picks = [...(measuring.picks.length === 2 ? [] : measuring.picks), pick];
-    measuring.note = pick ? "" : "There is nothing to measure at that place. Click on a part.";
+    const at = position(e);
+    const pick = snap(stage, ...at);
+    measuring.picks = [...(measuring.picks.length === 2 ? [] : measuring.picks), ...(pick ? [pick] : [])];
+    measuring.note = pick ? "" : isUnsure(stage, ...at)
+      ? "The page cannot tell which hole you mean: part of the edge of the smaller one is hidden. Turn the view until you see the whole edge, or hide what is in front."
+      : "There is nothing to measure at that place. Click on a part.";
     showMeasurement();
     redraw();
     return;
