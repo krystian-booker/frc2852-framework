@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import combinations, groupby, pairwise
 from typing import Literal
 
@@ -44,6 +44,8 @@ from frccad.core.frames import Frame
 from frccad.core.part import Origin, Part
 from frccad.generators.drives import SHIM, THIN, along_shaft, flange_thickness, hex_spacer, pick_link
 from frccad.generators.fastening import fasten
+from frccad.generators.idlers import Side as IdlerSide
+from frccad.generators.idlers import Tightened, with_room
 from frccad.generators.rollers import END_ROOM, Drum, Roller, RollerDrive, hang, roller
 from frccad.generators.structure import brace
 from frccad.parts.collars import HALF_HEX
@@ -65,6 +67,8 @@ SHEET_END = (
 TUBES_APART = 40.0  # mm between two tubes at least: 1 in, the screw heads on both sides, and a little room
 FLAT = inch(1)  # of a curved sheet, where a screw pulls it flat against its tube
 JOINT = 1.0  # mm between two sheets that follow each other
+CLOSER = 8.0  # mm: how much closer than asked two linked rollers may be
+STEP = 13.0  # mm: past this there is another HTD 5M belt, 5 teeth longer or shorter
 CURVE_STEP = 45.0  # degrees between the tubes behind a curved wall
 OVER_ROLLER = 6.0  # mm between the first roller and the front wall of a hopper
 # mm between two rollers beside a heap, at most. At 80, a few balls were drawn through them in simulation.
@@ -202,12 +206,13 @@ def wall_stiffness(
 class Link:
     """A belt or chain between two equal rollers. ``spacing`` is how far apart their shafts have to be drawn.
 
-    A belt is exactly tight there. A chain hangs slack by half of what it allows, so that the holes for the
-    shafts may be off either way.
+    A belt is exactly tight there, or as tight as its ``idler`` makes it. A chain hangs slack by half of what
+    it allows, so that the holes for the shafts may be off either way.
     """
 
     option: DriveOption
     wide: float = 0.0  # give it at least this much shaft
+    idler: IdlerSide = 0  # see plan_link
 
     @property
     def spacing(self) -> float:
@@ -230,6 +235,7 @@ def plan_link(
     speed_rpm: float,
     kinds: Sequence[Kind] = ("belt", "chain"),
     beside: Link | None = None,
+    idler: IdlerSide = 0,
     availability: Availability | None = None,
 ) -> Link:
     """Choose a belt or chain that makes two rollers turn together, at ``spacing`` mm or a little closer.
@@ -238,31 +244,43 @@ def plan_link(
     can pass through it. When a piece jams under the last roller that is all the torque of the motor:
     ``drive.peak_torque_nm * drive.link.ratio``. ``beside`` is a link that will share a roller with this one:
     then it needs no more shaft than that one, so that the lanes match.
+
+    ``idler`` gives a belt an idler that tightens it. Holes that are drilled by hand are not good enough for a
+    belt alone. For 1 it presses on the run on the left of the way from the roller that drives to the one that
+    is driven, seen from the belt's side of the plate, and for -1 on the right. Choose the run that nothing
+    pulls: 1 when the rollers turn clockwise, seen from there. The distance is then one at which the idler has
+    room and reaches far enough. A chain is drawn without one.
     """
     found = select_drive(
         (0.0, 0.0), (spacing, 0.0), ratio=1.0, torque_nm=torque_nm, speed_rpm=speed_rpm, kinds=kinds,
-        driver_bore=HALF_HEX, driven_bore=HALF_HEX, max_shift=8.0, ratio_tolerance=0.0,
+        driver_bore=HALF_HEX, driven_bore=HALF_HEX, max_shift=STEP if idler else CLOSER, ratio_tolerance=0.0,
         availability=availability, limit=400,
         driver_ok=lambda w: w.adapter is None, driven_ok=lambda w: w.adapter is None,
     )  # fmt: skip
     closer = [
         o for o in found.options
-        if o.shift <= 1e-6
+        if o.shift <= 1e-6 and (o.shift >= -CLOSER or (idler and o.kind == "belt"))
         and (beside is None or Link(o).lane <= beside.lane + 1e-6)
     ]  # fmt: skip
+    if idler:
+        closer = with_room(closer, (0.0, 0.0), nearest=-int(CLOSER), further=0)
     option = pick_link(found, closer, f"{' or '.join(kinds)} for rollers {spacing:.1f} mm apart or less")
-    return Link(option, beside.lane if beside else 0.0)
+    return Link(option, beside.lane if beside else 0.0, idler if option.kind == "belt" else 0)
 
 
 def link_rollers(
-    assembly: Assembly, first: Node, second: Node, link: Link, *, lane: int = 1, name: str = "link"
-) -> Node:
+    assembly: Assembly, first: Node, second: Node, link: Link, *, lane: int = 1, plate: Node | None = None,
+    name: str = "link",
+) -> Node:  # fmt: skip
     """Put a pulley on each of two placed rollers, outside the start plate, and run a belt round them.
 
     Make the rollers with ``start_outboard=link.room(lanes)``. ``lane`` 1 is next to the plate. A roller with
     two belts has one in lane 1 and one in lane 2. Link in that order, because lane 2 fills an empty lane 1
-    with a spacer. Returns the belt or chain.
+    with a spacer. A link with an idler needs the ``plate`` beside the belt, for the idler's screw. ``first``
+    is then the roller that drives. Returns the belt or chain.
     """
+    if link.idler and plate is None:
+        raise ValueError(f"give {name} the plate= beside its belt: the screw of its idler goes through it")
     axes = [assembly.locate(n) @ n["axis"].frame for n in (first, second)]
     apart, tilt = axes[0].axis_offset(axes[1])
     if tilt > 0.05:
@@ -276,7 +294,11 @@ def link_rollers(
         _in_lane(assembly, node, choice.part(), link, lane, name)
         for node, choice in ((first, link.option.driver), (second, link.option.driven))
     ]
-    made = link.option.connect(assembly, *pulleys, name=name)
+    option = link.option
+    if link.idler:
+        assert plate is not None
+        option = Tightened.of(option, plate=plate, side=link.idler)
+    made = option.connect(assembly, *pulleys, name=name)
     assert isinstance(made, Node)
     return made
 
@@ -368,7 +390,8 @@ def roller_row(
     :func:`~frccad.generators.rollers.roller`, and the same for every roller. ``drive`` turns roller number
     ``driven``, counted from 1; its ``motor_at`` is measured from that roller. The belts between the rollers
     run outside the start plate and the drive outside the end plate. ``spare`` leaves room on the first roller
-    for one more belt in lane 2, which you must then put there with :func:`link_rollers`.
+    for one more belt in lane 2, which you must then put there with :func:`link_rollers`. With an idler in
+    ``link``, each belt gets one on the side that is given there, seen from the roller that drives it.
     """
     if not headings:
         raise ValueError("headings needs one direction for each roller after the first")
@@ -398,10 +421,14 @@ def roller_row(
     if drive:
         drive.install(assembly, nodes[driven - 1], Ref(end.node, end.name), turn=turn, name=f"{name}_drive")
     belts: dict[int, Node] = {}
+    # Before the driven roller the second one of a pair drives, so the loose run is on the other side.
+    other: dict[IdlerSide, IdlerSide] = {1: -1, -1: 1, 0: 0}
     for i in sorted(range(len(lanes)), key=lanes.__getitem__):  # lane 1 first, so that no spacer fills it
+        side = link.idler if i + 1 >= driven else other[link.idler]
         belts[i] = link_rollers(
-            assembly, nodes[i], nodes[i + 1], link, lane=lanes[i], name=f"{name}_link{i + 1}"
-        )
+            assembly, nodes[i], nodes[i + 1], replace(link, idler=side), lane=lanes[i], plate=start.node,
+            name=f"{name}_link{i + 1}",
+        )  # fmt: skip
     linked = tuple(belts[i] for i in range(len(lanes)))
     return Row(tuple(nodes), linked, tuple(centres), tuple(headings), link, start, end, gap)
 

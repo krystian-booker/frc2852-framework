@@ -179,8 +179,8 @@ too close, and a chain 0.46 mm and 1.52 mm. So a belt needs an idler, and a chai
 | Belt or chain | What makes it fit |
 |---|---|
 | A belt from a motor or a gearbox | an idler: `idler=1` or `idler=-1` in `plan_drive` and `plan_belt` |
-| A belt from roller to roller | an idler: `Tightened.of(link.option, plate=..., side=...)`, as in `designs/demo_intake.py` |
-| A chain from a gearbox to a roller, or from roller to roller | nothing. The generators draw it 0.5 mm closer than exact, so it may be 1.0 mm off either way. Keep both shafts in one plate, near enough for one printed guide: about 8 in |
+| A belt from roller to roller | an idler: `idler=1` or `idler=-1` in `plan_link`, and `plate=` in `link_rollers`, as in `designs/demo_intake.py`. `roller_row` needs only the first |
+| A chain from a gearbox to a roller, or from roller to roller | nothing. The generators draw it 0.5 mm closer than exact, so it may be 1.0 mm off either way. Keep both shafts in one plate, near enough for one printed guide: about 7.5 in. If they are further apart, put a third shaft between them, with a chain to each |
 | A chain from a gearbox to an arm or a linkage | `cam=1` or `cam=-1`: a printed cam that presses on the loose run |
 | Along an arm, with `keep_level` | a turnbuckle, always |
 | On an elevator | a turnbuckle, always |
@@ -189,11 +189,18 @@ too close, and a chain 0.46 mm and 1.52 mm. So a belt needs an idler, and a chai
   hole: push it against the belt, and tighten the nut. It belongs on the loose run. That is `idler=1` when the first
   pulley turns clockwise, seen from the side of the plate that the belt is on. No check moves it, so look in the
   pictures whether its square pads can go 4 mm (0.16 in) both ways.
+- **With this idler the two shafts can be about 2.5 to 7.5 in (65 to 190 mm) apart.** Belts come in fixed lengths. Far
+  apart, the next longer one is so long that its two runs would touch before the idler makes it tight. The generators
+  move the shafts a few mm, to where the idler reaches. If no belt works, the error names a distance that does.
+  Beside a gearbox start at about 4 in (100 mm): nearer than that the pads of the idler can hit it.
 - **An idler or a cam reaches only so far.** The notes of the design say how far, and `power.loop-fit` and the job card
-  compare that with the holes. If you make an idler of your own, tell them how far it moves, in mm:
-  `declare(robot, Adjuster(pulley["axis"], travel=3))`, from `frccad.calc.shafts` and `frccad.calc.transmission`.
-- **`chain_cam`** in `frccad.generators.cams` puts a cam beside any chain of two sprockets. Nobody has tried one on a
-  chain that turns all the time, and the chain slides on it.
+  compare that with the holes. When it is not enough, they say what to change. If a belt or a chain is too tight with its
+  idler or cam moved all the way back, take the idler or the cam off. The numbers count on that. If you make an idler of
+  your own, tell the checks how far it moves, in mm: `declare(robot, Adjuster(pulley["axis"], travel=3))`, from
+  `frccad.calc.shafts` and `frccad.calc.transmission`.
+- **`chain_cam`** in `frccad.generators.cams` puts a cam beside any chain of two sprockets. It makes up for holes marked
+  by hand up to about 10 in between two sprockets with 12 teeth, and 18 in with 16 teeth or more, if you draw them 1 to
+  2 mm closer than exact. Nobody has tried one on a chain that turns all the time, and the chain slides on it.
 - **A chain gets longer as it wears.** One without an adjuster cannot be tightened then. Fit a new one when it hangs loose.
 
 If the holes may be further off than the belt or the chain allows, the job card of the plate says "Do not make this

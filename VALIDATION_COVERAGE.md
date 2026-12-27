@@ -622,7 +622,7 @@ Someone sets each motor's current limit in the robot code. *Exact.*
 Belts and chains fit although their holes are drilled by hand. *Calculation.*
 
 - Takes for granted: each hole that one printed guide drills, and each hole that is marked by hand, is off by as much as team/profile.yaml says, and both shafts of a belt or a chain can be off in opposite directions
-- Takes for granted: a belt or a chain without an adjuster fits within the limits of `power.belt-length` and `power.chain-length`
+- Takes for granted: a belt or a chain fits within the limits of `power.belt-length` and `power.chain-length`, and an idler, a cam or a turnbuckle adds to that. An idler and a cam can also be taken off
 - Takes for granted: an idler moves as far as `Adjuster` declares. The hole of its own screw, or of a cam's, may be as far off as a mark made by hand
 - Does not see: does not try whether one guide can drill the holes for both shafts. `frc-cad package` does
 - Does not see: does not count the room of a gearbox's screws in their holes, in which it can be pushed

@@ -378,22 +378,32 @@ def fit_loop(
     both = _directions(wheels)
     orders = [o for o in both if error(o, 0.0) is not None] or both
     orders = [order] if order else orders
-    found = [
-        fit
-        for o in orders
-        for way in (limit, -limit)
-        if (fit := _first_zero(partial(error, o), way)) is not None
-    ]
+    found = list[float]()
+    for o in orders:
+        off = partial(error, o)
+        # First the way in which it gets better: past what that finds, the other one need not be tried.
+        for way in sorted((limit, -limit), key=lambda w, off=off: abs(off(w / STEPS) or math.inf)):
+            fit = _first_zero(off, way, min(map(abs, found), default=limit))
+            if fit is not None:
+                found.append(fit)
     if not found:
         raise LoopError(f"moving wheel {move + 1} up to {limit:g} mm does not give a {length:.2f} mm loop")
     return min(found, key=abs)
 
 
-def _first_zero(error: Callable[[float], float | None], limit: float) -> float | None:
-    """The first distance on the way from 0 to ``limit`` where ``error`` is zero. None means no loop fits."""
+STEPS = 200  # in which fit_loop looks for a place
+
+
+def _first_zero(error: Callable[[float], float | None], limit: float, most: float) -> float | None:
+    """The first distance on the way from 0 to ``limit`` where ``error`` is zero, if it is near enough.
+
+    None means that no loop fits before ``most`` mm.
+    """
     a, ea = 0.0, error(0.0)
-    for i in range(1, 201):
-        b = limit * i / 200
+    for i in range(1, STEPS + 1):
+        if abs(a) > most:
+            return None
+        b = limit * i / STEPS
         eb = error(b)
         low, high, start, end = a, b, ea, eb
         if start is None and end is not None:  # the loop becomes possible somewhere in this step
@@ -441,18 +451,28 @@ def take_up(
     pressed: Point,
     released: Point,
     room: Callable[[Pass], float] = lambda past: 0.0,
+    *,
+    slack: float = 0.0,
+    tight: float = 0.0,
+    order: tuple[int, ...] | None = None,
 ) -> tuple[float, float]:
     """How much closer together, and how much further apart, two wheels may be than given, in mm.
 
     ``wheels`` are those two and an ``idler``, which can go from ``released`` to where it is ``pressed``
-    furthest into the loop. The loop is exactly tight at both ends of that. Further back than where the idler
-    just touches the loop it makes no difference. On the way in it may bring the loop too near to a wheel or
-    to the rest of itself: it is of no use past there. ``room`` is how much each :class:`Pass` needs.
+    furthest into the loop. Further back than where the idler just touches the loop it makes no difference.
+    On the way in it may bring the loop too near to a wheel or to the rest of itself: it is of no use past
+    there. ``room`` is how much each :class:`Pass` needs.
+
+    ``slack`` and ``tight`` are what the loop allows by itself: how much closer together and further apart
+    two wheels may be than where it is exactly tight. That is twice as much length, one time for each run, and
+    an idler takes none of it away. So the loop may be that much too long with the idler pressed in, and that
+    much too short with the idler back. An idler can also be taken off, so it never makes the answer smaller.
+    ``order`` is as in :func:`fit_loop`.
     """
     first, last = (w for i, w in enumerate(wheels) if i != idler)
     second, drawn = wheels.index(last), wheels[idler]
     way = last.x - first.x, last.y - first.y
-    order = wrap_loop(wheels, length).order
+    order = order or wrap_loop(wheels, length).order
 
     def there(at: Point) -> list[Wheel]:
         return [replace(w, x=at[0], y=at[1]) if i == idler else w for i, w in enumerate(wheels)]
@@ -461,7 +481,7 @@ def take_up(
         """How far the last wheel moves away, with the idler this far on its way in. None: it cannot be."""
         at = drawn.x + share * (pressed[0] - drawn.x), drawn.y + share * (pressed[1] - drawn.y)
         try:
-            far = fit_loop(there(at), length, second, way, order=order)
+            far = fit_loop(there(at), length - 2 * slack, second, way, order=order)
             each = far / math.hypot(*way)
             moved = replace(last, x=last.x + each * way[0], y=last.y + each * way[1])
             loop = wrap_in_order([moved if i == second else w for i, w in enumerate(there(at))], order)
@@ -474,12 +494,15 @@ def take_up(
     except LoopError:
         alone = 200.0  # mm: further than fit_loop looks
     try:
-        apart = min(alone, fit_loop(there(released), length, second, way, order=order))
+        apart = min(alone + tight, fit_loop(there(released), length + 2 * tight, second, way, order=order))
     except LoopError:  # there it does not touch the loop
-        apart = alone
+        apart = alone + tight
     if (nearer := presses(1.0)) is None:
         nearer = presses(_halve(0.0, 1.0, lambda s: presses(s) is not None, 12)[0])
-    return -(nearer or 0.0), apart
+    closer = -(nearer or 0.0)
+    if alone - slack <= apart and alone + tight >= -closer:  # no gap between with the idler and without it
+        closer, apart = max(closer, slack - alone), max(apart, alone + tight)
+    return closer, apart
 
 
 # Two wheels -----------------------------------------------------------------------------------------------

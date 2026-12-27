@@ -27,6 +27,7 @@ from frccad.calc.shafts import declared
 from frccad.calc.transmission import (
     BELT_SLACK,
     BELT_TIGHT,
+    CHAIN_CLOSER,
     CHAIN_SLACK,
     CHAIN_TIGHT,
     RATING_TABLES,
@@ -52,6 +53,8 @@ from frccad.core.assembly import Assembly, Join, Placed, Ref
 from frccad.core.frames import Frame
 from frccad.core.interfaces import Bore, Face, Fit, HolePattern, Interface, Profile, Shaft, check_fit
 from frccad.core.part import Origin, Part
+from frccad.generators.cams import cam_distance, tight_distance
+from frccad.generators.idlers import IdlerTube, idler_distance, off_by_hand, off_in_a_guide, one_guide
 from frccad.parts.bearings import Bearing
 from frccad.parts.belts import Belt, LoopPart, with_names
 from frccad.parts.chain import Chain, ChainCam
@@ -330,10 +333,14 @@ class PowerModel:
             raise MissingDataError(f"what tightens {run.path}, which runs over {len(run.ends)} wheels")
         length = run.part.nominal_length
         distance = math.dist(*((run.wheels[i].x, run.wheels[i].y) for i in ends))
+        # What the belt or the chain allows by itself. It still allows that beside what an adjuster takes up.
+        tight, slack = (BELT_TIGHT, BELT_SLACK) if isinstance(run.part, Belt) else (CHAIN_TIGHT, CHAIN_SLACK)
         if guides:
             guide = run.ends[guides[0]]
             pressed, released = self._reach(run, guides[0])
-            low, high = take_up(run.wheels, guides[0], length, pressed, released, run.room)
+            low, high = take_up(
+                run.wheels, guides[0], length, pressed, released, run.room, slack=slack, tight=tight
+            )
             return Give(ends[0], ends[1], distance, low, high, guide.path)
         a, b = run.wheels
         way = (b.x - a.x, b.y - a.y)
@@ -341,9 +348,8 @@ class PowerModel:
         for end in joined:
             if isinstance(end.part, Turnbuckle):
                 low, high = (fit_loop(run.wheels, length + d * end.part.adjust, 1, way) for d in (-1, 1))
-                return Give(0, 1, distance, -low, high, end.path)
+                return Give(0, 1, distance, slack - low, tight + high, end.path)
         shift = fit_loop(run.wheels, length, 1, way)
-        tight, slack = (BELT_TIGHT, BELT_SLACK) if isinstance(run.part, Belt) else (CHAIN_TIGHT, CHAIN_SLACK)
         return Give(0, 1, distance, slack - shift, tight + shift)
 
     def _can_guide(self, end: End) -> bool:
@@ -883,6 +889,45 @@ def _length(run: LoopRun, tight: float, slack: float, what: str) -> Iterator[Fin
     )  # fmt: skip
 
 
+def make_it_fit(run: LoopRun, give: Give, *, together: bool) -> str:
+    """What a designer can do about a belt or a chain whose shafts may be too far from their places.
+
+    ``together`` says that one plate holds both shafts, so that one printed guide drills the holes for both if
+    they are near enough. The distances come from the same sums as :meth:`PowerModel.give`, so that a design
+    that follows them fits.
+    """
+    near = give.distance <= one_guide()
+    # Near enough for one guide, and yet it needs more than that: then no guide could be made for this plate.
+    guided = together and not (near and give.least >= off_in_a_guide())
+    first, second = run.wheels[give.first], run.wheels[give.second]
+    if isinstance(run.part, Belt):
+        belt, off = (run.part.component_id, first.radius, second.radius), None if guided else off_by_hand()
+        works = idler_distance(*belt, give.distance, off)
+        at = "nearer together, in one plate" if works is None else f"about {_in(works)} apart"
+        if not give.by:
+            how = "idler=1 or -1 in plan_link, plan_drive or plan_belt"
+            return f"give it an idler that can move ({how}), with its shafts {at}"
+        if any(isinstance(end.part, IdlerTube) for end in run.ends):
+            return f"put its shafts {at}, where its idler reaches far enough"
+        return f"let its idler move further, or use that of frccad.generators.idlers with its shafts {at}"
+    assert isinstance(run.part, Chain)
+    inches = f"{one_guide() / 25.4:.1f} in"
+    where = f"within {inches} of each other, and {CHAIN_CLOSER:.2f} mm closer than the chain is tight at"
+    if near:
+        where = f"{_in(tight_distance(run.part, first, second) - CHAIN_CLOSER)} apart"
+    if near and guided:
+        return f"put its shafts {where}, a little closer than the chain is tight at"
+    one = "so that one printed guide drills the holes for both"
+    ways = [f"hold both of its shafts in one plate, {where}, {one}"]
+    if together:
+        ways = [f"put its shafts {'nearer together' if near else where}, {one}"]
+        ways.append("put a third shaft between them, with a chain to each")
+    works = cam_distance(run.part, first, second, off_by_hand())
+    if works is not None and not (give.by and abs(works - give.distance) < 0.1):
+        ways.append(f"put them {_in(works)} apart, with a printed cam (frccad.generators.cams.chain_cam)")
+    return ", or ".join(ways)
+
+
 @check(
     "power.loop-fit",
     "Belts and chains fit although their holes are drilled by hand",
@@ -890,8 +935,8 @@ def _length(run: LoopRun, tight: float, slack: float, what: str) -> Iterator[Fin
     assumes=[
         "each hole that one printed guide drills, and each hole that is marked by hand, is off by as much as "
         "team/profile.yaml says, and both shafts of a belt or a chain can be off in opposite directions",
-        "a belt or a chain without an adjuster fits within the limits of `power.belt-length` and "
-        "`power.chain-length`",
+        "a belt or a chain fits within the limits of `power.belt-length` and `power.chain-length`, and an "
+        "idler, a cam or a turnbuckle adds to that. An idler and a cam can also be taken off",
         "an idler moves as far as `Adjuster` declares. The hole of its own screw, or of a cam's, may be as "
         "far off as a mark made by hand",
     ],
@@ -907,7 +952,6 @@ def loop_fit(ctx: Context) -> Iterator[Finding]:
     guide, hand = (2 * model.team.accuracy[how].value for how in (Accuracy.GUIDE, Accuracy.HAND))
     longest = max(max(p.build_mm[:2]) for p in model.team.printers)
     for run in ctx.examine([r for r in model.loops if r.route is not None]):
-        kind = "belt" if isinstance(run.part, Belt) else "chain"
         try:
             give = model.give(run)
         except LoopError:
@@ -936,14 +980,10 @@ def loop_fit(ctx: Context) -> Iterator[Finding]:
             f"{run.path}: its shafts may be {_in(max(give.closer, 0.0))} closer together than drawn, or "
             f"{_in(max(give.apart, 0.0))} further apart, and {by}"
         )
-        fix = (
-            "give it an idler that can move (plan_drive(..., idler=1), or frccad.generators.idlers.Tightened)"
-        )
-        if kind == "chain":
-            fix = "put both shafts in one plate, nearer together, or give the chain a cam or a turnbuckle"
         more = {"measured": give.least, "limit": guide if least < guide else hand, "unit": "mm"}
         paths = run.path, *(end.path for end in shafts)
         if why:
+            fix = make_it_fit(run, give, together=not (a and b) or bool(a.keys() & b.keys()))
             yield warning(f"{said}. {why[:1].upper()}{why[1:]}", *paths, fix=fix, **more)
         elif least < hand:
             yield info(
@@ -1022,6 +1062,13 @@ def belt_match(ctx: Context) -> Iterator[Finding]:
                 )  # fmt: skip
                 continue
             if run.wheels[i].outside and not toothed:
+                if isinstance(run.part, Belt) and run.part.band_width > spec.length + TOUCHING:
+                    yield warning(
+                        f"{run.path} is {run.part.band_width:g} mm wide, but {end.path}, which its back runs "
+                        f"on, is only {spec.length:.2f} mm long. An edge of the belt hangs over",
+                        end.path, run.path, fix="use an idler that is at least as wide as the belt",
+                        measured=run.part.band_width, limit=spec.length, unit="mm",
+                    )  # fmt: skip
                 continue
             if isinstance(run.part, Belt) and run.part.band_width > spec.length + TOUCHING:
                 fix = "use a narrower belt or a wider pulley"

@@ -10,8 +10,11 @@ from typing import Any
 
 import numpy as np
 import pytest
+from test_idlers import hits
 
+from frccad.calc.transmission import pushes
 from frccad.checks.context import Context
+from frccad.checks.findings import Severity, run_checks
 from frccad.checks.power import power_model
 from frccad.checks.suite import validate
 from frccad.core.assembly import Assembly, Node
@@ -248,6 +251,83 @@ def test_link_rollers_says_what_to_change(link: Link) -> None:
         link_rollers(a, units[0], units[1], link, name="again")
     with pytest.raises(ValueError, match=rf"start_outboard={link.room(2):.2f}: .* 2 belts"):
         link_rollers(a, units[0], units[1], link, lane=2, name="second")
+
+
+def pressed_side(a: Assembly, belt: str, first: str, last: str) -> int:
+    """1 when the idler of a belt presses on the run on the left of the way from one roller to another.
+
+    That is seen from the belt's side of the left plate, so from +Y. It comes from the push of the belt on the
+    idler, and not from where the idler stands: one belt can stand on the other run and hold it as well.
+    """
+    [run] = [r for r in power_model(Context(a)).loops if r.path == belt]
+    [i] = [i for i, end in enumerate(run.ends) if end.path == f"{belt}_idler_tube"]
+    assert run.route is not None
+    push = np.array(run.placed.frame.direction((*pushes(run.route, i), 0)))
+    start, end = (np.array(a.locate(a.nodes[n]).origin) for n in (first, last))
+    left = np.cross((0, 1, 0), end - start)
+    return -int(np.sign(push @ left))  # the belt pushes the idler away from its other run
+
+
+@pytest.mark.parametrize(("torque", "side", "nearest"), [(1.0, 1, 65), (2.5, -1, 84)])
+def test_two_rollers_get_a_belt_with_an_idler_or_an_error_that_says_what_works(
+    torque: float, side: Any, nearest: int
+) -> None:
+    job: dict[str, Any] = {"torque_nm": torque, "speed_rpm": 600, "kinds": ["belt"], "idler": side}
+    held = []
+    for apart in range(nearest, 290, 29):
+        if apart > 205:
+            with pytest.raises(
+                LookupError, match="can have an idler that reaches far enough: at "
+            ) as refused:
+                plan_link(spacing=apart, **job)
+            [works] = map(float, re.findall(r"shafts (\d+) mm apart: there it can", str(refused.value)))
+            assert works - 8 <= plan_link(spacing=works, **job).spacing <= works
+            continue
+        made = plan_link(spacing=apart, **job)
+        held.append(apart)
+        assert made.idler == side
+        assert apart - 8 <= made.spacing <= apart
+        a, left, right = sides((600, 300))
+        units = [
+            a.add(roller(gap=GAP, carries=[soft()], start_outboard=made.room(1)), name)
+            for name in ("r0", "r1")
+        ]
+        for x, unit in zip((-made.spacing / 2, made.spacing / 2), units, strict=True):
+            hang(a, unit, left["bottom"].shifted(x=x), right["top"])
+        link_rollers(a, *units, made, plate=left)
+        assert pressed_side(a, "link", "r0", "r1") == side
+        found = run_checks(Context(a), only=["power.loop-fit", "power.belt-match"]).findings()
+        # At the smallest distance the idler makes up for holes from one guide, but not for marks by hand.
+        assert all(f.severity is Severity.INFO and "one printed guide" in f.message for f in found)
+        assert apart == nearest or found == []
+        [note] = [n for n in a.notes if "its idler takes up the rest" in n]
+        assert "-" not in "".join(re.findall(r"(\S+) mm too", note))
+        assert hits(a) == (1, [])  # near each other, its pads would lie on the bearings
+    assert len(held) >= 5
+
+
+def test_a_link_with_an_idler_needs_the_plate_and_a_chain_gets_none() -> None:
+    made = plan_link(spacing=100, torque_nm=1, speed_rpm=600, kinds=["belt"], idler=1)
+    a, left, right = sides()
+    units = [a.add(roller(gap=GAP, carries=[soft()], start_outboard=made.room(1)), f"r{i}") for i in range(2)]
+    for i, unit in enumerate(units):
+        hang(a, unit, left["bottom"].shifted(x=i * made.spacing), right["top"])
+    with pytest.raises(ValueError, match="give link the plate= beside its belt"):
+        link_rollers(a, *units, made)
+    chain = plan_link(spacing=100, torque_nm=1, speed_rpm=600, kinds=["chain"], idler=1)
+    assert chain.idler == 0
+    assert chain == plan_link(spacing=100, torque_nm=1, speed_rpm=600, kinds=["chain"])
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_every_idler_of_a_row_is_on_the_run_that_its_driven_roller_leaves_loose(side: Any) -> None:
+    """The motor turns the second of four rollers, so in the first belt the second roller pulls."""
+    made = plan_link(spacing=100, torque_nm=2, speed_rpm=600, kinds=["belt"], idler=side)
+    a, _ = row_of(made, [0, 0, 0], driven=2)
+    assert pressed_side(a, "roller_link1", "roller2", "roller1") == side
+    assert pressed_side(a, "roller_link2", "roller2", "roller3") == side
+    assert pressed_side(a, "roller_link3", "roller3", "roller4") == side
+    assert [e for e in errors(a) if not e.startswith("power.torque-path: no motor turns")] == []
 
 
 def test_the_shaft_outside_the_start_plate_is_full_so_nothing_slides(link: Link) -> None:

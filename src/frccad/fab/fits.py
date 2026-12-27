@@ -24,7 +24,7 @@ from frccad.calc.transmission import LoopError
 from frccad.checks.context import Context
 from frccad.checks.fastening import _Fastener, _Layer, _made, _study
 from frccad.checks.manufacturing import position_needed, threads
-from frccad.checks.power import on_one_axis, power_model
+from frccad.checks.power import make_it_fit, on_one_axis, power_model
 from frccad.core.assembly import Placed
 from frccad.core.features import Hole, MadePart, made
 from frccad.core.frames import Frame, Vec3
@@ -35,6 +35,7 @@ from frccad.fab.order import PRESSED_IN, gripped, on_shaft, put_on
 from frccad.fab.sheets import both
 from frccad.fab.shop import HoleRow, hole_table
 from frccad.generators.fastening import roomy_hole
+from frccad.generators.idlers import off_by_hand
 from frccad.parts.bearings import Bearing
 from frccad.parts.belts import Belt
 from frccad.parts.bought import BoughtPart
@@ -98,6 +99,8 @@ class Loop:
     shafts: tuple[tuple[int, ...], ...] = ()
     by: str = ""  # the idler, cam or turnbuckle that can tighten it. "" when nothing can
     play: float = 0.0  # mm that what is screwed on here can be pushed in its holes, for both shafts
+    cure: str = ""  # what the designer can do if the holes may be too far off. "" when hand marks are enough
+    cure_apart: str = ""  # the same when another part has the other shaft
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,10 +362,13 @@ def _loops(ctx: Context) -> Iterator[tuple[Loop, list[_Axis]]]:
             pass  # the card says that nobody knows it
         else:
             ends, apart = [ends[i] for i in (give.first, give.second)], give.distance
+            cures = [""] * 2
+            if give.least < off_by_hand():
+                cures = [make_it_fit(run, give, together=one) for one in (True, False)]
             loop = replace(
                 loop, low=round(give.closer, 3), high=round(give.apart, 3),
                 needs=f"{both(apart - give.closer)} to {both(apart + give.apart)}",
-                by=called(model.parts[give.by].part) if give.by else "",
+                by=called(model.parts[give.by].part) if give.by else "", cure=cures[0], cure_apart=cures[1],
             )  # fmt: skip
         yield loop, [_Axis(end.frame, model.holders(end)) for end in ends]
 
