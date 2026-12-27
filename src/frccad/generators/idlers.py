@@ -55,7 +55,7 @@ HOLE = inch(0.5)  # for that screw, so that it can be moved
 TRAVEL = (HOLE - thread(SCREW).major) / 2  # mm each way
 PAD = (inch(1.25), inch(0.125))  # the square plates that clamp the screw: side and thickness
 OUTSIDE, INSIDE = inch(1), inch(0.875)  # aluminium tube that a 7/8 in bearing fits
-PLAY = 0.1  # mm between the tube, as it is drawn, and the flanges of its two bearings
+PLAY = 0.09  # mm between the tube, as it is drawn, and the flanges of its two bearings
 THREAD = inch(1 / 32)  # of the screw
 LEAST = 1.3  # mm: a thinner spacer cannot be printed or turned reliably
 ALONG = 10.0  # mm to the idler's side from the line between the pulleys, where we begin to look
@@ -65,7 +65,9 @@ FLANGE = 2.5  # mm: a pulley's flange stands 2 mm out from its pitch circle at m
 FURTHER = 4  # mm that the motor may stand further away, for the idler to have room
 NEAR = 40  # mm further apart that we look for a distance that works, for somebody whose distance does not
 TRIED = 6  # kinds of pulleys for which we look for a distance that works, for the text of an error
-BESIDE = inch(2)  # what a printed guide needs beyond the middles of its two outer holes. Our estimate
+# What a printed guide needs beyond the middle of a gearbox and the middle of a bearing, together. Guides that
+# the package made held both up to 190 mm apart, on a bed of 256 mm.
+BESIDE = 66.0  # mm
 FROM_A_HOLE = 0.1  # mm more error between two shafts when their guide starts from one of the holes
 CLAMPED = (
     "retained: friction, when the nut of the belt's idler is tight. It slides in its wide hole until then"
@@ -113,7 +115,8 @@ class Tightened(DriveOption):
         first, last = _radii(self)
         fit = _fit(belt.component_id, first, last, round(away, 3))
         if fit is None or fit.least <= off_in_a_guide():
-            why = _with_cure(*_trouble(belt.component_id, first, last, away))
+            kind = belt.component_id, first, last
+            why = _with_cure(_trouble(*kind, away), idler_distance(*kind, away))
             raise ValueError(
                 f"no idler can tighten {name}: {why}. Or give idler=1 or -1 to plan_link, plan_drive or "
                 "plan_belt, which choose the distance"
@@ -172,18 +175,18 @@ def with_room(
                 break
         if most:
             (good if most > hand else enough).append(best)
-    for group in (good, enough, far):
-        if any(not o.problems for o in group):
-            return group
-    found = good or enough or far
-    if options and not found:
-        asked = options[0].center_distance - options[0].shift
-        kinds = dict.fromkeys((o.loop.component_id, *_radii(o)) for o in options if o.loop)
-        reasons = [_trouble(*kind, asked) for kind in list(kinds)[:TRIED]]
-        why, works = min(reasons, key=lambda r: abs((r[1] or 0.0) - asked))
+    sound = [o for o in options if not o.problems]
+    found = next((g for g in (good, enough, far) if any(not o.problems for o in g)), good or enough or far)
+    refused = [o for o in sound or options if o.loop]
+    if refused and (not found or (sound and all(o.problems for o in found))):
+        asked = refused[0].center_distance - refused[0].shift
+        kinds = list(dict.fromkeys((o.loop.component_id, *_radii(o)) for o in refused if o.loop))[:TRIED]
+        # There, within one guide, belts for many other pulleys fit as well. So asking again finds one.
+        near = [idler_distance(*kind, min(asked, one_guide())) for kind in kinds]
+        works = min((d for d in near if d and d <= one_guide()), key=lambda d: abs(d - asked), default=None)
         raise LookupError(
-            f"none of the {len(options)} belts that fit here can have an idler that reaches far enough: "
-            f"{_with_cure(why, works)}"
+            f"none of the {len(refused)} belts that fit here can have an idler that reaches far enough: "
+            f"{_with_cure(_trouble(*kinds[0], asked), works)}"
         )
     return found
 
@@ -220,7 +223,7 @@ def off_in_a_guide() -> float:
 
 
 def one_guide() -> float:
-    """How far apart two shafts can be for one printed guide to drill the holes of both, in mm."""
+    """How far apart two shafts can be, about, for one printed guide to drill the holes of both, in mm."""
     return max(max(p.build_mm[:2]) for p in load_profile().printers) - BESIDE
 
 
@@ -283,12 +286,17 @@ def _belts(belt_id: str, first: float, last: float, away: float) -> Iterator[_Fi
             return
         if _either_way(wheels(depth), length):
             continue
-        ends = (away / 2, depth - reach), (away / 2, depth + reach)
+        x, y = away / 2, depth - reach
+        if (
+            math.hypot(x, y) - max(first, last) <= OUTSIDE / 2 + FLANGE
+        ):  # known without the rest, which is slow
+            yield _Fit(teeth, depth, 0.0, 0.0, free=False)
+            continue
+        ends = (x, y), (x, depth + reach)
         closer, apart = take_up(
             wheels(depth), 1, length, *ends, room, slack=BELT_SLACK, tight=BELT_TIGHT, order=OVER
         )
-        x, y = away / 2, depth - reach
-        beside = min(math.hypot(x - max(closer, 0.0), y) - last, math.hypot(x, y) - first)
+        beside = math.hypot(x - max(closer, 0.0), y) - last
         yield _Fit(teeth, depth, closer, apart, beside > OUTSIDE / 2 + FLANGE)
 
 
@@ -322,20 +330,19 @@ def idler_distance(
     return None
 
 
-def _trouble(belt_id: str, first: float, last: float, away: float) -> tuple[str, float | None]:
-    """Why no idler can tighten a belt here, and the nearest distance at which one can."""
+def _trouble(belt_id: str, first: float, last: float, away: float) -> str:
+    """Why no idler can tighten a belt here."""
     fit = _fit(belt_id, first, last, round(away, 3))
     longest = max(int(row["teeth"]) for row in component(belt_id).record.options)
     if fit is not None:
         why = f"it could only make up for {fit.least:.1f} mm, and holes can be {needed(away):.1f} mm off"
     elif Belt(component_id=belt_id, teeth=longest).nominal_length <= _around(first, last, away):
         why = "no belt that is longer than that needs is on sale"
-    elif any(f.least > needed(away) for f in _belts(belt_id, first, last, away)):
+    elif not all(f.free for f in _belts(belt_id, first, last, away)):
         why = "the idler would hit a pulley"
     else:
         why = "the next longer belt is so long that its two runs would touch before the idler makes it tight"
-    works = idler_distance(belt_id, first, last, away)
-    return f"at {away:.1f} mm {why}", works
+    return f"at {away:.1f} mm {why}"
 
 
 def _with_cure(why: str, works: float | None) -> str:

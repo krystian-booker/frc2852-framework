@@ -39,7 +39,7 @@ from frccad.parts.chain import Chain, ChainCam, chain_wheels
 from frccad.team.profile import Accuracy, load_profile
 
 FIRST = 2.0  # mm that the cam presses in to begin with, when we look for the depth that takes up the slack
-CLOSER = (0.5, 1.0, 1.5, 2.0, 2.5, 3.0)  # mm closer than exact that sprockets are tried at, for a cam
+CLOSER = [n / 10 for n in range(5, 21)]  # mm closer than exact that sprockets are tried at, for a cam
 
 
 @dataclass(frozen=True, slots=True)

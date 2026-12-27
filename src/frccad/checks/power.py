@@ -911,7 +911,7 @@ def make_it_fit(run: LoopRun, give: Give, *, together: bool) -> str:
             return f"put its shafts {at}, where its idler reaches far enough"
         return f"let its idler move further, or use that of frccad.generators.idlers with its shafts {at}"
     assert isinstance(run.part, Chain)
-    inches = f"{one_guide() / 25.4:.0f} in"
+    inches = f"{one_guide() / 25.4:.1f} in"
     where = f"within {inches} of each other, and {CHAIN_CLOSER:.2f} mm closer than the chain is tight at"
     if near:
         where = f"{_in(tight_distance(run.part, first, second) - CHAIN_CLOSER)} apart"

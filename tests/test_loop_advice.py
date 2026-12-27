@@ -127,7 +127,7 @@ def test_a_long_chain_is_told_to_be_shorter_or_to_have_a_cam_that_reaches(apart:
     if words:  # up to 256 mm only the card knows that no guide holds both
         assert words in card
     assert "idler" not in card
-    assert "within 8 in of each other" in card
+    assert "within 7.5 in of each other" in card
     assert "a third shaft between them, with a chain to each" in card
     for near in (200, apart / 2):
         then = chained(right(near))
@@ -137,14 +137,14 @@ def test_a_long_chain_is_told_to_be_shorter_or_to_have_a_cam_that_reaches(apart:
         assert (advice(then), on_the_card(then)) == ("", [])
 
 
-@pytest.mark.parametrize("apart", [330, 500])
+@pytest.mark.parametrize("apart", [330, 600])
 def test_a_cam_that_reaches_too_little_is_not_answered_with_a_cam_in_the_same_place(apart: float) -> None:
-    """At 500 mm no cam reaches far enough, wherever the sprockets are drawn. At 330 mm one does."""
+    """At 600 mm no cam reaches far enough, wherever the sprockets are drawn. At 330 mm one does."""
     long = chained(right(apart), cam=1)
     words, [card] = advice(long), on_the_card(long)
     assert words in card
     assert "takes up no more" in card
-    assert "within 8 in of each other" in card
+    assert "within 7.5 in of each other" in card
     assert ("printed cam" in words) == (apart == 330)
     for works in distances(words):
         assert right(apart) - works > 0.5
@@ -159,7 +159,7 @@ def test_a_cam_without_room_says_what_works() -> None:
     then = chained(works, cam=1)
     assert (advice(then), on_the_card(then)) == ("", [])
     with pytest.raises(ValueError, match="Put a third shaft between them"):
-        chained(right(500) - 1.8, cam=1)
+        chained(right(600) - 1.8, cam=1)
 
 
 @pytest.mark.parametrize("apart", [90, 150, 240, 330])
