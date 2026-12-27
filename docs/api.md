@@ -156,6 +156,10 @@ Bumpers for a rectangular frame: two U-shaped halves of plywood and foam that bo
 
 A printed cam that sets how tight a chain between two fixed axes is.
 
+- `CamPlace(middle, screw, along, closer, apart)`: Where a cam takes up the slack of a chain between two sprockets, in the plane of the chain.
+- `cam_place(chain, a, b, side=)`: For the run on the left of the way from `a` to `b`, or on the right with a `side` below 0.
+- `cam_distance(chain, a, b, off)`: How far apart to draw two sprockets for a cam to make up for `off` mm, either way.
+- `tight_distance(chain, a, b)`: How far apart two sprockets are when the chain is exactly tight without a cam.
 - `chain_cam(assembly, chain, *, line, plate, driver, driven, middle, side, name=)`: Screw a cam to `plate` that takes up the slack of `chain`.
 
 ### `frccad.generators.conveyor`
@@ -169,11 +173,11 @@ Rollers in a row that move game pieces along a wall, linked so that one motor tu
 - `grip_needed(*, piece, squeeze, wheel, spacing)`: The friction that both the wheels and the still wall need, to draw a ball under the next roller.
 - `hopper_lead_in(*, piece, squeeze, wheel, slope)`: How far the wall must reach back from the first roller to meet a hopper floor that slopes down to it.
 - `wall_stiffness(*, thickness, every, piece, material=)`: Newtons that push a flat wall back by 1 mm, halfway between two tubes that are `every` mm apart.
-- `Link(option, wide=)`: A belt or chain between two equal rollers.
+- `Link(option, wide=, idler=)`: A belt or chain between two equal rollers.
   - `.lane`: Length of shaft that one belt needs.
   - `.room(lanes)`: Shaft to leave outside the start plate: `roller(start_outboard=link.room(2))`.
-- `plan_link(*, spacing, torque_nm, speed_rpm, kinds=, beside=, availability=)`: Choose a belt or chain that makes two rollers turn together, at `spacing` mm or a little closer.
-- `link_rollers(assembly, first, second, link, *, lane=, name=)`: Put a pulley on each of two placed rollers, outside the start plate, and run a belt round them.
+- `plan_link(*, spacing, torque_nm, speed_rpm, kinds=, beside=, idler=, availability=)`: Choose a belt or chain that makes two rollers turn together, at `spacing` mm or a little closer.
+- `link_rollers(assembly, first, second, link, *, lane=, plate=, name=)`: Put a pulley on each of two placed rollers, outside the start plate, and run a belt round them.
 - `Row(rollers, belts, centres, headings, link, start, end, gap)`: What :func:`roller_row` built.
   - `.wheel`: Diameter of the biggest thing on the rollers.
   - `.spot(x, y)`: A point on the start plate.
@@ -334,8 +338,14 @@ An idler that makes a belt between two fixed shafts as tight as it has to be.
 
 - `Tightened(plate=, side=)`: A belt that is longer than its two pulleys need, over an idler on `plate` that takes up the rest.
   - `.of(option, *, plate, side)`: What :func:`~frccad.select.transmission.select_drive` found, with an idler.
-- `with_room(options, driver)`: Those whose belt fits with an idler, with the shafts up to 4 mm further apart if it needs that room.
-- `belt_idler(assembly, spot, *, middle, name=)`: A short tube on two bearings, on a screw through a plate.
+- `with_room(options, driver, *, nearest=, further=)`: Those whose pulleys get a belt with an idler, with the shafts moved to where the idler has room.
+- `off_by_hand()`: How far the distance of two shafts may be off when both holes are marked by hand, in mm.
+- `off_in_a_guide()`: The same when one printed guide drills both holes.
+- `one_guide()`: How far apart two shafts can be, about, for one printed guide to drill the holes of both, in mm.
+- `needed(away)`: How far off shafts at this distance may be at best, with the holes of both in one plate.
+- `idler_distance(belt_id, first, last, away, off=)`: The distance nearest to `away`, in whole mm, at which an idler makes a belt of this kind fit.
+- `IdlerTube(room)`: The tube of an idler.
+- `belt_idler(assembly, spot, *, middle, belt, name=)`: A short tube on two bearings, on a screw through a plate.
 
 ### `frccad.generators.level`
 
@@ -1349,7 +1359,7 @@ Belt, chain and gear geometry, belt tension, and belt load ratings.
 - `trace_loop(wheels, order)`: The tangents and arcs in this order, without looking whether they run into a wheel further on.
 - `fit_loop(wheels, length, move, along, limit=, order=)`: How far wheel `move` must travel along a direction for the loop to have exactly `length`.
 - `pushes(loop, wheel)`: The way in which a wheel pushes on its loop, as a unit vector from its middle.
-- `take_up(wheels, idler, length, pressed, released, room=)`: How much closer together, and how much further apart, two wheels may be than given, in mm.
+- `take_up(wheels, idler, length, pressed, released, room=, *, slack=, tight=, order=)`: How much closer together, and how much further apart, two wheels may be than given, in mm.
 - `belt_length(teeth_a, teeth_b, pitch, center_distance)`: Pitch length of the belt that is exactly tight at this centre distance.
 - `belt_center_distance(teeth_a, teeth_b, belt_teeth, pitch)`: Exact centre distance for two pulleys and one belt.
 - `chain_length(teeth_a, teeth_b, pitch, center_distance)`: Chain length in pitches (links, counting inner and outer) for a tight loop.
@@ -1827,7 +1837,7 @@ What each made part is for on the robot: where it goes, and what goes into each 
 - `HoleUse(words, within=)`: One hole of a part.
 - `Seat(side=, tags=)`: How a part with a card of its own lies on this one.
 - `Through(how, other, groups, then=, hole=, seats=, behind=, outer=)`: Holes that are drilled through another part, or tried on it, as indexes into `part.holes`.
-- `Loop(name, belt, low=, high=, needs=, shafts=, by=, play=)`: A belt or a chain between two shafts.
+- `Loop(name, belt, low=, high=, needs=, shafts=, by=, play=, cure=, cure_apart=)`: A belt or a chain between two shafts.
 - `Marked(words, hole)`: Holes that the drawing does not have, because only the part that goes in there shows where they are.
 - `tags_of(part, rows, holes)`: The labels in the hole table of `part`, for indexes into its holes, in the order of the table.
 - `part_key(part)`: Equal for parts that are one package.
