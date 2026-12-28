@@ -1,0 +1,13 @@
+# Nothing about the 2027 field or its game piece is published yet, apart from what is written here.
+values:
+  length: {unit: in, status: unknown}
+  width: {unit: in, status: unknown}
+surface: the same low pile carpet as 2026, FIRST has said (Carpet Sales Open, 2026-05-20)
+possession: Unknown. FIRST says only that the holding limit is more than one.
+game_pieces:
+- id: UNNAMED
+  part_numbers: [am-5901_kop, am-5901_partial]
+  values:
+    size: {unit: in, status: unknown, note: not published before Kickoff}
+    mass: {unit: lb, status: unknown, note: not published before Kickoff}
+  note: There is one kind of game piece. Its shape and material are not published either.

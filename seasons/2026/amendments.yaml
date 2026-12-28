@@ -1,0 +1,33 @@
+# Which Team Update changed which rule, and who has reviewed it.
+#
+# Listed here: robot rules (R), and game rules (G) that limit what a robot may do. Other changes are not.
+# The updates up to baseline.manual_date are already inside the manual that this package was written from.
+# A later update needs a person's review of each rule it changed:
+#
+#   - id: TU23
+#     date: 2026-05-12
+#     rules: [R106]
+#     note: what changed, in one line
+#     reviews:
+#       R106: {by: Ana, on: 2026-05-12}
+baseline:
+  revision: TU22
+  manual_date: 2026-05-07
+  transcribed_by: Claude (an AI agent)
+  transcribed_on: 2026-12-25
+  review: null  # {by: name, on: date} once a person has compared every rule here with the manual
+updates:
+- {id: TU00, date: 2026-01-10, rules: [R203, R205, R304, R401, R402, R406, R409, R412, R501, R504, R505, R601, R609, R615, R616, R617, R619, R701, R703, R901, R904], note: changes to the starred rules since 2025}
+- {id: TU01, date: 2026-01-13, rules: [R501, R502, R621]}
+- {id: TU02, date: 2026-01-16, rules: [R106, R404, R409]}
+- {id: TU03, date: 2026-01-20, rules: [R106, G415, G416]}
+- {id: TU06, date: 2026-01-30, rules: [G413]}
+- {id: TU07, date: 2026-02-03, rules: [R615, R617]}
+- {id: TU09, date: 2026-02-10, rules: [R904]}
+- {id: TU11, date: 2026-02-17, rules: [R402, R601]}
+- {id: TU13, date: 2026-02-24, rules: [R106, G413]}
+- {id: TU14, date: 2026-02-27, rules: [G413, G415, G416]}
+- {id: TU16, date: 2026-03-10, rules: [G415, G416]}
+- {id: TU17, date: 2026-03-17, rules: [G415, G416, G417]}
+- {id: TU18, date: 2026-03-24, rules: [G409]}
+- {id: TU19, date: 2026-03-31, rules: [G415, G416]}

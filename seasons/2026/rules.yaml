@@ -1,0 +1,634 @@
+# 2026 rules that a design can break. Every entry was read in the manual named in season.yaml.
+#
+#   quote       the controlling phrase, copied from that page
+#   how         automatic: a program decides. partial: a program finds some violations and a person checks the
+#               rest. manual: only a person can decide.
+#   checks      which evaluator judges it, and which parameter goes to which of its arguments.
+#               "uv run python -m frccad.rules evaluators" lists them.
+#   person      what the person must do
+#   checklist   the limit on the inspection sheet, with the 0.25 in bumper tolerance already applied
+# A starred rule in the manual is "evergreen": its number is expected to stay from season to season.
+rules:
+# General design ------------------------------------------------------------------------------------------
+- id: R101
+  title: Robot perimeter must be fixed
+  topic: size
+  evergreen: true
+  page: 78
+  quote: contained within the BUMPER ZONE and established while in the ROBOT’S STARTING CONFIGURATION, that is comprised of fixed, non-articulated structural elements of the ROBOT
+  interpretation: >-
+    The perimeter is a taut string round the outermost fixed structure at bumper height, so it is the convex
+    outline of the slice through the bumper zone, without bumpers, moving parts or bolt heads. Q&A 103 says
+    flexible parts cannot define it, but rigid polycarbonate can.
+  qa: ["103"]
+  parameters:
+    minor_protrusion_max: {value: 0.25, unit: in}
+  how: partial
+  checks: [{evaluator: fixed_perimeter}]
+  person: look at the parts that set the perimeter, and confirm that each is rigid structure
+- id: R102
+  title: No overhang in the starting configuration
+  topic: size
+  evergreen: true
+  page: 78
+  quote: no part of the ROBOT shall extend outside the vertical projection of the ROBOT PERIMETER, with the exception of its BUMPERS and minor protrusions
+  interpretation: Seen from above at the start, only bumpers and small things such as bolt heads may be outside the string.
+  parameters: {}
+  how: automatic
+  checks: [{evaluator: overhang, protrusion: R101.minor_protrusion_max}]
+- id: R103
+  title: Robot weight limit
+  topic: weight
+  evergreen: true
+  page: 78-79
+  quote: The ROBOT weight must not exceed 115.0lb
+  interpretation: >-
+    Without bumpers, without the battery and its half of the Anderson connector and wire, and without tags the
+    event supplies. Every mechanism that could be fitted in one configuration is weighed together.
+  parameters:
+    robot_weight_max: {value: 115.0, unit: lb}
+  how: partial
+  checks: [{evaluator: weight, limit: robot_weight_max, leave_out: [bumper, battery, battery_lead, event_tag]}]
+  person: weigh the finished robot, with wiring, without bumpers and battery
+- id: R104
+  title: Starting configuration maximum size
+  topic: size
+  page: 79
+  quote: may not have a ROBOT PERIMETER greater than 110.0in (2.794m) and may not be more than 30in (76.2cm) tall
+  interpretation: The perimeter is the length of the taut string of R101, not the sum of the frame rails.
+  parameters:
+    perimeter_max: {value: 110.0, unit: in}
+    starting_height_max: {value: 30.0, unit: in}
+  how: automatic
+  checks:
+  - {evaluator: perimeter, limit: perimeter_max}
+  - {evaluator: height, limit: starting_height_max, pose: starting}
+- id: R105
+  title: Horizontal extension limit
+  topic: extension
+  page: 79
+  quote: may not extend more than 12in (30.48cm) beyond the vertical projection of their ROBOT PERIMETER
+  interpretation: >-
+    Applies to every pose the mechanism can reach. The manual accepts limits "implemented with either hardware
+    or software", and expects teams to demonstrate them.
+  parameters:
+    extension_max: {value: 12.0, unit: in}
+  how: automatic
+  checks: [{evaluator: extension, limit: extension_max}]
+- id: R106
+  title: Extension in one direction at a time
+  topic: extension
+  page: 79-80
+  quote: in more than one direction (i.e. over more than 1 side of the ROBOT) at a time. The extension may not reach outside the projection of that side
+  interpretation: >-
+    Beyond one side, the allowed area is the strip straight out from that side; Q&A 122 confirms it for an
+    octagon. A rounded part of the perimeter has endless sides, so nothing may extend over it.
+  qa: ["122"]
+  parameters:
+    sides_at_once_max: {value: 1, unit: count}
+  how: automatic
+  checks: [{evaluator: one_direction, limit: sides_at_once_max}]
+- id: R107
+  title: Vertical extension limit
+  topic: extension
+  page: 81
+  quote: may not extend such that their total height exceeds 30.0in
+  interpretation: >-
+    Applies for the whole match, measured as if the robot stood on a flat floor. Q&A 16 says FUEL that a robot
+    holds is not part of its height, but nets and mechanisms are.
+  qa: ["16"]
+  parameters:
+    total_height_max: {value: 30.0, unit: in}
+  how: automatic
+  checks: [{evaluator: height, limit: total_height_max, pose: match}]
+- id: R108
+  title: Extensions must not lift the bumpers
+  topic: extension
+  page: 81
+  quote: may not interact with the carpet, BUMPS, or TOWER BASE such that the BUMPERS are lifted out of the BUMPER ZONE
+  interpretation: Nothing that extends may reach below the bottom of the wheels.
+  parameters: {}
+  how: partial
+  checks: [{evaluator: floor_contact}]
+  person: check the mechanism against a BUMP and the TOWER BASE, where the robot stands on a slope
+# Safety -------------------------------------------------------------------------------------------------
+- id: R201
+  title: Traction devices must not damage the field
+  topic: safety
+  evergreen: true
+  page: 81
+  quote: Traction devices must not have surface features that could damage the ARENA
+  interpretation: Metal, sandpaper, inflexible studs, cleats and hook-and-loop fasteners are the manual's examples.
+  how: manual
+  person: look at the wheel treads and anything else that grips the carpet
+- id: R202
+  title: No exposed sharp edges
+  topic: safety
+  evergreen: true
+  page: 81
+  quote: exposed surfaces on the ROBOT shall not pose hazards to the ARENA elements (including SCORING ELEMENTS) or people
+  interpretation: Break every edge and round every corner that a hand or a game piece can touch.
+  how: manual
+  person: run a cloth over every outside edge, and file what catches
+- id: R203
+  title: General safety
+  topic: safety
+  evergreen: true
+  page: 81-82
+  quote: ROBOT parts shall not be made from hazardous materials, be unsafe, cause an unsafe condition, or interfere with the operation of other ROBOTS
+  interpretation: The rule's list includes lasers above Class 1, loose ballast, lead, and pictures that imitate 36h11 AprilTags.
+  how: manual
+  person: read the list in the rule and compare it with the robot
+# Cost and fabrication -----------------------------------------------------------------------------------
+- id: R301
+  title: Item cost limit
+  topic: fabrication
+  evergreen: true
+  page: 82
+  quote: No individual, non-KOP item or software shall have a Fair Market Value (FMV) that exceeds $600 USD
+  interpretation: A limit for each item, not for the whole robot. Kit of Parts items are exempt.
+  parameters:
+    item_value_max: {value: 600, unit: USD}
+  how: partial
+  checks: [{evaluator: item_cost, limit: item_value_max}]
+  person: check assemblies the team bought or had made against the rule's definition of fair market value
+- id: R302
+  title: Major mechanisms are built after Kickoff
+  topic: fabrication
+  evergreen: true
+  page: 84
+  quote: MAJOR MECHANISMS, as defined in I101, created before Kickoff are not permitted
+  interpretation: This is about physical assemblies, so a drawing cannot show it.
+  how: manual
+  person: confirm that every major mechanism was built after Kickoff
+- id: R303
+  title: Designs and software from before Kickoff must be public
+  topic: fabrication
+  evergreen: true
+  page: 84
+  quote: only permitted if the source files (complete information sufficient to produce the design) are available publicly prior to Kickoff
+  interpretation: >-
+    Generators, part designs and robot code written before Kickoff may be used only if they were published
+    before Kickoff. This covers this framework too.
+  how: manual
+  person: confirm that every reused design and all reused code was public before Kickoff
+# Bumpers ------------------------------------------------------------------------------------------------
+- id: R401
+  title: Bumper coverage
+  topic: bumpers
+  evergreen: true
+  page: 85
+  quote: A single gap larger than 1.25in (3.17cm) is permitted, as long as at least 5.0in (12.7cm) of ROBOT PERIMETER on each side of each corner is protected by BUMPER
+  interpretation: >-
+    Any number of gaps under 1.25 in is legal. At most one may be larger, and beside it every corner needs
+    5.0 in of bumper on both of its sides. A curve counts as endless corners, so the large gap cannot be there.
+  qa: ["101", "104"]
+  parameters:
+    small_gap_max: {value: 1.25, unit: in, checklist: 1.5}
+    large_gaps_max: {value: 1, unit: count}
+    corner_coverage_min: {value: 5.0, unit: in, checklist: 4.75}
+  how: automatic
+  checks: [{evaluator: bumper_coverage, small_gap: small_gap_max, large_gaps: large_gaps_max, corner: corner_coverage_min}]
+- id: R402
+  title: Bumper construction
+  topic: bumpers
+  evergreen: true
+  page: 86-87
+  quote: vertical cross section of the BUMPER must include parts A, B, and C
+  interpretation: A is foam padding, B the backing and C the cloth cover. Hollow noodles were legal in 2025 and are not in 2026.
+  parameters:
+    padding_depth_min: {value: 2.25, unit: in, checklist: 2.0}
+    padding_height_min: {value: 4.5, unit: in, checklist: 4.25, note: "4.25 is the page 85 tolerance applied; the checklist does not list it"}
+    backing_height_min: {value: 4.5, unit: in, checklist: 4.25}
+    polyethylene_density: {value: [1.5, 3.0], unit: lb/ft3}
+    eva_density: {value: [2.0, 6.0], unit: lb/ft3}
+    padding_materials: {text: "solid pool noodles or backer rod, solid closed-cell polyethylene, solid closed-cell EVA, foam floor tiles"}
+    fastening_not_allowed: {text: "hook-and-loop tape, tape, cable ties"}
+  how: partial
+  checks: [{evaluator: bumper_section, padding_depth: padding_depth_min, padding_height: padding_height_min, backing_height: backing_height_min}]
+  person: check the foam type, that cloth covers all outward, upward and downward foam, and that the fastening is rigid
+- id: R403
+  title: Bumper extension limit
+  topic: bumpers
+  evergreen: true
+  page: 88
+  quote: BUMPERS must not extend more than 4.0in (10.16cm) from the ROBOT PERIMETER
+  interpretation: Measured square to each side (Q&A 93 and 172). The cloth cover counts.
+  qa: ["93", "172"]
+  parameters:
+    bumper_extension_max: {value: 4.0, unit: in, checklist: 4.25}
+  how: automatic
+  checks: [{evaluator: bumper_extension, limit: bumper_extension_max}]
+- id: R404
+  title: Hard parts of bumpers
+  topic: bumpers
+  evergreen: true
+  page: 88
+  quote: Hard parts of BUMPERS must not extend more than 1.25in (3.17cm) out from the ROBOT PERIMETER
+  interpretation: Bolt heads, brackets and any space between frame and plywood are inside the 1.25 in.
+  parameters:
+    hard_part_extension_max: {value: 1.25, unit: in, checklist: 1.5}
+    padding_beyond_hard_parts_min: {value: 2.0, unit: in, checklist: 1.75, note: "1.75 is the page 85 tolerance applied; the checklist does not list it"}
+  how: automatic
+  checks: [{evaluator: bumper_hard_parts, limit: hard_part_extension_max, padding_beyond: padding_beyond_hard_parts_min}]
+- id: R405
+  title: Bumper zone
+  topic: bumpers
+  evergreen: true
+  page: 89
+  quote: entirely filling the BUMPER ZONE, a space between 2.5in (6.35cm) and 5.75in (14.61cm) from the floor
+  interpretation: >-
+    Foam and backing must fill the zone and may be taller. It is measured while driving, relative to the surface
+    the robot drives on.
+  parameters:
+    zone_bottom: {value: 2.5, unit: in, checklist: 2.75}
+    zone_top: {value: 5.75, unit: in, checklist: 5.5}
+  how: automatic
+  checks: [{evaluator: bumper_zone, bottom: zone_bottom, top: zone_top}]
+- id: R406
+  title: Filled corners
+  topic: bumpers
+  evergreen: true
+  page: 89
+  quote: filled with uncompressed padding material extending at least 2.25in (5.72cm) from the corner with no gaps or voids
+  interpretation: Figure 8-10 measures this diagonally from the outer corner of the backing.
+  parameters:
+    corner_padding_min: {value: 2.25, unit: in, checklist: 2.0}
+  how: partial
+  checks: [{evaluator: bumper_corners, limit: corner_padding_min}]
+  person: check that no cloth runs through a corner and that the corner foam is not squeezed or bent
+- id: R407
+  title: Bumpers must not be wedges
+  topic: bumpers
+  evergreen: true
+  page: 90
+  quote: BUMPERS must not act as wedges when interacting with other BUMPERS
+  interpretation: >-
+    There is no number. Q&A 4 accepts the rounding of a pool noodle of about 2.5 in and warns that larger radii
+    or chamfers invite scrutiny.
+  qa: ["4"]
+  how: manual
+  person: look at the bumper's profile; it should be the same at the top and the bottom, and nearly flat between
+- id: R408
+  title: Weight with bumpers
+  topic: weight
+  evergreen: true
+  page: 90
+  quote: must not exceed 135.0lb (61.23kg)
+  interpretation: Use the heavier of the red and blue sets. The battery is still left out.
+  parameters:
+    robot_and_bumpers_weight_max: {value: 135.0, unit: lb}
+  how: partial
+  checks: [{evaluator: weight, limit: robot_and_bumpers_weight_max, leave_out: [battery, battery_lead, event_tag]}]
+  person: weigh the finished robot with each set of bumpers
+- id: R409
+  title: Bumpers are passive
+  topic: bumpers
+  evergreen: true
+  page: 91
+  quote: BUMPERS must be fixed relative to the ROBOT PERIMETER. BUMPERS may not contain any elements which move during the MATCH or electrical elements
+  interpretation: No joint may move a bumper, and no motor, sensor or light may be inside one.
+  parameters: {}
+  how: automatic
+  checks: [{evaluator: bumpers_fixed, electrical_banned: true}]
+- id: R410
+  title: Removable bumpers
+  topic: bumpers
+  evergreen: true
+  page: 91
+  quote: BUMPERS must be designed for installation and removal to facilitate inspection and weighing
+  interpretation: The time and the number of people are a guideline in a blue box, not a limit.
+  parameters:
+    removal_time_guideline: {value: 5, unit: min}
+    people_guideline: {value: 2, unit: count}
+  how: manual
+  person: have 2 people take the bumpers off and put them on in under 5 minutes
+- id: R411
+  title: Red and blue bumper covers
+  topic: bumpers
+  evergreen: true
+  page: 91
+  quote: Each ROBOT must be able to display red or blue BUMPER covers to reflect their ALLIANCE color
+  interpretation: Other markings are limited to the team number, small fasteners and one size of FIRST logo.
+  how: manual
+  person: check both colours, and that nothing else is marked on the cloth
+- id: R412
+  title: Team number on bumpers
+  topic: bumpers
+  evergreen: true
+  page: 91
+  quote: in at least 3 locations approximately 90 degrees apart
+  interpretation: A large gap in the bumper must still leave three faces wide enough for the number.
+  parameters:
+    locations_min: {value: 3, unit: count}
+    number_height_min: {value: 3.75, unit: in, checklist: 3.5}
+    stroke_width_min: {value: 0.5, unit: in, checklist: 0.25}
+  how: manual
+  person: measure the numbers, and walk round the robot to see that one is always readable
+# Motors and actuators -----------------------------------------------------------------------------------
+- id: R501
+  title: Allowed motors
+  topic: motors
+  evergreen: true
+  page: 92-93
+  quote: "The only motors and actuators permitted include the following (in any quantity)"
+  interpretation: >-
+    The list is Table 8-1. There is no limit on how many. Servos, fans, solenoids, one compressor and purchased
+    brushed motors on a breaker of 20 A or less are also allowed.
+  parameters:
+    motor_count_max: {no_limit: true, unit: count}
+    motors:
+      note: every part number in Table 8-1
+      items: [am-0912, am-3104, am-2161, am-2765, am-2194, am-2766, am-3775, am-3775a, am-2235, am-2235a, am-3830,
+        M5-RS550-12, M7-RS775-18, RS550VC-7527, RS775WC-8514, RS550, FR801-001, PM25R-45F-1004, M4-R0062-12,
+        PM25R-45F-1003, AM802-001A, PMR25R-45F-1003, 217-2000, PMR25R-44F-1005, PM25R-44F-1005, am-0255, 24-777378,
+        WCP-1691, 217-6515, 19-708850, am-6515, am-6515_Short, AE235100-0160, 5-163800-RC1, 262100-3030, 262100-3040,
+        6 004 RA3 194-06, JE-PLG-149, JE-PLG-410, BDC-10001, REV-41-1291, REV-21-1650, am-4258, REV-21-1653, am-4258a,
+        REV-21-1651, am-4259, REV-21-1652, am-5275, TTB-0350, 217-3351, 217-3371, WCP-0941, WCP-0940, am-5274, 217-4347]
+    brushed_motor_breaker_max: {value: 20, unit: A}
+    servo_stall_current_max: {value: 4, unit: A}
+    servo_power_max: {value: 8, unit: W}
+  how: partial
+  checks:
+  - {evaluator: motor_count, limit: motor_count_max}
+  - {evaluator: allowed_motors, allowed: motors, brushed_breaker_max: brushed_motor_breaker_max}
+  person: compare servos, fans, solenoids and linear actuators with Table 8-1
+- id: R502
+  title: Four propulsion motors
+  topic: motors
+  evergreen: true
+  page: 94
+  quote: A ROBOT may not have more than 4 propulsion motors
+  interpretation: Swerve drive motors count. Swerve steering motors do not (example A in the rule).
+  parameters:
+    propulsion_motors_max: {value: 4, unit: count}
+  how: automatic
+  checks: [{evaluator: propulsion_count, limit: propulsion_motors_max}]
+- id: R504
+  title: Approved controllers
+  topic: motors
+  evergreen: true
+  page: 95
+  quote: each actuator must be controlled by a power regulating device
+  interpretation: Talon FX and Venom part numbers are motors with a controller inside, and may drive only their own motor.
+  parameters:
+    motor_controllers:
+      items: [am-5600, REV-11-2159, am-5276, REV-11-1200, am-4260, REV-11-2158, am-4261, 217-6515, 19-708850, am-6515,
+        am-6515_Short, WCP-0940, WCP-0941, 24-708883, WCP-1692, CTRE_Talon, CTRE_Talon_SR, am-2195, 217-8080, am-2854,
+        14-838288, TTB-0100, BDC-10001, 217-9090, am-2855, 14-868380, 217-9191, 17-868388, am-3748]
+    servo_controllers: {items: [REV-11-1855]}
+    pneumatics_controllers: {items: [am-2858, 217-4243, REV-11-1852]}
+  how: partial
+  checks: [{evaluator: controllers, allowed: motor_controllers}]
+  person: check what drives each servo, solenoid and relay load
+- id: R505
+  title: One load per controller
+  topic: motors
+  evergreen: true
+  page: 95
+  quote: each power regulating device shall control 1 and only 1 electrical load
+  interpretation: Table 8-2 has exceptions for some small brushed motors. No NEO motor is one of them.
+  parameters:
+    loads_per_controller_max: {value: 1, unit: count}
+  how: automatic
+  checks: [{evaluator: one_load, limit: loads_per_controller_max}]
+# Power --------------------------------------------------------------------------------------------------
+- id: R601
+  title: Robot battery
+  topic: power
+  evergreen: true
+  page: 96-97
+  quote: must be 1 and only 1 non-spillable sealed lead acid (SLA) battery
+  interpretation: Leave room for 7.2 x 3.1 x 6.7 in. R606 says it must stay in place in any orientation.
+  parameters:
+    battery_count: {value: 1, unit: count}
+    nominal_voltage: {value: 12, unit: V}
+    capacity_20h: {value: [17.0, 18.2], unit: A*h}
+    size: {value: [7.1, 3.0, 6.6], unit: in}
+    size_tolerance: {value: 0.1, unit: in}
+    weight: {value: [11.0, 14.5], unit: lb}
+  how: partial
+  checks: [{evaluator: battery, count: battery_count, size: size, size_tolerance: size_tolerance, weight: weight}]
+  person: read the battery's label for its type, voltage and capacity, and check that its terminals are insulated
+- id: R609
+  title: Main power path
+  topic: power
+  evergreen: true
+  page: 98
+  quote: a single main 120-Amp (120A) surface mount circuit breaker
+  interpretation: One battery, one connector pair, one 120 A breaker, one distribution device, with 6 AWG wire or thicker.
+  parameters:
+    one: {value: 1, unit: count}
+    main_wire: {value: 6, unit: AWG}
+    main_breaker_rating: {value: 120, unit: A}
+    main_breakers: {items: [CB185-120, CB185F-120, CB285-120, CB285F-120, CB285120F, "153120", "253120"]}
+    distribution_devices: {items: [am-2856, 217-4244, 14-806880, 24-806880, WCP-1690, REV-11-1850, am-5754]}
+  how: partial
+  checks:
+  - {evaluator: required_part, what: main breaker, allowed: main_breakers, count: one}
+  - {evaluator: required_part, what: power distribution device, allowed: distribution_devices, count: one}
+  person: follow the main wires from the battery to the distribution device, and read the wire size
+- id: R610
+  title: One breaker for each circuit
+  topic: power
+  evergreen: true
+  page: 99
+  quote: connect to, and have power sourced solely by, a single protected connector pair of the PD
+  interpretation: There cannot be more circuits than channels on the distribution device.
+  parameters: {}
+  how: partial
+  checks: [{evaluator: channels, distribution: R609.distribution_devices}]
+  person: follow each circuit back to one pair of terminals
+- id: R611
+  title: The frame carries no current
+  topic: power
+  evergreen: true
+  page: 99
+  quote: All wiring and electrical devices shall be electrically isolated from the ROBOT frame
+  interpretation: Inspectors measure more than 120 ohm between either battery post and the frame.
+  parameters:
+    isolation_min: {value: 120, unit: ohm}
+  how: manual
+  person: measure from each post of the main connector to the frame, with the battery unplugged
+- id: R612
+  title: Main breaker within reach
+  topic: power
+  evergreen: true
+  page: 99
+  quote: The 120A circuit breaker must be quickly and safely accessible from the exterior of the ROBOT
+  interpretation: A panel or door over it fails, and so does a place under or beside moving parts.
+  how: manual
+  person: reach the breaker from outside the robot in every configuration
+- id: R613
+  title: Electrical system visible
+  topic: power
+  evergreen: true
+  page: 100
+  quote: The PD, associated wiring, and all circuit breakers must be visible for inspection
+  interpretation: It need not be visible in the starting configuration if the team can make it so.
+  how: manual
+  person: show the distribution device, its wires and every breaker without taking the robot apart
+- id: R621
+  title: Branch circuit breakers
+  topic: power
+  evergreen: true
+  page: 101
+  quote: Each branch circuit must be protected by 1 and only 1 circuit breaker or fuse on the PD per Table 8-3
+  interpretation: >-
+    A motor controller has a breaker of up to 40 A to itself, and a servo hub one of up to 20 A. Other devices
+    may share a motor controller's breaker only downstream of one of the listed motor power adapter boards. Such
+    a board sits on a Talon FX motor and passes power on to a sensor.
+  qa: ["226"]
+  parameters:
+    devices_per_breaker_max: {value: 1, unit: count}
+    motor_controller_breaker_max: {value: 40, unit: A}
+    servo_hub_breaker_max: {value: 20, unit: A}
+    compressor_breaker_max: {value: 20, unit: A}
+    adapter_boards: {items: [WCP-1380, WCP-1903, WCP-1904, RF-4003, RF-4004, RF-4005]}
+  how: partial
+  checks:
+  - {evaluator: breakers, devices: R504.motor_controllers, breaker_max: motor_controller_breaker_max, per_breaker: devices_per_breaker_max, adapter_boards: adapter_boards}
+  - {evaluator: breakers, devices: R504.servo_controllers, breaker_max: servo_hub_breaker_max, per_breaker: devices_per_breaker_max}
+  person: check fans, relays, the compressor and voltage regulators against Table 8-3
+  limitations:
+  - A motor controller that drives nothing may count as a custom circuit (Q&A 226). This check still treats it as a motor controller.
+- id: R622
+  title: Smallest wire
+  topic: power
+  evergreen: true
+  page: 102-103
+  quote: All circuits shall be wired with appropriately sized insulated copper wire
+  interpretation: >-
+    A larger AWG number is a thinner wire. A fuse allows thinner wire than a breaker of the same rating. Wires
+    that a device came with are exempt.
+  parameters:
+    breaker_up_to: {value: [5, 20, 30, 40], unit: A}
+    wire_for_breaker: {value: [22, 18, 14, 12], unit: AWG}
+    fuse_up_to: {value: [1, 2, 10, 20], unit: A}
+    wire_for_fuse: {value: [26, 24, 22, 18], unit: AWG}
+    wire_after_adapter_board: {value: 22, unit: AWG}
+    wire_for_pwm: {value: 26, unit: AWG}
+    wire_for_signals: {value: 28, unit: AWG}
+  how: automatic
+  checks: [{evaluator: wire_size, breakers: breaker_up_to, wires: wire_for_breaker, fuses: fuse_up_to, fuse_wires: wire_for_fuse}]
+# Control ------------------------------------------------------------------------------------------------
+- id: R701
+  title: Main robot controller
+  topic: control
+  evergreen: true
+  page: 104
+  quote: ROBOTS must be controlled via 1 programmable NI roboRIO or roboRIO 2.0
+  interpretation: Systemcore replaces it in 2027, so never carry this rule forward.
+  parameters:
+    controllers: {items: [am3000, am3000a]}
+    controllers_not_allowed: {items: [limelight.systemcore]}
+    one: {value: 1, unit: count}
+  how: automatic
+  checks: [{evaluator: required_part, what: roboRIO, allowed: controllers, count: one, instead: controllers_not_allowed}]
+- id: R702
+  title: Robot radio
+  topic: control
+  evergreen: true
+  page: 104
+  quote: is the only permitted device for communicating to and from the ROBOT during the MATCH
+  interpretation: Events in China use an OpenMesh radio instead.
+  parameters:
+    radios: {items: [VH-109, WCP-1538]}
+    one: {value: 1, unit: count}
+  how: automatic
+  checks: [{evaluator: required_part, what: radio, allowed: radios, count: one}]
+- id: R708
+  title: Radio lights visible
+  topic: control
+  evergreen: true
+  page: 106
+  quote: mounted on the ROBOT such that the diagnostic lights are visible to FIELD STAFF
+  interpretation: Do not bury the radio under a panel.
+  how: manual
+  person: stand beside the robot and read the radio's lights
+- id: R709
+  title: Robot signal light
+  topic: control
+  evergreen: true
+  page: 106
+  quote: easily visible while standing 36.0in (91.44cm) away from at least one side of the ROBOT
+  interpretation: One or two lights, powered from the main robot controller.
+  parameters:
+    lights: {items: [855PB-B12ME522, am-3583]}
+    light_count: {value: [1, 2], unit: count}
+    viewing_distance: {value: 36.0, unit: in}
+  how: partial
+  checks: [{evaluator: required_part, what: robot signal light, allowed: lights, count: light_count}]
+  person: stand 36 in from the robot and look for the light
+# Pneumatics ---------------------------------------------------------------------------------------------
+- id: R802
+  title: Pneumatic pressure ratings
+  topic: pneumatics
+  evergreen: true
+  page: 109
+  quote: All pneumatic items must be COTS pneumatic devices
+  interpretation: No printed or machined tanks or cylinders.
+  parameters:
+    rating_min: {value: 125.0, unit: psi}
+    rating_after_regulator_min: {value: 70.0, unit: psi}
+  how: manual
+  person: if the robot uses air, read the rating on every pneumatic part
+- id: R806
+  title: One compressor on the robot
+  topic: pneumatics
+  evergreen: true
+  page: 111
+  quote: must be provided by its 1 onboard compressor only
+  interpretation: Air may not come from anywhere else, on or off the robot.
+  parameters:
+    compressors_max: {value: 1, unit: count}
+    compressor_flow_max: {value: 1.1, unit: cfm}
+  how: manual
+  person: if the robot uses air, count the compressors and read the flow rating
+- id: R807
+  title: Stored air pressure
+  topic: pneumatics
+  evergreen: true
+  page: 112
+  quote: must be no greater than 120.0psi
+  interpretation: Use this for storage calculations.
+  parameters:
+    stored_pressure_max: {value: 120.0, unit: psi}
+  how: manual
+  person: if the robot uses air, read the gauge with the tanks full
+- id: R808
+  title: Working air pressure
+  topic: pneumatics
+  evergreen: true
+  page: 112
+  quote: must be no greater than 60.0psi (413.7kPa, 4.137Bar) and must be provided through a single primary adjustable, relieving, pressure regulator
+  interpretation: Calculate cylinder forces with at most 60 psi.
+  parameters:
+    working_pressure_max: {value: 60.0, unit: psi}
+  how: manual
+  person: if the robot uses air, read the gauge after the regulator
+# Inspection and match play that limit the shape ---------------------------------------------------------
+- id: I103
+  title: Everything inspected together
+  topic: weight
+  evergreen: true
+  page: 116
+  quote: may not exceed 150.0lb (68.04kg)
+  interpretation: The robot and every mechanism the team may swap in. Identical spares do not count (Q&A 224).
+  qa: ["224"]
+  parameters:
+    inspected_weight_max: {value: 150.0, unit: lb}
+  how: partial
+  checks: [{evaluator: weight, limit: inspected_weight_max, leave_out: [bumper, battery, battery_lead, event_tag]}]
+  person: weigh the robot together with every mechanism that could be swapped in
+- id: G413
+  title: Expansion limits in a match
+  topic: play
+  page: 67
+  quote: may not extend beyond any of the horizontal or vertical expansion limits described in R105, R106, and R107
+  interpretation: Damage, momentary motion, and flex within 1.5 in of the perimeter are excused. The flex case covers R106 only.
+  parameters:
+    flex_allowance: {value: 1.5, unit: in}
+    penalty: {text: MAJOR FOUL}
+  how: manual
+  person: watch the robot in practice matches, bumped and at full speed

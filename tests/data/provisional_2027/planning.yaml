@@ -1,0 +1,61 @@
+rules:
+- id: EST-R101
+  title: Robot perimeter must be fixed
+  topic: size
+  standing: estimate
+  source: preview
+  stands_in_for: 2026 R101
+  interpretation: A taut string round the fixed frame at bumper height.
+  parameters:
+    minor_protrusion_max: {value: 0.25, unit: in}
+  how: partial
+  checks: [{evaluator: fixed_perimeter}]
+  person: confirm that each part of the perimeter is rigid structure
+- id: EST-R104
+  title: Starting size
+  topic: size
+  standing: estimate
+  source: preview
+  stands_in_for: 2026 R104
+  interpretation: The 2026 numbers.
+  parameters:
+    perimeter_max: {value: 110.0, unit: in}
+    starting_height_max: {value: 30.0, unit: in}
+  how: automatic
+  checks:
+  - {evaluator: perimeter, limit: perimeter_max}
+  - {evaluator: height, limit: starting_height_max, pose: starting}
+- id: EST-R105
+  title: Horizontal extension
+  topic: extension
+  standing: estimate
+  source: preview
+  stands_in_for: 2026 R105
+  interpretation: The 2026 number.
+  parameters:
+    extension_max: {value: 12.0, unit: in}
+  how: automatic
+  checks: [{evaluator: extension, limit: extension_max}]
+- id: EST-R107
+  title: Height during the match
+  topic: extension
+  standing: estimate
+  source: preview
+  stands_in_for: 2026 R107
+  interpretation: Nobody knows about 2027.
+  parameters:
+    total_height_max: {unknown: true, unit: in, note: "2026 allowed 30 in, 2025 had no limit"}
+  how: automatic
+  checks: [{evaluator: height, limit: total_height_max, pose: match}]
+- id: EST-R405
+  title: Bumper zone
+  topic: bumpers
+  standing: estimate
+  source: preview
+  stands_in_for: 2026 R405
+  interpretation: The same as 2026.
+  parameters:
+    zone_bottom: {value: 2.5, unit: in, checklist: 2.75}
+    zone_top: {value: 5.75, unit: in, checklist: 5.5}
+  how: automatic
+  checks: [{evaluator: bumper_zone, bottom: zone_bottom, top: zone_top}]

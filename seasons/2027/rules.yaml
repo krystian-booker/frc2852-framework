@@ -1,0 +1,111 @@
+# What FIRST has announced for 2027 before the manual. Every entry is "announced": it may change at Kickoff.
+# There are no rule numbers yet, so the ids are ours. seasons/2026/rules.yaml explains the fields.
+rules:
+- id: 2027-P01
+  title: At most 18 motors
+  topic: motors
+  standing: announced
+  source: preview_part_1
+  stands_in_for: 2026 R501
+  quote: Teams will be limited to a maximum of 18 motors
+  interpretation: >-
+    New in 2027. It is not known whether servos, linear actuators, fans or the compressor count, so those are
+    listed on their own. A swerve drive uses 8.
+  parameters:
+    motor_count_max: {value: 18, unit: count}
+  how: automatic
+  checks: [{evaluator: motor_count, limit: motor_count_max}]
+- id: 2027-P02
+  title: Systemcore is the only main controller
+  topic: control
+  standing: announced
+  source: systemcore_date
+  stands_in_for: 2026 R701
+  quote: Systemcore is the only legal main robot controller for use in official FIRST® Robotics Competition events in 2027
+  interpretation: Settled. A roboRIO may not control a 2027 robot. Its order number is not known yet.
+  parameters:
+    controllers: {items: [limelight.systemcore]}
+    controllers_not_allowed: {items: [am3000, am3000a]}
+    one: {value: 1, unit: count}
+  how: automatic
+  checks: [{evaluator: required_part, what: Systemcore, allowed: controllers, count: one, instead: controllers_not_allowed}]
+- id: 2027-P03
+  title: No relays
+  topic: motors
+  standing: announced
+  source: preview_part_2
+  stands_in_for: 2026 R504
+  quote: Relays will be removed from the approved power regulating devices
+  interpretation: These are the relay modules that the 2026 manual still allowed.
+  parameters:
+    relays: {items: [217-0220, SPIKE-RELAY-H, AD-SSR6M12-DC-200D, AD-SSRM6M25-DC-200D, AD-SSR6M40-DC-200D]}
+  how: automatic
+  checks: [{evaluator: forbidden_parts, forbidden: relays, why: FIRST has said that relays may not be used in 2027}]
+- id: 2027-P04
+  title: Servo power
+  topic: power
+  standing: announced
+  source: preview_part_2
+  stands_in_for: 2026 R506
+  quote: Systemcore is not designed to power servos directly
+  interpretation: Every servo needs one of the four listed devices.
+  parameters:
+    servo_power_devices: {items: [REV-11-1855, REV-11-1144, 3125-0001-0001, "75006"]}
+  how: manual
+  person: if the robot has servos, check that a listed device powers each of them
+- id: 2027-P05
+  title: Only purchased connectors on motor circuits
+  topic: power
+  standing: announced
+  source: preview_part_2
+  stands_in_for: 2026 R623
+  quote: custom PCB connections are prohibited on all motor circuits
+  interpretation: Purchased connectors are required except on signals and custom circuits.
+  how: manual
+  person: look at every connector between the distribution device and the motors
+- id: 2027-P06
+  title: Older Talon and Victor controllers removed
+  topic: motors
+  standing: announced
+  source: preview_part_1
+  stands_in_for: 2026 R504
+  quote: We are removing the original Talon
+  interpretation: SPARK MAX and SPARK Flex are not mentioned as removed. SPARK Lite and Koors40 over CAN are added.
+  parameters:
+    removed: {items: [CTRE_Talon, CTRE_Talon_SR, am-2195, 217-9090, am-2855, 14-868380]}
+  how: automatic
+  checks: [{evaluator: forbidden_parts, forbidden: removed, why: FIRST has said that this controller is removed for 2027}]
+- id: 2027-P08
+  title: BAG and Mini-CIM leave the motor list
+  topic: motors
+  standing: announced
+  source: preview_part_1
+  stands_in_for: 2026 R501
+  quote: any brushed motor downstream of a 20A breaker
+  interpretation: They stay usable below a 20 A breaker, like any purchased brushed motor.
+  parameters:
+    removed: {items: [217-3351, 217-3371]}
+    brushed_motor_breaker_max: {value: 20, unit: A}
+  how: manual
+  person: if the robot has a BAG or Mini-CIM motor, check that its breaker is 20 A or less
+- id: 2027-P09
+  title: USB battery packs
+  topic: power
+  standing: announced
+  source: preview_part_1
+  stands_in_for: 2026 R602
+  quote: permitting all COTS USB batteries with capacity 100Wh or less
+  interpretation: The earlier voltage and current limits are dropped.
+  parameters:
+    usb_battery_max: {value: 100, unit: W*h}
+  how: manual
+  person: if the robot has a USB battery, read its capacity
+- id: 2027-P10
+  title: No heating or cooling for an advantage
+  topic: safety
+  standing: announced
+  source: preview_part_1
+  quote: Don’t heat or cool ROBOT components to gain an advantage
+  interpretation: New. Do not design chillers. FIRST has not said whether ordinary fans are affected.
+  how: manual
+  person: check that nothing is cooled below room temperature or heated on purpose

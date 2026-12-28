@@ -1,0 +1,113 @@
+# The 2026 season. docs/guides/season-updates.md explains how to change this folder.
+season: 2026
+game: REBUILT
+manual_revision: TU22
+sources:
+  manual:
+    title: 2026 FRC Game Manual (REBUILT)
+    revision: TU22, 166 pages
+    url: https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf
+    last_modified: 2026-05-07
+    sha256: 5c67300fc412a1eed8ca9dc37fb6644aee05795a2befed1f69736643cbf95139
+    retrieved: 2026-12-25
+  updates:
+    title: 2026 combined Team Updates
+    revision: TU00 to TU22, 46 pages
+    url: https://firstfrc.blob.core.windows.net/frc2026/Manual/TeamUpdates/REBUILT_TeamUpdate-Combined.pdf
+    sha256: 8ec2754d157b7f35cf93b4be301ebdf576f2abf2650975731dcc3cdf5ab0ecb1
+    retrieved: 2026-12-25
+  qa:
+    title: 2026 Q&A export
+    url: https://firstfrc.blob.core.windows.net/frc2026/FRC2026REBUILT-QandAExport.pdf
+    retrieved: 2026-12-25
+  checklist:
+    title: 2026 FRC Inspection Checklist
+    revision: Rev. 0
+    url: https://firstfrc.blob.core.windows.net/frc2026/Manual/2026FRCInspectionChecklist.pdf
+    sha256: b007f956a122d1379a652e1eff46ba4b7d0695835a6ab40b375cf39641ce5ecb
+    retrieved: 2026-12-25
+  field_drawings:
+    title: 2026 field dimension drawings, FE-2026
+    revision: Rev B
+    url: https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/2026-field-dimension-dwgs.pdf
+    retrieved: 2026-12-25
+  field_acceptance:
+    title: 2026 field acceptance checklist, welded field
+    url: https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/2026-field-acceptance-welded.pdf
+    retrieved: 2026-12-25
+  field_step:
+    title: 2026 REBUILT playing field, STEP AP242
+    url: https://firstfrc.blob.core.windows.net/frc2026/FieldAssets/FE-2026-rev-rebuilt-playing-field.step
+    sha256: 2ad90e42f2c2db0fab5b22bb65aa0851089e414d568d4ebd127624fa230c7671
+    retrieved: 2026-12-25
+  scoring_element_paper:
+    title: 2026 scoring element whitepaper (AndyMark, hosted by FIRST)
+    url: https://www.firstinspires.org/hubfs/blog/frc/2026-scoring-element-whitepaper-am.pdf
+    retrieved: 2026-12-25
+  wpilib_fields:
+    title: WPILib field layout files and coordinate notes, main branch
+    url: https://github.com/wpilibsuite/allwpilib/blob/main/fields/README.md
+    retrieved: 2026-12-25
+tolerance_note: >-
+  Bumper dimensions in section 8.4 are nominal, and inspectors allow 0.25 in on them (page 85). The manual asks
+  teams to design to the nominal number and keep the tolerance for building errors. "checklist" holds the
+  number with that tolerance applied.
+perimeter:
+  zone_bottom: R405.zone_bottom
+  zone_top: R405.zone_top
+  minor_protrusion: R101.minor_protrusion_max
+# Robot rules of the manual that this package leaves out. Reports list them, so nobody thinks they were judged.
+not_covered:
+  R204: "Leave SCORING ELEMENTS at the FIELD"
+  R205: "Don’t contaminate the FIELD"
+  R206: "Don’t damage SCORING ELEMENTS"
+  R503: "Don’t modify motors (mostly)"
+  R506: "Control servos safely"
+  R602: "Other batteries for cameras or computers only"
+  R603: "Charge batteries with safe connectors"
+  R604: "Charge batteries at a safe rate"
+  R605: "Batteries are not ballast"
+  R606: "Secure the battery"
+  R607: "Insulate battery connections"
+  R608: "Limit non-battery energy"
+  R614: "No high voltage allowed"
+  R615: "Power roboRIO as specified"
+  R616: "Power radio as specified – Part 1"
+  R617: "Power radio as specified – Part 2"
+  R618: "Use PD terminals as designed"
+  R619: "Only use specified circuit breakers in a PD"
+  R620: "Only use specified fuses in PD"
+  R623: "Use only appropriate connectors"
+  R624: "Use specified wire colors (mostly)"
+  R625: "Don’t modify critical power paths"
+  R626: "VH-109 PoE passthrough"
+  R703: "Use specific Ethernet port for roboRIO"
+  R704: "Only use allowed ports and bandwidth to communicate with the ROBOT"
+  R705: "Configure devices for your team number"
+  R706: "Don’t bypass the ARENA network"
+  R707: "Limited wireless allowed"
+  R710: "Only specified modifications to control system devices permitted"
+  R711: "Don’t connect motor outputs to roboRIO"
+  R712: "Control PWM controllers from the roboRIO"
+  R713: "Only approved MXP devices can control actuators"
+  R714: "Control CAN motor controllers from the roboRIO"
+  R715: "Control PCM, PH, and Servo Hub from roboRIO"
+  R716: "Don’t alter the CAN bus"
+  R717: "USB to CAN adapter permitted"
+  R801: "Only use explicitly permitted pneumatic parts"
+  R803: "Don’t modify pneumatics"
+  R804: "Only use specific pneumatic devices"
+  R805: "If using pneumatics, these parts are required"
+  R809: "Limited devices at high pressure"
+  R810: "Pressure gauges must be visible"
+  R811: "Relief valve requirements"
+  R812: "Pressure switch requirements"
+  R813: "Vent plug requirements"
+  R814: "Don’t connect solenoid outputs together"
+  R901: "Use the specified Driver Station Software"
+  R902: "The OPERATOR CONSOLE must have a visible display"
+  R903: "Connect FMS Ethernet directly to the OPERATOR CONSOLE"
+  R904: "OPERATOR CONSOLE physical requirements"
+  R905: "FIELD wireless only"
+  R906: "No unsafe OPERATOR CONSOLES"
+  R907: "No AC inverters"

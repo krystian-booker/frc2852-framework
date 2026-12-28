@@ -1,0 +1,94 @@
+# Team manufacturing and hardware profile.
+#
+# This file is the single place that says what the team can build and what it may use. Checks and
+# selectors read it, so changing a line here changes what designs are accepted.
+#
+# `confirmed: false` marks an assumption. Reports list every assumption a design relied on.
+
+team: 2852
+revision: 2
+
+processes:
+  # can: yes | limited | no.  "limited" passes with a warning that shows the note.
+  saw_straight:       {can: "yes"}
+  saw_angle:          {can: "yes"}
+  notch:              {can: limited, note: "Basic notches only, cut by hand or on a saw."}
+  drill:              {can: "yes"}
+  large_hole:         {can: "yes", note: "Step drill or hole saw. Use a guide for bearing holes."}
+  tap:                {can: "yes"}
+  countersink:        {can: "yes"}
+  hand_finish:        {can: "yes"}
+  chamfer:            {can: "yes"}
+  lathe_turn:         {can: "yes"}
+  lathe_drill:        {can: "yes"}
+  lathe_groove:       {can: "yes"}
+  sheet_cut_straight: {can: "yes"}
+  sheet_cut_curved:   {can: limited, note: "By hand with a jigsaw or bandsaw and a paper template."}
+  print_3d:           {can: "yes"}
+  cnc_mill:           {can: "no"}
+  cnc_router:         {can: "no"}
+  laser:              {can: "no"}
+  waterjet:           {can: "no"}
+  bend:               {can: "no"}
+  weld:               {can: "no"}
+
+# How accurately a hole or cut can be placed, one standard shop method at a time (mm).
+accuracy:
+  hand_layout:   {value: 0.8, confirmed: false, note: "Scribe, punch and drill press. Typical student result."}
+  printed_guide: {value: 0.3, confirmed: false, note: "Printed guide with a steel drill bushing."}
+  saw_length:    {value: 0.8, confirmed: false}
+  lathe:         {value: 0.05, confirmed: false}
+
+stock:
+  tube:
+    - {width_in: 1, height_in: 2, wall_in: 0.125, material: 6061-T6, length_in: 72, confirmed: false,
+       note: "Size stated by the team. Wall, alloy and length are assumptions."}
+    - {width_in: 1, height_in: 2, wall_in: 0.0625, material: 6061-T6, length_in: 72, confirmed: false}
+    - {width_in: 1, height_in: 1, wall_in: 0.125, material: 6061-T6, length_in: 72, confirmed: false}
+  hex_shaft:
+    - {across_flats_in: 0.5, material: 7075-T6, length_in: 36, confirmed: false,
+       note: "Half-inch hex stated by the team. Alloy and length are assumptions."}
+  # round: bar for turned spacers, and tube. Nobody has said what is on the rack, so it is left out. Example:
+  #   round:
+  #     - {diameter_in: 0.75, material: 6061-T6, length_in: 36, confirmed: true}
+  #     - {diameter_in: 0.75, bore_in: 0.625, material: 6061-T6, length_in: 48, confirmed: true}
+  aluminum_sheet:
+    - {thickness_in: 0.125, confirmed: false}
+    - {thickness_in: 0.1875, confirmed: false}
+    - {thickness_in: 0.25, confirmed: false}
+  polycarbonate:
+    - {thickness_in: 0.0625, confirmed: false}
+    - {thickness_in: 0.125, confirmed: false}
+    - {thickness_in: 0.25, confirmed: false}
+
+limits:
+  # Aluminum sheet is for small brackets and gussets, not side plates.
+  aluminum_plate_max_mm: {value: 200, confirmed: false, note: "Longest side before a plate counts as large."}
+  polycarbonate_plate_max_mm: {value: 1200, confirmed: false}
+  saw_kerf_mm: {value: 3.2, confirmed: false, note: "Assumed miter saw blade. Measure one cut."}
+  planetary_safety_factor: {value: 2, confirmed: false, note: "Applied to REV's published breaking loads. REV gives no factor."}
+  planetary_stage_efficiency: {value: 0.9, confirmed: false, note: "For each planetary gear set. REV publishes none; measure one."}
+  clamp_reach_mm: {value: 87, confirmed: false, note: "How far in from an edge a clamp holds. Shops give a 6 in C-clamp, Irwin 225106, a throat of 3-1/2 in or 87 mm. Measure yours."}
+
+printers:
+  - {name: default, build_mm: [256, 256, 256], materials: [PLA, PETG, ASA, PA-CF, TPU], nozzle_mm: 0.4,
+     clearance_slip_mm: 0.3, clearance_press_mm: 0.05, confirmed: false,
+     note: "Assumed common desktop size. Replace with the real printers."}
+
+fasteners:
+  primary_thread: 10-32
+  allowed: [10-32, 1/4-20, 8-32, 5/16-18, 3/8-16, M3, M4, M5, M6]
+
+motors:
+  # The team's NEOs are V1.1 (8 mm keyed shaft), confirmed 2026-12-25. NEO 2.0 has a 15-tooth spline and does
+  # not interchange, so it stays off this list even though both are sold as "NEO".
+  allowed: [rev.neo-vortex, rev.neo-v1-1, rev.neo-550]
+controllers:
+  allowed: [rev.spark-flex, rev.spark-max]
+drivetrain:
+  module: sds.mk4i
+
+suppliers:
+  preferred: [REV Robotics, West Coast Products, AndyMark, Thrifty Bot, VEX Robotics, Swerve Drive Specialties,
+              CTR Electronics, Studica]
+  ship_to: CA

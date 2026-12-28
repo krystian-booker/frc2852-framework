@@ -29,3 +29,6 @@ node_modules/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Working copies made by AI agents
+.claude/worktrees/

@@ -1,0 +1,112 @@
+# The 2027 season, before its manual exists. PROVISIONAL: nothing here can show that a robot is legal.
+#
+# rules.yaml     what FIRST has announced. It may still change at Kickoff.
+# planning.yaml  OUR estimates, so that a practice robot can be sized. They are not rules.
+#
+# At Kickoff on 2027-01-09: write rules.yaml from the manual, delete planning.yaml, set provisional to false.
+# docs/guides/season-updates.md gives the steps.
+season: 2027
+game: BIOCORE
+provisional: true
+warning: >-
+  The 2027 manual is not published. FIRST has given no 2027 number for bumpers, weight, perimeter, height,
+  extension, field size or AprilTags. Limits marked as planning estimates are ours, taken from 2025 and 2026.
+manual_revision: not published
+sources:
+  season_materials:
+    title: FIRST season materials page
+    url: https://www.firstinspires.org/resources/library/frc/season-materials
+    retrieved: 2026-12-25
+  game_and_season:
+    title: FIRST Robotics Competition game and season page
+    url: https://www.firstinspires.org/programs/frc/game-and-season
+    retrieved: 2026-12-25
+  preview_part_1:
+    title: 2027 Event & Robot Rule Preview, Part 1 (2026-08-31)
+    url: https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-1
+    retrieved: 2026-12-25
+  preview_part_2:
+    title: 2027 Event & Robot Rule Preview, Part 2 (2026-10-22)
+    url: https://www.firstinspires.org/community-blog/2026-event-robot-rule-preview-for-2027-season-part-2
+    retrieved: 2026-12-25
+  manual_changes:
+    title: 2027 Game Manual Updates (2026-12-17)
+    url: https://www.firstinspires.org/community-blog/2027-game-manual-updates
+    retrieved: 2026-12-25
+  systemcore_date:
+    title: Systemcore On-sale Date Update (2026-11-17)
+    url: https://www.firstinspires.org/community-blog/2026-systemcore-on-sale-date-update
+    retrieved: 2026-12-25
+  systemcore_price:
+    title: Systemcore Pricing and Availability (2026-09-23)
+    url: https://www.firstinspires.org/community-blog/2026-systemcore-pricing-and-availability
+    retrieved: 2026-12-25
+  scoring_element:
+    title: Pre-orders for 2027 Scoring Elements (2026-06-08)
+    url: https://www.firstinspires.org/community-blog/2026-pre-orders-for-2027-scoring-elements
+    retrieved: 2026-12-25
+  carpet:
+    title: Carpet Sales Open (2026-05-20)
+    url: https://www.firstinspires.org/community-blog/2026-carpet-sales-open
+    retrieved: 2026-12-25
+  kitbot:
+    title: 2027 KitBot Shopping List (2026-12-09, updated 2026-12-16)
+    url: https://www.firstinspires.org/community-blog/2026-kitbot-shopping-list-for-2027
+    retrieved: 2026-12-25
+  manual_2026:
+    title: 2026 FRC Game Manual (REBUILT), the basis of the planning estimates
+    url: https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf
+    retrieved: 2026-12-25
+perimeter:
+  zone_bottom: EST-R405.zone_bottom
+  zone_top: EST-R405.zone_top
+  minor_protrusion: EST-R101.minor_protrusion_max
+# What the 2026 rules covered and nothing here does: there is no announcement about it and no estimate. Reports
+# list these, so nobody thinks they were judged. At Kickoff, replace the list with the rules left out of rules.yaml.
+not_covered:
+  2026 R201: traction devices
+  2026 R202: sharp edges
+  2026 R203: hazardous parts and materials
+  2026 R302: mechanisms built before Kickoff
+  2026 R303: designs and software from before Kickoff
+  2026 R407: bumpers that act as wedges
+  2026 R410: removable bumpers
+  2026 R411: red and blue bumper covers
+  2026 R412: team number on the bumpers
+  2026 R501: the list of allowed motors
+  2026 R504: the list of approved motor controllers
+  2026 R609: main breaker, power distribution device and main wires
+  2026 R610: one breaker for each circuit
+  2026 R611: a frame that carries no current
+  2026 R612: a main breaker within reach
+  2026 R613: an electrical system that can be seen
+  2026 R702: robot radio
+  2026 R708: radio lights in view
+  2026 R709: robot signal light
+  2026 R802: pneumatic pressure ratings
+  2026 R806: one compressor
+  2026 R807: stored air pressure
+  2026 R808: working air pressure
+  2026 I103: weight of everything inspected together
+  2026 G413: expansion limits during a match
+announcements:
+- quote: emphasizes a mix of the “spirit of the rule” philosophy
+  meaning: >-
+    Some 2027 rules will not be decided by a number alone, and those will have specific language. Mark each of
+    them "manual" or "partial" when you write the package. A program can never pass a spirit rule.
+  source: manual_changes
+- quote: The Thrifty PowerHub is a newly approved main power distribution device
+  meaning: Added to the choice, together with main breaker 185120. No announcement removes the REV PDH.
+  source: preview_part_2
+- quote: CANivore will be legal to add additional CAN bus(es) to Systemcore in 2027
+  meaning: FIRST says this ends in 2028.
+  source: preview_part_1
+- quote: we have decided to not make significant changes to the pneumatics rules for the 2027 season
+  meaning: The 2026 pressure limits are a reasonable planning assumption.
+  source: preview_part_1
+- quote: will continue to support the use of V1 and V1.5 models of the radio at official events
+  meaning: A V2 radio exists as well. Leave room to mount any of the three; the size of the V2 is not known here.
+  source: preview_part_2
+ignored_sources:
+  https://learnfrc.org/2027: shows bumper and size numbers for 2027 that no FIRST page contains
+  https://www.chiefdelphi.com/t/525009: a community mock game called "BeforeCore", with an invented manual
